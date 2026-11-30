@@ -744,7 +744,7 @@ func TestExcludeHeld(t *testing.T) {
 		job := namedContainer("job", "container:vpn")
 		plan := []*container.Container{vpn, db}
 
-		kept, got := ExcludeHeld(plan, []*container.Container{vpn, db, job})
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, db, job})
 
 		assert.Equal(t, []string{"db"}, containerNames(kept))
 		assert.Equal(t, []string{"vpn by job"}, held(got))
@@ -757,7 +757,7 @@ func TestExcludeHeld(t *testing.T) {
 		vpn := namedContainer("vpn", "bridge")
 		job := namedContainer("job", "container:vpn", restarting)
 
-		kept, got := ExcludeHeld([]*container.Container{vpn}, []*container.Container{vpn, job})
+		kept, got := ExcludeHeld(testGraph(t, []*container.Container{vpn}, nil), []*container.Container{vpn}, []*container.Container{vpn, job})
 
 		assert.Empty(t, kept)
 		assert.Equal(t, []string{"vpn by job"}, held(got))
@@ -769,7 +769,7 @@ func TestExcludeHeld(t *testing.T) {
 		vpn := namedContainer("vpn", "bridge")
 		job := namedContainer("job", "container:vpn", stopped)
 
-		kept, got := ExcludeHeld([]*container.Container{vpn}, []*container.Container{vpn, job})
+		kept, got := ExcludeHeld(testGraph(t, []*container.Container{vpn}, nil), []*container.Container{vpn}, []*container.Container{vpn, job})
 
 		assert.Equal(t, []string{"vpn"}, containerNames(kept))
 		assert.Empty(t, got)
@@ -783,7 +783,7 @@ func TestExcludeHeld(t *testing.T) {
 		app.SetRebinding(true)
 		plan := []*container.Container{vpn, app}
 
-		kept, got := ExcludeHeld(plan, plan)
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, plan)
 
 		assert.Equal(t, []string{"vpn", "app"}, containerNames(kept))
 		assert.Empty(t, got)
@@ -804,7 +804,7 @@ func TestExcludeHeld(t *testing.T) {
 		job := namedContainer("job", "container:vpn")
 		plan := []*container.Container{vpn, proxy, app, db}
 
-		kept, got := ExcludeHeld(plan, []*container.Container{vpn, proxy, app, db, job})
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, proxy, app, db, job})
 
 		assert.Equal(t, []string{"db"}, containerNames(kept))
 		assert.Equal(t, []string{"vpn by job"}, held(got))
@@ -822,12 +822,30 @@ func TestExcludeHeld(t *testing.T) {
 		job := namedContainer("job", "container:proxy")
 		plan := []*container.Container{vpn, proxy}
 
-		kept, got := ExcludeHeld(plan, []*container.Container{vpn, proxy, job})
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, proxy, job})
 
 		assert.Empty(t, kept)
 		assert.Equal(t, []string{"vpn by proxy"}, held(got),
 			"only the container that was not rebinding is reported")
 		assert.False(t, proxy.IsRebinding())
+	})
+
+	t.Run("a held rebinding container holds the container it takes volumes from", func(t *testing.T) {
+		t.Parallel()
+
+		vpn := namedContainer("vpn", "bridge")
+		db := namedContainer("db", "bridge")
+		proxy := namedContainer("proxy", "container:vpn", containerfixture.WithVolumesFrom([]string{"db"}))
+		proxy.SetRebinding(true)
+
+		job := namedContainer("job", "container:proxy")
+		plan := []*container.Container{vpn, db, proxy}
+
+		kept, got := ExcludeHeld(testGraph(t, []*container.Container{vpn, db}, []*container.Container{proxy, job}),
+			plan, []*container.Container{vpn, db, proxy, job})
+
+		assert.Empty(t, kept)
+		assert.ElementsMatch(t, []string{"vpn by proxy", "db by proxy"}, held(got))
 	})
 
 	t.Run("a stale container that joins a held one stays in the plan", func(t *testing.T) {
@@ -838,7 +856,7 @@ func TestExcludeHeld(t *testing.T) {
 		job := namedContainer("job", "container:vpn")
 		plan := []*container.Container{vpn, app}
 
-		kept, got := ExcludeHeld(plan, []*container.Container{vpn, app, job})
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, app, job})
 
 		assert.Equal(t, []string{"app"}, containerNames(kept))
 		assert.Equal(t, []string{"vpn by job"}, held(got))

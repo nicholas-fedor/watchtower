@@ -1129,6 +1129,7 @@ func planRestarts(
 	// recreated. The containers Compose replaced are left out of that check,
 	// since they no longer run whatever their listing says.
 	allContainersToRestart, heldLate := implicitrestart.ExcludeHeld(
+		graph,
 		allContainersToRestart,
 		slices.Concat(gitSession.ExcludeApplied(listed), composeCreated),
 	)

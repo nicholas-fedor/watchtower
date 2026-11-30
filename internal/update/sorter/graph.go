@@ -255,6 +255,22 @@ func (g *DependencyGraph) Dependents(c *container.Container) []*container.Contai
 	return g.dependents[c]
 }
 
+// DependsOn reports whether one container depends on another.
+//
+// A container outside the graph depends only on the containers that its
+// network mode, legacy links, and volumes-from name.
+//
+// Parameters:
+//   - c: The container that may depend on the other.
+//   - target: The container it may depend on.
+//
+// Returns:
+//   - bool: True when the first container depends on the second.
+func (g *DependencyGraph) DependsOn(c, target *container.Container) bool {
+	return slices.Contains(g.Dependents(target), c) ||
+		len(c.CreateConfigTargets([]*container.Container{target})) > 0
+}
+
 // UnresolvedDependsOn returns the Watchtower depends-on label entries that name
 // no container. They are left out of the graph.
 //

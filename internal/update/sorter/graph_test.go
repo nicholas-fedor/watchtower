@@ -2,6 +2,7 @@ package sorter
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -947,6 +948,58 @@ func TestDependencyGraph_Dependents(t *testing.T) {
 					assert.False(t, containerMap[dependency].IsWatchtower() || containerMap[dependent].IsWatchtower())
 				}
 			}
+		})
+	}
+}
+
+// TestDependencyGraph_DependsOn verifies that graph links and host config
+// references count as dependencies, and that host config references also count
+// for containers outside the graph.
+func TestDependencyGraph_DependsOn(t *testing.T) {
+	t.Parallel()
+
+	monitored := deploy(
+		deployed{name: "app", dependsOn: "db"},
+		deployed{name: "db"},
+		deployed{name: "vpn"},
+	)
+	unmonitored := deploy(
+		deployed{name: "proxy", networkMode: "container:vpn"},
+		deployed{name: "web", links: []string{"/db:/web/db"}},
+		deployed{name: "backup", volumesFrom: []string{"db:ro"}},
+		deployed{name: "other"},
+	)
+
+	graph, err := NewDependencyGraph(newTestLogger(t), monitored, unmonitored, false)
+	require.NoError(t, err)
+
+	all := slices.Concat(monitored, unmonitored)
+
+	tests := []struct {
+		name   string
+		c      string
+		target string
+		want   bool
+	}{
+		{name: "link in the graph", c: "app", target: "db", want: true},
+		{name: "reverse of a link", c: "db", target: "app", want: false},
+		{name: "network mode outside the graph", c: "proxy", target: "vpn", want: true},
+		{name: "legacy link outside the graph", c: "web", target: "db", want: true},
+		{name: "volumes-from outside the graph", c: "backup", target: "db", want: true},
+		{name: "no dependency", c: "other", target: "db", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := pick(all, tt.c)
+			target := pick(all, tt.target)
+
+			require.Len(t, c, 1)
+			require.Len(t, target, 1)
+
+			assert.Equal(t, tt.want, graph.DependsOn(c[0], target[0]))
 		})
 	}
 }

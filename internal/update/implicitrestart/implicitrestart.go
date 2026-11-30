@@ -158,10 +158,13 @@ func Rebind(
 // both.
 //
 // A container is held while a running container outside the plan joins its
-// network namespace. A paused or restarting joiner counts as running. A held
-// container counts as outside the plan.
+// network namespace. A paused or restarting joiner counts as running. A
+// container that leaves the plan counts as outside it and also holds the
+// containers it depends on, since it would keep using their removed
+// instances.
 //
 // Parameters:
+//   - graph: The scan's dependency graph.
 //   - plan: Containers to restart, in restart order.
 //   - candidates: Containers that may join one in the plan, including the
 //     plan's own.
@@ -169,9 +172,12 @@ func Rebind(
 // Returns:
 //   - []*container.Container: The plan without the held containers, in
 //     restart order.
-//   - []Held: Each held container that was not rebinding, with the running
-//     joiner that holds it.
-func ExcludeHeld(plan, candidates []*container.Container) ([]*container.Container, []Held) {
+//   - []Held: Each held container that was not rebinding, with the dependent
+//     that holds it.
+func ExcludeHeld(
+	graph *sorter.DependencyGraph,
+	plan, candidates []*container.Container,
+) ([]*container.Container, []Held) {
 	inPlan := make(map[container.ContainerID]bool, len(plan))
 	for _, c := range plan {
 		inPlan[c.ID()] = true
@@ -193,7 +199,8 @@ func ExcludeHeld(plan, candidates []*container.Container) ([]*container.Containe
 
 	for i := 0; i < len(queue); i++ {
 		out := queue[i]
-		holds := i < outside || out.IsRunning() || out.IsRestarting()
+		left := i >= outside
+		holds := !left || out.IsRunning() || out.IsRestarting()
 
 		for _, c := range plan {
 			if !inPlan[c.ID()] {
@@ -201,11 +208,12 @@ func ExcludeHeld(plan, candidates []*container.Container) ([]*container.Containe
 			}
 
 			switch {
-			case holds && out.JoinsNetworkOf(c):
+			case holds && out.JoinsNetworkOf(c),
+				left && graph.DependsOn(out, c):
 				if !c.IsRebinding() {
 					held = append(held, Held{Container: c, Dependent: out})
 				}
-			case i >= outside && c.IsRebinding() && c.JoinsNetworkOf(out):
+			case left && c.IsRebinding() && c.JoinsNetworkOf(out):
 				// A rebinding container leaves with the container it joins,
 				// since it rebinds only to that container.
 			default:
@@ -228,8 +236,7 @@ func ExcludeHeld(plan, candidates []*container.Container) ([]*container.Containe
 // Hold returns the containers that must stay in place this session, each with
 // a dependent that is not recreated.
 //
-// A held container also holds the containers it would restart with. The caller
-// works out its restarts again without the held containers.
+// The caller works out its restarts again without the held containers.
 //
 // Parameters:
 //   - log: Process logger.
@@ -276,30 +283,22 @@ func Hold(
 
 		plan := Reconcile(log, graph, allContainers, containers, params, noRestart)
 		plan = Rebind(log, graph, plan, candidates, stay)
-		_, found := ExcludeHeld(plan, candidates)
+		kept, found := ExcludeHeld(graph, plan, candidates)
+		held = append(held, found...)
+
+		// Every container that left the plan is held. Only those that were not
+		// rebinding are reported.
+		inKept := make(map[container.ContainerID]bool, len(kept))
+		for _, c := range kept {
+			inKept[c.ID()] = true
+		}
+
 		added := false
 
-		// A held container also holds the containers it would restart with,
-		// or it would keep links or volumes of their removed instances. A
-		// rebinding container held this way goes unreported, because the next
-		// pass holds the container it joins.
-		for i := 0; i < len(found); i++ {
-			hold := found[i]
-			if _, seen := heldIDs[hold.Container.ID()]; seen {
-				continue
-			}
-
-			heldIDs[hold.Container.ID()] = struct{}{}
-			added = true
-
-			if !hold.Container.IsRebinding() {
-				held = append(held, hold)
-			}
-
-			for _, p := range plan {
-				if slices.Contains(graph.Dependents(p), hold.Container) {
-					found = append(found, Held{Container: p, Dependent: hold.Container})
-				}
+		for _, c := range plan {
+			if !inKept[c.ID()] {
+				heldIDs[c.ID()] = struct{}{}
+				added = true
 			}
 		}
 
