@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Rebuild existing images in git-monitored compose applies by @nicholas-fedor in [#4071](https://github.com/nicholas-fedor/watchtower/pull/4071)
+
 ### Chores
 
 - Update module github.com/gofiber/utils/v2 to v2.6.6 by @renovate[bot] in [#4069](https://github.com/nicholas-fedor/watchtower/pull/4069)
