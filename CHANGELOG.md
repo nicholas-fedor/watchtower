@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/gofiber/utils/v2 to v2.6.6 by @renovate[bot] in [#4069](https://github.com/nicholas-fedor/watchtower/pull/4069)
 - Update golang.org/x/tools digest to 9aeae95 by @renovate[bot] in [#4068](https://github.com/nicholas-fedor/watchtower/pull/4068)
 
 ## [1.24.3] - 2026-11-30
