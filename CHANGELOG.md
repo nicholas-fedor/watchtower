@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep containers in place for dependents that are not recreated by @nicholas-fedor in [#4077](https://github.com/nicholas-fedor/watchtower/pull/4077)
 - Rebuild existing images in git-monitored compose applies by @nicholas-fedor in [#4071](https://github.com/nicholas-fedor/watchtower/pull/4071)
 
 ### Chores
