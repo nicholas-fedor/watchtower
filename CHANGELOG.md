@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update golang.org/x/exp digest to f63ec7c by @renovate[bot] in [#4064](https://github.com/nicholas-fedor/watchtower/pull/4064)
 - Update module github.com/valyala/fasthttp to v1.81.0 by @renovate[bot] in [#4065](https://github.com/nicholas-fedor/watchtower/pull/4065)
 - Update module github.com/docker/compose/v5 to v5.8.1 by @renovate[bot] in [#4062](https://github.com/nicholas-fedor/watchtower/pull/4062)
 - Update github.com/moby/extensions digest to bf2f48d by @renovate[bot] in [#4060](https://github.com/nicholas-fedor/watchtower/pull/4060)
