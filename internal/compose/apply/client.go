@@ -178,6 +178,8 @@ func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 		return listBuilt(ctx, svc, engine, project, req.Services)
 	}
 
+	forceBuilds(project, req.Services)
+
 	err = svc.Up(ctx, project, api.UpOptions{
 		Create: api.CreateOptions{
 			Build: &api.BuildOptions{
@@ -328,6 +330,32 @@ func stampComposeIdentity(project *composeTypes.Project) (*composeTypes.Project,
 	}
 
 	return project, nil
+}
+
+// forceBuilds sets the build pull policy on each named service of project
+// that has a build section, so compose up rebuilds its image as
+// docker compose up --build does.
+//
+// Compose up builds a service's image only when it is missing locally, unless
+// the service's pull policy is build. Without this, an apply after the first
+// build would recreate the containers from the image of an older commit.
+// Dependencies keep their own policy because the apply neither builds nor
+// recreates them, so compose up can still pull a missing dependency image
+// when it has to create that container.
+//
+// Parameters:
+//   - project: Project about to be started, changed in place.
+//   - services: Services the apply builds and recreates.
+func forceBuilds(project *composeTypes.Project, services []string) {
+	for _, name := range services {
+		service, ok := project.Services[name]
+		if !ok || service.Build == nil {
+			continue
+		}
+
+		service.PullPolicy = composeTypes.PullPolicyBuild
+		project.Services[name] = service
+	}
 }
 
 // composeService returns the docker/compose service and its Docker API client,

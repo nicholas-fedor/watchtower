@@ -619,6 +619,9 @@ One worktree cannot be checked out at two commits.
 When the commits differ, Watchtower leaves the project untouched and retries on a later session.
 
 Compose uses each service's `build.context` relative to the project directory.
+The apply rebuilds the image of each applied service that has a `build` section even when an image with that name already exists, as `docker compose up --build` does.
+A [`pull_policy`](https://docs.docker.com/reference/compose-file/container-spec/#pull_policy){target="_blank" rel="noopener noreferrer"} in the Compose file does not change this.
+Services that the applied services depend on keep their own pull policy.
 Image-only services in the same file are not rebuilt from Git.
 
 [Jobs](https://docs.docker.com/compose/how-tos/jobs/){target="_blank" rel="noopener noreferrer"} in the Compose file are left out of the apply.
