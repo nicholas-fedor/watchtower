@@ -54,28 +54,50 @@ Replace *`USERNAME`* with the GitHub account that holds your fork.
 
 ## Linting
 
-Watchtower uses [Golangci-lint](https://golangci-lint.run/) to help maintain code quality.
-The configuration file can be found at `build/golangci-lint/golangci-lint.yaml`.
-It can be installed locally using the following [instructions](https://golangci-lint.run/docs/welcome/install/local/).
-
-The preferred method of using the linter is the following task:
+Run the linters below with the following task, which applies the project configuration of each one:
 
 ```bash
 task lint
 ```
 
-This runs Golangci-lint with the project configuration and applies automatic fixes where possible (for example, `modernize` rewrites).
-It also checks struct field order with [betteralign](https://github.com/dkorunic/betteralign), which can be installed with:
+To check for issues without modifying any files, run:
+
+```bash
+task lint:check
+```
+
+### Golangci-lint
+
+Watchtower uses [Golangci-lint](https://golangci-lint.run/) to help maintain code quality.
+The `build/golangci-lint/golangci-lint.yaml` file holds its configuration.
+Install it locally by following its [local installation instructions](https://golangci-lint.run/docs/welcome/install/local/).
+
+`task lint` runs Golangci-lint and applies automatic fixes where possible, such as `modernize` rewrites.
+
+### Betteralign
+
+`task lint` also checks struct field order with [betteralign](https://github.com/dkorunic/betteralign), which you can install with:
 
 ```bash
 go install github.com/dkorunic/betteralign/cmd/betteralign@latest
 ```
 
-A struct whose field order must stay fixed, such as one that mirrors an external binary layout, opts out with a `// betteralign:ignore` comment on its opening-brace line.
-To check for issues without modifying any files, run:
+Add a `// betteralign:ignore` comment to the opening-brace line of a struct whose field order must not change, such as one that mirrors an external binary layout.
+
+### Vale
+
+Watchtower uses [Vale](https://vale.sh/) to check the prose in the docs and Go comments.
+The `.vale.ini` file at the repository root contains its configuration.
+Install Vale with a package manager, as its [installation guide](https://vale.sh/docs/install) describes.
+A build from `go install` can't download the grammar Vale uses to read Go comments.
+
+`task lint` runs `vale sync` to install the configured style packages and grammar the first time and again after the configuration changes, then checks the prose.
+It fails on errors, while CI also fails on warnings in the lines a pull request adds.
+
+To check the prose alone, run:
 
 ```bash
-task lint:check
+task lint:prose
 ```
 
 ## Formatting
