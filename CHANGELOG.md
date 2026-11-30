@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/valyala/fasthttp to v1.81.0 by @renovate[bot] in [#4065](https://github.com/nicholas-fedor/watchtower/pull/4065)
 - Update module github.com/docker/compose/v5 to v5.8.1 by @renovate[bot] in [#4062](https://github.com/nicholas-fedor/watchtower/pull/4062)
 - Update github.com/moby/extensions digest to bf2f48d by @renovate[bot] in [#4060](https://github.com/nicholas-fedor/watchtower/pull/4060)
 - Update module github.com/gofiber/contrib/v3/swaggo to v1.0.19 by @renovate[bot] in [#4055](https://github.com/nicholas-fedor/watchtower/pull/4055)
