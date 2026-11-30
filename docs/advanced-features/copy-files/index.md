@@ -122,7 +122,7 @@ Watchtower copies labeled files in two phases and a failure in either one stops 
 
 **After the container is stopped.** Watchtower writes the files into the replacement container. A failure here discards the replacement, and the container is not recreated for that cycle.
 
-A container whose network other containers join gets its replacement before it is stopped, so its files are written while it still runs (see [Containers Sharing a Recreated Container's Network](../linked-containers/index.md#containers_sharing_a_recreated_containers_network)). A file under a mount then lands in the mount at that point and stays there if the replacement is undone.
+For a container whose network other containers join, Watchtower writes the files into the replacement before it stops the container, so a file under a mount stays in the mount even when the update is undone (see [Linked Containers](../linked-containers/index.md)).
 
 | Condition | Why |
 | --- | --- |
@@ -145,7 +145,7 @@ A [named volume](https://docs.docker.com/engine/storage/volumes/){target="_blank
 Docker gives each container a fresh anonymous volume for every `VOLUME` an image declares. Watchtower therefore creates a new empty one on each update.
 Only the files named by the copy-file label are written back into it. Everything else under that path is discarded.
 
-A container recreated only because it joins the network of a recreated container keeps its anonymous volumes instead (see [Containers Sharing a Recreated Container's Network](../linked-containers/index.md#containers_sharing_a_recreated_containers_network)).
+A container recreated only because it joins the network of a recreated container keeps its anonymous volumes instead (see [Linked Containers](../linked-containers/index.md)).
 
 The [`--remove-volumes`](../../configuration/update-behavior/index.md#remove_anonymous_volumes){target="_blank" rel="noopener noreferrer"} flag deletes the previous anonymous volume after an update, which also removes the labeled files it held.
 

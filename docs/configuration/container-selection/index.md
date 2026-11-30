@@ -54,7 +54,7 @@ Environment Variable: WATCHTOWER_LABEL_ENABLE
     When `--label-enable` is set, only containers with `true` are monitored, ignoring those with `false` or no label.
 
 !!! Warning
-    - Dependencies on excluded containers are ignored. See [Dependencies on Unmonitored Containers](../../advanced-features/linked-containers/index.md#dependencies_on_unmonitored_containers).
+    - Dependencies on excluded containers are ignored. See [Linked Containers](../../advanced-features/linked-containers/index.md).
 
 ## Disable Specific Containers
 
@@ -71,7 +71,7 @@ Environment Variable: WATCHTOWER_DISABLE_CONTAINERS
     Regex patterns are supported. See [Regex Pattern Matching](../../getting-started/container-selection/index.md#regex_pattern_matching) for details.
 
 !!! Warning
-    - Dependencies on excluded containers are ignored. See [Dependencies on Unmonitored Containers](../../advanced-features/linked-containers/index.md#dependencies_on_unmonitored_containers).
+    - Dependencies on excluded containers are ignored. See [Linked Containers](../../advanced-features/linked-containers/index.md).
 
 ## Enable Containers by Label
 
@@ -95,7 +95,7 @@ Environment Variable: WATCHTOWER_ENABLE_CONTAINERS_BY_LABEL
     A container then matches when its label has any of those values.
 
 !!! Warning
-    - Dependencies on excluded containers are ignored. See [Dependencies on Unmonitored Containers](../../advanced-features/linked-containers/index.md#dependencies_on_unmonitored_containers).
+    - Dependencies on excluded containers are ignored. See [Linked Containers](../../advanced-features/linked-containers/index.md).
 
 ## Disable Containers by Label
 
@@ -115,7 +115,7 @@ Environment Variable: WATCHTOWER_DISABLE_CONTAINERS_BY_LABEL
     A label entry with an empty value (`key=`) performs a presence check: the label must exist on the container with any value. A non-empty value requires an exact match. A key can be listed more than once, as in `env=dev,env=test`. A container is then excluded when its label has any of those values.
 
 !!! Warning
-    - Dependencies on excluded containers are ignored. See [Dependencies on Unmonitored Containers](../../advanced-features/linked-containers/index.md#dependencies_on_unmonitored_containers).
+    - Dependencies on excluded containers are ignored. See [Linked Containers](../../advanced-features/linked-containers/index.md).
 
 ## Monitor Specific Images
 
@@ -135,7 +135,7 @@ Environment Variable: WATCHTOWER_MONITOR_IMAGE_NAMES
     for details.
 
 !!! Warning
-    - Dependencies on excluded containers are ignored. See [Dependencies on Unmonitored Containers](../../advanced-features/linked-containers/index.md#dependencies_on_unmonitored_containers).
+    - Dependencies on excluded containers are ignored. See [Linked Containers](../../advanced-features/linked-containers/index.md).
 
 ## Skip Specific Images
 
@@ -155,7 +155,7 @@ Environment Variable: WATCHTOWER_SKIP_IMAGE_NAMES
     for details.
 
 !!! Warning
-    - Dependencies on excluded containers are ignored. See [Dependencies on Unmonitored Containers](../../advanced-features/linked-containers/index.md#dependencies_on_unmonitored_containers).
+    - Dependencies on excluded containers are ignored. See [Linked Containers](../../advanced-features/linked-containers/index.md).
 
 ## Scope Filter
 
@@ -179,7 +179,7 @@ Environment Variable: WATCHTOWER_SCOPE
     See [Running Multiple Instances](../../advanced-features/running-multiple-instances/index.md).
 
 !!! Warning
-    - Dependencies on excluded containers are ignored. See [Dependencies on Unmonitored Containers](../../advanced-features/linked-containers/index.md#dependencies_on_unmonitored_containers).
+    - Dependencies on excluded containers are ignored. See [Linked Containers](../../advanced-features/linked-containers/index.md).
 
 ## Label Precedence
 

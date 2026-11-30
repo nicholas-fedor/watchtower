@@ -5,234 +5,18 @@
 Watchtower, by default, ensures that interdependent containers are updated in the correct order to maintain application stability.
 It automatically detects container dependencies through various mechanisms and uses topological sorting to determine the optimal update sequence.
 
-When containers depend-upon each other (such as a web application depending on a database), updating them in the wrong order can cause service disruptions.
+When containers depend on each other (such as a web application depending on a database), updating them in the wrong order can cause service disruptions.
 
 Watchtower addresses this by:
 
-- **Detecting dependencies** through Docker links, labels, and network configurations
+- **Detecting dependencies** through Docker links, labels, network configurations, and volumes from other containers
 - **Performing topological sorting** to determine the correct update order
 - **Stopping containers in reverse dependency order** (dependents first - i.e., web app before database)
 - **Restarting containers in dependency order** (dependencies first - i.e., database before web app)
-
-This ensures that dependent services are stopped before their dependencies are updated, and dependencies are available when dependents restart.
-
-## How It Works
-
-### Dependency Detection
-
-Watchtower detects container dependencies from labels and from each container's Docker configuration.
-
-Labels are checked in the following priority order, and only the first one present is used:
-
-1. **Watchtower depends-on label** (`com.centurylinklabs.watchtower.depends-on`)
-2. **Docker Compose depends_on label** (`com.docker.compose.depends_on`)
-
-An empty Watchtower depends-on label counts as absent, so the Docker Compose depends_on label is used instead when Compose detection is enabled.
-
-The Docker configuration always counts as well, whichever label is present:
-
-- **Docker links and network mode** (legacy Docker linking, `network_mode: service:SERVICE` for a Compose service, and `network_mode: container:CONTAINER` for a container name or ID)
-- **Volumes from another container** (`volumes_from` in Compose, `--volumes-from` in the Docker CLI)
-
-A container named by both a label and the Docker configuration is a single dependency.
-
-#### Watchtower Depends-On Label
-
-The `com.centurylinklabs.watchtower.depends-on` label allows explicit declaration of dependencies:
-
-```dockerfile title="Explicit dependency declaration"
-LABEL com.centurylinklabs.watchtower.depends-on="database,redis"
-```
-
-This label accepts a comma-separated list of container names that must be available before this container starts.
-This supports referencing containers from other Docker Compose projects or stacks, enabling cross-project dependency management.
-
-An entry may also name a Docker Compose service, such as `db` or `my-database`, or a project-qualified service, such as `myproject-db`.
-A service name resolves to every replica of that service.
-
-A service name used in more than one Compose project, such as `db`, resolves to the service in the labeled container's own project when that project has one.
-Otherwise it resolves to the service in every project that has it, so the container restarts when any of them is updated.
-When the service in its own project is unmonitored, the entry is left alone instead (see [Dependencies on Unmonitored Containers](#dependencies_on_unmonitored_containers)).
-Use the container name or a project-qualified service name, such as `myproject-db`, to depend on only one of them.
-
-!!! Warning
-    An entry that names no container is ignored and logged as a warning.
-
-#### Docker Compose Depends-On Label
-
-Watchtower automatically recognizes Docker Compose's `depends_on` relationships:
-
-```yaml title="Docker Compose dependency"
-services:
-  web:
-    image: nginx
-    depends_on:
-      - database
-  database:
-    image: postgres
-```
-
-The `com.docker.compose.depends_on` label is automatically set by Docker Compose and parsed by Watchtower to extract service names and support implicitly restarting linked services.
-
-<!-- markdownlint-disable MD046 -->
-!!! Important "Docker Compose depends_on Restart Behavior"
-    Docker Compose's [`depends_on`](https://docs.docker.com/reference/compose-file/services/#depends_on){target="_blank" rel="noopener noreferrer"} has a `restart` attribute in the long-form syntax:
-
-    ```yaml
-    services:
-      web:
-        depends_on:
-          database:
-            condition: service_healthy
-            restart: true
-    ```
-
-    Watchtower does not support using this to control implicit restarts, because this is an explicit, opt-in feature that defaults to `false` when omitted, such as when using the short-form syntax.
-<!-- markdownlint-enable MD046 -->
-
-#### Docker Links and Network Mode
-
-For legacy Docker links, and for containers that use another container's network (`network_mode: service:SERVICE` or `network_mode: container:CONTAINER` in Compose, `--network container:CONTAINER` in the Docker CLI), Watchtower treats these as implicit dependencies:
-
-```dockerfile title="Legacy Docker linking"
-# Container with explicit link
-docker run --link database:db nginx
-
-# Container using another container's network
-docker run --network container:CONTAINER nginx
-```
-
-Replace *`CONTAINER`* with the name or ID of the container whose network to use.
-
-These count as dependencies even when a depends-on or Compose `depends_on` label names other containers, because the container cannot run without the container whose network it uses.
-The same applies to `volumes_from` (`--volumes-from`): the container is always ordered after the container whose volumes it uses.
-
-### Topological Sorting
-
-Watchtower uses topological sorting to determine the correct update order. This algorithm:
-
-- Builds a dependency graph from all detected relationships
-- Detects cycles and sets aside every container in one
-- Produces a linear ordering where dependencies precede dependents
-
-!!! Warning
-    Containers in a circular dependency are skipped and reported as skipped, while the rest of the update continues.
-    Ensure your dependency graph is acyclic so those containers are updated.
-
-### Update Order
-
-When updates are needed, Watchtower follows this sequence:
-
-1. **Identify all containers requiring updates**
-2. **Expand the set** to include all containers in the dependency chain
-3. **Sort containers** using topological order (dependencies first)
-4. **Stop containers** in reverse topological order (dependents first)
-5. **Update and restart containers** in topological order (dependencies first)
-
-This ensures that:
-
-- Dependent services are stopped before their dependencies change
-- Dependencies are fully restarted before dependents attempt to connect
-
-### Restarting Dependent Containers
-
-When a container is updated, Watchtower also restarts the containers that depend on it, directly or through other restarted containers, without updating their images.
-Dependents are found with the same dependency graph that orders the update, so the containers restarted and the update order always agree.
-
-- A Watchtower container restarts when a container it depends on restarts, such as a VPN container it shares a network with.
-- A container that names a Watchtower container exactly, by container name or ID, restarts when that Watchtower container is updated. The name without its replica number (such as `infra-watchtower` for `infra-watchtower-1`) also works when exactly one Watchtower container has it, so it names nothing when the service runs several replicas.
-- Containers in a circular dependency are neither updated nor restarted.
-
-### Containers Sharing a Recreated Container's Network
-
-Docker records the container that `network_mode: container:CONTAINER`, `network_mode: service:SERVICE` or `--network container:CONTAINER` names by its ID.
-When Watchtower recreates that container, any container that joins its network still refers to the removed one, so it loses its network if it is running and can no longer start if it is stopped.
-Watchtower therefore recreates such a container after the container whose network it joins, so that it joins the new one.
-
-#### Which Containers Are Recreated
-
-Watchtower recreates every container that joins the network of a container it recreates, whether that container is running, stopped, paused or restarting.
-A container that joins the network of one of these is recreated in turn.
-This includes containers Watchtower would otherwise leave alone:
-
-- A monitor-only container.
-- A container excluded from monitoring, such as one without the enable label or in another instance's scope.
-- A container skipped because of a circular dependency or a dependency on itself.
-- A container that Compose created during a Git-monitored apply earlier in the same session, which Docker records as joining the container before Watchtower recreated it.
-
-Any other monitored container that joins the network is restarted as a dependent of the container it joins instead (see [Restarting Dependent Containers](#restarting_dependent_containers)), so its lifecycle hooks run and the remove-volumes configuration option applies to it.
-
-Watchtower never recreates these containers this way:
-
-- Its own containers and the containers that join a Watchtower container's network. Its self-update replaces its container only after the running instance hands over, which is too late to recreate them against the new container.
-- A run of a Docker Engine job (see [Compose Jobs](../compose-jobs/index.md)).
-- A container built from Git in the same session while the no-restart configuration option is set, which keeps running as it is.
-
-While one of these runs in a container's network, Watchtower leaves that container in place and tries again in a later session.
-
-#### How a Recreated Container Is Handled
-
-- It keeps its image. A monitor-only container is still checked for updates and reported as usual.
-- It keeps its anonymous volumes even when the remove-volumes configuration option is set. The exception is a running container started with `--rm`, whose anonymous volumes Docker removes along with the stopped container.
-- Its replacement records the kept volumes in the `com.centurylinklabs.watchtower.kept-volumes` label. A later recreation that does not keep them, such as an update, gives it new anonymous volumes as for any other container.
-- Volumes it takes from another container through volumes-from still come from that container.
-- A running or paused container starts again unless the no-restart configuration option is set, while a stopped container stays stopped even with the revive-stopped configuration option. A paused container comes back running.
-- Its pre-update and post-update commands do not run. Its pre-check and post-check commands run when Watchtower monitors it.
-
-#### Recreation Order
-
-A recreated container follows the container whose network it joins, along with any container Watchtower recreates that its links or volumes-from name, since Docker resolves those when it creates the container.
-A monitored container also follows the containers it depends on.
-A monitored container that joins the network of a container Watchtower recreates moves directly behind it as well, unless it waits for another container.
-Watchtower's own container stays last, since its self-update hands over to a new process.
-
-#### Replacing the Shared Container
-
-Watchtower replaces the shared container before it removes the containers that join it:
-
-1. It stops the other containers it recreates with the shared container, in reverse order. These are the containers placed between the shared container and a joining container that waits for them, such as one its links name. Each one's pre-update command runs right before it stops.
-2. It runs the shared container's pre-update command.
-3. It renames the shared container to `NAME-replaced-ID`, where `NAME` is its name and `ID` its short ID.
-4. It creates the replacement under the original name.
-5. It removes the containers that join the shared container, then the shared container itself. These removals run to their end even when the update is canceled, since Docker finishes a stop it has begun.
-6. It recreates the removed containers against the replacement.
-
-The shared container is not replaced early when its own network mode, links or volumes-from name another container Watchtower recreates at the same time.
-In that case the joining containers are removed first and the replacement is created only after that other container's.
-
-With rolling restarts, a monitored container that joins the shared container stops before the shared container is removed, together with any containers placed between the two.
-Watchtower recreates them in order before it moves on to the next container, so the joining container never runs on a removed network.
-
-#### Failures
-
-If the replacement cannot be created before the joining containers are removed, the shared container takes its name back and those containers are left untouched.
-The containers already stopped in step 1 are recreated against it.
-When the replacement is created only after they were removed, a failed create leaves the shared container and the joining containers removed. Watchtower reports each of them.
-
-A container stopped in step 1 that joins the network of another container in the group and cannot be stopped, such as one whose pre-update command skips it, keeps the shared container in place.
-Watchtower then renames nothing. It reports the shared container as failed and skips the containers of its group it did not reach.
-
-If a joining container cannot be stopped or the shared container cannot be removed, Watchtower removes the replacement and gives the shared container its name back.
-It starts the shared container again if it was running, then recreates the joining containers it already removed so they join it again.
-The joining container that could not be stopped keeps its place in the restored network and starts again if it was running, while those not reached yet are skipped.
-On Podman, a paused joining container cannot be stopped, so the shared container stays as it is.
-
-When the removal of the shared container fails but the daemon removed it anyway, its replacement counts as done.
-If Watchtower cannot tell whether it was removed, it keeps the replacement and reports the shared container as failed, since removing the replacement could leave neither container.
-
-Without rolling restarts, a container that joins another's network and is not stopped keeps the container it joins running too, so Watchtower reports that container as not updated.
-
-Watchtower reports a container it cannot recreate as "Could not reconnect container to the network of a recreated container" and lists it as failed, also when it does not monitor that container.
-A joining container that cannot be stopped keeps its network, so the shared container's failure reports it.
-
-### Dependencies on Unmonitored Containers
-
-A container that Watchtower does not monitor is left alone, including when a monitored container depends on it, unless it joins the network of a container Watchtower recreates (see [Containers Sharing a Recreated Container's Network](#containers_sharing_a_recreated_containers_network)).
-Containers are excluded from monitoring by the [container selection](../../configuration/container-selection/index.md) options, such as the enable label, the disable lists, image filters, and scopes.
-
-- A dependency on an unmonitored container is ignored when ordering updates and restarting dependents.
-- A dependency that names an unmonitored container exactly never resolves to a different, monitored container with a similar name.
-- A service name whose service in the container's own Compose project is unmonitored never resolves to the same service in another project.
+- **Restarting the dependents** of an updated container without updating their images
+- **Recreating the containers that join a recreated container's network** so they join the new one
+- **Leaving a container in place** while a job run, a no-restart build, or a Watchtower container that is not recreated shares its network
+- **Ignoring dependencies on unmonitored containers**
 
 ## Configuration
 
@@ -306,6 +90,8 @@ For cases where automatic detection is insufficient, use the Watchtower depends-
         image: redis
     ```
 <!-- markdownlint-enable MD046 -->
+
+A non-empty Watchtower depends-on label replaces the Docker Compose depends_on label, while links, network mode, and volumes-from always count as dependencies.
 
 ### Advanced Scenarios
 

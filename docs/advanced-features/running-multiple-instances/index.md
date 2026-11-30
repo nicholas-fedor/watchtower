@@ -5,7 +5,7 @@ By default, Watchtower stops and removes the other Watchtower instances it finds
 - Manages only the containers in its scope
 - Removes only the other instances in its scope
 
-A container outside its scope that joins the network of a container it recreates is recreated with it, since it would lose its network otherwise (see [Containers Sharing a Recreated Container's Network](../linked-containers/index.md#containers_sharing_a_recreated_containers_network)).
+A container outside an instance's scope is still recreated when it joins the network of a container that instance recreates (see [Linked Containers](../linked-containers/index.md)).
 
 !!! Note
     Two instances can't share a scope. When an instance starts, it removes the other instances in its scope.
