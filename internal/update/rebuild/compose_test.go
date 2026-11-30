@@ -608,8 +608,8 @@ func TestSession_applyCompose(t *testing.T) {
 
 		// A rebind of a container Compose created before the failure
 		// updates the failed status of the container it replaced.
-		assert.Same(t, (*progress)[c.ID()], progress.Holder("new-api"))
-		assert.Same(t, (*progress)[fresh.ID()], progress.Holder("new-fresh"))
+		assert.Same(t, (*progress)[c.ID()], progress.StatusOf("new-api"))
+		assert.Same(t, (*progress)[fresh.ID()], progress.StatusOf("new-fresh"))
 	})
 
 	t.Run("fails a service omitted from the compose apply result", func(t *testing.T) {

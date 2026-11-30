@@ -166,7 +166,9 @@ Watchtower never recreates these containers this way:
 
 - Its own containers and the containers that join a Watchtower container's network. Its self-update replaces its container only after the running instance hands over, which is too late to recreate them against the new container.
 - A run of a Docker Engine job (see [Compose Jobs](../compose-jobs/index.md)).
-- A container built from Git in the same session while the no-restart configuration option is set, which keeps running as it is with the removed container's network.
+- A container built from Git in the same session while the no-restart configuration option is set, which keeps running as it is.
+
+While one of these runs in a container's network, Watchtower leaves that container in place and tries again in a later session.
 
 #### How a Recreated Container Is Handled
 

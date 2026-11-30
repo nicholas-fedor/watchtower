@@ -429,10 +429,10 @@ func TestProgress_AddScanned(t *testing.T) {
 	}
 }
 
-// TestProgress_Holder verifies that a container is held by its own status or
-// by the status of the container it replaced earlier in the session. An empty
+// TestProgress_StatusOf verifies that a container is tracked by its own status
+// or by the status of the container it replaced earlier in the session. An empty
 // ID never matches a status without a new container.
-func TestProgress_Holder(t *testing.T) {
+func TestProgress_StatusOf(t *testing.T) {
 	t.Parallel()
 
 	progress := Progress{
@@ -442,23 +442,23 @@ func TestProgress_Holder(t *testing.T) {
 
 	tests := []struct {
 		containerID container.ContainerID
-		wantHolder  container.ContainerID
+		wantStatus  container.ContainerID
 	}{
-		{containerID: "cont1", wantHolder: "cont1"},
-		{containerID: "cont2", wantHolder: "cont2"},
-		{containerID: "new1", wantHolder: "cont1"},
-		{containerID: "other", wantHolder: ""},
-		{containerID: "", wantHolder: ""},
+		{containerID: "cont1", wantStatus: "cont1"},
+		{containerID: "cont2", wantStatus: "cont2"},
+		{containerID: "new1", wantStatus: "cont1"},
+		{containerID: "other", wantStatus: ""},
+		{containerID: "", wantStatus: ""},
 	}
 
 	for _, tt := range tests {
-		if tt.wantHolder == "" {
-			assert.Nil(t, progress.Holder(tt.containerID), tt.containerID)
+		if tt.wantStatus == "" {
+			assert.Nil(t, progress.StatusOf(tt.containerID), tt.containerID)
 
 			continue
 		}
 
-		assert.Same(t, progress[tt.wantHolder], progress.Holder(tt.containerID), tt.containerID)
+		assert.Same(t, progress[tt.wantStatus], progress.StatusOf(tt.containerID), tt.containerID)
 	}
 }
 
@@ -529,7 +529,7 @@ func TestProgress_UpdateFailed(t *testing.T) {
 			},
 		},
 		{
-			name: "failure of the container that replaced a held one",
+			name: "failure of the container that replaced a tracked one",
 			m: Progress{
 				"cont1": &ContainerStatus{state: UpdatedState, containerID: "cont1", newContainerID: "new1"},
 			},
@@ -641,14 +641,14 @@ func TestProgress_UpdateSkipped(t *testing.T) {
 		wantError string
 	}{
 		{
-			name:      "skip of a held container",
+			name:      "skip of a tracked container",
 			m:         Progress{"cont1": &ContainerStatus{state: ScannedState, containerID: "cont1"}},
 			skips:     map[container.ContainerID]error{"cont1": errors.New("update canceled")},
 			wantState: SkippedState,
 			wantError: "update canceled",
 		},
 		{
-			name: "skip of the container that replaced a held one keeps that one's state",
+			name: "skip of the container that replaced a tracked one keeps that one's state",
 			m: Progress{
 				"cont1": &ContainerStatus{state: UpdatedState, containerID: "cont1", newContainerID: "new1"},
 			},
@@ -1612,7 +1612,7 @@ func TestProgressRecordRestart(t *testing.T) {
 	// Compose recreated the held container as compose1 earlier in the
 	// session, and compose1 was then recreated again to rebind its network.
 	// The held status names the latest container and stays updated.
-	t.Run("container that replaced a held one", func(t *testing.T) {
+	t.Run("container that replaced a tracked one", func(t *testing.T) {
 		t.Parallel()
 
 		id := container.ContainerID("cont1")

@@ -11,8 +11,10 @@ import (
 	dockerImage "github.com/moby/moby/api/types/image"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/events"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 )
 
@@ -112,6 +114,38 @@ func TestParams_DetachedStopTimeout(t *testing.T) {
 
 			got := Params{Timeout: tt.timeout}.DetachedStopTimeout(stopTimeoutContainer(tt.own))
 			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// TestParams_AllowsRecreate verifies that a Watchtower container may be
+// recreated only by this instance's self-update, while any other container may
+// always be recreated.
+func TestParams_AllowsRecreate(t *testing.T) {
+	t.Parallel()
+
+	watchtower := modelfixture.Container(
+		containerfixture.WithID("own-id"),
+		containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"}),
+	)
+	app := modelfixture.Container(containerfixture.WithID("app-id"))
+
+	for _, tt := range []struct {
+		name   string
+		params Params
+		c      *container.Container
+		want   bool
+	}{
+		{name: "own container", params: Params{CurrentContainerID: "own-id"}, c: watchtower, want: true},
+		{name: "own container unknown", params: Params{}, c: watchtower, want: true},
+		{name: "another instance", params: Params{CurrentContainerID: "other-id"}, c: watchtower, want: false},
+		{name: "self-updates off", params: Params{CurrentContainerID: "own-id", SkipSelfUpdate: true}, c: watchtower, want: false},
+		{name: "other container with self-updates off", params: Params{SkipSelfUpdate: true}, c: app, want: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, tt.params.AllowsRecreate(tt.c))
 		})
 	}
 }

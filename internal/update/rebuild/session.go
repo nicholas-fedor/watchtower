@@ -254,6 +254,36 @@ func (s *Session) NoRestartBuiltIDs(params updateParams.Params) map[container.Co
 	return ids
 }
 
+// BuildOnlyIDs returns the IDs of the given containers that the session
+// rebuilds without recreating, which it does when the no-restart configuration
+// option is set.
+//
+// Parameters:
+//   - containers: Containers to check.
+//   - params: Update parameters.
+//
+// Returns:
+//   - map[container.ContainerID]struct{}: The IDs, or nil without the
+//     no-restart configuration option.
+func (s *Session) BuildOnlyIDs(
+	containers []*container.Container,
+	params updateParams.Params,
+) map[container.ContainerID]struct{} {
+	if s == nil || !params.NoRestart {
+		return nil
+	}
+
+	ids := make(map[container.ContainerID]struct{})
+
+	for _, c := range containers {
+		if s.needsApply(c, params) {
+			ids[c.ID()] = struct{}{}
+		}
+	}
+
+	return ids
+}
+
 // ComposeContainerIDs returns the IDs of the containers that Compose reported
 // after the session's applies, including an apply that failed partway.
 //

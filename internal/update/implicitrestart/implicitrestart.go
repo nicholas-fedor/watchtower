@@ -1,6 +1,7 @@
 package implicitrestart
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/rs/zerolog"
@@ -9,6 +10,14 @@ import (
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 	"github.com/nicholas-fedor/watchtower/internal/update/sorter"
 )
+
+// Held is a container kept in place for a dependent that is not recreated.
+type Held struct {
+	// Container is the held container.
+	Container *container.Container
+	// Dependent is the dependent that is not recreated.
+	Dependent *container.Container
+}
 
 // markImplicitRestarts marks each container that depends on a restarting
 // container, directly or through other marked containers, as linked to a
@@ -72,8 +81,8 @@ func markImplicitRestarts(
 // on restarts, and returns every container that should restart. It first
 // clears the marks a previous call left, so it can run again after the set of
 // restarting containers changes. Excluded containers are neither marked nor
-// treated as restarting, and monitor-only containers are left out of the
-// result.
+// treated as restarting. Monitor-only containers and the Watchtower containers
+// the session may not recreate are left out of the result.
 //
 // Parameters:
 //   - log: Process logger.
@@ -104,7 +113,7 @@ func Reconcile(
 			continue
 		}
 
-		if c.ToRestart() && !c.IsMonitorOnly(params.Policy) {
+		if c.ToRestart() && !c.IsMonitorOnly(params.Policy) && params.AllowsRecreate(c) {
 			restart = append(restart, c)
 		}
 	}
@@ -143,6 +152,165 @@ func Rebind(
 	joiners, rebound := markRebound(log, plan, candidates, excluded)
 
 	return graph.PlaceRebound(plan, rebound, joiners)
+}
+
+// ExcludeHeld separates the held containers from the restart plan and returns
+// both.
+//
+// A container is held while a running container outside the plan joins its
+// network namespace. A paused or restarting joiner counts as running. A held
+// container counts as outside the plan.
+//
+// Parameters:
+//   - plan: Containers to restart, in restart order.
+//   - candidates: Containers that may join one in the plan, including the
+//     plan's own.
+//
+// Returns:
+//   - []*container.Container: The plan without the held containers, in
+//     restart order.
+//   - []Held: Each held container that was not rebinding, with the running
+//     joiner that holds it.
+func ExcludeHeld(plan, candidates []*container.Container) ([]*container.Container, []Held) {
+	inPlan := make(map[container.ContainerID]bool, len(plan))
+	for _, c := range plan {
+		inPlan[c.ID()] = true
+	}
+
+	// The queue holds the running joiners outside the plan, then each
+	// container that leaves the plan.
+	var queue []*container.Container
+
+	for _, c := range candidates {
+		if !inPlan[c.ID()] && c.NetworkContainer() != "" && (c.IsRunning() || c.IsRestarting()) {
+			queue = append(queue, c)
+		}
+	}
+
+	outside := len(queue)
+
+	var held []Held
+
+	for i := 0; i < len(queue); i++ {
+		out := queue[i]
+		holds := i < outside || out.IsRunning() || out.IsRestarting()
+
+		for _, c := range plan {
+			if !inPlan[c.ID()] {
+				continue
+			}
+
+			switch {
+			case holds && out.JoinsNetworkOf(c):
+				if !c.IsRebinding() {
+					held = append(held, Held{Container: c, Dependent: out})
+				}
+			case i >= outside && c.IsRebinding() && c.JoinsNetworkOf(out):
+				// A rebinding container leaves with the container it joins,
+				// since it rebinds only to that container.
+			default:
+				continue
+			}
+
+			c.SetRebinding(false)
+			inPlan[c.ID()] = false
+			queue = append(queue, c)
+		}
+	}
+
+	kept := slices.DeleteFunc(slices.Clone(plan), func(c *container.Container) bool {
+		return !inPlan[c.ID()]
+	})
+
+	return kept, held
+}
+
+// Hold returns the containers that must stay in place this session, each with
+// a dependent that is not recreated.
+//
+// A held container also holds the containers it would restart with. The caller
+// works out its restarts again without the held containers.
+//
+// Parameters:
+//   - log: Process logger.
+//   - graph: The scan's dependency graph.
+//   - allContainers: Every listed container.
+//   - containers: Containers eligible for this session.
+//   - params: Update parameters.
+//   - excluded: Container IDs that must not restart, such as cycle members.
+//   - notRecreated: Container IDs that are neither recreated nor rebound,
+//     such as the session's no-restart builds.
+//   - candidates: Containers that may join one that restarts, including
+//     those that restart.
+//
+// Returns:
+//   - []Held: The containers to keep in place, each with a dependent that is
+//     not recreated.
+func Hold(
+	log *zerolog.Logger,
+	graph *sorter.DependencyGraph,
+	allContainers, containers []*container.Container,
+	params updateParams.Params,
+	excluded, notRecreated map[container.ContainerID]struct{},
+	candidates []*container.Container,
+) []Held {
+	heldIDs := make(map[container.ContainerID]struct{})
+
+	var held []Held
+
+	// Each pass plans the restarts and rebinds without the containers held so
+	// far, then holds any that a joiner outside the plan keeps in place. The
+	// loop ends when a pass holds nothing new.
+	for {
+		// Held containers and those not recreated are neither restarted nor
+		// rebound. Cycle members are rebound but do not restart.
+		stay := maps.Clone(notRecreated)
+		if stay == nil {
+			stay = make(map[container.ContainerID]struct{})
+		}
+
+		maps.Copy(stay, heldIDs)
+
+		noRestart := maps.Clone(stay)
+		maps.Copy(noRestart, excluded)
+
+		plan := Reconcile(log, graph, allContainers, containers, params, noRestart)
+		plan = Rebind(log, graph, plan, candidates, stay)
+		_, found := ExcludeHeld(plan, candidates)
+		added := false
+
+		// A held container also holds the containers it would restart with,
+		// or it would keep links or volumes of their removed instances. A
+		// rebinding container held this way goes unreported, because the next
+		// pass holds the container it joins.
+		for i := 0; i < len(found); i++ {
+			hold := found[i]
+			if _, seen := heldIDs[hold.Container.ID()]; seen {
+				continue
+			}
+
+			heldIDs[hold.Container.ID()] = struct{}{}
+			added = true
+
+			if !hold.Container.IsRebinding() {
+				held = append(held, hold)
+			}
+
+			for _, p := range plan {
+				if slices.Contains(graph.Dependents(p), hold.Container) {
+					found = append(found, Held{Container: p, Dependent: hold.Container})
+				}
+			}
+		}
+
+		for _, c := range candidates {
+			c.SetRebinding(false)
+		}
+
+		if !added {
+			return held
+		}
+	}
 }
 
 // markRebound marks the candidates that join the network namespace of a

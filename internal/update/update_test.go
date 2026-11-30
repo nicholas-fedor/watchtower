@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -97,6 +98,24 @@ func staleGitTestContainer(
 	require.True(t, app.IsStale())
 
 	return app, session, gitClient, commit
+}
+
+// joiningTestContainer returns a running container in the network namespace of vpn.
+//
+// Parameters:
+//   - name: Container name, without the leading slash.
+//   - id: Container ID.
+//   - containerLabels: The container's labels.
+//
+// Returns:
+//   - *container.Container: The container.
+func joiningTestContainer(name, id string, containerLabels map[string]string) *container.Container {
+	return modelfixture.Container(
+		containerfixture.WithName("/"+name),
+		containerfixture.WithID(id),
+		containerfixture.WithNetworkMode("container:vpn"),
+		containerfixture.WithLabels(containerLabels),
+	)
 }
 
 // TestUpdate_ListingFailure checks that a session ends with the client's own
@@ -365,25 +384,15 @@ func TestPlanRestarts(t *testing.T) {
 func TestPlanRestarts_rebinds(t *testing.T) {
 	t.Parallel()
 
-	// joining returns a container in the network namespace of vpn.
-	joining := func(name string, containerLabels map[string]string) *container.Container {
-		return modelfixture.Container(
-			containerfixture.WithName("/"+name),
-			containerfixture.WithID(name+"-id"),
-			containerfixture.WithNetworkMode("container:vpn"),
-			containerfixture.WithLabels(containerLabels),
-		)
-	}
-
 	t.Run("rebinds unmonitored, monitor-only and stopped dependents", func(t *testing.T) {
 		t.Parallel()
 
 		vpn := skipTestContainer("vpn-id", "vpn", nil)
 		vpn.SetStale(true)
 
-		excluded := joining("excluded", nil)
-		monitorOnly := joining("monitor-only", map[string]string{labels.MonitorOnly: "true"})
-		stopped := joining("stopped", nil)
+		excluded := joiningTestContainer("excluded", "excluded-id", nil)
+		monitorOnly := joiningTestContainer("monitor-only", "monitor-only-id", map[string]string{labels.MonitorOnly: "true"})
+		stopped := joiningTestContainer("stopped", "stopped-id", nil)
 		other := skipTestContainer("other-id", "other", nil)
 
 		all := []*container.Container{vpn, other, excluded, monitorOnly}
@@ -416,7 +425,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		vpn := skipTestContainer("vpn-id", "vpn", nil)
 		vpn.SetStale(true)
 
-		cyclic := joining("cyclic", nil)
+		cyclic := joiningTestContainer("cyclic", "cyclic-id", nil)
 		monitored := []*container.Container{vpn, cyclic}
 
 		log := newTestLogger(t)
@@ -477,6 +486,93 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 	})
 }
 
+// TestPlanRestarts_keepsHeldContainers verifies that a container joined by a
+// job run or a Watchtower container stays out of the restarts with its
+// dependents and is reported as skipped with one warning.
+func TestPlanRestarts_keepsHeldContainers(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name   string
+		joiner map[string]string
+	}{
+		{name: "job run", joiner: map[string]string{labels.JobID: "backup"}},
+		{name: "watchtower", joiner: map[string]string{labels.Watchtower: "true"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// IDs unique to the subtest keep the process-wide warn-once record
+			// from hiding its warning.
+			vpn := skipTestContainer("held-vpn-"+tt.name+"-id", "vpn", nil)
+			db := skipTestContainer("held-db-"+tt.name+"-id", "db", nil)
+			app := skipTestContainer("held-app-"+tt.name+"-id", "app", map[string]string{labels.DependsOn: "vpn"})
+			joiner := joiningTestContainer("joiner", "held-joiner-"+tt.name+"-id", tt.joiner)
+
+			monitored := []*container.Container{vpn, db, app}
+			all := []*container.Container{vpn, db, app, joiner}
+
+			log, logs := logcapture.NewJSON(zerolog.DebugLevel)
+			config := updateParams.Params{}
+			progress := &state.Progress{}
+
+			for _, c := range []*container.Container{vpn, db} {
+				c.SetStale(true)
+				progress.AddScanned(log, c, container.ImageID("sha256:new"), config)
+			}
+
+			graph, err := sorter.NewDependencyGraph(log, monitored, []*container.Container{joiner}, false)
+			require.NoError(t, err)
+
+			client := mockUpdate.NewMockClient(t)
+			client.EXPECT().ListNetworkDependents(mock.Anything).Return(nil, nil).Once()
+
+			restarts, err := planRestarts(log, t.Context(), client, config,
+				rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), progress,
+				graph, all, monitored, nil)
+			require.NoError(t, err)
+
+			assert.Equal(t, []*container.Container{db}, restarts)
+			assert.Equal(t, map[string]string{
+				"vpn": "a container that depends on it is not recreated: joiner",
+			}, reportErrors(progress.Report(log).Skipped()))
+			assert.Equal(t, []string{logging.DependentNotRecreated}, logcapture.Messages(t, logs.String(), "warn"))
+		})
+	}
+}
+
+// TestPlanRestarts_holdsComposeServices verifies that a Git-monitored Compose
+// service joined by a running job run is held without a Compose apply.
+func TestPlanRestarts_holdsComposeServices(t *testing.T) {
+	t.Parallel()
+
+	// The applier has no expectations, so a Compose apply fails the test.
+	applier := mockRebuild.NewMockApplier(t)
+
+	config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+	progress := &state.Progress{}
+	members, session := staleComposeServices(t, config, progress, applier, composeService{name: "vpn"})
+
+	job := joiningTestContainer("job", "compose-held-job-id", map[string]string{labels.JobID: "backup"})
+	all := append(slices.Clone(members), job)
+
+	log := newTestLogger(t)
+	graph, err := sorter.NewDependencyGraph(log, members, []*container.Container{job}, false)
+	require.NoError(t, err)
+
+	client := mockUpdate.NewMockClient(t)
+	client.EXPECT().ListNetworkDependents(mock.Anything).Return(nil, nil).Once()
+
+	restarts, err := planRestarts(log, t.Context(), client, config, session, progress,
+		graph, all, members, nil)
+	require.NoError(t, err)
+
+	assert.Empty(t, restarts)
+	assert.Equal(t, map[string]string{
+		"vpn": "a container that depends on it is not recreated: job",
+	}, reportErrors(progress.Report(log).Skipped()))
+}
+
 // TestPlanRestarts_rebindsComposeCreated verifies that a container a Compose
 // apply created during planning is rebound after a container Watchtower
 // recreates when it joins that container's network namespace, including one
@@ -498,7 +594,9 @@ func TestPlanRestarts_rebindsComposeCreated(t *testing.T) {
 
 	// plan applies the services through an applier that reports newContainers,
 	// which the client returns on inspection, and plans the session's restarts
-	// with recreated, a stale container Watchtower recreates itself.
+	// with recreated, a stale container Watchtower recreates itself. Each old
+	// container runs in its replacement's network mode, so the test fails if
+	// a container Compose replaced counted as a running joiner.
 	plan := func(
 		t *testing.T,
 		recreated *container.Container,
@@ -508,11 +606,13 @@ func TestPlanRestarts_rebindsComposeCreated(t *testing.T) {
 		t.Helper()
 
 		applied := make([]composeApply.Container, 0, len(newContainers))
+		old := make([]composeService, 0, len(newContainers))
 
 		client := newMockClient(t)
 
 		for i, c := range newContainers {
 			applied = append(applied, composeApply.Container{Service: services[i], Name: c.Name(), ID: c.ID()})
+			old = append(old, composeService{name: services[i], networkMode: string(c.ContainerInfo().HostConfig.NetworkMode)})
 			client.EXPECT().GetContainer(mock.Anything, c.ID()).Return(c, nil).Once()
 		}
 
@@ -521,7 +621,7 @@ func TestPlanRestarts_rebindsComposeCreated(t *testing.T) {
 
 		config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
 		progress := &state.Progress{}
-		members, session := staleComposeServices(t, config, progress, applier, services...)
+		members, session := staleComposeServices(t, config, progress, applier, old...)
 
 		recreated.SetStale(true)
 
