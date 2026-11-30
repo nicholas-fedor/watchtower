@@ -1,0 +1,39 @@
+---
+name: Lint Prose
+
+on:
+  workflow_dispatch: {}
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "**/*.md"
+      - "**/*.go"
+      - ".vale.ini"
+      - "build/vale/**"
+      - ".github/workflows/lint-prose.yaml"
+
+permissions:
+  contents: read # Set default read-only permissions
+
+jobs:
+  vale:
+    name: Run Vale
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read # Read the pull request diff to report only added lines
+    steps:
+      - name: Harden the Runner (Step Security)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout Repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Vale
+        uses: vale-cli/vale-action@518a9136acc6e6668ce7c00d367051e0941e87ff # v3.0.0
+        with:
+          fail_level: warning # Warnings fail too, but only on lines the pull request adds

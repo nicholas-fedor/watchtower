@@ -78,16 +78,31 @@ tasks:
       - go vet ./...
 
   lint:
-    desc: Run golangci-lint with automatic fixes and check struct field order with betteralign
+    desc: Run golangci-lint with automatic fixes, check struct field order with betteralign, and check prose with Vale
     cmds:
       - golangci-lint run --fix --config {{.GOLANGCI_CONFIG}} ./...
       - betteralign ./...
+      - task: lint:prose
 
   lint:check:
-    desc: Run golangci-lint without modifying files and check struct field order with betteralign
+    desc: Run golangci-lint without modifying files, check struct field order with betteralign, and check prose with Vale
     cmds:
       - golangci-lint run --fix=false --config {{.GOLANGCI_CONFIG}} ./...
       - betteralign ./...
+      - task: lint:prose
+
+  lint:prose:
+    desc: Check the docs and Go comments with Vale
+    cmds:
+      - task: lint:prose:sync
+      - vale .
+
+  lint:prose:sync:
+    desc: Install the style packages and grammar that the Vale configuration names
+    status:
+      - test build/vale/styles/config/grammars/go.wasm -nt .vale.ini
+    cmds:
+      - vale sync
 
   fmt:
     desc: Format the codebase and order struct fields with betteralign
