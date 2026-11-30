@@ -606,6 +606,15 @@
     },
     {
       "data": {
+        "container": "vpn",
+        "dependent": "backup-job"
+      },
+      "level": "info",
+      "message": "Skipping container update (a container that depends on it is not recreated)",
+      "time": "2026-10-07T12:01:04Z"
+    },
+    {
+      "data": {
         "alpha": "one",
         "beta": 2
       },

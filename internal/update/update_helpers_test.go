@@ -23,6 +23,8 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/git"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 	"github.com/nicholas-fedor/watchtower/internal/update/implicitrestart"
 	mockUpdate "github.com/nicholas-fedor/watchtower/internal/update/mocks"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
@@ -36,6 +38,16 @@ import (
 type sessionBatch struct {
 	sent  []*state.Report // Reports the session sent, in order.
 	ended int             // Times the session ended the batch.
+}
+
+// composeService is a service of the Compose project that
+// staleComposeServices builds a container for.
+type composeService struct {
+	// name names the service and its container.
+	name string
+	// networkMode is the network mode the service's container runs in, such
+	// as container:vpn. Empty means the default.
+	networkMode string
 }
 
 // The hand-written fake must satisfy the update client interface. Nothing else
@@ -613,10 +625,10 @@ func gitWatchedTestContainer(t *testing.T, extra map[string]string) (*container.
 	return app, git.New(newTestLogger(t), git.Options{Timeout: 5 * time.Second}), commit
 }
 
-// staleComposeServices returns one Git-watched container per service of the
-// Compose project webstack, whose remote tip is newer than their stamp, after
-// the session's staleness phase has checked and recorded them. The project
-// directory is the repository itself, and the session applies the project
+// staleComposeServices returns one running Git-watched container per service
+// of the Compose project webstack, whose remote tip is newer than their stamp,
+// after the session's staleness phase has checked and recorded them. The
+// session applies the project, whose directory is the repository itself,
 // through applier.
 //
 // Parameters:
@@ -624,7 +636,7 @@ func gitWatchedTestContainer(t *testing.T, extra map[string]string) (*container.
 //   - config: Update parameters for the check.
 //   - progress: Session progress that receives the check results.
 //   - applier: Applier the session runs the Compose apply through.
-//   - services: Names of the services, which also name their containers.
+//   - services: The services, which also name their containers.
 //
 // Returns:
 //   - []*container.Container: The stale containers, in the order of services.
@@ -634,7 +646,7 @@ func staleComposeServices(
 	config updateParams.Params,
 	progress *state.Progress,
 	applier rebuild.Applier,
-	services ...string,
+	services ...composeService,
 ) ([]*container.Container, *rebuild.Session) {
 	t.Helper()
 
@@ -642,14 +654,19 @@ func staleComposeServices(
 
 	members := make([]*container.Container, 0, len(services))
 	for _, service := range services {
-		members = append(members, skipTestContainer(service+"-id", service, map[string]string{
-			labels.GitRepo:                    repoDir,
-			labels.GitRef:                     branch,
-			labels.GitLastCommit:              "0123456789abcdef0123456789abcdef01234567",
-			labels.ComposeDir:                 repoDir,
-			composeLabels.ComposeProjectLabel: "webstack",
-			composeLabels.ComposeServiceLabel: service,
-		}))
+		members = append(members, modelfixture.Container(
+			containerfixture.WithName("/"+service.name),
+			containerfixture.WithID(service.name+"-id"),
+			containerfixture.WithNetworkMode(service.networkMode),
+			containerfixture.WithLabels(map[string]string{
+				labels.GitRepo:                    repoDir,
+				labels.GitRef:                     branch,
+				labels.GitLastCommit:              "0123456789abcdef0123456789abcdef01234567",
+				labels.ComposeDir:                 repoDir,
+				composeLabels.ComposeProjectLabel: "webstack",
+				composeLabels.ComposeServiceLabel: service.name,
+			}),
+		))
 	}
 
 	session := rebuild.NewSession(git.New(newTestLogger(t), git.Options{Timeout: 5 * time.Second}), applier)

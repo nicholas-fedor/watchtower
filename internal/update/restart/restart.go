@@ -465,7 +465,7 @@ func recordRestartOutcomes(
 		// A failed rebound container that the session does not hold, such
 		// as an unmonitored one, is added so that the report, the metrics
 		// and every notification count it.
-		if progress.Holder(containerID) == nil {
+		if progress.StatusOf(containerID) == nil {
 			progress.AddFailed(log, c, err, config)
 		}
 	}
@@ -757,11 +757,7 @@ func restartContainersInSortedOrder(
 		created, wasStopped := stopped[c.ID()]
 		recreate := recreates(c, wasStopped)
 
-		// Skip other Watchtower containers, and every Watchtower container while
-		// self-updates are disabled. A Watchtower container restarted with a
-		// dependency would otherwise be recreated anyway.
-		if c.IsWatchtower() && (config.SkipSelfUpdate ||
-			config.CurrentContainerID != "" && c.ID() != config.CurrentContainerID) {
+		if !config.AllowsRecreate(c) {
 			continue
 		}
 

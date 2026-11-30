@@ -99,6 +99,7 @@ var legacyTemplateMessages = []string{
 	logging.OrchestratorCleanupFailed,
 	logging.ConfigNotRecreatable,
 	logging.ComposeContainerUninspected,
+	logging.DependentNotRecreated,
 }
 
 // Disk sizes used by the image-usage budget fixtures, in bytes.
@@ -231,6 +232,8 @@ func goldenEntryData(message string) map[string]any {
 			"container_id": "abcdef123456",
 			"error":        "failed to inspect container: daemon unavailable",
 		}
+	case logging.DependentNotRecreated:
+		return map[string]any{"container": "vpn", "dependent": "backup-job"}
 	case logging.UnresolvedDependsOn:
 		return map[string]any{"container": "app", "depends_on": "missing-db"}
 	case logging.SelfDependency,

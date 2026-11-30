@@ -112,6 +112,9 @@ var (
 	errCircularDependency = errors.New("circular dependency detected")
 	// errSelfDependency indicates a container has a self-dependency.
 	errSelfDependency = errors.New("container has self-dependency")
+	// errDependentNotRecreated indicates a container is held for a dependent
+	// that is not recreated.
+	errDependentNotRecreated = errors.New("a container that depends on it is not recreated")
 	// errOldSelfDetected indicates the current container is an old
 	// Watchtower container that should not be running.
 	errOldSelfDetected = errors.New("current container is an old Watchtower container")
@@ -1016,6 +1019,40 @@ func planRestarts(
 		}
 	}
 
+	listed := slices.Concat(allContainers, unlistedDependents)
+
+	// A container stays in place while a dependent that is not recreated, such
+	// as a job run in its network namespace, depends on it. Recreating it would
+	// leave the dependent on a removed namespace, link, or volume. The holds come
+	// before the rebuilds, so a Compose apply leaves a held container alone too.
+	held := implicitrestart.Hold(log,
+		graph,
+		allContainers,
+		filteredContainers,
+		config,
+		skipped,
+		gitSession.BuildOnlyIDs(allContainersToRestart, config),
+		listed,
+	)
+
+	heldIDs := make(map[container.ContainerID]struct{}, len(held))
+	for _, h := range held {
+		heldIDs[h.Container.ID()] = struct{}{}
+	}
+
+	excluded := make(map[container.ContainerID]struct{}, len(skipped)+len(heldIDs))
+	maps.Copy(excluded, skipped)
+	maps.Copy(excluded, heldIDs)
+
+	if len(held) > 0 {
+		allContainersToRestart = implicitrestart.Reconcile(log, graph, allContainers, filteredContainers, config, excluded)
+
+		err = graph.Sort(log, allContainersToRestart)
+		if err != nil {
+			return nil, sortFailed(log, "Failed to sort all containers to restart by dependencies", err)
+		}
+	}
+
 	gitFailed := make(map[container.ContainerID]error)
 	gitSession.PrepareRebuilds(
 		log,
@@ -1029,12 +1066,17 @@ func planRestarts(
 	progress.UpdateFailed(log, gitFailed)
 
 	// Work out the implicit restarts again without the failed rebuilds, which are no longer stale.
-	// Their dependents then stay running. The skipped containers stay out, as in the first pass.
+	// Their dependents then stay running. The skipped and held containers stay out of the restarts.
 	// No-restart builds stay out because every container in the plan is stopped.
 	noRestartBuilds := gitSession.NoRestartBuiltIDs(config)
-	excluded := make(map[container.ContainerID]struct{}, len(skipped)+len(noRestartBuilds))
 	maps.Copy(excluded, noRestartBuilds)
-	maps.Copy(excluded, skipped)
+
+	notRebound := maps.Clone(noRestartBuilds)
+	if notRebound == nil {
+		notRebound = make(map[container.ContainerID]struct{}, len(heldIDs))
+	}
+
+	maps.Copy(notRebound, heldIDs)
 
 	allContainersToRestart = implicitrestart.Reconcile(
 		log,
@@ -1054,12 +1096,12 @@ func planRestarts(
 	// are rebound too, so this comes before the applied ones are left out.
 	// A container the dependency phase skipped is still rebound, since it
 	// keeps the image it runs and would lose its network otherwise. A
-	// no-restart build keeps running as it is.
+	// no-restart build and a held container keep running as they are.
 	allContainersToRestart = implicitrestart.Rebind(log,
 		graph,
 		allContainersToRestart,
-		slices.Concat(allContainers, unlistedDependents),
-		noRestartBuilds,
+		listed,
+		notRebound,
 	)
 
 	// Compose already recreated the containers it applied. Do not recreate
@@ -1073,12 +1115,38 @@ func planRestarts(
 	// rebound. A container that joins an applied container is left alone
 	// because Compose created it against that container's replacement, which
 	// is not on the list.
+	var composeCreated []*container.Container
+
 	if ids := gitSession.ComposeContainerIDs(); len(ids) > 0 && len(allContainersToRestart) > 0 {
-		composeCreated := inspectUnlisted(log, ctx, client, ids, allContainers)
+		composeCreated = inspectUnlisted(log, ctx, client, ids, allContainers)
 		if len(composeCreated) > 0 {
-			allContainersToRestart = implicitrestart.Rebind(log, graph, allContainersToRestart, composeCreated, nil)
+			allContainersToRestart = implicitrestart.Rebind(log, graph, allContainersToRestart, composeCreated, heldIDs)
 		}
 	}
+
+	// The containers Compose created did not exist when the holds were
+	// decided, so the plan is checked again for a running joiner that is not
+	// recreated. The containers Compose replaced are left out of that check,
+	// since they no longer run whatever their listing says.
+	allContainersToRestart, heldLate := implicitrestart.ExcludeHeld(
+		graph,
+		allContainersToRestart,
+		slices.Concat(gitSession.ExcludeApplied(listed), composeCreated),
+	)
+	held = append(held, heldLate...)
+
+	skips := make(map[container.ContainerID]error, len(held))
+
+	for _, h := range held {
+		skips[h.Container.ID()] = fmt.Errorf("%w: %s", errDependentNotRecreated, h.Dependent.Name())
+
+		log.WithLevel(scanProblems.Level("dependent not recreated", string(h.Container.ID()), string(h.Dependent.ID()))).
+			Str("container", h.Container.Name()).
+			Str("dependent", h.Dependent.Name()).
+			Msg(logging.DependentNotRecreated)
+	}
+
+	progress.UpdateSkipped(log, skips)
 
 	return allContainersToRestart, nil
 }

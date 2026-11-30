@@ -98,6 +98,25 @@ func (p Params) DetachedStopTimeout(c *container.Container) time.Duration {
 	return detachedBound(max(p.Timeout, c.StopTimeout(p.Timeout)))
 }
 
+// AllowsRecreate reports whether the session may recreate the container.
+//
+// A Watchtower container may be recreated only while self-updates are on. Even
+// then, it must be this instance's own container, unless that container is
+// unknown.
+//
+// Parameters:
+//   - c: The container to recreate.
+//
+// Returns:
+//   - bool: True when the session may recreate the container.
+func (p Params) AllowsRecreate(c *container.Container) bool {
+	if !c.IsWatchtower() {
+		return true
+	}
+
+	return !p.SkipSelfUpdate && (p.CurrentContainerID == "" || c.ID() == p.CurrentContainerID)
+}
+
 // ScanStartedData returns the payload of the scan_started event. It copies only
 // the update flags the event publishes and leaves out every other setting.
 //

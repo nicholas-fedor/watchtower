@@ -504,6 +504,29 @@ func TestSession_NoRestartBuiltIDs(t *testing.T) {
 	})
 }
 
+// TestSession_BuildOnlyIDs verifies that only a no-restart session returns IDs,
+// and only for containers whose Git check found a newer commit.
+func TestSession_BuildOnlyIDs(t *testing.T) {
+	t.Parallel()
+
+	rebuilt := mockUpdate.CreateMockContainer("rebuilt", "/rebuilt", "app:latest", time.Now())
+	current := mockUpdate.CreateMockContainer("current", "/current", "app:latest", time.Now())
+
+	for _, c := range []*container.Container{rebuilt, current} {
+		c.SetStale(true)
+	}
+
+	sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
+	sess.store(rebuilt.ID(), git.CheckResult{Stale: true})
+	sess.store(current.ID(), git.CheckResult{})
+
+	containers := []*container.Container{rebuilt, current}
+
+	assert.Equal(t, map[container.ContainerID]struct{}{"rebuilt": {}},
+		sess.BuildOnlyIDs(containers, updateParams.Params{NoRestart: true}))
+	assert.Nil(t, sess.BuildOnlyIDs(containers, updateParams.Params{}))
+}
+
 // TestSession_ComposeContainerIDs checks which containers a session reports
 // as created by its Compose applies. The update session inspects them to
 // rebind those that join a container it recreates later. An apply that failed

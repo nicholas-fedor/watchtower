@@ -87,6 +87,9 @@ const (
 	// CircularDependency is logged when a container is skipped because it is
 	// part of a dependency cycle.
 	CircularDependency = "Skipping container update (circular dependency)"
+	// DependentNotRecreated is logged when a container is held for a dependent
+	// that is not recreated.
+	DependentNotRecreated = "Skipping container update (a container that depends on it is not recreated)"
 	// UnresolvedDependsOn is logged when a depends-on label entry names no
 	// container.
 	UnresolvedDependsOn = "Ignoring depends-on entry that names no container"
