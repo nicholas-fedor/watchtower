@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update google.golang.org/genproto/googleapis/api digest to 828f6ef by @renovate[bot] in [#4080](https://github.com/nicholas-fedor/watchtower/pull/4080)
 - Update module github.com/golang-jwt/jwt/v5 to v5.4.0 by @renovate[bot] in [#4074](https://github.com/nicholas-fedor/watchtower/pull/4074)
 - Update module github.com/gofiber/schema to v1.11.0 by @renovate[bot] in [#4073](https://github.com/nicholas-fedor/watchtower/pull/4073)
 - Update module github.com/gofiber/utils/v2 to v2.6.6 by @renovate[bot] in [#4069](https://github.com/nicholas-fedor/watchtower/pull/4069)
