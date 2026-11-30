@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Remove the "How It Works" section by @nicholas-fedor in [#4081](https://github.com/nicholas-fedor/watchtower/pull/4081)
 
+### Continuous Integration
+
+- Check prose in the docs and Go comments with Vale by @nicholas-fedor in [#4085](https://github.com/nicholas-fedor/watchtower/pull/4085)
+
 ### Chores
 
 - Update google.golang.org/genproto/googleapis/api digest to 828f6ef by @renovate[bot] in [#4080](https://github.com/nicholas-fedor/watchtower/pull/4080)
