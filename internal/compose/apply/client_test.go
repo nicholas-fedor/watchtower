@@ -339,37 +339,16 @@ services:
     image: cache
 `), 0o600))
 
-	var (
-		upProject *composeTypes.Project
-		upOptions api.UpOptions
-	)
-
-	service := mockCompose.NewMockCompose(t)
-	service.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(_ context.Context, project *composeTypes.Project, options api.UpOptions) error {
-			upProject = project
-			upOptions = options
-
-			return nil
-		}).Once()
-	service.EXPECT().Ps(mock.Anything, "project", mock.Anything).
-		Return([]api.ContainerSummary{{Service: "app", Name: "project-app-1", ID: "app-id"}}, nil).Once()
-	service.EXPECT().Images(mock.Anything, "project", mock.Anything).
-		Return(map[string]api.ImageSummary{}, nil).Once()
-
-	client := &Client{service: service}
-	containers, err := client.Apply(t.Context(), Request{
+	upProject, upOptions, containers := applyUp(t, Request{
 		Ref:      composeProject.ProjectRef{Dir: dir, Name: "project"},
 		Services: []string{"app"},
 	})
-	require.NoError(t, err)
 	assert.Equal(t, []Container{{
 		Service: "app",
 		Name:    "project-app-1",
 		ID:      container.ContainerID("app-id"),
 	}}, containers)
 
-	require.NotNil(t, upProject)
 	assert.ElementsMatch(t, []string{"app", "db"}, upProject.ServiceNames())
 	assert.NotContains(t, upProject.ServiceNames(), "cache")
 	assert.Equal(t, []string{"app"}, upOptions.Create.Services)
@@ -413,28 +392,56 @@ jobs:
 	require.ElementsMatch(t, []string{"backup", "migrate"}, slices.Collect(maps.Keys(loaded.Jobs)))
 	require.Contains(t, loaded.DisabledJobs, "report")
 
-	var upProject *composeTypes.Project
-
-	service := mockCompose.NewMockCompose(t)
-	service.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(_ context.Context, project *composeTypes.Project, _ api.UpOptions) error {
-			upProject = project
-
-			return nil
-		}).Once()
-	service.EXPECT().Ps(mock.Anything, "project", mock.Anything).
-		Return([]api.ContainerSummary{{Service: "app", Name: "project-app-1", ID: "app-id"}}, nil).Once()
-	service.EXPECT().Images(mock.Anything, "project", mock.Anything).
-		Return(map[string]api.ImageSummary{}, nil).Once()
-
-	client := &Client{service: service}
-	_, err = client.Apply(t.Context(), Request{Ref: ref, Services: []string{"app"}})
-	require.NoError(t, err)
-
-	require.NotNil(t, upProject)
+	upProject, _, _ := applyUp(t, Request{Ref: ref, Services: []string{"app"}})
 	assert.Equal(t, []string{"app"}, upProject.ServiceNames())
 	assert.Empty(t, upProject.Jobs)
 	assert.Empty(t, upProject.DisabledJobs)
+}
+
+// TestClientApplyForcesBuilds verifies that compose up receives the build pull
+// policy for each applied service with a build section, even one whose file
+// sets another policy, so Compose rebuilds images that already exist locally.
+// Dependencies keep the policy their file sets whether or not they have a build
+// section.
+func TestClientApplyForcesBuilds(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(`
+services:
+  app:
+    build: .
+    depends_on:
+      - worker
+      - db
+  api:
+    image: registry.example.com/api:dev
+    build: .
+    pull_policy: missing
+  worker:
+    image: registry.example.com/worker:dev
+    build: .
+    pull_policy: missing
+  db:
+    image: postgres:18
+    pull_policy: always
+`), 0o600))
+
+	upProject, _, _ := applyUp(t, Request{
+		Ref:      composeProject.ProjectRef{Dir: dir, Name: "project"},
+		Services: []string{"app", "api"},
+	})
+
+	for name, want := range map[string]string{
+		"app":    composeTypes.PullPolicyBuild,
+		"api":    composeTypes.PullPolicyBuild,
+		"worker": composeTypes.PullPolicyMissing,
+		"db":     composeTypes.PullPolicyAlways,
+	} {
+		got, err := upProject.GetService(name)
+		require.NoError(t, err)
+		assert.Equal(t, want, got.PullPolicy, name)
+	}
 }
 
 // TestClientApplyBuildOnlyReportsBuiltImages verifies that a build-only apply
@@ -514,35 +521,13 @@ func TestClientApplyStampsComposeIdentity(t *testing.T) {
 	t.Run("up", func(t *testing.T) {
 		t.Parallel()
 
-		var (
-			upProject *composeTypes.Project
-			upOptions api.UpOptions
-		)
-
-		service := mockCompose.NewMockCompose(t)
-		service.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).
-			RunAndReturn(func(_ context.Context, project *composeTypes.Project, options api.UpOptions) error {
-				upProject = project
-				upOptions = options
-
-				return nil
-			}).Once()
-		service.EXPECT().Ps(mock.Anything, "jobs", mock.Anything).
-			Return([]api.ContainerSummary{{Service: "api", Name: "jobs-api-1", ID: "api-id"}}, nil).Once()
-		service.EXPECT().Images(mock.Anything, "jobs", mock.Anything).
-			Return(map[string]api.ImageSummary{}, nil).Once()
-
-		client := &Client{service: service}
-		_, err := client.Apply(t.Context(), Request{
+		upProject, upOptions, _ := applyUp(t, Request{
 			Ref:      composeProject.ProjectRef{Dir: dir, Name: "jobs"},
 			Services: []string{"api"},
 			Labels: map[string]map[string]string{
 				"api": {"com.centurylinklabs.watchtower.git-last-commit": "abc"},
 			},
 		})
-		require.NoError(t, err)
-
-		require.NotNil(t, upProject)
 		assert.True(t, upOptions.Start.Wait)
 		assert.Nil(t, upOptions.Start.Attach)
 		assert.Equal(t, api.RecreateForce, upOptions.Create.Recreate)
@@ -640,6 +625,55 @@ func TestStampComposeIdentity(t *testing.T) {
 		assert.Equal(t, "True", original.CustomLabels[api.OneoffLabel])
 		assert.Equal(t, "yes", original.CustomLabels["keep-custom"])
 	})
+}
+
+// applyUp runs Client.Apply for req against a mocked compose up and returns
+// what compose up received.
+//
+// Compose ps reports one container for the first requested service, with a name
+// and ID derived from its project and service. Compose images reports none.
+//
+// Parameters:
+//   - t: Test that owns the mock and receives the failures.
+//   - req: Apply request. Its first service is the one compose ps reports.
+//
+// Returns:
+//   - *composeTypes.Project: Project passed to compose up.
+//   - api.UpOptions: Options passed to compose up.
+//   - []Container: Containers Apply returned.
+func applyUp(t *testing.T, req Request) (*composeTypes.Project, api.UpOptions, []Container) {
+	t.Helper()
+
+	var (
+		upProject *composeTypes.Project
+		upOptions api.UpOptions
+	)
+
+	serviceName := req.Services[0]
+
+	service := mockCompose.NewMockCompose(t)
+	service.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, project *composeTypes.Project, options api.UpOptions) error {
+			upProject = project
+			upOptions = options
+
+			return nil
+		}).Once()
+	service.EXPECT().Ps(mock.Anything, req.Ref.Name, mock.Anything).
+		Return([]api.ContainerSummary{{
+			Service: serviceName,
+			Name:    req.Ref.Name + "-" + serviceName + "-1",
+			ID:      serviceName + "-id",
+		}}, nil).Once()
+	service.EXPECT().Images(mock.Anything, req.Ref.Name, mock.Anything).
+		Return(map[string]api.ImageSummary{}, nil).Once()
+
+	client := &Client{service: service}
+	containers, err := client.Apply(t.Context(), req)
+	require.NoError(t, err)
+	require.NotNil(t, upProject)
+
+	return upProject, upOptions, containers
 }
 
 // assertComposeIdentity checks the labels compose start uses to find service containers.
