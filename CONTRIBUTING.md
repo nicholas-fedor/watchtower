@@ -54,7 +54,7 @@ Replace *`USERNAME`* with the GitHub account that holds your fork.
 
 ## Linting
 
-Run the linters below with the following task, which applies the project configuration of each one:
+Run Golangci-lint and betteralign with the following task, which applies the project configuration of each one:
 
 ```bash
 task lint
@@ -91,14 +91,15 @@ The `.vale.ini` file at the repository root contains its configuration.
 Install Vale with a package manager, as its [installation guide](https://vale.sh/docs/install) describes.
 A build from `go install` can't download the grammar Vale uses to read Go comments.
 
-`task lint` runs `vale sync` to install the configured style packages and grammar the first time and again after the configuration changes, then checks the prose.
-It fails on errors, while CI also fails on warnings in the lines a pull request adds.
-
-To check the prose alone, run:
+Check the prose with the following task.
+It runs `vale sync` to install the configured style packages and grammar the first time and again after the configuration changes:
 
 ```bash
 task lint:prose
 ```
+
+The task reports every alert in the repository, including findings in older text.
+CI runs Vale on each pull request and fails on a warning or an error in the lines the pull request adds.
 
 ## Formatting
 

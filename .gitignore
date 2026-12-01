@@ -170,6 +170,7 @@ go.sum.lock
 
 # Vale styles and grammars installed by vale sync
 build/vale/styles/*
+!build/vale/styles/Overrides/
 !build/vale/styles/config/
 build/vale/styles/config/*
 !build/vale/styles/config/vocabularies/
