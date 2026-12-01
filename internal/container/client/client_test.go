@@ -380,6 +380,8 @@ func TestClient(t *testing.T) {
 				api.EXPECT().ContainerRemove(mock.Anything, mockContainerID, dockerClient.ContainerRemoveOptions{Force: true}).
 					Return(dockerClient.ContainerRemoveResult{}, daemonError("server error")).Once()
 
+				expectInspect(api, mockContainerID, inspectedIn(dockerContainer.StateExited), nil)
+
 				err := (&Client{log: newTestLogger(t), api: api}).StopAndRemoveContainer(t.Context(), running(), time.Second)
 				require.ErrorContains(t, err, "failed to remove container: Error response from daemon: server error")
 			})
@@ -3065,6 +3067,7 @@ func TestClient_StopAndRemoveContainer_keptVolumes(t *testing.T) {
 
 		api := newDockerAPI(t)
 		expectRemove(api, true, daemonError("server error"))
+		expectInspect(api, mockContainerID, inspectedIn(dockerContainer.StateExited), nil)
 
 		client := &Client{log: newTestLogger(t), api: api, RemoveVolumes: true}
 

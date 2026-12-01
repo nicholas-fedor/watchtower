@@ -141,8 +141,9 @@ func TestRollingSpans(t *testing.T) {
 // also removes the replacement. The others already removed are recreated
 // against the restored container. A container gone before it steps aside is
 // skipped. A failed rename aside leaves the group as it was. A container gone
-// after its replacement exists counts as removed, as does one the daemon
-// removed although its removal failed. When such a container cannot be
+// after its replacement exists counts as removed. So does one whose removal
+// failed when the daemon removed it anyway or is still removing it or marked
+// it dead. When such a container cannot be
 // inspected, its replacement is kept.
 func TestStopContainersInReversedOrder_networkGroup(t *testing.T) {
 	t.Parallel()
@@ -307,6 +308,29 @@ func TestStopContainersInReversedOrder_networkGroup(t *testing.T) {
 					client.EXPECT().StopAndRemoveContainer(mock.Anything, torrent, mock.Anything).Return(nil).Once(),
 					client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(removeErr).Once(),
 					client.EXPECT().GetContainer(mock.Anything, vpn.ID()).Return(nil, cerrdefs.ErrNotFound).Once(),
+				)
+			},
+			wantStopped: map[container.ContainerID]container.ContainerID{"chain-id": "", "torrent-id": "", "vpn-id": "new-vpn"},
+		},
+		{
+			// The daemon cannot start the container again. Its replacement
+			// stays, as it does for a container already gone.
+			name: "container the daemon is still removing after a failed removal counts as removed",
+			expect: func(client *mockRestart.MockClient, vpn, torrent, chain *container.Container) {
+				current := modelfixture.Container(
+					containerfixture.WithID(string(vpn.ID())),
+					containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateRemoving}),
+				)
+
+				client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
+				client.EXPECT().DiscardCopyFiles(vpn.ID()).Return().Once()
+				mock.InOrder(
+					client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
+					client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once(),
+					client.EXPECT().StopAndRemoveContainer(mock.Anything, chain, mock.Anything).Return(nil).Once(),
+					client.EXPECT().StopAndRemoveContainer(mock.Anything, torrent, mock.Anything).Return(nil).Once(),
+					client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(removeErr).Once(),
+					client.EXPECT().GetContainer(mock.Anything, vpn.ID()).Return(current, nil).Once(),
 				)
 			},
 			wantStopped: map[container.ContainerID]container.ContainerID{"chain-id": "", "torrent-id": "", "vpn-id": "new-vpn"},

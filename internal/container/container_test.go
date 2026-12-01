@@ -2056,3 +2056,31 @@ func TestContainer_IsPaused(t *testing.T) {
 		})
 	}
 }
+
+// TestContainer_IsBeingRemoved verifies that IsBeingRemoved holds for a
+// container the daemon is removing or failed to remove, and not in any other
+// state or without state data.
+func TestContainer_IsBeingRemoved(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		info *dockerContainer.InspectResponse
+		want bool
+	}{
+		{name: "removing", info: &dockerContainer.InspectResponse{State: &dockerContainer.State{Status: dockerContainer.StateRemoving}}, want: true},
+		{name: "dead", info: &dockerContainer.InspectResponse{State: &dockerContainer.State{Status: dockerContainer.StateDead, Dead: true}}, want: true},
+		{name: "exited", info: &dockerContainer.InspectResponse{State: &dockerContainer.State{Status: dockerContainer.StateExited}}, want: false},
+		{name: "running", info: &dockerContainer.InspectResponse{State: &dockerContainer.State{Status: dockerContainer.StateRunning, Running: true}}, want: false},
+		{name: "no state", info: &dockerContainer.InspectResponse{}, want: false},
+		{name: "no inspect data", info: nil, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, NewContainer(nil, tt.info, nil).IsBeingRemoved())
+		})
+	}
+}
