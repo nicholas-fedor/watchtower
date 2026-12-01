@@ -99,6 +99,8 @@ var legacyTemplateMessages = []string{
 	logging.OrchestratorCleanupFailed,
 	logging.ConfigNotRecreatable,
 	logging.ComposeContainerUninspected,
+	logging.ReplacedNameRestored,
+	logging.ReplacedNameNotRestored,
 	logging.DependentNotRecreated,
 }
 
@@ -231,6 +233,14 @@ func goldenEntryData(message string) map[string]any {
 		return map[string]any{
 			"container_id": "abcdef123456",
 			"error":        "failed to inspect container: daemon unavailable",
+		}
+	case logging.ReplacedNameRestored:
+		return map[string]any{"container": "vpn", "id": "abcdef123456"}
+	case logging.ReplacedNameNotRestored:
+		return map[string]any{
+			"container": "vpn",
+			"id":        "abcdef123456",
+			"error":     "failed to rename container: Conflict. The container name \"/vpn\" is already in use",
 		}
 	case logging.DependentNotRecreated:
 		return map[string]any{"container": "vpn", "dependent": "backup-job"}

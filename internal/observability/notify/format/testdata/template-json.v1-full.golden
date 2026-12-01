@@ -607,11 +607,30 @@
     {
       "data": {
         "container": "vpn",
-        "dependent": "backup-job"
+        "id": "abcdef123456"
       },
       "level": "info",
-      "message": "Skipping container update (a container that depends on it is not recreated)",
+      "message": "Restored container name after an interrupted update",
       "time": "2026-10-07T12:01:04Z"
+    },
+    {
+      "data": {
+        "container": "vpn",
+        "error": "failed to rename container: Conflict. The container name \"/vpn\" is already in use",
+        "id": "abcdef123456"
+      },
+      "level": "warning",
+      "message": "Could not restore container name after an interrupted update",
+      "time": "2026-10-07T12:01:05Z"
+    },
+    {
+      "data": {
+        "container": "vpn",
+        "dependent": "backup-job"
+      },
+      "level": "error",
+      "message": "Skipping container update (a container that depends on it is not recreated)",
+      "time": "2026-10-07T12:01:06Z"
     },
     {
       "data": {

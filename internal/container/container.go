@@ -57,6 +57,10 @@ const (
 	// watchtowerOldPrefix starts the name a self-update gives the Watchtower
 	// container it replaces.
 	watchtowerOldPrefix = "watchtower-old-"
+
+	// replacedInfix joins a container's name and short ID in the name it takes
+	// while its replacement is created.
+	replacedInfix = "-replaced-"
 )
 
 // nopLog returns a fresh discarded logger for optional construction and fallbacks.
@@ -409,7 +413,17 @@ func (c *Container) OldWatchtowerName() string {
 // Returns:
 //   - string: The container's name while it is being replaced.
 func (c *Container) ReplacedName() string {
-	return c.Name() + "-replaced-" + c.ID().ShortID()
+	return c.Name() + replacedInfix + c.ID().ShortID()
+}
+
+// NameBeforeReplacement returns the name a container had before it took the
+// name [Container.ReplacedName] gives it.
+//
+// Returns:
+//   - string: The container's own name.
+//   - bool: True when the container has its temporary name, false otherwise.
+func (c *Container) NameBeforeReplacement() (string, bool) {
+	return strings.CutSuffix(c.Name(), replacedInfix+c.ID().ShortID())
 }
 
 // ImageID returns the ID of the container's image.

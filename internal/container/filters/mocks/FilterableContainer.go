@@ -333,6 +333,59 @@ func (_c *MockFilterableContainer_Name_Call) RunAndReturn(run func() string) *Mo
 	return _c
 }
 
+// NameBeforeReplacement provides a mock function for the type MockFilterableContainer
+func (_mock *MockFilterableContainer) NameBeforeReplacement() (string, bool) {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for NameBeforeReplacement")
+	}
+
+	var r0 string
+	var r1 bool
+	if returnFunc, ok := ret.Get(0).(func() (string, bool)); ok {
+		return returnFunc()
+	}
+	if returnFunc, ok := ret.Get(0).(func() string); ok {
+		r0 = returnFunc()
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func() bool); ok {
+		r1 = returnFunc()
+	} else {
+		r1 = ret.Get(1).(bool)
+	}
+	return r0, r1
+}
+
+// MockFilterableContainer_NameBeforeReplacement_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'NameBeforeReplacement'
+type MockFilterableContainer_NameBeforeReplacement_Call struct {
+	*mock.Call
+}
+
+// NameBeforeReplacement is a helper method to define mock.On call
+func (_e *MockFilterableContainer_Expecter) NameBeforeReplacement() *MockFilterableContainer_NameBeforeReplacement_Call {
+	return &MockFilterableContainer_NameBeforeReplacement_Call{Call: _e.mock.On("NameBeforeReplacement")}
+}
+
+func (_c *MockFilterableContainer_NameBeforeReplacement_Call) Run(run func()) *MockFilterableContainer_NameBeforeReplacement_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockFilterableContainer_NameBeforeReplacement_Call) Return(s string, b bool) *MockFilterableContainer_NameBeforeReplacement_Call {
+	_c.Call.Return(s, b)
+	return _c
+}
+
+func (_c *MockFilterableContainer_NameBeforeReplacement_Call) RunAndReturn(run func() (string, bool)) *MockFilterableContainer_NameBeforeReplacement_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // NormalizedScope provides a mock function for the type MockFilterableContainer
 func (_mock *MockFilterableContainer) NormalizedScope() string {
 	ret := _mock.Called()

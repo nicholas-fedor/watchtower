@@ -89,6 +89,12 @@ func (c fuzzableContainer) IsJobRun() bool {
 	return ok
 }
 
+// NameBeforeReplacement returns the fake's name and false, since the fake has
+// no ID for a temporary name to end with.
+func (c fuzzableContainer) NameBeforeReplacement() (string, bool) {
+	return c.name, false
+}
+
 var _ FilterableContainer = fuzzableContainer{}
 
 // labelMap turns parsed label pairs into a container's labels. A container
