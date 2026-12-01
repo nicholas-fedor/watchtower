@@ -807,8 +807,8 @@ func stopAndRemoveSourceContainer(log *zerolog.Logger,
 
 // removalFinished reports whether Docker finishes removing a container.
 //
-// It waits for the removal within ctx. A container Docker no longer knows
-// counts as removed.
+// It waits up to 1 minute within ctx. A container Docker no longer knows counts
+// as removed.
 //
 // Parameters:
 //   - ctx: Context bounding the wait.
@@ -817,8 +817,11 @@ func stopAndRemoveSourceContainer(log *zerolog.Logger,
 //
 // Returns:
 //   - bool: True when the container is gone. False when Docker failed to
-//     remove it or the wait failed.
+//     remove it or the wait failed or ran out of time.
 func removalFinished(ctx context.Context, api dockerClient.APIClient, id container.ContainerID) bool {
+	ctx, cancel := context.WithTimeout(ctx, autoRemoveTimeout)
+	defer cancel()
+
 	wait := api.ContainerWait(ctx, string(id), dockerClient.ContainerWaitOptions{
 		Condition: dockerContainer.WaitConditionRemoved,
 	})

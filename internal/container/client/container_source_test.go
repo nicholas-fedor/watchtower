@@ -795,6 +795,24 @@ func Test_stopAndRemoveSourceContainer(t *testing.T) {
 			})
 		}
 
+		t.Run("should give up on a removal still in progress after a minute", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				api := newDockerAPI(t)
+				expectStop(api, mockContainerID, 10, nil)
+				expectWait(api, nil, daemonError("server error"))
+				expectRemove(api, true, errRemovalInProgress)
+				expectWait(api, nil, nil)
+
+				start := time.Now()
+
+				err := stopAndRemoveSourceContainer(newTestLogger(t), t.Context(), api, running(containerfixture.WithAutoRemove(true)), 10*time.Second, true)
+				require.ErrorIs(t, err, cerrdefs.ErrConflict)
+				assert.Equal(t, time.Minute, time.Since(start))
+			})
+		})
+
 		t.Run("should drain a wait it leaves unread", func(t *testing.T) {
 			t.Parallel()
 
