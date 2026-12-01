@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Wait for Docker to remove AutoRemove containers by @nicholas-fedor in [#4100](https://github.com/nicholas-fedor/watchtower/pull/4100)
 - Remove kept volumes with remove-volumes by @nicholas-fedor in [#4097](https://github.com/nicholas-fedor/watchtower/pull/4097)
 - Keep the image and anonymous volumes of linked restarts by @nicholas-fedor in [#4095](https://github.com/nicholas-fedor/watchtower/pull/4095)
 - Self-update watchtower behind a recreated container by @nicholas-fedor in [#4092](https://github.com/nicholas-fedor/watchtower/pull/4092)
