@@ -26,8 +26,9 @@ const (
 	// defaultStopSignal is the default signal for stopping containers ("SIGTERM").
 	defaultStopSignal = "SIGTERM"
 
-	// autoRemoveTimeout is how long the client waits after a stop for Docker
-	// to remove an AutoRemove container before it removes the container itself.
+	// autoRemoveTimeout is how long the client waits for Docker to remove a
+	// container, after the stop of an AutoRemove container or after its own
+	// removal call failed.
 	autoRemoveTimeout = time.Minute
 	// autoRemoveReserve is the time the wait for an AutoRemove container
 	// leaves before the caller's deadline, for the client's own removal.
@@ -41,6 +42,9 @@ const (
 	keptVolumeRemovalAttempts = 3
 	// keptVolumeRetryDelay is the wait between those attempts.
 	keptVolumeRetryDelay = time.Second
+	// keptVolumeRemovalTimeout bounds the removal of a container's kept
+	// volumes.
+	keptVolumeRemovalTimeout = 30 * time.Second
 )
 
 // Errors for listing, inspecting, stopping, and removing source containers.
@@ -634,9 +638,11 @@ func stopSourceContainer(log *zerolog.Logger,
 // When HostConfig.AutoRemove is set, Docker removes a running container itself once it
 // exits, so for such a container it waits up to 1 minute after the stop for that removal,
 // ending the wait 10 seconds before the deadline of ctx. It removes the container itself
-// when that removal or the wait fails and when the wait ends without the removal, and
-// waits again when Docker is still removing it. Either way, the name is free when it
-// returns.
+// when that removal or the wait fails and when the wait ends without the removal. When
+// its own removal call fails, it still counts the container as removed once the daemon
+// finishes removing it. It waits up to 1 minute for that, which can outlast the deadline
+// of ctx. A container the daemon failed to remove gets one more forced removal. Either
+// way, the name is free when it returns.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -758,13 +764,15 @@ func stopAndRemoveSourceContainer(log *zerolog.Logger,
 		},
 	)
 
-	// When Docker is still removing an AutoRemove container, the removal
-	// conflicts, and the client waits for Docker's removal again before it
-	// gives up on the name.
-	if removedOnStop && cerrdefs.IsConflict(err) && removalFinished(ctx, api, sourceContainer.ID()) {
-		clog.Debug().Msg("AutoRemove removed the container")
+	if err != nil && !cerrdefs.IsNotFound(err) {
+		err = settleRemoval(ctx, api, sourceContainer.ID(), removeVolumes, err)
+		if err == nil {
+			clog.Debug().
+				Dur("elapsed", time.Since(startTime)).
+				Msg("Container removed after its removal call failed")
 
-		return nil
+			return nil
+		}
 	}
 
 	if err != nil && !cerrdefs.IsNotFound(err) {
@@ -834,6 +842,76 @@ func removalFinished(ctx context.Context, api dockerClient.APIClient, id contain
 	}
 }
 
+// settleRemoval waits for the daemon to settle a removal call that failed.
+//
+// A removal call that ran out of time or conflicted may leave the daemon still
+// removing the container, and a removal the daemon could not finish leaves the
+// container dead. It waits up to 1 minute for a removal under way, or tries
+// the forced removal of a dead container once more. The wait keeps the values
+// of ctx but not its cancellation or deadline, since the failed call may have
+// used them up.
+//
+// Parameters:
+//   - ctx: The removal's context.
+//   - api: Docker API client.
+//   - containerID: ID of the container whose removal failed.
+//   - removeVolumes: Whether the removal also removes anonymous volumes.
+//   - cause: The failed removal call's error.
+//
+// Returns:
+//   - error: Nil when the container is gone. Otherwise cause, joined with the
+//     error of the inspect or of the second removal when either fails.
+func settleRemoval(
+	ctx context.Context,
+	api dockerClient.APIClient,
+	containerID container.ContainerID,
+	removeVolumes bool,
+	cause error,
+) error {
+	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), autoRemoveTimeout)
+	defer cancel()
+
+	inspected, err := api.ContainerInspect(settleCtx, string(containerID), dockerClient.ContainerInspectOptions{})
+	if err != nil {
+		if cerrdefs.IsNotFound(err) {
+			return nil
+		}
+
+		return errors.Join(cause, err)
+	}
+
+	if inspected.Container.State == nil {
+		return cause
+	}
+
+	switch inspected.Container.State.Status {
+	case dockerContainer.StateRemoving:
+		if removalFinished(settleCtx, api, containerID) {
+			return nil
+		}
+
+		return cause
+	case dockerContainer.StateDead:
+		_, err = api.ContainerRemove(settleCtx, string(containerID), dockerClient.ContainerRemoveOptions{
+			Force:         true,
+			RemoveVolumes: removeVolumes,
+		})
+		if err == nil || cerrdefs.IsNotFound(err) {
+			return nil
+		}
+
+		return errors.Join(cause, err)
+	case dockerContainer.StateCreated,
+		dockerContainer.StateRunning,
+		dockerContainer.StatePaused,
+		dockerContainer.StateRestarting,
+		dockerContainer.StateExited:
+		return cause
+	default:
+		return cause
+	}
+}
+
 // removeKeptVolumes removes the anonymous volumes that recreations of a
 // removed container mounted by name.
 //
@@ -842,11 +920,12 @@ func removalFinished(ctx context.Context, api dockerClient.APIClient, id contain
 // Docker AutoRemove option, it tries a volume still in use up to three times,
 // 1 second apart, since Docker may still be releasing it. A volume that
 // another container still uses, or that is already gone, stays as it is. The
-// function logs failures at debug level only.
+// removals keep the values of ctx but not its cancellation or deadline and
+// get 30 seconds. The function logs failures at debug level only.
 //
 // Parameters:
 //   - log: Logger for the removals.
-//   - ctx: Context bounding the removals.
+//   - ctx: The removal's context.
 //   - api: Docker API client.
 //   - removed: The container the client stopped and removed.
 func removeKeptVolumes(log *zerolog.Logger,
@@ -858,6 +937,11 @@ func removeKeptVolumes(log *zerolog.Logger,
 	if len(kept) == 0 {
 		return
 	}
+
+	// The container is gone, so its volumes are removed even when its removal
+	// used up the context.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keptVolumeRemovalTimeout)
+	defer cancel()
 
 	clogVal := log.With().
 		Str("container", removed.Name()).

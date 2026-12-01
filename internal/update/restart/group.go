@@ -303,11 +303,10 @@ func stopNetworkGroup(
 	}
 
 	// A container already gone counts as removed, since its replacement
-	// exists. So does one the daemon removed although the removal failed,
-	// such as when the removal outlasted its bound.
+	// exists. So does one that cannot be restored after its removal failed.
 	err = stopAndRemove(log, ctx, head, client, config)
 	if err != nil && !errors.Is(err, errContainerGone) {
-		exists, inspectErr := stillExists(ctx, client, head, config)
+		restorable, inspectErr := canRestore(ctx, client, head, config)
 
 		switch {
 		case inspectErr != nil:
@@ -316,11 +315,12 @@ func stopNetworkGroup(
 			failed[head.ID()] = fmt.Errorf("%w: %w", errReplacementKept, errors.Join(err, inspectErr))
 
 			return
-		case exists:
+		case restorable:
 			failed[head.ID()] = restoreReplaced(clog, ctx, client, head, &rename, newID, joiners, config, err)
 
 			return
 		default:
+			clog.Debug().Err(err).Msg("Keeping replacement of a container that cannot be restored after its removal failed")
 		}
 	}
 
@@ -398,7 +398,11 @@ func restoreReplaced(
 	return cause
 }
 
-// stillExists reports whether a container whose removal failed still exists.
+// canRestore reports whether a container whose removal failed can be
+// restored.
+//
+// A container the daemon no longer has cannot be restored. Neither can one it
+// is still removing or failed to remove.
 //
 // The inspect keeps ctx's values but not its cancellation and gets the stop
 // timeout plus 30 seconds.
@@ -410,17 +414,17 @@ func restoreReplaced(
 //   - config: Update options holding the stop timeout.
 //
 // Returns:
-//   - bool: True when the daemon still has c.
+//   - bool: True when the container can be restored.
 //   - error: The inspect's error when it cannot tell, nil otherwise.
-func stillExists(ctx context.Context, client Client, c *container.Container, config updateParams.Params) (bool, error) {
+func canRestore(ctx context.Context, client Client, c *container.Container, config updateParams.Params) (bool, error) {
 	inspectCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedTimeout())
 	defer cancel()
 
-	_, err := client.GetContainer(inspectCtx, c.ID())
+	current, err := client.GetContainer(inspectCtx, c.ID())
 
 	switch {
 	case err == nil:
-		return true, nil
+		return !current.IsBeingRemoved(), nil
 	case cerrdefs.IsNotFound(err):
 		return false, nil
 	default:

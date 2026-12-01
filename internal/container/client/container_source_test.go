@@ -708,9 +708,125 @@ func Test_stopAndRemoveSourceContainer(t *testing.T) {
 			api := newDockerAPI(t)
 			expectStop(api, mockContainerID, 10, nil)
 			expectRemove(api, false, daemonError("remove failed"))
+			expectInspect(api, mockContainerID, inspectedIn(dockerContainer.StateExited), nil)
 
 			err := stopAndRemoveSourceContainer(newTestLogger(t), t.Context(), api, running(), 10*time.Second, false)
 			require.ErrorContains(t, err, "failed to remove container")
+		})
+	})
+
+	// A removal call that fails may leave the daemon removing the container,
+	// or the container dead. The function counts the container as removed
+	// once the daemon finishes removing it.
+	t.Run("removal call fails", func(t *testing.T) {
+		t.Parallel()
+
+		deadline := fmt.Errorf("remove container: %w", context.DeadlineExceeded)
+		retryErr := daemonError("driver failed to remove root filesystem")
+
+		settles := []struct {
+			name string
+			// state is the container's state after the failed call, nil for
+			// a container the daemon no longer has.
+			state *dockerContainer.ContainerState
+			// wait is the outcome of the wait for a removal under way.
+			wait *dockerContainer.WaitResponse
+			// retries expects a second forced removal.
+			retries bool
+			// retryFails fails the second forced removal.
+			retryFails bool
+			// wantErr expects the removal to fail.
+			wantErr bool
+		}{
+			{name: "should count a container the daemon removed anyway as removed"},
+			{name: "should wait for a removal under way", state: new(dockerContainer.StateRemoving), wait: &removedWait},
+			{name: "should report a removal under way that fails", state: new(dockerContainer.StateRemoving), wait: &failedRemovalWait, wantErr: true},
+			{name: "should remove a dead container once more", state: new(dockerContainer.StateDead), retries: true},
+			{name: "should report a dead container it cannot remove", state: new(dockerContainer.StateDead), retries: true, retryFails: true, wantErr: true},
+			{name: "should report a container the daemon still has", state: new(dockerContainer.StateExited), wantErr: true},
+		}
+
+		for _, tt := range settles {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+
+				api := newDockerAPI(t)
+				expectStop(api, mockContainerID, 10, nil)
+				expectRemove(api, true, deadline)
+
+				if tt.state == nil {
+					expectInspect(api, mockContainerID, dockerContainer.InspectResponse{}, notFoundError("No such container: "+mockContainerID))
+				} else {
+					expectInspect(api, mockContainerID, inspectedIn(*tt.state), nil)
+				}
+
+				if tt.wait != nil {
+					expectWait(api, tt.wait, nil)
+				}
+
+				if tt.retries {
+					var err error
+					if tt.retryFails {
+						err = retryErr
+					}
+
+					expectRemove(api, true, err)
+				}
+
+				err := stopAndRemoveSourceContainer(newTestLogger(t), t.Context(), api, running(), 10*time.Second, true)
+				if tt.wantErr {
+					require.ErrorIs(t, err, context.DeadlineExceeded)
+
+					if tt.retryFails {
+						require.ErrorContains(t, err, retryErr.Error())
+					}
+
+					return
+				}
+
+				require.NoError(t, err)
+			})
+		}
+
+		t.Run("should settle with a context the failed call has not used up", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+
+			api := newDockerAPI(t)
+			expectStop(api, mockContainerID, 10, nil)
+			expectRemove(api, true, context.Canceled).Run(func(mock.Arguments) { cancel() })
+
+			var inspectCtxErr error
+
+			api.EXPECT().ContainerInspect(mock.Anything, mockContainerID, dockerClient.ContainerInspectOptions{}).
+				RunAndReturn(func(ctx context.Context, _ string, _ dockerClient.ContainerInspectOptions) (dockerClient.ContainerInspectResult, error) {
+					inspectCtxErr = ctx.Err()
+
+					return dockerClient.ContainerInspectResult{}, notFoundError("No such container: " + mockContainerID)
+				}).Once()
+
+			err := stopAndRemoveSourceContainer(newTestLogger(t), ctx, api, running(), 10*time.Second, true)
+			require.NoError(t, err)
+			assert.NoError(t, inspectCtxErr)
+		})
+
+		t.Run("should give up on a removal under way after a minute", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				api := newDockerAPI(t)
+				expectStop(api, mockContainerID, 10, nil)
+				expectRemove(api, true, deadline)
+				expectInspect(api, mockContainerID, inspectedIn(dockerContainer.StateRemoving), nil)
+				expectWait(api, nil, nil)
+
+				start := time.Now()
+
+				err := stopAndRemoveSourceContainer(newTestLogger(t), t.Context(), api, running(), 10*time.Second, true)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				assert.Equal(t, time.Minute, time.Since(start))
+			})
 		})
 	})
 
@@ -729,9 +845,6 @@ func Test_stopAndRemoveSourceContainer(t *testing.T) {
 			removes bool
 			// removeErr is the explicit removal's error.
 			removeErr error
-			// rewait is the outcome of a second wait after a conflicting
-			// removal, nil for no second wait.
-			rewait *dockerContainer.WaitResponse
 			// wantErr is the error text expected, empty for none.
 			wantErr string
 		}{
@@ -745,26 +858,11 @@ func Test_stopAndRemoveSourceContainer(t *testing.T) {
 				removeErr: notFoundError("No such container: " + mockContainerID),
 			},
 			{
-				name:      "should wait again while Docker is still removing it",
-				err:       daemonError("server error"),
-				removes:   true,
-				removeErr: errRemovalInProgress,
-				rewait:    &removedWait,
-			},
-			{
-				name:      "should report a removal still in progress that fails",
-				err:       daemonError("server error"),
-				removes:   true,
-				removeErr: errRemovalInProgress,
-				rewait:    &failedRemovalWait,
-				wantErr:   "failed to remove container: " + errRemovalInProgress.Error(),
-			},
-			{
 				name:      "should report an explicit removal that fails",
 				response:  &failedRemovalWait,
 				removes:   true,
-				removeErr: daemonError("removal in progress"),
-				wantErr:   "failed to remove container: Error response from daemon: removal in progress",
+				removeErr: daemonError("removal failed"),
+				wantErr:   "failed to remove container: Error response from daemon: removal failed",
 			},
 		}
 
@@ -780,8 +878,8 @@ func Test_stopAndRemoveSourceContainer(t *testing.T) {
 					expectRemove(api, true, tt.removeErr)
 				}
 
-				if tt.rewait != nil {
-					expectWait(api, tt.rewait, nil)
+				if tt.wantErr != "" {
+					expectInspect(api, mockContainerID, inspectedIn(dockerContainer.StateExited), nil)
 				}
 
 				err := stopAndRemoveSourceContainer(newTestLogger(t), t.Context(), api, running(containerfixture.WithAutoRemove(true)), 10*time.Second, true)
@@ -794,24 +892,6 @@ func Test_stopAndRemoveSourceContainer(t *testing.T) {
 				require.EqualError(t, err, tt.wantErr)
 			})
 		}
-
-		t.Run("should give up on a removal still in progress after a minute", func(t *testing.T) {
-			t.Parallel()
-
-			synctest.Test(t, func(t *testing.T) {
-				api := newDockerAPI(t)
-				expectStop(api, mockContainerID, 10, nil)
-				expectWait(api, nil, daemonError("server error"))
-				expectRemove(api, true, errRemovalInProgress)
-				expectWait(api, nil, nil)
-
-				start := time.Now()
-
-				err := stopAndRemoveSourceContainer(newTestLogger(t), t.Context(), api, running(containerfixture.WithAutoRemove(true)), 10*time.Second, true)
-				require.ErrorIs(t, err, cerrdefs.ErrConflict)
-				assert.Equal(t, time.Minute, time.Since(start))
-			})
-		})
 
 		t.Run("should drain a wait it leaves unread", func(t *testing.T) {
 			t.Parallel()
@@ -1353,9 +1433,6 @@ func TestListSourceContainers_ContainerInspectFailure(t *testing.T) {
 
 // Results of a wait for a container's removal.
 var (
-	// errRemovalInProgress is the error of a removal Docker is already doing.
-	errRemovalInProgress = fmt.Errorf("removal of container %s is already in progress: %w",
-		mockContainerID, cerrdefs.ErrConflict)
 	// removedWait reports that Docker removed the container.
 	removedWait = dockerContainer.WaitResponse{Error: nil, StatusCode: 0}
 	// failedRemovalWait reports that Docker failed to remove the container.
@@ -1364,6 +1441,20 @@ var (
 		StatusCode: 0,
 	}
 )
+
+// inspectedIn returns inspect data of the mock container in a state.
+//
+// Parameters:
+//   - state: The container's state.
+//
+// Returns:
+//   - dockerContainer.InspectResponse: The inspect data.
+func inspectedIn(state dockerContainer.ContainerState) dockerContainer.InspectResponse {
+	return dockerContainer.InspectResponse{
+		ID:    mockContainerID,
+		State: &dockerContainer.State{Status: state, Dead: state == dockerContainer.StateDead},
+	}
+}
 
 // expectStop expects one stop of the container with the default stop signal
 // and the given timeout, and answers it with err.

@@ -363,6 +363,24 @@ func (c *Container) IsCreated() bool {
 	return info.State.Status == dockerContainer.StateCreated
 }
 
+// IsBeingRemoved reports whether the daemon is removing the container or
+// failed to remove it.
+//
+// Such a container cannot be started again. The daemon removes a dead one when
+// it restarts.
+//
+// Returns:
+//   - bool: True in the removing or dead state, false otherwise.
+func (c *Container) IsBeingRemoved() bool {
+	info := c.ContainerInfo()
+
+	if info == nil || info.State == nil {
+		return false
+	}
+
+	return info.State.Status == dockerContainer.StateRemoving || info.State.Status == dockerContainer.StateDead
+}
+
 // Name returns the normalized name of the container.
 //
 // Returns:
