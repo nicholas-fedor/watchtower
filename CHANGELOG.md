@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update golang.org/x/tools digest to ec339ac by @renovate[bot] in [#4109](https://github.com/nicholas-fedor/watchtower/pull/4109)
 - Update golang.org/x/tools digest to 52d7481 by @renovate[bot] in [#4105](https://github.com/nicholas-fedor/watchtower/pull/4105)
 - Update golang.org/x/exp digest to 7693177 by @renovate[bot] in [#4104](https://github.com/nicholas-fedor/watchtower/pull/4104)
 - Update golang.org/x/exp digest to 3a02d0e by @renovate[bot] in [#4098](https://github.com/nicholas-fedor/watchtower/pull/4098)
