@@ -18,6 +18,30 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/testutil/httpstub"
 )
 
+// TestDocker_LocalSocket checks which Docker hosts count as a local socket.
+func TestDocker_LocalSocket(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		host string
+		want bool
+	}{
+		{host: "", want: true},
+		{host: "unix:///var/run/docker.sock", want: true},
+		{host: "npipe:////./pipe/docker_engine", want: true},
+		{host: "tcp://socket-proxy:2375", want: false},
+		{host: "ssh://user@docker.example.com", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.host, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, Docker{Host: tt.host}.LocalSocket())
+		})
+	}
+}
+
 // TestDocker_ConnectionOptions checks that a client built from the options
 // pings the daemon over TLS with a certificate path and verifies the daemon's
 // certificate only when TLS verification is on.

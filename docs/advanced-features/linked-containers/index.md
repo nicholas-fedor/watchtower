@@ -9,14 +9,15 @@ When containers depend on each other (such as a web application depending on a d
 
 Watchtower addresses this by:
 
-- **Detecting dependencies** through Docker links, labels, network configurations, and volumes from other containers
-- **Performing topological sorting** to determine the correct update order
-- **Stopping containers in reverse dependency order** (dependents first - i.e., web app before database)
-- **Restarting containers in dependency order** (dependencies first - i.e., database before web app)
-- **Restarting the dependents** of an updated container without updating their images
-- **Recreating the containers that join a recreated container's network** so they join the new one
-- **Leaving a container in place** while a job run, a no-restart build, or a Watchtower container that is not recreated shares its network
-- **Ignoring dependencies on unmonitored containers**
+- Detecting dependencies through Docker links, labels, network configurations, and volumes from other containers
+- Sorting the containers topologically to find the update order
+- Stopping dependents before the containers they depend on, such as a web app before its database
+- Starting dependencies before their dependents, such as a database before its web app
+- Restarting the dependents of an updated container without updating their images
+- Recreating the containers that join a recreated container's network against the new container
+- Replacing its own container through a self-update when that container shares a recreated container's network and Watchtower connects to Docker through a local socket, as [Watchtower in Another Container's Network](#watchtower-in-another-containers-network) describes
+- Leaving a container in place while a job run, a no-restart build, or a Watchtower container that is not recreated shares its network
+- Ignoring dependencies on unmonitored containers
 
 ## Configuration
 
@@ -233,7 +234,31 @@ Containers using `network_mode: service:SERVICE`:
 === "Watchtower Behavior"
 
     The `sidecar` container is treated as dependent on `main-app`, ensuring proper update sequencing.
+
+### Watchtower in Another Container's Network
+
+Watchtower can run in the network namespace of another container, such as a VPN client:
+
+=== "Docker Compose"
+
+    ```yaml
+    services:
+      vpn:
+        image: vpn-client
+      watchtower:
+        image: nickfedor/watchtower:latest
+        network_mode: service:vpn
+        volumes:
+          - /var/run/docker.sock:/var/run/docker.sock
+    ```
+
+=== "Watchtower Behavior"
+
+    When `vpn` updates in a session that can self-update, Watchtower recreates it and then replaces its own container through a self-update. The new Watchtower container joins the new `vpn` container and runs the same image as before, even when Watchtower doesn't monitor its own container or runs it as monitor-only.
 <!-- markdownlint-enable MD046 -->
+
+!!! Note "Self-Update Conditions"
+    Watchtower has no network from the moment `vpn` stops until its self-update completes. As in this example, it replaces its own container this way when it connects to Docker through a local socket and the session can self-update. Otherwise, Watchtower keeps `vpn` in place. Neither a run-once session nor a Watchtower that cannot identify its own container can self-update. Notifications from the session that updates `vpn` never reach the network, while the container logs keep its log lines.
 
 ## Troubleshooting
 

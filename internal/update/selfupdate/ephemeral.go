@@ -170,9 +170,13 @@ func StartOrchestrator(log *zerolog.Logger, ctx context.Context,
 	)
 	defer cancelDetached()
 
-	// The image name from the source container reflects the latest pulled image.
-	// This is the same image the ephemeral container will use.
+	// The image name from the source container reflects the latest pulled
+	// image. A rebound container keeps the image it runs, and the orchestrator
+	// receives that image's ID instead.
 	newImage := sourceContainer.ImageName()
+	if info := sourceContainer.ContainerInfo(); sourceContainer.IsRebinding() && info != nil && info.Image != "" {
+		newImage = info.Image
+	}
 
 	// Compute the container chain for lineage tracking. The orchestrator will
 	// set this on the new container's labels via the WT_ORCHESTRATOR_CONTAINER_CHAIN
@@ -380,7 +384,8 @@ func readOrchestratorEnv() (orchestratorEnv, error) {
 //
 // Sequence:
 //  1. Inspect the old container and propagate the chain label.
-//  2. Pin Config.Image to newImage for create and point the replacement at
+//  2. Pin Config.Image to newImage for create, or rebind the old container
+//     when newImage is the ID of the image it runs. Point the replacement at
 //     the network container by name when its ID names a removed container.
 //  3. Stop the old container (frees host ports).
 //  4. Rename the stopped old container off the original name.
@@ -427,7 +432,14 @@ func orchestrateSelfUpdate(log *zerolog.Logger, ctx context.Context,
 	oldImageID := oldContainer.ImageID()
 	oldImageName := oldContainer.ImageName()
 
-	pinContainerCreateImage(oldContainer, env.newImage, clog)
+	// A new image that is the ID of the image the old container runs comes
+	// from a rebind. The replacement then keeps that image, as the
+	// replacement of any rebound container does.
+	if info := oldContainer.ContainerInfo(); info != nil && env.newImage == info.Image {
+		oldContainer.SetRebinding(true)
+	} else {
+		pinContainerCreateImage(oldContainer, env.newImage, clog)
+	}
 
 	// Inspecting the old container replaces the network container's ID with
 	// its name when that container still exists, and the replacement joins

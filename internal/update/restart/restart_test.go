@@ -2414,6 +2414,63 @@ func newRebindingContainer(running bool) *container.Container {
 	)
 }
 
+// TestShouldRecreate verifies which containers the restart phase should
+// recreate. A rebound Watchtower container should wait until the container
+// whose network it joins has restarted, unless that container is not in the
+// restart list, as after Compose recreated it.
+func TestShouldRecreate(t *testing.T) {
+	t.Parallel()
+
+	isWatchtower := containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"})
+	vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"))
+	app := modelfixture.Container(containerfixture.WithName("/app"), containerfixture.WithID("app-id"))
+	watchtower := modelfixture.Container(containerfixture.WithName("/watchtower"),
+		containerfixture.WithID("watchtower-id"), isWatchtower)
+	reboundWatchtower := rebound("watchtower", "vpn", isWatchtower)
+
+	tests := []struct {
+		name       string
+		c          *container.Container
+		wasStopped bool
+		containers []*container.Container
+		restarted  []*container.Container
+		want       bool
+	}{
+		{name: "a stopped container", c: app, wasStopped: true, want: true},
+		{name: "a container that was not stopped", c: app, want: false},
+		{name: "a Watchtower container", c: watchtower, want: true},
+		{
+			name:       "a rebound Watchtower container after the container it joins",
+			c:          reboundWatchtower,
+			containers: []*container.Container{app, vpn, reboundWatchtower},
+			restarted:  []*container.Container{app, vpn},
+			want:       true,
+		},
+		{
+			name:       "a rebound Watchtower container whose network container did not restart",
+			c:          reboundWatchtower,
+			containers: []*container.Container{app, vpn, reboundWatchtower},
+			restarted:  []*container.Container{app},
+			want:       false,
+		},
+		{
+			name:       "a rebound Watchtower container whose network container is not in the list",
+			c:          reboundWatchtower,
+			containers: []*container.Container{app, reboundWatchtower},
+			restarted:  []*container.Container{app},
+			want:       true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, shouldRecreate(tt.c, tt.wasStopped, tt.containers, tt.restarted))
+		})
+	}
+}
+
 // rebound returns a rebound container named name, with the ID name-id, that
 // joins the network namespace of the container named provider.
 func rebound(name, provider string, updates ...containerfixture.Update) *container.Container {

@@ -59,23 +59,13 @@ func ShouldUpdate(
 		return false
 	}
 
-	// Skip Watchtower self-update in run-once mode
+	// A run-once session never self-updates, and the session recreates no
+	// other Watchtower container.
 	if config.RunOnce && c.IsWatchtower() {
 		return false
 	}
 
-	// Skip Watchtower self-update if SkipSelfUpdate is true
-	if config.SkipSelfUpdate && c.IsWatchtower() {
-		return false
-	}
-
-	// Skip other Watchtower containers from self-updates
-	if c.IsWatchtower() && config.CurrentContainerID != "" &&
-		c.ID() != config.CurrentContainerID {
-		return false
-	}
-
-	return true
+	return config.AllowsRecreate(c)
 }
 
 // parseReference validates a Docker image reference with logging.

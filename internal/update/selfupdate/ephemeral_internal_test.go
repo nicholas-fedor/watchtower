@@ -150,10 +150,12 @@ func expectHandoff(client *mockSelfupdate.MockHandoffClient, old *container.Cont
 	expectHandoffFinish(client, old)
 }
 
-// Test_orchestrateSelfUpdate verifies the order of the self-update handoff,
-// that a failed stop or create leaves the old container in charge, that the
-// replacement is created from the new image with the container chain, and
-// that old image cleanup tolerates an image in use or already gone.
+// Test_orchestrateSelfUpdate verifies the self-update handoff:
+//   - its steps run in order
+//   - a failed stop or create leaves the old container in charge
+//   - the replacement uses the new image and the container chain
+//   - a rebind keeps the image the old container runs
+//   - old image cleanup tolerates an image in use or already gone
 func Test_orchestrateSelfUpdate(t *testing.T) {
 	t.Parallel()
 
@@ -241,6 +243,31 @@ func Test_orchestrateSelfUpdate(t *testing.T) {
 		expectHandoffFinish(client, old)
 
 		err := orchestrateSelfUpdate(newTestLogger(t), t.Context(), client, handoffEnv("wt-old-pin"))
+		require.NoError(t, err)
+	})
+
+	// A new image that is the ID of the image the old container runs comes
+	// from a rebind. The test expects the old container to be rebound with its
+	// image reference unchanged, because the replacement of a rebound container
+	// keeps the image it runs.
+	t.Run("rebinds the old container when the new image is the image it runs", func(t *testing.T) {
+		t.Parallel()
+
+		old := createEphemeralHandoffContainer("wt-old-rebind", nil)
+		client := mockSelfupdate.NewMockHandoffClient(t)
+		calls := expectHandoffStart(client, old, nil)
+		calls.start.Run(func(args mock.Arguments) {
+			created, ok := args.Get(1).(*container.Container)
+			require.True(t, ok)
+			assert.True(t, created.IsRebinding())
+			assert.Equal(t, "watchtower:v1", created.ImageName())
+		})
+		expectHandoffFinish(client, old)
+
+		env := handoffEnv("wt-old-rebind")
+		env.newImage = old.ContainerInfo().Image
+
+		err := orchestrateSelfUpdate(newTestLogger(t), t.Context(), client, env)
 		require.NoError(t, err)
 	})
 
