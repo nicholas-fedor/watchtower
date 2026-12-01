@@ -235,6 +235,9 @@ Containers using `network_mode: service:SERVICE`:
 
     The `sidecar` container is treated as dependent on `main-app`, ensuring proper update sequencing.
 
+!!! Note
+    While Watchtower replaces a container that others join, it first renames the container to `NAME-replaced-ID`, where `NAME` is the container's name and `ID` is its short ID. The replacement then takes `NAME`. If Watchtower stops before it removes the container, the container keeps the temporary name. When the container still runs and its replacement never started, the next session removes the replacement and gives the container its name back before updating it. Watchtower doesn't update the container until it gets its name back. Each later session tries again. A container whose name a started container holds gets it back after you remove that container.
+
 ### Watchtower in Another Container's Network
 
 Watchtower can run in the network namespace of another container, such as a VPN client:

@@ -168,6 +168,23 @@ func TestRenameForReplacement(t *testing.T) {
 	})
 }
 
+// TestResumeRename verifies that a rename an earlier process left is under
+// its temporary name and that its rollback renames the container to the name
+// passed to ResumeRename.
+func TestResumeRename(t *testing.T) {
+	t.Parallel()
+
+	source := newRenameSource("/app-replaced-abc123def456")
+	rename := ResumeRename(source, "app")
+	require.True(t, rename.HasTemporaryName())
+
+	client := mockSelfupdate.NewMockRollbackClient(t)
+	client.EXPECT().RenameContainer(mock.Anything, source, "app").Return(nil).Once()
+
+	require.NoError(t, rename.Rollback(newTestLogger(t), t.Context(), client, "", updateParams.Params{}))
+	assert.False(t, rename.HasTemporaryName())
+}
+
 // TestPredecessor_Abort verifies that a self-update whose replacement fails gives
 // the running container its original name back and returns the cause.
 //

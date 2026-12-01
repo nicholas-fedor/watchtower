@@ -11,6 +11,8 @@ import (
 	cerrdefs "github.com/containerd/errdefs"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
+	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 	"github.com/nicholas-fedor/watchtower/internal/update/selfupdate"
 )
@@ -27,6 +29,9 @@ var (
 	// errReplacementKept indicates that a container whose removal failed could not be inspected, so its
 	// replacement was kept.
 	errReplacementKept = errors.New("could not tell whether the container was removed, so its replacement was kept")
+	// errNameTaken indicates that the name of a container left under its temporary name belongs to a container
+	// that has started.
+	errNameTaken = errors.New("the name belongs to a container that has started")
 )
 
 // networkGroups splits containers in restart order into groups.
@@ -311,7 +316,8 @@ func stopNetworkGroup(
 		switch {
 		case inspectErr != nil:
 			// Removing the replacement could leave neither container, so
-			// it stays for the container to be recovered by hand.
+			// it stays. When the container still runs, the next session
+			// removes the replacement and gives the container its name back.
 			failed[head.ID()] = fmt.Errorf("%w: %w", errReplacementKept, errors.Join(err, inspectErr))
 
 			return
@@ -429,6 +435,109 @@ func canRestore(ctx context.Context, client Client, c *container.Container, conf
 		return false, nil
 	default:
 		return false, err //nolint:wrapcheck // The client's error already names the failed inspect.
+	}
+}
+
+// RecoverReplaced gives each container that an interrupted update left under
+// its temporary name its own name back.
+//
+// An update renames a container whose network others join while it creates
+// the replacement under the container's name. When the process ends before it
+// removes the container, the container keeps running under its temporary
+// name while the replacement, never started, has its name. After recovery
+// removes the replacement and renames the container back, the session updates
+// the container as usual. Recovery skips containers outside the instance's
+// scope and a container whose name belongs to a container that has started.
+// A skipped container keeps its temporary name until a later session restores
+// it. Recovery also runs under the monitor-only option, since it undoes a state
+// Watchtower itself left.
+//
+// Parameters:
+//   - log: Session logger.
+//   - ctx: Context for the inspects.
+//   - client: Container client for Docker operations.
+//   - containers: The session's listing.
+//   - config: Update options holding the scope and the stop timeout.
+//
+// Returns:
+//   - bool: True when a container took its name back. The caller then lists
+//     the containers again, since this listing shows the container and its
+//     joiners under the temporary name.
+func RecoverReplaced(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	containers []*container.Container,
+	config updateParams.Params,
+) bool {
+	scope := labels.NormalizeScope(config.Scope)
+	recovered := false
+
+	for _, c := range containers {
+		name, found := c.NameBeforeReplacement()
+		if !found || c.NormalizedScope() != scope {
+			continue
+		}
+
+		clogVal := log.With().
+			Str("container", name).
+			Str("id", c.ID().ShortID()).
+			Logger()
+		clog := &clogVal
+
+		replacementID, err := leftReplacement(ctx, client, name)
+		if err != nil {
+			clog.Debug().Err(err).Msg("Leaving container under its temporary name")
+
+			continue
+		}
+
+		rename := selfupdate.ResumeRename(c, name)
+
+		err = rename.Rollback(clog, ctx, client, replacementID, config)
+		if err != nil {
+			clog.Warn().Err(err).Msg(logging.ReplacedNameNotRestored)
+
+			continue
+		}
+
+		clog.Info().Msg(logging.ReplacedNameRestored)
+
+		recovered = true
+	}
+
+	return recovered
+}
+
+// leftReplacement returns the replacement that took the name of a container
+// an interrupted update left under its temporary name.
+//
+// Parameters:
+//   - ctx: Context for the inspect.
+//   - client: Container client for Docker operations.
+//   - name: The container's own name.
+//
+// Returns:
+//   - container.ContainerID: The replacement that never started, or empty
+//     when no container has the name.
+//   - error: errNameTaken when a container that has started has the name, or
+//     the inspect's error.
+func leftReplacement(ctx context.Context, client Client, name string) (container.ContainerID, error) {
+	holder, err := client.GetContainer(ctx, container.ContainerID(name))
+
+	switch {
+	case cerrdefs.IsNotFound(err):
+		return "", nil
+	case err != nil:
+		return "", err //nolint:wrapcheck // The client's error already names the failed inspect.
+	case holder.Name() != name:
+		// The daemon resolves a name before an ID prefix, so a match by
+		// prefix means no container has the name.
+		return "", nil
+	case !holder.IsCreated():
+		return "", errNameTaken
+	default:
+		return holder.ID(), nil
 	}
 }
 

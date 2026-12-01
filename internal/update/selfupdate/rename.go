@@ -214,7 +214,21 @@ func RenameForReplacement(
 		return TemporaryRename{}, err //nolint:wrapcheck // The client's error already names the failed rename.
 	}
 
-	return TemporaryRename{source: source, originalName: source.Name(), renamed: true}, nil
+	return ResumeRename(source, source.Name()), nil
+}
+
+// ResumeRename returns the rename of a container already under its temporary
+// name, such as one an earlier process left, so the rename can be undone.
+//
+// Parameters:
+//   - source: The container under its temporary name.
+//   - originalName: The name the rename freed. A rollback of a rename with
+//     an empty name leaves the container under its temporary name.
+//
+// Returns:
+//   - TemporaryRename: The rename, with the container under its temporary name.
+func ResumeRename(source *container.Container, originalName string) TemporaryRename {
+	return TemporaryRename{source: source, originalName: originalName, renamed: true}
 }
 
 // Rollback undoes the rename after the replacement failed to be created or
@@ -303,7 +317,7 @@ func renameToOldName(
 			Msg("Skipping rename of a Watchtower container that already has its old name")
 
 		// A rollback leaves the container under the old name it already had.
-		return TemporaryRename{source: c, originalName: "", renamed: true}, nil
+		return ResumeRename(c, ""), nil
 	}
 
 	rename, err := RenameForReplacement(ctx, client, c, oldName)

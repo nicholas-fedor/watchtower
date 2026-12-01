@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -19,7 +20,9 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
+	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 	"github.com/nicholas-fedor/watchtower/internal/update/cleanup"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
@@ -1319,6 +1322,146 @@ func TestStopOne_failedRemoval(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.wantSkip, isSkip(err))
+		})
+	}
+}
+
+// TestRecoverReplaced verifies that a container an interrupted update left
+// under its temporary name takes its name back.
+//
+// The replacement under the container's name, which never started, is removed
+// first. The container stays as it is when a started container has the name
+// or the inspect fails. A container in another scope never reaches the client.
+// Monitor-only does not stop the recovery.
+func TestRecoverReplaced(t *testing.T) {
+	t.Parallel()
+
+	running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
+	renamed := func(updates ...containerfixture.Update) *container.Container {
+		return modelfixture.Container(append([]containerfixture.Update{
+			containerfixture.WithName("/vpn-replaced-vpn-id"),
+			containerfixture.WithID("vpn-id"),
+			running,
+		}, updates...)...)
+	}
+	db := modelfixture.Container(containerfixture.WithName("/db"), containerfixture.WithID("db-id"), running)
+	replacement := modelfixture.Container(
+		containerfixture.WithName("/vpn"),
+		containerfixture.WithID("new-vpn"),
+		containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateCreated}),
+	)
+	started := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("other-vpn"), running)
+	prefixMatch := modelfixture.Container(
+		containerfixture.WithName("/unrelated"),
+		containerfixture.WithID("vpn0123"),
+		running,
+	)
+	notFound := cerrdefs.ErrNotFound.WithMessage("No such container: vpn")
+
+	tests := []struct {
+		name          string
+		source        *container.Container
+		expect        func(client *mockRestart.MockClient, source *container.Container)
+		wantRecovered bool
+		// wantInfo and wantWarn are the messages logged at info and warn.
+		wantInfo []string
+		wantWarn []string
+	}{
+		{
+			name:   "takes the free name back",
+			source: renamed(),
+			expect: func(client *mockRestart.MockClient, source *container.Container) {
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(nil, notFound).Once(),
+					client.EXPECT().RenameContainer(mock.Anything, source, "vpn").Return(nil).Once(),
+				)
+			},
+			wantRecovered: true,
+			wantInfo:      []string{logging.ReplacedNameRestored},
+		},
+		{
+			name:   "removes the replacement that holds the name",
+			source: renamed(),
+			expect: func(client *mockRestart.MockClient, source *container.Container) {
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(replacement, nil).Once(),
+					client.EXPECT().GetContainer(mock.Anything, replacement.ID()).Return(replacement, nil).Once(),
+					client.EXPECT().StopAndRemoveContainer(mock.Anything, replacement, mock.Anything).Return(nil).Once(),
+					client.EXPECT().RenameContainer(mock.Anything, source, "vpn").Return(nil).Once(),
+				)
+			},
+			wantRecovered: true,
+			wantInfo:      []string{logging.ReplacedNameRestored},
+		},
+		{
+			name:   "takes the name back when the inspect matched an ID prefix",
+			source: renamed(),
+			expect: func(client *mockRestart.MockClient, source *container.Container) {
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(prefixMatch, nil).Once(),
+					client.EXPECT().RenameContainer(mock.Anything, source, "vpn").Return(nil).Once(),
+				)
+			},
+			wantRecovered: true,
+			wantInfo:      []string{logging.ReplacedNameRestored},
+		},
+		{
+			name:   "leaves the container when a started container holds the name",
+			source: renamed(),
+			expect: func(client *mockRestart.MockClient, _ *container.Container) {
+				client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(started, nil).Once()
+			},
+		},
+		{
+			name:   "leaves the container when the name cannot be inspected",
+			source: renamed(),
+			expect: func(client *mockRestart.MockClient, _ *container.Container) {
+				client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).
+					Return(nil, errors.New("daemon unavailable")).Once()
+			},
+		},
+		{
+			name:   "warns and leaves the container when the rename back fails",
+			source: renamed(),
+			expect: func(client *mockRestart.MockClient, source *container.Container) {
+				client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(nil, notFound).Once()
+				client.EXPECT().RenameContainer(mock.Anything, source, "vpn").Return(errors.New("rename failed")).Once()
+			},
+			wantWarn: []string{logging.ReplacedNameNotRestored},
+		},
+		{
+			name:   "leaves a container of another scope",
+			source: renamed(containerfixture.WithLabels(map[string]string{labels.Scope: "other"})),
+			expect: func(*mockRestart.MockClient, *container.Container) {},
+		},
+		{
+			name:   "recovers a monitor-only container",
+			source: renamed(containerfixture.WithLabels(map[string]string{labels.MonitorOnly: "true"})),
+			expect: func(client *mockRestart.MockClient, source *container.Container) {
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(nil, notFound).Once(),
+					client.EXPECT().RenameContainer(mock.Anything, source, "vpn").Return(nil).Once(),
+				)
+			},
+			wantRecovered: true,
+			wantInfo:      []string{logging.ReplacedNameRestored},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := mockRestart.NewMockClient(t)
+			tt.expect(client, tt.source)
+
+			log, logs := logcapture.NewJSON(zerolog.DebugLevel)
+
+			recovered := RecoverReplaced(log, t.Context(), client, []*container.Container{tt.source, db}, updateParams.Params{})
+
+			assert.Equal(t, tt.wantRecovered, recovered)
+			assert.Equal(t, tt.wantInfo, logcapture.Messages(t, logs.String(), "info"))
+			assert.Equal(t, tt.wantWarn, logcapture.Messages(t, logs.String(), "warn"))
 		})
 	}
 }

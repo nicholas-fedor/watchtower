@@ -13,9 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	cerrdefs "github.com/containerd/errdefs"
+	dockerContainer "github.com/moby/moby/api/types/container"
 
 	composeApply "github.com/nicholas-fedor/watchtower/internal/compose/apply"
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/git"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
@@ -135,6 +137,111 @@ func TestUpdate_ListingFailure(t *testing.T) {
 	require.EqualError(t, err, listErr.Error())
 	assert.Nil(t, report)
 	assert.Nil(t, cleanupImages)
+}
+
+// TestUpdate_RecoversContainersLeftRenamed verifies that a session lists the
+// containers again after a container left under its temporary name takes its
+// own name back, since the first listing names it and its joiners by the
+// temporary name. A name filter for the container's own name then selects it,
+// and the session checks it for an update.
+func TestUpdate_RecoversContainersLeftRenamed(t *testing.T) {
+	t.Parallel()
+
+	running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
+	renamed := modelfixture.Container(
+		containerfixture.WithName("/vpn-replaced-vpn-id"),
+		containerfixture.WithID("vpn-id"),
+		running,
+	)
+	restored := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"), running)
+
+	client := newMockClient(t)
+	mock.InOrder(
+		client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{renamed}, nil).Once(),
+		client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).
+			Return(nil, cerrdefs.ErrNotFound.WithMessage("No such container: vpn")).Once(),
+		client.EXPECT().RenameContainer(mock.Anything, renamed, "vpn").Return(nil).Once(),
+		client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{restored}, nil).Once(),
+		client.EXPECT().IsContainerStale(mock.Anything, restored, mock.Anything).
+			Return(false, container.ImageID(""), "", nil).Once(),
+	)
+
+	log := newTestLogger(t)
+	filter, _, err := filters.BuildFilter(log, []string{"vpn"}, nil, nil, nil, nil, nil, false, "")
+	require.NoError(t, err)
+
+	report, _, err := update(log, t.Context(), client, updateParams.Params{Filter: filter}, ratelimit.New())
+	require.NoError(t, err)
+
+	scanned := make([]container.ContainerID, 0, 1)
+	for _, status := range report.Scanned() {
+		scanned = append(scanned, status.ID())
+	}
+
+	assert.Equal(t, []container.ContainerID{restored.ID()}, scanned)
+}
+
+// TestUpdate_LeavesContainersUnderTemporaryName verifies that a session does
+// not update a container that recovery left under its temporary name, here
+// because a started container has its name. The session's filter leaves the
+// container out, and the strict client mock fails the test on any update call.
+func TestUpdate_LeavesContainersUnderTemporaryName(t *testing.T) {
+	t.Parallel()
+
+	running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
+	renamed := modelfixture.Container(
+		containerfixture.WithName("/vpn-replaced-vpn-id"),
+		containerfixture.WithID("vpn-id"),
+		running,
+	)
+	holder := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("other-vpn"), running)
+
+	client := newMockClient(t)
+	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{renamed}, nil).Once()
+	client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(holder, nil).Once()
+
+	log := newTestLogger(t)
+	filter, _, err := filters.BuildFilter(log, nil, nil, nil, nil, nil, nil, false, "")
+	require.NoError(t, err)
+
+	report, _, err := update(log, t.Context(), client, updateParams.Params{Filter: filter}, ratelimit.New())
+	require.NoError(t, err)
+	assert.Empty(t, report.Scanned())
+}
+
+// TestUpdate_OldInstanceLeavesContainersRenamed verifies that an old
+// Watchtower instance does not recover a container under its temporary name,
+// since the current instance may be replacing it. The strict client mock
+// fails the test on any inspect or rename.
+func TestUpdate_OldInstanceLeavesContainersRenamed(t *testing.T) {
+	t.Parallel()
+
+	const oldID = "01d0000000000000000000000000000000000000000000000000000000000000"
+
+	running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
+	oldSelf := modelfixture.Container(
+		containerfixture.WithName("/watchtower-old-01d000000000"),
+		containerfixture.WithID(oldID),
+		containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"}),
+		running,
+	)
+	renamed := modelfixture.Container(
+		containerfixture.WithName("/vpn-replaced-vpn-id"),
+		containerfixture.WithID("vpn-id"),
+		running,
+	)
+
+	client := newMockClient(t)
+	client.EXPECT().ListContainers(mock.Anything, mock.Anything).
+		Return([]*container.Container{oldSelf, renamed}, nil).Once()
+	client.EXPECT().ListLabeledContainers(mock.Anything, labels.Watchtower).
+		Return([]*container.Container{oldSelf}, nil).Once()
+	client.EXPECT().SetRestartPolicy(mock.Anything, oldSelf.ID(),
+		dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyDisabled}).Return(nil).Once()
+
+	_, _, err := update(newTestLogger(t), t.Context(), client,
+		updateParams.Params{CurrentContainerID: container.ContainerID(oldID)}, ratelimit.New())
+	require.ErrorIs(t, err, errOldSelfDetected)
 }
 
 // TestCurrentOldInstance verifies that the current container is returned

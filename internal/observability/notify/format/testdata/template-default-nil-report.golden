@@ -62,6 +62,8 @@ Starting Watchtower ephemeral self-update
 Failed to clean up ephemeral orchestrator after start failure: Error response from daemon: removal of container 0dd0dd000000 is already in progress
 Could not update container. Its configuration cannot be recreated: no image info available
 Could not inspect a container Compose created. It may lose its network if it joins a recreated container: failed to inspect container: daemon unavailable
+Restored container name after an interrupted update
+Could not restore container name after an interrupted update: failed to rename container: Conflict. The container name "/vpn" is already in use
 Skipping container update (a container that depends on it is not recreated)
 Unrecognized message with fields
 Unrecognized message without fields

@@ -1919,6 +1919,54 @@ func TestContainer_OldName(t *testing.T) {
 	assert.True(t, IsOldContainer(c.OldWatchtowerName()))
 }
 
+// TestContainer_NameBeforeReplacement verifies that a container's own name is
+// read back only from its temporary name, which ends in the container's own
+// short ID.
+func TestContainer_NameBeforeReplacement(t *testing.T) {
+	t.Parallel()
+
+	const id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	tests := []struct {
+		name      string
+		givenName string
+		wantName  string
+		wantFound bool
+	}{
+		{name: "temporary name", givenName: "/vpn-replaced-0123456789ab", wantName: "vpn", wantFound: true},
+		{name: "name with a hyphen", givenName: "/my-vpn-replaced-0123456789ab", wantName: "my-vpn", wantFound: true},
+		{name: "own name", givenName: "/vpn"},
+		{name: "another container's short ID", givenName: "/vpn-replaced-ba9876543210"},
+		{name: "old Watchtower name", givenName: "/watchtower-old-0123456789ab"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := MockContainer(containerfixture.WithID(id), containerfixture.WithName(tt.givenName))
+
+			name, found := c.NameBeforeReplacement()
+			assert.Equal(t, tt.wantFound, found)
+
+			if tt.wantFound {
+				assert.Equal(t, tt.wantName, name)
+			}
+		})
+	}
+
+	t.Run("round trip", func(t *testing.T) {
+		t.Parallel()
+
+		source := MockContainer(containerfixture.WithID(id), containerfixture.WithName("/vpn"))
+		renamed := MockContainer(containerfixture.WithID(id), containerfixture.WithName("/"+source.ReplacedName()))
+
+		name, found := renamed.NameBeforeReplacement()
+		require.True(t, found)
+		assert.Equal(t, "vpn", name)
+	})
+}
+
 // TestNormalizeContainerName_WithLeadingSlash verifies that NormalizeContainerName removes leading slash.
 func TestNormalizeContainerName_WithLeadingSlash(t *testing.T) {
 	t.Parallel()
