@@ -154,7 +154,8 @@ func expectHandoff(client *mockSelfupdate.MockHandoffClient, old *container.Cont
 //   - its steps run in order
 //   - a failed stop or create leaves the old container in charge
 //   - the replacement uses the new image and the container chain
-//   - a rebind keeps the image the old container runs
+//   - a recreation because of another container keeps the image the old
+//     container runs
 //   - old image cleanup tolerates an image in use or already gone
 func Test_orchestrateSelfUpdate(t *testing.T) {
 	t.Parallel()
@@ -246,11 +247,10 @@ func Test_orchestrateSelfUpdate(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// A new image that is the ID of the image the old container runs comes
-	// from a rebind. The test expects the old container to be rebound with its
-	// image reference unchanged, because the replacement of a rebound container
-	// keeps the image it runs.
-	t.Run("rebinds the old container when the new image is the image it runs", func(t *testing.T) {
+	// A new image that is the ID of the image the old container runs means
+	// another container caused the recreation. The replacement then keeps
+	// that image under the old container's unchanged image reference.
+	t.Run("keeps the image the old container runs when the new image is its ID", func(t *testing.T) {
 		t.Parallel()
 
 		old := createEphemeralHandoffContainer("wt-old-rebind", nil)
@@ -259,7 +259,7 @@ func Test_orchestrateSelfUpdate(t *testing.T) {
 		calls.start.Run(func(args mock.Arguments) {
 			created, ok := args.Get(1).(*container.Container)
 			require.True(t, ok)
-			assert.True(t, created.IsRebinding())
+			assert.True(t, created.RestartsForAnother())
 			assert.Equal(t, "watchtower:v1", created.ImageName())
 		})
 		expectHandoffFinish(client, old)

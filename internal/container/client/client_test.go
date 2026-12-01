@@ -400,7 +400,7 @@ func TestClient(t *testing.T) {
 			})
 		})
 
-		t.Run("removing a rebound container with remove-volumes", func(t *testing.T) {
+		t.Run("removing a container recreated for another container with remove-volumes", func(t *testing.T) {
 			t.Parallel()
 
 			t.Run("should keep its volumes for the replacement", func(t *testing.T) {
@@ -410,12 +410,12 @@ func TestClient(t *testing.T) {
 				api.EXPECT().ContainerRemove(mock.Anything, mockContainerID, dockerClient.ContainerRemoveOptions{Force: true}).
 					Return(dockerClient.ContainerRemoveResult{}, nil).Once()
 
-				rebound := modelfixture.Container(containerfixture.WithContainerState(dockerContainer.State{Running: false}))
-				rebound.SetRebinding(true)
+				linked := modelfixture.Container(containerfixture.WithContainerState(dockerContainer.State{Running: false}))
+				linked.SetLinkedToRestarting(true)
 
 				client := &Client{log: newTestLogger(t), api: api, RemoveVolumes: true}
 
-				err := client.StopAndRemoveContainer(t.Context(), rebound, time.Second)
+				err := client.StopAndRemoveContainer(t.Context(), linked, time.Second)
 				require.NoError(t, err)
 			})
 		})
