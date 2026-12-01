@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Tune Vale for the project's comment and docs conventions by @nicholas-fedor in [#4090](https://github.com/nicholas-fedor/watchtower/pull/4090)
 - Update golang.org/x/tools digest to 1b5121d by @renovate[bot] in [#4079](https://github.com/nicholas-fedor/watchtower/pull/4079)
 - Update google.golang.org/genproto/googleapis/rpc digest to 828f6ef by @renovate[bot] in [#4083](https://github.com/nicholas-fedor/watchtower/pull/4083)
 - Update module github.com/gofiber/schema to v1.11.1 by @renovate[bot] in [#4084](https://github.com/nicholas-fedor/watchtower/pull/4084)
