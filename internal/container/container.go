@@ -161,15 +161,15 @@ func (c *Container) SetRebinding(value bool) {
 // KeepsAnonymousVolumes reports whether the container's replacement mounts its
 // anonymous volumes, so removing the container must keep them.
 //
-// A rebound container keeps them. A running container with AutoRemove set
-// keeps none, because the daemon removes its anonymous volumes when it removes
-// the stopped container. Mounting one by name would create a new, empty named
-// volume.
+// A container recreated because of another container keeps them. A running
+// container with AutoRemove set keeps none, because the daemon removes its
+// anonymous volumes when it removes the stopped container. Mounting one by
+// name would create a new, empty named volume.
 //
 // Returns:
 //   - bool: True when the replacement mounts the container's anonymous volumes.
 func (c *Container) KeepsAnonymousVolumes() bool {
-	return c.IsRebinding() && !c.RemovedOnStop()
+	return c.RestartsForAnother() && !c.RemovedOnStop()
 }
 
 // VolumesFromDestinations returns the mount destinations of the containers

@@ -72,8 +72,8 @@ var (
 // CreateTarget creates a new container based on the source container's
 // configuration but does not start it. It applies the provided network configuration,
 // renames the container, and attaches additional networks for legacy API versions.
-// A container rebound to a recreated container's network keeps the image it
-// runs and its anonymous volumes.
+// A container recreated because of another container keeps the image it runs
+// and its anonymous volumes.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -108,12 +108,11 @@ func CreateTarget(log *zerolog.Logger,
 	config := sourceContainer.GetCreateConfig()
 	hostConfig := sourceContainer.GetCreateHostConfig()
 
-	// A container recreated only to join a recreated container's network
-	// namespace changes nothing else, so its Compose image label still names
-	// its image. A rebound container with AutoRemove keeps the volumes an
-	// earlier recreation mounted by name, since Docker does not remove those
-	// with it.
-	if sourceContainer.IsRebinding() {
+	// A container recreated because of another container is not updated, so
+	// its Compose image label still names its image. One with AutoRemove keeps
+	// the volumes an earlier recreation mounted by name, since Docker does not
+	// remove those with it.
+	if sourceContainer.RestartsForAnother() {
 		keepRunningImage(ctx, api, clog, sourceContainer, config)
 
 		if sourceContainer.KeepsAnonymousVolumes() {
@@ -291,7 +290,7 @@ func keepRunningImage(
 		Err(err).
 		Str("image", config.Image).
 		Str("image_id", info.Image).
-		Msg("Image reference no longer names the running image. Recreating the rebound container from its image ID")
+		Msg("Image reference no longer names the running image. Recreating the container from its image ID")
 
 	if _, ok := config.Labels[labels.ZodiacOriginalImage]; !ok {
 		if config.Labels == nil {
@@ -428,7 +427,7 @@ func keepAnonymousVolumes(
 		clog.Debug().
 			Str("volume", volume.Volume).
 			Str("destination", volume.Destination).
-			Msg("Keeping anonymous volume for rebound container")
+			Msg("Keeping anonymous volume")
 	}
 
 	writeKeptVolumes(clog, config, record)

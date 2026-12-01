@@ -145,7 +145,8 @@ A [named volume](https://docs.docker.com/engine/storage/volumes/){target="_blank
 Docker gives each container a fresh anonymous volume for every `VOLUME` an image declares. Watchtower therefore creates a new empty one on each update.
 Only the files named by the copy-file label are written back into it. Everything else under that path is discarded.
 
-A container recreated only because it joins the network of a recreated container keeps its anonymous volumes instead (see [Linked Containers](../linked-containers/index.md)).
+A container that Watchtower recreates without an update keeps its anonymous volumes instead, such as a dependent of an updated container (see [Linked Containers](../linked-containers/index.md)).
+One that runs with the Docker `AutoRemove` option does not, since Docker removes those volumes when the container stops.
 
 The [`--remove-volumes`](../../configuration/update-behavior/index.md#remove_anonymous_volumes){target="_blank" rel="noopener noreferrer"} flag deletes the previous anonymous volume after an update, which also removes the labeled files it held.
 

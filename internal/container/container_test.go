@@ -1994,23 +1994,27 @@ func TestContainer_ToRestart(t *testing.T) {
 	}
 }
 
-// TestContainer_KeepsAnonymousVolumes verifies that only a rebound container
-// keeps its anonymous volumes, unless it runs with AutoRemove set, since the
-// daemon then removes them with the stopped container.
+// TestContainer_KeepsAnonymousVolumes verifies that a container recreated
+// because of another container keeps its anonymous volumes, unless it runs
+// with AutoRemove set, since the daemon then removes them with the stopped
+// container.
 func TestContainer_KeepsAnonymousVolumes(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name       string
+		linked     bool
 		rebinding  bool
 		autoRemove bool
 		running    bool
 		want       bool
 	}{
 		{name: "rebound", rebinding: true, want: true},
+		{name: "linked restart", linked: true, want: true},
+		{name: "linked restart and running with AutoRemove", linked: true, autoRemove: true, running: true, want: false},
 		{name: "rebound and stopped with AutoRemove", rebinding: true, autoRemove: true, want: true},
 		{name: "rebound and running with AutoRemove", rebinding: true, autoRemove: true, running: true, want: false},
-		{name: "not rebound", want: false},
+		{name: "not recreated for another container", want: false},
 	}
 
 	for _, tt := range tests {
@@ -2021,6 +2025,7 @@ func TestContainer_KeepsAnonymousVolumes(t *testing.T) {
 				containerfixture.WithAutoRemove(tt.autoRemove),
 				containerfixture.WithContainerState(dockerContainer.State{Running: tt.running}),
 			)
+			c.SetLinkedToRestarting(tt.linked)
 			c.SetRebinding(tt.rebinding)
 			assert.Equal(t, tt.want, c.KeepsAnonymousVolumes())
 		})

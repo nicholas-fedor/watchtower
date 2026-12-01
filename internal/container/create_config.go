@@ -203,8 +203,8 @@ func (c *Container) GetCreateHostConfig() *dockerContainer.HostConfig {
 		hostConfig.VolumesFrom = volumesFromCopy
 	}
 
-	// Recreation can rewrite binds and mounts, such as to keep a rebound
-	// container's anonymous volumes.
+	// Recreation can rewrite binds and mounts to keep the anonymous volumes
+	// of a container recreated because of another container.
 	hostConfig.Binds = slices.Clone(hostConfig.Binds)
 	hostConfig.Mounts = slices.Clone(hostConfig.Mounts)
 

@@ -171,10 +171,10 @@ func StartOrchestrator(log *zerolog.Logger, ctx context.Context,
 	defer cancelDetached()
 
 	// The image name from the source container reflects the latest pulled
-	// image. A rebound container keeps the image it runs, and the orchestrator
-	// receives that image's ID instead.
+	// image. A container recreated because of another container keeps the
+	// image it runs, and the orchestrator receives that image's ID instead.
 	newImage := sourceContainer.ImageName()
-	if info := sourceContainer.ContainerInfo(); sourceContainer.IsRebinding() && info != nil && info.Image != "" {
+	if info := sourceContainer.ContainerInfo(); sourceContainer.RestartsForAnother() && info != nil && info.Image != "" {
 		newImage = info.Image
 	}
 
@@ -384,8 +384,8 @@ func readOrchestratorEnv() (orchestratorEnv, error) {
 //
 // Sequence:
 //  1. Inspect the old container and propagate the chain label.
-//  2. Pin Config.Image to newImage for create, or rebind the old container
-//     when newImage is the ID of the image it runs. Point the replacement at
+//  2. Pin Config.Image to newImage for create, or keep the image the old
+//     container runs when newImage is its ID. Point the replacement at
 //     the network container by name when its ID names a removed container.
 //  3. Stop the old container (frees host ports).
 //  4. Rename the stopped old container off the original name.
@@ -432,11 +432,11 @@ func orchestrateSelfUpdate(log *zerolog.Logger, ctx context.Context,
 	oldImageID := oldContainer.ImageID()
 	oldImageName := oldContainer.ImageName()
 
-	// A new image that is the ID of the image the old container runs comes
-	// from a rebind. The replacement then keeps that image, as the
-	// replacement of any rebound container does.
+	// A new image that is the ID of the image the old container runs means
+	// another container caused the recreation. Marking the old container as
+	// linked to a restarting container makes its replacement keep that image.
 	if info := oldContainer.ContainerInfo(); info != nil && env.newImage == info.Image {
-		oldContainer.SetRebinding(true)
+		oldContainer.SetLinkedToRestarting(true)
 	} else {
 		pinContainerCreateImage(oldContainer, env.newImage, clog)
 	}

@@ -224,37 +224,50 @@ func TestCreateTargetContainer(t *testing.T) {
 		assert.Contains(t, logOutput.String(),
 			"Using full network config for API version >= 1.44 or single network")
 	})
-	// An ordinary recreation of a container rebound earlier mounts its kept
-	// volumes anonymously again.
-	t.Run("should keep a rebound container's image and anonymous volumes", func(t *testing.T) {
+	// A rebound container and a linked restart both keep their image and
+	// anonymous volumes, since neither is an update. An ordinary recreation of
+	// a container that kept its volumes earlier mounts them anonymously again.
+	t.Run("should keep the image and anonymous volumes of a container recreated for another container", func(t *testing.T) {
 		t.Parallel()
 
 		tests := []struct {
 			name      string
 			rebinding bool
-			image     string
+			linked    bool
+			// keeps reports whether the recreation keeps the image and the
+			// anonymous volumes.
+			keeps bool
+			image string
 			// label is the Zodiac original-image label, empty for none.
 			label string
-			// recorded reports whether an earlier rebind kept the volume
-			// by name.
+			// recorded reports whether an earlier recreation kept the
+			// volume by name.
 			recorded bool
 			binds    []string
 		}{
 			{
 				name:      "rebound container",
 				rebinding: true,
+				keeps:     true,
 				image:     "sha256:running",
 				label:     "example/app:latest",
 				binds:     []string{"anonymous-data:/data:nocopy"},
 			},
-			{name: "other container", rebinding: false, image: "example/app:latest", label: "", binds: nil},
 			{
-				name:      "container rebound earlier",
-				rebinding: false,
-				recorded:  true,
-				image:     "example/app:latest",
-				label:     "",
-				binds:     []string{},
+				name:   "linked restart",
+				linked: true,
+				keeps:  true,
+				image:  "sha256:running",
+				label:  "example/app:latest",
+				binds:  []string{"anonymous-data:/data:nocopy"},
+			},
+			{name: "other container", image: "example/app:latest", label: "", binds: nil},
+			{
+				name:     "container that kept its volumes earlier",
+				recorded: true,
+				image:    "example/app:latest",
+				label:    "",
+				binds:    []string{},
 			},
 		}
 
@@ -281,11 +294,12 @@ func TestCreateTargetContainer(t *testing.T) {
 				log, _ := logcapture.New(zerolog.DebugLevel)
 				source := modelfixture.Container(updates...)
 				source.SetRebinding(tt.rebinding)
+				source.SetLinkedToRestarting(tt.linked)
 
-				// The strict mock fails when a container that is not rebound
-				// inspects its image reference.
+				// The strict mock fails when a container that does not keep
+				// its image inspects its image reference.
 				api := mockContainer.NewMockAPIClient(t)
-				if tt.rebinding {
+				if tt.keeps {
 					api.EXPECT().ImageInspect(mock.Anything, "example/app:latest").
 						Return(dockerClient.ImageInspectResult{ID: "sha256:newer"}, nil).Once()
 				}
@@ -312,7 +326,7 @@ func TestCreateTargetContainer(t *testing.T) {
 				assert.Equal(t, tt.image, created.Config.Image)
 				assert.Equal(t, tt.label, created.Config.Labels[labels.ZodiacOriginalImage])
 				assert.Equal(t, tt.binds, created.HostConfig.Binds)
-				assert.Equal(t, tt.rebinding, created.Config.Labels[labels.KeptVolumes] != "")
+				assert.Equal(t, tt.keeps, created.Config.Labels[labels.KeptVolumes] != "")
 			})
 		}
 	})
