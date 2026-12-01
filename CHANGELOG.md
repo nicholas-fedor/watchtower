@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Remove kept volumes with remove-volumes by @nicholas-fedor in [#4097](https://github.com/nicholas-fedor/watchtower/pull/4097)
 - Keep the image and anonymous volumes of linked restarts by @nicholas-fedor in [#4095](https://github.com/nicholas-fedor/watchtower/pull/4095)
 - Self-update watchtower behind a recreated container by @nicholas-fedor in [#4092](https://github.com/nicholas-fedor/watchtower/pull/4092)
 - Keep containers in place for dependents that are not recreated by @nicholas-fedor in [#4077](https://github.com/nicholas-fedor/watchtower/pull/4077)
@@ -25,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update golang.org/x/exp digest to 3a02d0e by @renovate[bot] in [#4098](https://github.com/nicholas-fedor/watchtower/pull/4098)
 - Update golang.org/x/tools digest to ddc11b0 by @renovate[bot] in [#4089](https://github.com/nicholas-fedor/watchtower/pull/4089)
 - Tune Vale for the project's comment and docs conventions by @nicholas-fedor in [#4090](https://github.com/nicholas-fedor/watchtower/pull/4090)
 - Update golang.org/x/tools digest to 1b5121d by @renovate[bot] in [#4079](https://github.com/nicholas-fedor/watchtower/pull/4079)
