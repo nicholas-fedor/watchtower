@@ -34,17 +34,6 @@ const (
 	manifestsMinAPIVersion = "1.48"
 )
 
-// How a container declared an anonymous volume that a recreation kept.
-const (
-	// keptAsBind is a bind of the destination alone.
-	keptAsBind = "bind"
-	// keptAsMount is a volume mount without a source.
-	keptAsMount = "mount"
-	// keptAsVolume is a volume the container has without a bind or mount,
-	// such as one its image declares.
-	keptAsVolume = "volume"
-)
-
 // Errors for creating and renaming replacement containers.
 var (
 	// errInspectImageFailed indicates a failure to inspect an image from the Docker daemon.
@@ -363,7 +352,7 @@ func keepAnonymousVolumes(
 
 		declared[path.Clean(bind)] = true
 		hostConfig.Binds[i] = name + ":" + bind + ":nocopy"
-		record = append(record, container.KeptVolume{Destination: bind, Volume: name, Form: keptAsBind, NoCopy: false})
+		record = append(record, container.KeptVolume{Destination: bind, Volume: name, Form: container.KeptAsBind, NoCopy: false})
 	}
 
 	for i, declaredMount := range hostConfig.Mounts {
@@ -378,7 +367,7 @@ func keepAnonymousVolumes(
 			record = append(record, container.KeptVolume{
 				Destination: declaredMount.Target,
 				Volume:      volumeAt[target],
-				Form:        keptAsMount,
+				Form:        container.KeptAsMount,
 				NoCopy:      options.NoCopy,
 			})
 
@@ -404,7 +393,7 @@ func keepAnonymousVolumes(
 		record = append(record, container.KeptVolume{
 			Destination: point.Destination,
 			Volume:      point.Name,
-			Form:        keptAsVolume,
+			Form:        container.KeptAsVolume,
 			NoCopy:      false,
 		})
 	}
@@ -451,7 +440,7 @@ func restoreAnonymousVolumes(
 		}
 
 		switch volume.Form {
-		case keptAsMount:
+		case container.KeptAsMount:
 			for i, declaredMount := range hostConfig.Mounts {
 				if declaredMount.Type == dockerMount.TypeVolume && names(declaredMount.Source, declaredMount.Target) {
 					options := volumeOptions(declaredMount)
@@ -460,7 +449,7 @@ func restoreAnonymousVolumes(
 					hostConfig.Mounts[i].VolumeOptions = &options
 				}
 			}
-		case keptAsBind, keptAsVolume:
+		case container.KeptAsBind, container.KeptAsVolume:
 			// A bind of the destination alone declares it again. A volume
 			// the container declared neither way needs no bind.
 			binds := hostConfig.Binds[:0]
@@ -471,7 +460,7 @@ func restoreAnonymousVolumes(
 				switch {
 				case !ok || !names(parsed.Source, parsed.Destination):
 					binds = append(binds, bind)
-				case volume.Form == keptAsBind:
+				case volume.Form == container.KeptAsBind:
 					binds = append(binds, volume.Destination)
 				default:
 				}

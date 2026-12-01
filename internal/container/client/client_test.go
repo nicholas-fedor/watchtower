@@ -2975,23 +2975,29 @@ func TestGetCurrentWatchtowerContainer_Retries(t *testing.T) {
 func TestClient_StopAndRemoveContainer_keptVolumes(t *testing.T) {
 	t.Parallel()
 
-	// recorded returns a stopped container that mounts three kept volumes its
-	// label records, followed by updates.
-	recorded := func(updates ...containerfixture.Update) *container.Container {
-		updates = append([]containerfixture.Update{
-			containerfixture.WithContainerState(dockerContainer.State{Running: false}),
-			containerfixture.WithLabels(map[string]string{labels.KeptVolumes: `[
+	// keptVolumes are the updates for a stopped container that mounts three
+	// kept volumes its label records.
+	keptVolumes := []containerfixture.Update{
+		containerfixture.WithContainerState(dockerContainer.State{Running: false}),
+		containerfixture.WithLabels(map[string]string{labels.KeptVolumes: `[
 				{"destination": "/data", "volume": "anonymous-data", "form": "volume"},
 				{"destination": "/cache", "volume": "anonymous-cache", "form": "bind"},
 				{"destination": "/state", "volume": "anonymous-state", "form": "mount"}]`}),
-			containerfixture.WithInspectMounts([]dockerContainer.MountPoint{
-				{Type: dockerMount.TypeVolume, Name: "anonymous-data", Destination: "/data"},
-				{Type: dockerMount.TypeVolume, Name: "anonymous-cache", Destination: "/cache"},
-				{Type: dockerMount.TypeVolume, Name: "anonymous-state", Destination: "/state"},
-			}),
-		}, updates...)
+		containerfixture.WithBinds([]string{"anonymous-data:/data:nocopy", "anonymous-cache:/cache:nocopy"}),
+		containerfixture.WithMounts([]dockerMount.Mount{
+			{Type: dockerMount.TypeVolume, Source: "anonymous-state", Target: "/state"},
+		}),
+		containerfixture.WithInspectMounts([]dockerContainer.MountPoint{
+			{Type: dockerMount.TypeVolume, Name: "anonymous-data", Destination: "/data"},
+			{Type: dockerMount.TypeVolume, Name: "anonymous-cache", Destination: "/cache"},
+			{Type: dockerMount.TypeVolume, Name: "anonymous-state", Destination: "/state"},
+		}),
+	}
 
-		return modelfixture.Container(updates...)
+	// recorded returns a container built from the kept-volume updates,
+	// followed by updates.
+	recorded := func(updates ...containerfixture.Update) *container.Container {
+		return modelfixture.Container(append(slices.Clone(keptVolumes), updates...)...)
 	}
 
 	// runningAutoRemove are the updates for a running container that Docker
@@ -3047,6 +3053,20 @@ func TestClient_StopAndRemoveContainer_keptVolumes(t *testing.T) {
 		assert.Contains(t, logOutput.String(), "Removed kept volume")
 		assert.Contains(t, logOutput.String(), "Failed to remove kept volume")
 		assert.Contains(t, logOutput.String(), "Kept volume already removed")
+	})
+
+	t.Run("leaves them when the image's labels are unknown", func(t *testing.T) {
+		t.Parallel()
+
+		log, logOutput := logcapture.New(zerolog.DebugLevel)
+		api := newDockerAPI(t)
+		expectRemove(api, true, nil)
+
+		client := &Client{log: log, api: api, RemoveVolumes: true}
+
+		err := client.StopAndRemoveContainer(t.Context(), modelfixture.ContainerWithoutImageInfo(keptVolumes...), time.Second)
+		require.NoError(t, err)
+		assert.Contains(t, logOutput.String(), "Leaving kept volumes, since the image's labels are unknown")
 	})
 
 	t.Run("keeps them without remove-volumes", func(t *testing.T) {

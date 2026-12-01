@@ -752,6 +752,14 @@ func removeKeptVolumes(log *zerolog.Logger,
 		Logger()
 	clog := &clogVal
 
+	// Without the image's labels, nothing tells a record the image supplies
+	// apart from one a recreation wrote.
+	if image := removed.ImageInfo(); image == nil || image.Config == nil {
+		clog.Debug().Msg("Leaving kept volumes, since the image's labels are unknown")
+
+		return
+	}
+
 	// Docker deletes a removed container from its store before it releases
 	// the container's volumes, and wakes a wait for the removal only after
 	// both. A wait that no longer finds the container can return between

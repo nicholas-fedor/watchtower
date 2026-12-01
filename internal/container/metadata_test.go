@@ -3,6 +3,7 @@ package container
 import (
 	"bytes"
 	"math"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -1547,7 +1548,8 @@ func TestContainer_SuccessorChain(t *testing.T) {
 // recorded volumes the container mounts there, and that a missing, unreadable
 // or image-supplied label reads as none. The method leaves out a recorded
 // volume the container does not mount at its destination, since anyone can
-// set the label.
+// set the label, and one that a recreation would still mount by name, since
+// the host config names it elsewhere or in another form.
 func TestContainer_KeptVolumes(t *testing.T) {
 	t.Parallel()
 
@@ -1561,6 +1563,14 @@ func TestContainer_KeptVolumes(t *testing.T) {
 		{Type: dockerMount.TypeVolume, Name: "anonymous-cache", Destination: "/cache"},
 	}
 
+	// binds and volumeMounts declare both recorded volumes as a recreation
+	// that kept them does.
+	binds := []string{"anonymous-data:/data:nocopy"}
+	volumeMounts := []dockerMount.Mount{{Type: dockerMount.TypeVolume, Source: "anonymous-cache", Target: "/cache/"}}
+
+	// cacheOnly is the recorded cache volume alone.
+	cacheOnly := []KeptVolume{{Destination: "/cache/", Volume: "anonymous-cache", Form: "mount", NoCopy: true}}
+
 	tests := []struct {
 		// name is the subtest name.
 		name string
@@ -1568,18 +1578,24 @@ func TestContainer_KeptVolumes(t *testing.T) {
 		label string
 		// mounts are the container's mount points.
 		mounts []dockerContainer.MountPoint
+		// binds are the host config binds.
+		binds []string
+		// volumeMounts are the host config mounts.
+		volumeMounts []dockerMount.Mount
 		// imageLabel is the kept-volumes label the image supplies, or empty.
 		imageLabel string
 		// want is the volumes the label reads as.
 		want []KeptVolume
 	}{
-		{name: "no label", mounts: mounts},
-		{name: "unreadable label", label: "not json", mounts: mounts},
-		{name: "supplied by the image", label: recorded, mounts: mounts, imageLabel: recorded},
+		{name: "no label", mounts: mounts, binds: binds, volumeMounts: volumeMounts},
+		{name: "unreadable label", label: "not json", mounts: mounts, binds: binds, volumeMounts: volumeMounts},
+		{name: "supplied by the image", label: recorded, mounts: mounts, binds: binds, volumeMounts: volumeMounts, imageLabel: recorded},
 		{
-			name:   "recorded volumes",
-			label:  recorded,
-			mounts: mounts,
+			name:         "recorded volumes",
+			label:        recorded,
+			mounts:       mounts,
+			binds:        binds,
+			volumeMounts: volumeMounts,
 			want: []KeptVolume{
 				{Destination: "/data", Volume: "anonymous-data", Form: "bind", NoCopy: false},
 				{Destination: "/cache/", Volume: "anonymous-cache", Form: "mount", NoCopy: true},
@@ -1593,9 +1609,31 @@ func TestContainer_KeptVolumes(t *testing.T) {
 				{Type: dockerMount.TypeVolume, Name: "anonymous-cache", Destination: "/cache"},
 				{Type: dockerMount.TypeBind, Source: "/srv/data", Destination: "/data"},
 			},
-			want: []KeptVolume{
-				{Destination: "/cache/", Volume: "anonymous-cache", Form: "mount", NoCopy: true},
-			},
+			binds:        binds,
+			volumeMounts: volumeMounts,
+			want:         cacheOnly,
+		},
+		{
+			name:         "a volume the host config does not name",
+			label:        recorded,
+			mounts:       mounts,
+			volumeMounts: volumeMounts,
+			want:         cacheOnly,
+		},
+		{
+			name:         "a volume the host config also names elsewhere",
+			label:        recorded,
+			mounts:       mounts,
+			binds:        []string{"anonymous-data:/data:nocopy", "anonymous-data:/backup"},
+			volumeMounts: volumeMounts,
+			want:         cacheOnly,
+		},
+		{
+			name:         "a volume declared in another form than recorded",
+			label:        recorded,
+			mounts:       mounts,
+			volumeMounts: append(slices.Clone(volumeMounts), dockerMount.Mount{Type: dockerMount.TypeVolume, Source: "anonymous-data", Target: "/data"}),
+			want:         cacheOnly,
 		},
 	}
 
@@ -1606,6 +1644,8 @@ func TestContainer_KeptVolumes(t *testing.T) {
 			c := MockContainer(
 				containerfixture.WithLabels(map[string]string{labels.KeptVolumes: tt.label}),
 				containerfixture.WithInspectMounts(tt.mounts),
+				containerfixture.WithBinds(tt.binds),
+				containerfixture.WithMounts(tt.volumeMounts),
 				containerfixture.WithImageLabels(map[string]string{labels.KeptVolumes: tt.imageLabel}),
 			)
 

@@ -924,6 +924,8 @@ func TestKeepAnonymousVolumes(t *testing.T) {
 	// the source container did, so it gets a new anonymous volume there.
 	recreated := modelfixture.Container(
 		containerfixture.WithLabels(config.Labels),
+		containerfixture.WithBinds(hostConfig.Binds),
+		containerfixture.WithMounts(hostConfig.Mounts),
 		containerfixture.WithInspectMounts(source.ContainerInfo().Mounts),
 	)
 
@@ -950,10 +952,14 @@ func TestRestoreAnonymousVolumes(t *testing.T) {
 		source := modelfixture.Container(containerfixture.WithLabels(map[string]string{
 			labels.KeptVolumes: `[{"destination": "/data", "volume": "anonymous-data", "form": "bind"},
 				{"destination": "/cache", "volume": "anonymous-cache", "form": "mount", "noCopy": true}]`,
-		}), containerfixture.WithInspectMounts([]dockerContainer.MountPoint{
-			{Type: dockerMount.TypeVolume, Name: "anonymous-data", Destination: "/data"},
-			{Type: dockerMount.TypeVolume, Name: "anonymous-cache", Destination: "/cache"},
-		}))
+		}), containerfixture.WithBinds([]string{"anonymous-data:/data:nocopy"}),
+			containerfixture.WithMounts([]dockerMount.Mount{
+				{Type: dockerMount.TypeVolume, Source: "anonymous-cache", Target: "/cache"},
+			}),
+			containerfixture.WithInspectMounts([]dockerContainer.MountPoint{
+				{Type: dockerMount.TypeVolume, Name: "anonymous-data", Destination: "/data"},
+				{Type: dockerMount.TypeVolume, Name: "anonymous-cache", Destination: "/cache"},
+			}))
 		config := source.GetCreateConfig()
 		hostConfig := &dockerContainer.HostConfig{
 			Binds:  []string{"user-data:/data", "config:/config"},
