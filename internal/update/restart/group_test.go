@@ -1005,11 +1005,11 @@ func TestRun_networkGroup(t *testing.T) {
 }
 
 // TestRun_reboundWatchtower verifies that in both restart modes the
-// self-update replaces a rebound Watchtower container once the container whose
-// network it joins has restarted. It also replaces it when Compose already
-// recreated that container, which then is not in the restart list. Without
-// either, the restart phase leaves the Watchtower container alone, since its
-// self-update would rejoin the same namespace or fail to find the container.
+// self-update replaces a rebound Watchtower container once the replacement of
+// the container whose network it joins runs. It also replaces it when Compose
+// already recreated that container, which then is not in the restart list.
+// Otherwise the restart phase leaves the Watchtower container alone, since its
+// self-update would rejoin the same namespace or fail to join the container.
 // The strict mock fails on any other call for the Watchtower container.
 func TestRun_reboundWatchtower(t *testing.T) {
 	t.Parallel()
@@ -1021,11 +1021,14 @@ func TestRun_reboundWatchtower(t *testing.T) {
 		listed bool
 		// restarts makes the recreation of vpn succeed.
 		restarts bool
+		// noRestart keeps the new VPN container from starting.
+		noRestart bool
 		// selfUpdates expects the Watchtower container's self-update.
 		selfUpdates bool
 	}{
 		{name: "network container restarted", listed: true, restarts: true, selfUpdates: true},
 		{name: "network container failed to restart", listed: true},
+		{name: "network container left stopped", listed: true, restarts: true, noRestart: true},
 		{name: "network container recreated by Compose", selfUpdates: true},
 	}
 
@@ -1055,6 +1058,8 @@ func TestRun_reboundWatchtower(t *testing.T) {
 				}
 
 				switch {
+				case tt.restarts && tt.noRestart:
+					client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once()
 				case tt.restarts:
 					client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once()
 					client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-vpn")).Return(nil).Once()
@@ -1079,6 +1084,7 @@ func TestRun_reboundWatchtower(t *testing.T) {
 					updateParams.Params{
 						RollingRestart:      rolling,
 						EphemeralSelfUpdate: true,
+						NoRestart:           tt.noRestart,
 						CurrentContainerID:  watchtower.ID(),
 					},
 					&[]cleanup.RemovedImageInfo{}, &state.Progress{})

@@ -233,7 +233,9 @@ func performRollingRestart(
 				continue
 			}
 
-			restarted = append(restarted, c)
+			if replacementStarts(c, config) {
+				restarted = append(restarted, c)
+			}
 		}
 	}
 
@@ -802,7 +804,9 @@ func restartContainersInSortedOrder(
 			continue
 		}
 
-		restarted = append(restarted, c)
+		if replacementStarts(c, config) {
+			restarted = append(restarted, c)
+		}
 
 		recordReplacement(log, c, newContainerID, renamed, cleanupImageInfos, progress)
 	}
@@ -929,14 +933,16 @@ func restartStaleContainer(
 // A container the stop phase stopped and removed needs recreating. So does
 // Watchtower's own container, which the stop phase leaves running for its
 // self-update to replace. A rebound Watchtower container whose network
-// container is in the restart list should wait until that container has
-// restarted. One that joins a container Compose already recreated should not.
+// container is in the restart list should wait until that container's
+// replacement runs. One that joins a container Compose already recreated
+// should not.
 //
 // Parameters:
 //   - c: A container marked for restart.
 //   - wasStopped: Whether the stop phase stopped and removed the container.
 //   - containers: The containers being restarted.
-//   - restarted: The containers the restart phase has restarted so far.
+//   - restarted: The containers whose replacement the restart phase has
+//     started so far.
 //
 // Returns:
 //   - bool: True when the restart phase should recreate the container.
