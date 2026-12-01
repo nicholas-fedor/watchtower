@@ -2715,6 +2715,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#watchtower_in_another_containers_network" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Watchtower in Another Container's Network
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3175,6 +3186,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#watchtower_in_another_containers_network" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Watchtower in Another Container's Network
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3296,14 +3318,15 @@ It automatically detects container dependencies through various mechanisms and u
 <p>When containers depend on each other (such as a web application depending on a database), updating them in the wrong order can cause service disruptions.</p>
 <p>Watchtower addresses this by:</p>
 <ul>
-<li><strong>Detecting dependencies</strong> through Docker links, labels, network configurations, and volumes from other containers</li>
-<li><strong>Performing topological sorting</strong> to determine the correct update order</li>
-<li><strong>Stopping containers in reverse dependency order</strong> (dependents first - i.e., web app before database)</li>
-<li><strong>Restarting containers in dependency order</strong> (dependencies first - i.e., database before web app)</li>
-<li><strong>Restarting the dependents</strong> of an updated container without updating their images</li>
-<li><strong>Recreating the containers that join a recreated container's network</strong> so they join the new one</li>
-<li><strong>Leaving a container in place</strong> while a job run, a no-restart build, or a Watchtower container that is not recreated shares its network</li>
-<li><strong>Ignoring dependencies on unmonitored containers</strong></li>
+<li>Detecting dependencies through Docker links, labels, network configurations, and volumes from other containers</li>
+<li>Sorting the containers topologically to find the update order</li>
+<li>Stopping dependents before the containers they depend on, such as a web app before its database</li>
+<li>Starting dependencies before their dependents, such as a database before its web app</li>
+<li>Restarting the dependents of an updated container without updating their images</li>
+<li>Recreating the containers that join a recreated container's network against the new container</li>
+<li>Replacing its own container through a self-update when that container shares a recreated container's network and Watchtower connects to Docker through a local socket, as <a href="#watchtower-in-another-containers-network">Watchtower in Another Container's Network</a> describes</li>
+<li>Leaving a container in place while a job run, a no-restart build, or a Watchtower container that is not recreated shares its network</li>
+<li>Ignoring dependencies on unmonitored containers</li>
 </ul>
 <h2 id="configuration">Configuration<a class="headerlink" href="#configuration" title="Permanent link">&para;</a></h2>
 <h3 id="automatic_detection">Automatic Detection<a class="headerlink" href="#automatic_detection" title="Permanent link">&para;</a></h3>
@@ -3499,6 +3522,30 @@ It automatically detects container dependencies through various mechanisms and u
 </div>
 </div>
 </div>
+<h3 id="watchtower_in_another_containers_network">Watchtower in Another Container's Network<a class="headerlink" href="#watchtower_in_another_containers_network" title="Permanent link">&para;</a></h3>
+<p>Watchtower can run in the network namespace of another container, such as a VPN client:</p>
+<div class="tabbed-set tabbed-alternate" data-tabs="7:2"><input checked="checked" id="__tabbed_7_1" name="__tabbed_7" type="radio" /><input id="__tabbed_7_2" name="__tabbed_7" type="radio" /><div class="tabbed-labels"><label for="__tabbed_7_1">Docker Compose</label><label for="__tabbed_7_2">Watchtower Behavior</label></div>
+<div class="tabbed-content">
+<div class="tabbed-block">
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="nt">services</span><span class="p">:</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">  </span><span class="nt">vpn</span><span class="p">:</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="w">    </span><span class="nt">image</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vpn-client</span>
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="w">  </span><span class="nt">watchtower</span><span class="p">:</span>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">    </span><span class="nt">image</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">nickfedor/watchtower:latest</span>
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="w">    </span><span class="nt">network_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">service:vpn</span>
+<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="w">    </span><span class="nt">volumes</span><span class="p">:</span>
+<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/var/run/docker.sock:/var/run/docker.sock</span>
+</code></pre></div>
+</div>
+<div class="tabbed-block">
+<p>When <code>vpn</code> updates in a session that can self-update, Watchtower recreates it and then replaces its own container through a self-update. The new Watchtower container joins the new <code>vpn</code> container and runs the same image as before, even when Watchtower doesn't monitor its own container or runs it as monitor-only.</p>
+</div>
+</div>
+</div>
+<div class="admonition note">
+<p class="admonition-title">Self-Update Conditions</p>
+<p>Watchtower has no network from the moment <code>vpn</code> stops until its self-update completes. As in this example, it replaces its own container this way when it connects to Docker through a local socket and the session can self-update. Otherwise, Watchtower keeps <code>vpn</code> in place. Neither a run-once session nor a Watchtower that cannot identify its own container can self-update. Notifications from the session that updates <code>vpn</code> never reach the network, while the container logs keep its log lines.</p>
+</div>
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <h3 id="common_issues">Common Issues<a class="headerlink" href="#common_issues" title="Permanent link">&para;</a></h3>
 <p>Watchtower reports each of the following dependency problems once per container.
@@ -3531,7 +3578,7 @@ A recreated container or a restart of Watchtower reports the problem again.</p>
 <h4 id="missing_dependencies">Missing Dependencies<a class="headerlink" href="#missing_dependencies" title="Permanent link">&para;</a></h4>
 <p><strong>Symptoms</strong>: Containers update out of order or fail to connect after updates.</p>
 <p><strong>Debug</strong>: Enable debug logging to see detected dependencies:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>watchtower<span class="w"> </span>--debug
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>watchtower<span class="w"> </span>--debug
 </code></pre></div>
 <p>Look for log messages like:</p>
 <ul>
@@ -3539,14 +3586,14 @@ A recreated container or a restart of Watchtower reports the problem again.</p>
 </ul>
 <h3 id="debugging_commands">Debugging Commands<a class="headerlink" href="#debugging_commands" title="Permanent link">&para;</a></h3>
 <p>Enable verbose logging to inspect dependency detection:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="w">  </span>-v<span class="w"> </span>/var/run/docker.sock:/var/run/docker.sock<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="w">  </span>nickfedor/watchtower<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="w">  </span>--debug<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="w">  </span>--run-once
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">  </span>-v<span class="w"> </span>/var/run/docker.sock:/var/run/docker.sock<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">  </span>nickfedor/watchtower<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="w">  </span>--debug<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="w">  </span>--run-once
 </code></pre></div>
 <p>Check container labels:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>docker<span class="w"> </span>inspect<span class="w"> </span>container_name<span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span><span class="s1">'.[0].Config.Labels'</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>docker<span class="w"> </span>inspect<span class="w"> </span>container_name<span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span><span class="s1">'.[0].Config.Labels'</span>
 </code></pre></div>
 
 
@@ -3570,7 +3617,7 @@ A recreated container or a restart of Watchtower reports the problem again.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 30, 2026 22:07:19 UTC"><span class="timeago" datetime="2026-11-30T22:07:19+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 30, 2026 22:07:19 UTC">2026-11-30</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 03:55:16 UTC"><span class="timeago" datetime="2026-12-01T03:55:16+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 03:55:16 UTC">2026-12-01</span>
   </span>
 
     
