@@ -2416,7 +2416,8 @@ func newRebindingContainer(running bool) *container.Container {
 
 // TestShouldRecreate verifies which containers the restart phase should
 // recreate. A rebound Watchtower container should wait until the container
-// whose network it joins has restarted.
+// whose network it joins has restarted, unless that container is not in the
+// restart list, as after Compose recreated it.
 func TestShouldRecreate(t *testing.T) {
 	t.Parallel()
 
@@ -2431,6 +2432,7 @@ func TestShouldRecreate(t *testing.T) {
 		name       string
 		c          *container.Container
 		wasStopped bool
+		containers []*container.Container
 		restarted  []*container.Container
 		want       bool
 	}{
@@ -2438,16 +2440,25 @@ func TestShouldRecreate(t *testing.T) {
 		{name: "a container that was not stopped", c: app, want: false},
 		{name: "a Watchtower container", c: watchtower, want: true},
 		{
-			name:      "a rebound Watchtower container after the container it joins",
-			c:         reboundWatchtower,
-			restarted: []*container.Container{app, vpn},
-			want:      true,
+			name:       "a rebound Watchtower container after the container it joins",
+			c:          reboundWatchtower,
+			containers: []*container.Container{app, vpn, reboundWatchtower},
+			restarted:  []*container.Container{app, vpn},
+			want:       true,
 		},
 		{
-			name:      "a rebound Watchtower container whose network container did not restart",
-			c:         reboundWatchtower,
-			restarted: []*container.Container{app},
-			want:      false,
+			name:       "a rebound Watchtower container whose network container did not restart",
+			c:          reboundWatchtower,
+			containers: []*container.Container{app, vpn, reboundWatchtower},
+			restarted:  []*container.Container{app},
+			want:       false,
+		},
+		{
+			name:       "a rebound Watchtower container whose network container is not in the list",
+			c:          reboundWatchtower,
+			containers: []*container.Container{app, reboundWatchtower},
+			restarted:  []*container.Container{app},
+			want:       true,
 		},
 	}
 
@@ -2455,7 +2466,7 @@ func TestShouldRecreate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, tt.want, shouldRecreate(tt.c, tt.wasStopped, tt.restarted))
+			assert.Equal(t, tt.want, shouldRecreate(tt.c, tt.wasStopped, tt.containers, tt.restarted))
 		})
 	}
 }

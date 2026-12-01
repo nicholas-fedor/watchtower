@@ -222,7 +222,7 @@ func performRollingRestart(
 
 		for _, c := range span {
 			created, wasStopped := stopped[c.ID()]
-			if !c.ToRestart() || !shouldRecreate(c, wasStopped, restarted) {
+			if !c.ToRestart() || !shouldRecreate(c, wasStopped, containers, restarted) {
 				continue
 			}
 
@@ -763,7 +763,7 @@ func restartContainersInSortedOrder(
 		}
 
 		created, wasStopped := stopped[c.ID()]
-		recreate := shouldRecreate(c, wasStopped, restarted)
+		recreate := shouldRecreate(c, wasStopped, containers, restarted)
 
 		if !config.AllowsRecreate(c) {
 			continue
@@ -928,25 +928,35 @@ func restartStaleContainer(
 //
 // A container the stop phase stopped and removed needs recreating. So does
 // Watchtower's own container, which the stop phase leaves running for its
-// self-update to replace. A rebound Watchtower container should wait until the
-// container whose network it joins has restarted.
+// self-update to replace. A rebound Watchtower container whose network
+// container is in the restart list should wait until that container has
+// restarted. One that joins a container Compose already recreated should not.
 //
 // Parameters:
 //   - c: A container marked for restart.
 //   - wasStopped: Whether the stop phase stopped and removed the container.
+//   - containers: The containers being restarted.
 //   - restarted: The containers the restart phase has restarted so far.
 //
 // Returns:
 //   - bool: True when the restart phase should recreate the container.
-func shouldRecreate(c *container.Container, wasStopped bool, restarted []*container.Container) bool {
+func shouldRecreate(c *container.Container, wasStopped bool, containers, restarted []*container.Container) bool {
 	if wasStopped {
+		return true
+	}
+
+	if !c.IsWatchtower() {
+		return false
+	}
+
+	if !c.IsRebinding() {
 		return true
 	}
 
 	// The self-update of a rebound Watchtower container whose network
 	// container did not restart would rejoin the same namespace or fail to
 	// find that container.
-	return c.IsWatchtower() && (!c.IsRebinding() || slices.ContainsFunc(restarted, c.JoinsNetworkOf))
+	return slices.ContainsFunc(restarted, c.JoinsNetworkOf) || !slices.ContainsFunc(containers, c.JoinsNetworkOf)
 }
 
 // runsUpdateHooks reports whether a container's pre- and post-update hooks

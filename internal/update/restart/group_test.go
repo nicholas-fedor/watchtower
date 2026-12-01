@@ -1006,16 +1006,32 @@ func TestRun_networkGroup(t *testing.T) {
 
 // TestRun_reboundWatchtower verifies that in both restart modes the
 // self-update replaces a rebound Watchtower container once the container whose
-// network it joins has restarted. Without that restart, the restart phase
-// leaves the Watchtower container alone, since its self-update would rejoin
-// the same namespace or fail to find the container. The strict mock fails on
-// any other call for the Watchtower container.
+// network it joins has restarted. It also replaces it when Compose already
+// recreated that container, which then is not in the restart list. Without
+// either, the restart phase leaves the Watchtower container alone, since its
+// self-update would rejoin the same namespace or fail to find the container.
+// The strict mock fails on any other call for the Watchtower container.
 func TestRun_reboundWatchtower(t *testing.T) {
 	t.Parallel()
 
+	tests := []struct {
+		name string
+		// listed puts vpn in the restart list. Without it, Compose recreated
+		// vpn already.
+		listed bool
+		// restarts makes the recreation of vpn succeed.
+		restarts bool
+		// selfUpdates expects the Watchtower container's self-update.
+		selfUpdates bool
+	}{
+		{name: "network container restarted", listed: true, restarts: true, selfUpdates: true},
+		{name: "network container failed to restart", listed: true},
+		{name: "network container recreated by Compose", selfUpdates: true},
+	}
+
 	for _, rolling := range []bool{true, false} {
-		for _, restarted := range []bool{true, false} {
-			t.Run(fmt.Sprintf("rolling %t, network container restarted %t", rolling, restarted), func(t *testing.T) {
+		for _, tt := range tests {
+			t.Run(fmt.Sprintf("rolling %t, %s", rolling, tt.name), func(t *testing.T) {
 				t.Parallel()
 
 				running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
@@ -1027,27 +1043,39 @@ func TestRun_reboundWatchtower(t *testing.T) {
 					containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"}))
 
 				client := mockRestart.NewMockClient(t)
-				client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
+				client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil).Maybe()
 				client.EXPECT().DiscardCopyFiles(mock.Anything).Return().Maybe()
-				client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(nil).Once()
 
-				if restarted {
+				containers := []*container.Container{watchtower}
+
+				if tt.listed {
+					containers = []*container.Container{vpn, watchtower}
+
+					client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(nil).Once()
+				}
+
+				switch {
+				case tt.restarts:
 					client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once()
 					client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-vpn")).Return(nil).Once()
-					client.EXPECT().
-						CreateEphemeralOrchestrator(mock.Anything, watchtower, mock.Anything, mock.Anything, false).
-						Return(container.ContainerID("orchestrator-id"), nil).Once()
 
 					if rolling {
 						client.EXPECT().WaitForContainerHealthy(mock.Anything, container.ContainerID("new-vpn"), mock.Anything).
 							Return(nil).Once()
 					}
-				} else {
+				case tt.listed:
 					client.EXPECT().CreateContainer(mock.Anything, vpn).
 						Return(container.ContainerID(""), errors.New("create failed")).Once()
+				default:
 				}
 
-				err := Run(newTestLogger(t), t.Context(), []*container.Container{vpn, watchtower}, client,
+				if tt.selfUpdates {
+					client.EXPECT().
+						CreateEphemeralOrchestrator(mock.Anything, watchtower, mock.Anything, mock.Anything, false).
+						Return(container.ContainerID("orchestrator-id"), nil).Once()
+				}
+
+				err := Run(newTestLogger(t), t.Context(), containers, client,
 					updateParams.Params{
 						RollingRestart:      rolling,
 						EphemeralSelfUpdate: true,

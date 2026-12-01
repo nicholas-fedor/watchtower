@@ -254,11 +254,11 @@ Watchtower can run in the network namespace of another container, such as a VPN 
 
 === "Watchtower Behavior"
 
-    When `vpn` updates, Watchtower recreates it and then replaces its own container through a self-update. The new Watchtower container joins the new `vpn` container and runs the same image as before, even when Watchtower doesn't monitor its own container or runs it as monitor-only.
+    When `vpn` updates in a session that can self-update, Watchtower recreates it and then replaces its own container through a self-update. The new Watchtower container joins the new `vpn` container and runs the same image as before, even when Watchtower doesn't monitor its own container or runs it as monitor-only.
 <!-- markdownlint-enable MD046 -->
 
-!!! Note "Local Docker Socket"
-    Watchtower has no network from the moment `vpn` stops until its self-update completes. It replaces its own container this way when it connects to Docker through a local socket, as in this example. With a TCP or SSH Docker host, it keeps `vpn` in place instead. Notifications from the session that updates `vpn` never reach the network, while the container logs keep its log lines.
+!!! Note "Self-Update Conditions"
+    Watchtower has no network from the moment `vpn` stops until its self-update completes. As in this example, it replaces its own container this way when it connects to Docker through a local socket and the session can self-update. Otherwise, Watchtower keeps `vpn` in place. Neither a run-once session nor a Watchtower that cannot identify its own container can self-update. Notifications from the session that updates `vpn` never reach the network, while the container logs keep its log lines.
 
 ## Troubleshooting
 
