@@ -21,7 +21,7 @@ type Params struct {
 	Scope               string                  // Scope this instance runs in, empty for no scope.
 	Git                 gitConfig.Defaults      // Credential-free Git association settings.
 	Registry            registryConfig.Registry // Settings for registry requests.
-	Docker              dockerConfig.Docker     // Docker connection settings for Compose rebuilds.
+	Docker              dockerConfig.Docker     // Docker connection settings.
 	updateConfig.Policy                         // Settings that a container's labels can override.
 	Timeout             time.Duration           // Container stop timeout before a forced kill.
 	PullFailureDelay    time.Duration           // Delay after a failed self-update pull in run-once mode.
@@ -115,6 +115,23 @@ func (p Params) AllowsRecreate(c *container.Container) bool {
 	}
 
 	return !p.SkipSelfUpdate && (p.CurrentContainerID == "" || c.ID() == p.CurrentContainerID)
+}
+
+// SelfUpdates reports whether the session's self-update replaces the
+// container, which must be this instance's own Watchtower container with a
+// known ID.
+//
+// It returns false while the session may not recreate the container and in a
+// run-once session.
+//
+// Parameters:
+//   - c: The container to check.
+//
+// Returns:
+//   - bool: True when the session's self-update replaces the container.
+func (p Params) SelfUpdates(c *container.Container) bool {
+	return c.IsWatchtower() && p.CurrentContainerID != "" && c.ID() == p.CurrentContainerID &&
+		p.AllowsRecreate(c) && !p.RunOnce
 }
 
 // ScanStartedData returns the payload of the scan_started event. It copies only

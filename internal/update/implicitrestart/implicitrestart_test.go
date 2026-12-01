@@ -16,6 +16,7 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
+	dockerConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 	mockUpdate "github.com/nicholas-fedor/watchtower/internal/update/mocks"
@@ -533,7 +534,7 @@ func TestRebind(t *testing.T) {
 		plan := []*container.Container{vpn, db}
 
 		got := Rebind(newTestLogger(t), testGraph(t, plan, []*container.Container{app}),
-			plan, []*container.Container{app, stopped, db, vpn}, nil)
+			plan, []*container.Container{app, stopped, db, vpn}, updateParams.Params{}, nil)
 
 		assert.Equal(t, []string{"vpn", "app", "stopped", "db"}, containerNames(got))
 		assert.True(t, app.IsRebinding())
@@ -553,7 +554,7 @@ func TestRebind(t *testing.T) {
 		plan := []*container.Container{vpn}
 
 		got := Rebind(newTestLogger(t), testGraph(t, plan, []*container.Container{app, proxy}),
-			plan, []*container.Container{app, proxy}, nil)
+			plan, []*container.Container{app, proxy}, updateParams.Params{}, nil)
 
 		assert.Equal(t, []string{"vpn", "proxy", "app"}, containerNames(got))
 		assert.True(t, app.IsRebinding())
@@ -570,7 +571,7 @@ func TestRebind(t *testing.T) {
 		plan := []*container.Container{vpn, db}
 
 		got := Rebind(newTestLogger(t), testGraph(t, plan, []*container.Container{app}),
-			plan, []*container.Container{app}, nil)
+			plan, []*container.Container{app}, updateParams.Params{}, nil)
 
 		assert.Equal(t, []string{"vpn", "db", "app"}, containerNames(got))
 	})
@@ -588,7 +589,7 @@ func TestRebind(t *testing.T) {
 		plan := []*container.Container{vpn, db}
 		candidates := []*container.Container{app, metrics, agent}
 
-		got := Rebind(newTestLogger(t), testGraph(t, plan, candidates), plan, candidates, nil)
+		got := Rebind(newTestLogger(t), testGraph(t, plan, candidates), plan, candidates, updateParams.Params{}, nil)
 
 		assert.Equal(t, []string{"vpn", "db", "metrics", "app", "agent"}, containerNames(got))
 	})
@@ -605,7 +606,7 @@ func TestRebind(t *testing.T) {
 		plan := []*container.Container{vpn, db}
 
 		got := Rebind(newTestLogger(t), testGraph(t, []*container.Container{vpn, db, app}, nil),
-			plan, []*container.Container{app}, nil)
+			plan, []*container.Container{app}, updateParams.Params{}, nil)
 
 		assert.Equal(t, []string{"vpn", "db", "app"}, containerNames(got))
 	})
@@ -621,7 +622,7 @@ func TestRebind(t *testing.T) {
 		plan := []*container.Container{app, gateway}
 
 		got := Rebind(newTestLogger(t), testGraph(t, plan, []*container.Container{proxy}),
-			plan, []*container.Container{proxy}, nil)
+			plan, []*container.Container{proxy}, updateParams.Params{}, nil)
 
 		assert.Equal(t, []string{"gateway", "proxy", "app"}, containerNames(got))
 		assert.True(t, proxy.IsRebinding())
@@ -638,7 +639,7 @@ func TestRebind(t *testing.T) {
 		app := namedContainer("app", "container:vpn")
 		plan := []*container.Container{vpn, db, app}
 
-		got := Rebind(newTestLogger(t), testGraph(t, plan, nil), plan, nil, nil)
+		got := Rebind(newTestLogger(t), testGraph(t, plan, nil), plan, nil, updateParams.Params{}, nil)
 
 		assert.Equal(t, []string{"vpn", "app", "db"}, containerNames(got))
 		assert.False(t, app.IsRebinding())
@@ -655,7 +656,7 @@ func TestRebind(t *testing.T) {
 			containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"}))
 		plan := []*container.Container{vpn, db, watchtower}
 
-		got := Rebind(newTestLogger(t), testGraph(t, plan, nil), plan, nil, nil)
+		got := Rebind(newTestLogger(t), testGraph(t, plan, nil), plan, nil, updateParams.Params{}, nil)
 
 		assert.Equal(t, []string{"vpn", "db", "watchtower"}, containerNames(got))
 	})
@@ -671,7 +672,7 @@ func TestRebind(t *testing.T) {
 		plan := []*container.Container{vpn, planned}
 
 		Rebind(newTestLogger(t), testGraph(t, plan, []*container.Container{rebound}),
-			plan, []*container.Container{rebound}, nil)
+			plan, []*container.Container{rebound}, updateParams.Params{}, nil)
 
 		assert.Equal(t, "vpn", planned.NetworkContainer())
 		assert.Equal(t, "vpn", rebound.NetworkContainer())
@@ -691,6 +692,7 @@ func TestRebind(t *testing.T) {
 		got := Rebind(newTestLogger(t), testGraph(t, plan, nil),
 			plan,
 			[]*container.Container{other, watchtower, skipped, planned},
+			updateParams.Params{},
 			map[container.ContainerID]struct{}{skipped.ID(): {}},
 		)
 
@@ -699,6 +701,62 @@ func TestRebind(t *testing.T) {
 		assert.False(t, watchtower.IsRebinding())
 		assert.False(t, skipped.IsRebinding())
 		assert.False(t, planned.IsRebinding())
+	})
+
+	// The session's self-update replaces its own container even when the
+	// session does not monitor it. The container comes last, since the
+	// self-update hands over to a new process.
+	t.Run("rebinds the session's own Watchtower container last", func(t *testing.T) {
+		t.Parallel()
+
+		vpn := namedContainer("vpn", "bridge")
+		db := namedContainer("db", "bridge")
+		watchtower := namedContainer("watchtower", "container:vpn",
+			containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"}))
+		plan := []*container.Container{vpn, db}
+
+		got := Rebind(newTestLogger(t), testGraph(t, plan, nil), plan, []*container.Container{watchtower},
+			updateParams.Params{CurrentContainerID: watchtower.ID()}, nil)
+
+		assert.Equal(t, []string{"vpn", "db", "watchtower"}, containerNames(got))
+		assert.True(t, watchtower.IsRebinding())
+	})
+
+	// Without a network after the VPN container stops, the process could not
+	// finish the session over a TCP connection to the daemon.
+	t.Run("leaves the session's own Watchtower container with a TCP Docker host", func(t *testing.T) {
+		t.Parallel()
+
+		vpn := namedContainer("vpn", "bridge")
+		watchtower := namedContainer("watchtower", "container:vpn",
+			containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"}))
+		plan := []*container.Container{vpn}
+		params := updateParams.Params{
+			CurrentContainerID: watchtower.ID(),
+			Docker:             dockerConfig.Docker{Host: "tcp://socket-proxy:2375"},
+		}
+
+		got := Rebind(newTestLogger(t), testGraph(t, plan, nil), plan, []*container.Container{watchtower}, params, nil)
+
+		assert.Equal(t, []string{"vpn"}, containerNames(got))
+		assert.False(t, watchtower.IsRebinding())
+	})
+
+	t.Run("rebinds the session's own Watchtower container through a chain", func(t *testing.T) {
+		t.Parallel()
+
+		vpn := namedContainer("vpn", "bridge")
+		proxy := namedContainer("proxy", "container:vpn")
+		watchtower := namedContainer("watchtower", "container:proxy",
+			containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"}))
+		plan := []*container.Container{vpn}
+		candidates := []*container.Container{watchtower, proxy}
+
+		got := Rebind(newTestLogger(t), testGraph(t, plan, nil), plan, candidates,
+			updateParams.Params{CurrentContainerID: watchtower.ID()}, nil)
+
+		assert.Equal(t, []string{"vpn", "proxy", "watchtower"}, containerNames(got))
+		assert.True(t, watchtower.IsRebinding())
 	})
 
 	// The self-update replaces Watchtower's container after this process
@@ -711,7 +769,7 @@ func TestRebind(t *testing.T) {
 		app := namedContainer("app", "container:watchtower")
 		plan := []*container.Container{watchtower}
 
-		got := Rebind(newTestLogger(t), testGraph(t, plan, nil), plan, []*container.Container{app}, nil)
+		got := Rebind(newTestLogger(t), testGraph(t, plan, nil), plan, []*container.Container{app}, updateParams.Params{}, nil)
 
 		assert.Equal(t, []string{"watchtower"}, containerNames(got))
 		assert.False(t, app.IsRebinding())
@@ -945,6 +1003,23 @@ func TestHold(t *testing.T) {
 			monitored, monitored, updateParams.Params{SkipSelfUpdate: true}, nil, nil, monitored)
 
 		assert.Equal(t, []string{"vpn by watchtower"}, held(got))
+	})
+
+	t.Run("the session's own unmonitored Watchtower container holds nothing", func(t *testing.T) {
+		t.Parallel()
+
+		vpn := namedContainer("vpn", "bridge")
+		vpn.SetStale(true)
+
+		monitored := []*container.Container{vpn}
+		watchtower := namedContainer("watchtower", "container:vpn",
+			containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"}))
+		all := []*container.Container{vpn, watchtower}
+
+		got := Hold(newTestLogger(t), testGraph(t, monitored, []*container.Container{watchtower}),
+			all, monitored, updateParams.Params{CurrentContainerID: watchtower.ID()}, nil, nil, all)
+
+		assert.Empty(t, got)
 	})
 
 	t.Run("holds nothing when every dependent restarts too", func(t *testing.T) {

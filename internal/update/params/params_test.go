@@ -150,6 +150,39 @@ func TestParams_AllowsRecreate(t *testing.T) {
 	}
 }
 
+// TestParams_SelfUpdates checks that the session self-updates only this
+// instance's own Watchtower container with a known ID. Self-updates that are
+// off and a run-once session both prevent it.
+func TestParams_SelfUpdates(t *testing.T) {
+	t.Parallel()
+
+	watchtower := modelfixture.Container(
+		containerfixture.WithID("own-id"),
+		containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"}),
+	)
+	unlabeled := modelfixture.Container(containerfixture.WithID("own-id"))
+
+	for _, tt := range []struct {
+		name   string
+		params Params
+		c      *container.Container
+		want   bool
+	}{
+		{name: "own container", params: Params{CurrentContainerID: "own-id"}, c: watchtower, want: true},
+		{name: "own container without the Watchtower label", params: Params{CurrentContainerID: "own-id"}, c: unlabeled, want: false},
+		{name: "own container unknown", params: Params{}, c: watchtower, want: false},
+		{name: "another instance", params: Params{CurrentContainerID: "other-id"}, c: watchtower, want: false},
+		{name: "self-updates off", params: Params{CurrentContainerID: "own-id", SkipSelfUpdate: true}, c: watchtower, want: false},
+		{name: "run-once", params: Params{CurrentContainerID: "own-id", RunOnce: true}, c: watchtower, want: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, tt.params.SelfUpdates(tt.c))
+		})
+	}
+}
+
 // TestParams_ScanStartedData checks that each published setting reaches
 // its own payload field. Flags the event does not publish leave the payload
 // empty.

@@ -273,11 +273,8 @@ func loadDocker(log *zerolog.Logger, values *flagValues) (docker.Docker, error) 
 		return settings, nil
 	}
 
-	// The default host is the local socket, where TLS does not apply.
-	socket := settings.Host == "" ||
-		strings.HasPrefix(settings.Host, "unix://") ||
-		strings.HasPrefix(settings.Host, "npipe://")
-	if settings.CertPath == "" && !socket {
+	// TLS does not apply to a local socket, which is also the default.
+	if settings.CertPath == "" && !settings.LocalSocket() {
 		return docker.Docker{}, errTLSVerifyWithoutCertPath
 	}
 

@@ -1101,6 +1101,7 @@ func planRestarts(
 		graph,
 		allContainersToRestart,
 		listed,
+		config,
 		notRebound,
 	)
 
@@ -1120,7 +1121,7 @@ func planRestarts(
 	if ids := gitSession.ComposeContainerIDs(); len(ids) > 0 && len(allContainersToRestart) > 0 {
 		composeCreated = inspectUnlisted(log, ctx, client, ids, allContainers)
 		if len(composeCreated) > 0 {
-			allContainersToRestart = implicitrestart.Rebind(log, graph, allContainersToRestart, composeCreated, heldIDs)
+			allContainersToRestart = implicitrestart.Rebind(log, graph, allContainersToRestart, composeCreated, config, heldIDs)
 		}
 	}
 

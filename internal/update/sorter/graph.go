@@ -336,8 +336,8 @@ func (g *DependencyGraph) Sort(log *zerolog.Logger, containers []*container.Cont
 // for another. The rest of plan keeps its order. When only containers in a
 // dependency cycle remain, the first container on a cycle is placed, so a
 // container that waits for a cycle still follows the members it depends on.
-// Watchtower's own containers stay last, as [DependencyGraph.Sort] places
-// them, since their self-update hands over to a new process.
+// Watchtower's own containers come last even when rebound. [DependencyGraph.Sort]
+// places them there too, since their self-update hands over to a new process.
 //
 // Parameters:
 //   - plan: Containers to restart, in the order [DependencyGraph.Sort] gives.
@@ -355,6 +355,8 @@ func (g *DependencyGraph) PlaceRebound(
 	// Watchtower's own containers stay last, so nothing is placed after
 	// them.
 	ordered, watchtowers := splitWatchtowers(plan)
+	rebound, reboundWatchtowers := splitWatchtowers(rebound)
+	watchtowers = append(watchtowers, reboundWatchtowers...)
 
 	members := slices.Concat(ordered, rebound)
 
@@ -371,11 +373,15 @@ func (g *DependencyGraph) PlaceRebound(
 	}
 
 	if len(rebound) == 0 && len(joining) == 0 {
-		return plan
+		return slices.Concat(plan, reboundWatchtowers)
 	}
 
 	for id, reboundJoiners := range joiners {
-		joining[id] = append(joining[id], reboundJoiners...)
+		for _, c := range reboundJoiners {
+			if !c.IsWatchtower() {
+				joining[id] = append(joining[id], c)
+			}
+		}
 	}
 
 	pending, dependents := g.reboundEdges(members, rebound)

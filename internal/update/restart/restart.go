@@ -189,6 +189,8 @@ func performRollingRestart(
 
 	spans := rollingSpans(containers)
 
+	var restarted []*container.Container
+
 	// Process containers in forward order to respect dependency chains.
 	for i, span := range spans {
 		// Check for context cancellation to enable prompt exit when context is canceled.
@@ -220,14 +222,18 @@ func performRollingRestart(
 
 		for _, c := range span {
 			created, wasStopped := stopped[c.ID()]
-			if !c.ToRestart() || !recreates(c, wasStopped) {
+			if !c.ToRestart() || !shouldRecreate(c, wasStopped, restarted) {
 				continue
 			}
 
 			err := replaceContainer(log, ctx, c, created, client, config, cleanupImageInfos, progress)
 			if err != nil {
 				failed[c.ID()] = err
+
+				continue
 			}
+
+			restarted = append(restarted, c)
 		}
 	}
 
@@ -746,6 +752,8 @@ func restartContainersInSortedOrder(
 ) map[container.ContainerID]error {
 	failed := make(map[container.ContainerID]error, len(containers))
 
+	var restarted []*container.Container
+
 	// Restart containers in sorted order to respect dependency chains.
 	for i := range containers {
 		c := containers[i]
@@ -755,7 +763,7 @@ func restartContainersInSortedOrder(
 		}
 
 		created, wasStopped := stopped[c.ID()]
-		recreate := recreates(c, wasStopped)
+		recreate := shouldRecreate(c, wasStopped, restarted)
 
 		if !config.AllowsRecreate(c) {
 			continue
@@ -793,6 +801,8 @@ func restartContainersInSortedOrder(
 
 			continue
 		}
+
+		restarted = append(restarted, c)
 
 		recordReplacement(log, c, newContainerID, renamed, cleanupImageInfos, progress)
 	}
@@ -914,19 +924,29 @@ func restartStaleContainer(
 	return newContainerID, predecessor.HasOldName(), nil
 }
 
-// recreates reports whether the restart phase recreates a container.
+// shouldRecreate reports whether the restart phase should recreate a container.
 //
-// A container stopped and removed by the stop phase is recreated. Watchtower's
-// own container is not stopped there because its self-update replaces it.
+// A container the stop phase stopped and removed needs recreating. So does
+// Watchtower's own container, which the stop phase leaves running for its
+// self-update to replace. A rebound Watchtower container should wait until the
+// container whose network it joins has restarted.
 //
 // Parameters:
 //   - c: A container marked for restart.
-//   - wasStopped: Whether the stop phase stopped and removed c.
+//   - wasStopped: Whether the stop phase stopped and removed the container.
+//   - restarted: The containers the restart phase has restarted so far.
 //
 // Returns:
-//   - bool: True when the restart phase recreates c.
-func recreates(c *container.Container, wasStopped bool) bool {
-	return wasStopped || c.IsWatchtower()
+//   - bool: True when the restart phase should recreate the container.
+func shouldRecreate(c *container.Container, wasStopped bool, restarted []*container.Container) bool {
+	if wasStopped {
+		return true
+	}
+
+	// The self-update of a rebound Watchtower container whose network
+	// container did not restart would rejoin the same namespace or fail to
+	// find that container.
+	return c.IsWatchtower() && (!c.IsRebinding() || slices.ContainsFunc(restarted, c.JoinsNetworkOf))
 }
 
 // runsUpdateHooks reports whether a container's pre- and post-update hooks

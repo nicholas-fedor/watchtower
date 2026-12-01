@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/docker/go-connections/tlsconfig"
@@ -29,6 +30,16 @@ type Docker struct {
 // It matches the Docker SDK's default transport, which closes idle connections
 // so that a long-running process does not keep them.
 const idleConnTimeout = 30 * time.Second
+
+// LocalSocket reports whether these settings connect to the daemon through a
+// local socket, which is the default socket, a Unix socket, or a Windows named
+// pipe.
+//
+// Returns:
+//   - bool: True for a local socket and false for a TCP or SSH host.
+func (d Docker) LocalSocket() bool {
+	return d.Host == "" || strings.HasPrefix(d.Host, "unix://") || strings.HasPrefix(d.Host, "npipe://")
+}
 
 // ConnectionOptions returns the Docker SDK options that connect to the daemon these
 // settings name, without an API version.

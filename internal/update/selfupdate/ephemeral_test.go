@@ -90,9 +90,10 @@ func expectOrchestrator(t *testing.T, source *container.Container, chain string,
 }
 
 // TestStartOrchestrator verifies that an ephemeral self-update only creates
-// the orchestrator, passing it the new image, the container chain extended
-// with the source container, and the cleanup setting, and that it reports the
-// source as handed off.
+// the orchestrator and reports the source as handed off. The orchestrator
+// receives the new image, the container chain extended with the source
+// container, and the cleanup setting. A rebound source passes the image it
+// runs.
 func TestStartOrchestrator(t *testing.T) {
 	t.Parallel()
 
@@ -182,6 +183,32 @@ func TestStartOrchestrator(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, renamed)
 		})
+	})
+
+	// A rebound container keeps the image it runs, which the image reference
+	// may no longer name after a pull.
+	t.Run("passes a rebound source container's running image ID", func(t *testing.T) {
+		t.Parallel()
+
+		source := mockUpdate.CreateMockContainerWithConfig(
+			"source-rebound",
+			"watchtower",
+			"sha256:running",
+			true,
+			false,
+			time.Now(),
+			&dockerContainer.Config{Image: "watchtower:latest", Labels: watchtowerLabels},
+		)
+		source.SetRebinding(true)
+
+		client := mockSelfupdate.NewMockOrchestratorCreator(t)
+		client.EXPECT().
+			CreateEphemeralOrchestrator(mock.Anything, source, "sha256:running", "source-rebound", false).
+			Return(container.ContainerID("orchestrator-id"), nil).Once()
+
+		_, renamed, err := StartOrchestrator(newTestLogger(t), t.Context(), client, source, updateParams.Params{})
+		require.NoError(t, err)
+		assert.True(t, renamed)
 	})
 
 	// The self-update only starts the orchestrator. Replacement is asynchronous.

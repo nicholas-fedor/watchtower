@@ -35,7 +35,9 @@ var (
 // container that joins its network namespace or that of another member. A
 // rebound container placed after a container it waits for keeps its group,
 // which then also holds the containers in between. A rebound container whose
-// network container is not in the list starts a group of its own.
+// network container is not in the list starts a group of its own. So does a
+// rebound Watchtower container, which its self-update replaces after the
+// others.
 //
 // Parameters:
 //   - containers: Containers in restart order.
@@ -48,7 +50,7 @@ func networkGroups(containers []*container.Container) [][]*container.Container {
 
 	for i, c := range containers {
 		joined := -1
-		if c.IsRebinding() {
+		if c.IsRebinding() && !c.IsWatchtower() {
 			joined = slices.IndexFunc(containers[:i], c.JoinsNetworkOf)
 		}
 

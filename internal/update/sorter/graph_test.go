@@ -493,11 +493,11 @@ func TestDependencyGraph_Sort(t *testing.T) {
 // TestDependencyGraph_PlaceRebound verifies where rebound containers are
 // placed in the restart order. A rebound container or a container of the plan
 // directly follows the container whose network it joins, while the rest of
-// the plan keeps its order. A
-// dependency on Watchtower never moves a container after it, since its
-// self-update hands over to a new process. When only a dependency cycle is
-// left, a member of the cycle is released first, so a container that waits
-// for the cycle still follows the member it names.
+// the plan keeps its order. Watchtower containers come last even when
+// rebound. A dependency on Watchtower never moves a container after it, since
+// its self-update hands over to a new process. When only a dependency cycle
+// remains, PlaceRebound places one of its members first. A container that
+// waits for the cycle still follows the member it names.
 func TestDependencyGraph_PlaceRebound(t *testing.T) {
 	t.Parallel()
 
@@ -594,6 +594,29 @@ func TestDependencyGraph_PlaceRebound(t *testing.T) {
 			},
 			plan: []string{"vpn", "db", "watchtower"},
 			want: []string{"vpn", "db", "watchtower"},
+		},
+		{
+			name: "keeps a rebound Watchtower container last",
+			deployment: []deployed{
+				{name: "vpn"},
+				{name: "db"},
+				{name: "watchtower", networkMode: "container:vpn", watchtower: true},
+				{name: "app", networkMode: "container:vpn"},
+			},
+			plan:    []string{"vpn", "db"},
+			joining: []string{"watchtower", "app"},
+			want:    []string{"vpn", "app", "db", "watchtower"},
+		},
+		{
+			name: "keeps a rebound Watchtower container last when nothing else moves",
+			deployment: []deployed{
+				{name: "vpn"},
+				{name: "db"},
+				{name: "watchtower", networkMode: "container:vpn", watchtower: true},
+			},
+			plan:    []string{"vpn", "db"},
+			joining: []string{"watchtower"},
+			want:    []string{"vpn", "db", "watchtower"},
 		},
 	}
 

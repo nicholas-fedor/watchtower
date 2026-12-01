@@ -77,12 +77,14 @@ func markImplicitRestarts(
 	}
 }
 
-// Reconcile marks the containers that restart because a container they depend
-// on restarts, and returns every container that should restart. It first
-// clears the marks a previous call left, so it can run again after the set of
-// restarting containers changes. Excluded containers are neither marked nor
-// treated as restarting. Monitor-only containers and the Watchtower containers
-// the session may not recreate are left out of the result.
+// Reconcile returns every container that should restart and marks those that
+// restart because a container they depend on restarts.
+//
+// Each call clears the marks of the previous one, which lets a caller run it
+// again after the set of restarting containers changes. Excluded containers
+// are neither marked nor treated as restarting. The result leaves out
+// monitor-only containers and the Watchtower containers the session may not
+// recreate.
 //
 // Parameters:
 //   - log: Process logger.
@@ -93,7 +95,7 @@ func markImplicitRestarts(
 //   - excluded: Container IDs that must not propagate or receive implicit restarts.
 //
 // Returns:
-//   - []*container.Container: Containers that should still restart.
+//   - []*container.Container: Containers that should restart.
 func Reconcile(
 	log *zerolog.Logger,
 	graph *sorter.DependencyGraph,
@@ -126,18 +128,21 @@ func Reconcile(
 // plan that joins another's namespace moves behind that container too.
 //
 // A container is rebound whether it is running or stopped, including one that
-// is monitor-only or not monitored. A container that joins a rebound container
-// is rebound in turn. Watchtower containers, runs of Docker Engine jobs,
-// excluded containers and containers already in plan are never rebound.
-// Neither are the containers that join a Watchtower container, whose
-// self-update replaces it after this process hands over. The containers are
-// placed as [sorter.DependencyGraph.PlaceRebound] describes.
+// is monitor-only or not monitored. So is a container that joins a rebound
+// container. Runs of Docker Engine jobs, excluded containers, and containers
+// already in plan are never rebound. The only Watchtower container rebound is
+// the one the session's self-update replaces, when the session connects to the
+// Docker daemon through a local socket. A container that joins a
+// Watchtower container is never rebound, since the self-update replaces that
+// container after this process hands over. [sorter.DependencyGraph.PlaceRebound]
+// describes where the containers go.
 //
 // Parameters:
 //   - log: Process logger.
 //   - graph: The scan's dependency graph.
 //   - plan: Containers to restart, in restart order.
 //   - candidates: Containers that may be rebound, in the order to consider them.
+//   - params: Update parameters.
 //   - excluded: Container IDs that must not be rebound.
 //
 // Returns:
@@ -147,9 +152,10 @@ func Rebind(
 	log *zerolog.Logger,
 	graph *sorter.DependencyGraph,
 	plan, candidates []*container.Container,
+	params updateParams.Params,
 	excluded map[container.ContainerID]struct{},
 ) []*container.Container {
-	joiners, rebound := markRebound(log, plan, candidates, excluded)
+	joiners, rebound := markRebound(log, plan, candidates, params, excluded)
 
 	return graph.PlaceRebound(plan, rebound, joiners)
 }
@@ -282,7 +288,7 @@ func Hold(
 		maps.Copy(noRestart, excluded)
 
 		plan := Reconcile(log, graph, allContainers, containers, params, noRestart)
-		plan = Rebind(log, graph, plan, candidates, stay)
+		plan = Rebind(log, graph, plan, candidates, params, stay)
 		kept, found := ExcludeHeld(graph, plan, candidates)
 		held = append(held, found...)
 
@@ -326,6 +332,7 @@ func Hold(
 //   - log: Process logger.
 //   - plan: Containers to restart.
 //   - candidates: Containers that may be rebound, in the order to consider them.
+//   - params: Update parameters.
 //   - excluded: Container IDs that must not be rebound.
 //
 // Returns:
@@ -335,6 +342,7 @@ func Hold(
 func markRebound(
 	log *zerolog.Logger,
 	plan, candidates []*container.Container,
+	params updateParams.Params,
 	excluded map[container.ContainerID]struct{},
 ) (map[container.ContainerID][]*container.Container, []*container.Container) {
 	// The plan's containers are never marked.
@@ -352,6 +360,11 @@ func markRebound(
 	// ID with the name, unless it could not inspect the container.
 	// The queue holds the plan, followed by each marked candidate in turn.
 	providers := slices.Clone(plan)
+
+	// This process has no network once the container its own container joins
+	// goes away. It finishes the session only when it connects to the daemon
+	// through a local socket.
+	rebindsOwn := params.Docker.LocalSocket()
 
 	for i := 0; i < len(providers); i++ {
 		provider := providers[i]
@@ -371,9 +384,13 @@ func markRebound(
 			}
 		}
 
+		// The session never recreates another Watchtower instance. It
+		// rebinds its own container only through the self-update, which
+		// replaces that container after the others.
 		for _, c := range candidates {
 			_, skip := excluded[c.ID()]
-			if skip || seen[c.ID()] || c.IsWatchtower() || c.IsJobRun() || !c.JoinsNetworkOf(provider) {
+			if skip || seen[c.ID()] || (c.IsWatchtower() && (!rebindsOwn || !params.SelfUpdates(c))) || c.IsJobRun() ||
+				!c.JoinsNetworkOf(provider) {
 				continue
 			}
 
