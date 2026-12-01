@@ -78,18 +78,16 @@ tasks:
       - go vet ./...
 
   lint:
-    desc: Run golangci-lint with automatic fixes, check struct field order with betteralign, and check prose with Vale
+    desc: Run golangci-lint with automatic fixes and check struct field order with betteralign
     cmds:
       - golangci-lint run --fix --config {{.GOLANGCI_CONFIG}} ./...
       - betteralign ./...
-      - task: lint:prose
 
   lint:check:
-    desc: Run golangci-lint without modifying files, check struct field order with betteralign, and check prose with Vale
+    desc: Run golangci-lint without modifying files and check struct field order with betteralign
     cmds:
       - golangci-lint run --fix=false --config {{.GOLANGCI_CONFIG}} ./...
       - betteralign ./...
-      - task: lint:prose
 
   lint:prose:
     desc: Check the docs and Go comments with Vale

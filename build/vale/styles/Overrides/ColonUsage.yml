@@ -1,0 +1,6 @@
+# `ai-tells.ColonUsage`, except a code label that starts a list item, such as
+# `- ctx: The context`, which the Parameters and Returns lists of Go doc
+# comments use.
+extends: ai-tells.ColonUsage
+tokens:
+  - "(?<!(?:^|\\n)[ \\t]*- (?:func\\([^\\n]*?\\)[^\\n:]*|[^\\s:]+))(?<!:[^ ]+?):\\s(?!I\\b)[A-Z][a-z]*\\b"
