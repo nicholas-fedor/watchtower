@@ -729,6 +729,9 @@ func Test_stopAndRemoveSourceContainer(t *testing.T) {
 			removes bool
 			// removeErr is the explicit removal's error.
 			removeErr error
+			// rewait is the outcome of a second wait after a conflicting
+			// removal, nil for no second wait.
+			rewait *dockerContainer.WaitResponse
 			// wantErr is the error text expected, empty for none.
 			wantErr string
 		}{
@@ -740,6 +743,21 @@ func Test_stopAndRemoveSourceContainer(t *testing.T) {
 				err:       daemonError("server error"),
 				removes:   true,
 				removeErr: notFoundError("No such container: " + mockContainerID),
+			},
+			{
+				name:      "should wait again while Docker is still removing it",
+				err:       daemonError("server error"),
+				removes:   true,
+				removeErr: errRemovalInProgress,
+				rewait:    &removedWait,
+			},
+			{
+				name:      "should report a removal still in progress that fails",
+				err:       daemonError("server error"),
+				removes:   true,
+				removeErr: errRemovalInProgress,
+				rewait:    &failedRemovalWait,
+				wantErr:   "failed to remove container: " + errRemovalInProgress.Error(),
 			},
 			{
 				name:      "should report an explicit removal that fails",
@@ -762,6 +780,10 @@ func Test_stopAndRemoveSourceContainer(t *testing.T) {
 					expectRemove(api, true, tt.removeErr)
 				}
 
+				if tt.rewait != nil {
+					expectWait(api, tt.rewait, nil)
+				}
+
 				err := stopAndRemoveSourceContainer(newTestLogger(t), t.Context(), api, running(containerfixture.WithAutoRemove(true)), 10*time.Second, true)
 				if tt.wantErr == "" {
 					require.NoError(t, err)
@@ -772,6 +794,21 @@ func Test_stopAndRemoveSourceContainer(t *testing.T) {
 				require.EqualError(t, err, tt.wantErr)
 			})
 		}
+
+		t.Run("should drain a wait it leaves unread", func(t *testing.T) {
+			t.Parallel()
+
+			// The stop finds the container already gone and returns before
+			// reading the wait's outcome. A wait left blocked fails the bubble.
+			synctest.Test(t, func(t *testing.T) {
+				api := newDockerAPI(t)
+				expectWait(api, &removedWait, nil)
+				expectStop(api, mockContainerID, 10, notFoundError("No such container: "+mockContainerID))
+
+				err := stopAndRemoveSourceContainer(newTestLogger(t), t.Context(), api, running(containerfixture.WithAutoRemove(true)), 10*time.Second, true)
+				require.True(t, cerrdefs.IsNotFound(err), "error: %v", err)
+			})
+		})
 
 		t.Run("should register the wait before the stop", func(t *testing.T) {
 			t.Parallel()
@@ -1298,6 +1335,9 @@ func TestListSourceContainers_ContainerInspectFailure(t *testing.T) {
 
 // Results of a wait for a container's removal.
 var (
+	// errRemovalInProgress is the error of a removal Docker is already doing.
+	errRemovalInProgress = fmt.Errorf("removal of container %s is already in progress: %w",
+		mockContainerID, cerrdefs.ErrConflict)
 	// removedWait reports that Docker removed the container.
 	removedWait = dockerContainer.WaitResponse{Error: nil, StatusCode: 0}
 	// failedRemovalWait reports that Docker failed to remove the container.
@@ -1343,7 +1383,8 @@ func expectRemove(api *mockContainer.MockAPIClient, removeVolumes bool, err erro
 
 // expectWait expects one wait for the mock container's removal that ends with
 // the response or the error passed to it. With neither, the wait ends only
-// with the error of its context, as the Docker client's wait does.
+// with the error of its context. As in the Docker client, a goroutine sends
+// the outcome and blocks until the caller reads it.
 //
 // Parameters:
 //   - api: Mocked Docker API.
@@ -1356,21 +1397,21 @@ func expectWait(api *mockContainer.MockAPIClient, response *dockerContainer.Wait
 	return api.EXPECT().ContainerWait(mock.Anything, mockContainerID, dockerClient.ContainerWaitOptions{
 		Condition: dockerContainer.WaitConditionRemoved,
 	}).RunAndReturn(func(ctx context.Context, _ string, _ dockerClient.ContainerWaitOptions) dockerClient.ContainerWaitResult {
-		result := make(chan dockerContainer.WaitResponse, 1)
+		result := make(chan dockerContainer.WaitResponse)
 		errs := make(chan error, 1)
 
-		switch {
-		case response != nil:
-			result <- *response
-		case err != nil:
-			errs <- err
-		default:
-			go func() {
+		go func() {
+			switch {
+			case response != nil:
+				result <- *response
+			case err != nil:
+				errs <- err
+			default:
 				<-ctx.Done()
 
 				errs <- ctx.Err()
-			}()
-		}
+			}
+		}()
 
 		return dockerClient.ContainerWaitResult{Result: result, Error: errs}
 	}).Once()

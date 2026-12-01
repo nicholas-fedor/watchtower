@@ -634,8 +634,9 @@ func stopSourceContainer(log *zerolog.Logger,
 // When HostConfig.AutoRemove is set, Docker removes a running container itself once it
 // exits, so for such a container it waits up to 1 minute after the stop for that removal,
 // ending the wait 10 seconds before the deadline of ctx. It removes the container itself
-// when that removal or the wait fails and when the wait ends without the removal. Either
-// way, the name is free when it returns.
+// when that removal or the wait fails and when the wait ends without the removal, and
+// waits again when Docker is still removing it. Either way, the name is free when it
+// returns.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -667,11 +668,29 @@ func stopAndRemoveSourceContainer(log *zerolog.Logger,
 	// released the container's volumes.
 	removedOnStop := sourceContainer.RemovedOnStop()
 
-	var wait dockerClient.ContainerWaitResult
+	var (
+		wait   dockerClient.ContainerWaitResult
+		waited bool
+	)
 
 	if removedOnStop {
 		waitCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
+
+		// The Docker client sends a wait's outcome on one of its channels and
+		// blocks until it is read, so a wait this call leaves unread is
+		// canceled and drained in the background.
+		defer func() {
+			cancel()
+
+			if !waited {
+				go func() {
+					select {
+					case <-wait.Result:
+					case <-wait.Error: //nolint:errcheck // The wait was canceled, so its error has no use.
+					}
+				}()
+			}
+		}()
 
 		// The call returns once the daemon accepts the wait. A daemon that
 		// does not accept it in time gets the wait canceled, which leaves the
@@ -703,6 +722,8 @@ func stopAndRemoveSourceContainer(log *zerolog.Logger,
 		// container Docker removed in the meantime as removed.
 		select {
 		case result := <-wait.Result:
+			waited = true
+
 			if result.Error == nil {
 				clog.Debug().Msg("AutoRemove removed the container")
 
@@ -711,6 +732,8 @@ func stopAndRemoveSourceContainer(log *zerolog.Logger,
 
 			clog.Debug().Str("error", result.Error.Message).Msg("AutoRemove failed to remove the container")
 		case err := <-wait.Error:
+			waited = true
+
 			clog.Debug().Err(err).Msg("Failed to wait for AutoRemove to remove the container")
 		case <-time.After(limit):
 			clog.Debug().Msg("AutoRemove did not remove the container in time")
@@ -734,6 +757,16 @@ func stopAndRemoveSourceContainer(log *zerolog.Logger,
 			RemoveVolumes: removeVolumes, // Remove associated volumes if the parameter is true.
 		},
 	)
+
+	// When Docker is still removing an AutoRemove container, the removal
+	// conflicts, and the client waits for Docker's removal again before it
+	// gives up on the name.
+	if removedOnStop && cerrdefs.IsConflict(err) && removalFinished(ctx, api, sourceContainer.ID()) {
+		clog.Debug().Msg("AutoRemove removed the container")
+
+		return nil
+	}
+
 	if err != nil && !cerrdefs.IsNotFound(err) {
 		// Log removal failure with elapsed time and error details, excluding cases where the container
 		// was already removed by another process.
@@ -770,6 +803,32 @@ func stopAndRemoveSourceContainer(log *zerolog.Logger,
 		Msg("Container removed successfully")
 
 	return nil
+}
+
+// removalFinished reports whether Docker finishes removing a container.
+//
+// It waits for the removal within ctx. A container Docker no longer knows
+// counts as removed.
+//
+// Parameters:
+//   - ctx: Context bounding the wait.
+//   - api: Docker API client.
+//   - id: ID of the container being removed.
+//
+// Returns:
+//   - bool: True when the container is gone. False when Docker failed to
+//     remove it or the wait failed.
+func removalFinished(ctx context.Context, api dockerClient.APIClient, id container.ContainerID) bool {
+	wait := api.ContainerWait(ctx, string(id), dockerClient.ContainerWaitOptions{
+		Condition: dockerContainer.WaitConditionRemoved,
+	})
+
+	select {
+	case result := <-wait.Result:
+		return result.Error == nil
+	case err := <-wait.Error:
+		return cerrdefs.IsNotFound(err)
+	}
 }
 
 // removeKeptVolumes removes the anonymous volumes that recreations of a
