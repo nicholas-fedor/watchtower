@@ -1,22 +1,49 @@
 package container
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"math"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	dockerContainer "github.com/moby/moby/api/types/container"
+	dockerMount "github.com/moby/moby/api/types/mount"
 
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/settings/units"
 )
+
+// KeptVolume records an anonymous volume that a recreation of a container
+// mounted by name, so a later recreation can mount it anonymously again.
+type KeptVolume struct {
+	// Destination is the volume's path in the container, as the container
+	// declared it.
+	Destination string `json:"destination"`
+	// Volume is the name of the volume.
+	Volume string `json:"volume"`
+	// Form is how the container declared the volume: [KeptAsBind],
+	// [KeptAsMount], or [KeptAsVolume].
+	Form string `json:"form"`
+	// NoCopy is the mount's own no-copy setting, for a volume mount.
+	NoCopy bool `json:"noCopy,omitempty"`
+}
+
+// volumeDeclaration is a place where the host config of a container mounts a
+// volume by name.
+type volumeDeclaration struct {
+	// destination is the cleaned path in the container.
+	destination string
+	// mount is true for a volume mount and false for a bind.
+	mount bool
+}
 
 // hookTimeoutMessages holds the log messages for reading one lifecycle hook's
 // timeout label.
@@ -33,6 +60,17 @@ type hookTimeoutMessages struct {
 // defaultHookTimeout is the lifecycle hook timeout in minutes when a hook's
 // timeout label is unset or invalid.
 const defaultHookTimeout = 1
+
+// How a container declared an anonymous volume that a recreation kept.
+const (
+	// KeptAsBind is a bind of the destination alone.
+	KeptAsBind = "bind"
+	// KeptAsMount is a volume mount without a source.
+	KeptAsMount = "mount"
+	// KeptAsVolume is a volume the container has without a bind or mount,
+	// such as one its image declares.
+	KeptAsVolume = "volume"
+)
 
 // Errors for label and scope operations.
 var (
@@ -533,6 +571,83 @@ func (c *Container) SuccessorChain() string {
 	return chain + "," + string(c.ID())
 }
 
+// KeptVolumes returns the anonymous volumes that recreations of the container
+// mounted by name.
+//
+// It leaves out a recorded volume that the container does not mount by that
+// name at that destination. It also leaves out a volume that the host config
+// of the container names somewhere else or in another form, since a
+// recreation that does not keep the volume would still mount it there by
+// name. A record the image supplies counts as empty, since only a recreation
+// writes one. An unreadable kept-volumes label also counts as empty, and the
+// method logs it at debug level.
+//
+// Returns:
+//   - []KeptVolume: The volumes the kept-volumes label records, empty when it
+//     records none.
+func (c *Container) KeptVolumes() []KeptVolume {
+	value := c.getLabelValueOrEmpty(labels.KeptVolumes)
+	if value == "" {
+		return nil
+	}
+
+	// No recreation writes a record equal to the image's, since a create
+	// config leaves out the labels the image supplies.
+	if c.imageInfo != nil && c.imageInfo.Config != nil && c.imageInfo.Config.Labels[labels.KeptVolumes] == value {
+		return nil
+	}
+
+	var record []KeptVolume
+
+	err := json.Unmarshal([]byte(value), &record)
+	if err != nil {
+		c.Logger().Debug().
+			Err(err).
+			Str("container", c.Name()).
+			Str("label", labels.KeptVolumes).
+			Msg("Ignoring unreadable record of kept volumes")
+
+		return nil
+	}
+
+	info := c.ContainerInfo()
+	if info == nil || info.HostConfig == nil {
+		return nil
+	}
+
+	// Trust only a recorded volume that the container mounts by that name at
+	// that destination, since anyone who creates the container can set the
+	// label.
+	mounted := make(map[[2]string]bool)
+
+	for _, point := range info.Mounts {
+		if point.Type == dockerMount.TypeVolume && point.Name != "" {
+			mounted[[2]string{point.Name, path.Clean(point.Destination)}] = true
+		}
+	}
+
+	declared := make(map[string][]volumeDeclaration)
+
+	for _, bind := range info.HostConfig.Binds {
+		if parsed, ok := ParseBind(bind); ok {
+			declared[parsed.Source] = append(declared[parsed.Source],
+				volumeDeclaration{destination: path.Clean(parsed.Destination), mount: false})
+		}
+	}
+
+	for _, declaredMount := range info.HostConfig.Mounts {
+		if declaredMount.Type == dockerMount.TypeVolume && declaredMount.Source != "" {
+			declared[declaredMount.Source] = append(declared[declaredMount.Source],
+				volumeDeclaration{destination: path.Clean(declaredMount.Target), mount: true})
+		}
+	}
+
+	return slices.DeleteFunc(record, func(volume KeptVolume) bool {
+		return !mounted[[2]string{volume.Volume, path.Clean(volume.Destination)}] ||
+			!releasedOnRestore(volume, declared[volume.Volume])
+	})
+}
+
 // IsWatchtower identifies if this is the Watchtower container.
 //
 // Returns:
@@ -687,6 +802,41 @@ func containsWatchtowerLabel(containerLabels map[string]string) bool {
 	val, ok := containerLabels[labels.Watchtower]
 
 	return ok && val == "true"
+}
+
+// releasedOnRestore reports whether a recreation that does not keep a volume
+// mounts it anonymously everywhere the container names it.
+//
+// That recreation rewrites the binds at the recorded destination for a bind or
+// a volume, and the volume mounts there for a mount.
+//
+// Parameters:
+//   - volume: The recorded volume.
+//   - declarations: Every place the container's host config names the volume.
+//
+// Returns:
+//   - bool: True when every declaration is one the recreation rewrites.
+func releasedOnRestore(volume KeptVolume, declarations []volumeDeclaration) bool {
+	var mount bool
+
+	switch volume.Form {
+	case KeptAsBind, KeptAsVolume:
+		mount = false
+	case KeptAsMount:
+		mount = true
+	default:
+		return false
+	}
+
+	destination := path.Clean(volume.Destination)
+
+	for _, declaration := range declarations {
+		if declaration.destination != destination || declaration.mount != mount {
+			return false
+		}
+	}
+
+	return len(declarations) > 0
 }
 
 // parseHookTimeout parses a lifecycle hook timeout label value in minutes.

@@ -649,14 +649,6 @@ func TestGetSourceContainer(t *testing.T) {
 func Test_stopAndRemoveSourceContainer(t *testing.T) {
 	t.Parallel()
 
-	// expectRemove expects one forced removal of the mock container and
-	// answers it with err.
-	expectRemove := func(api *mockContainer.MockAPIClient, removeVolumes bool, err error) {
-		api.EXPECT().
-			ContainerRemove(mock.Anything, mockContainerID, dockerClient.ContainerRemoveOptions{Force: true, RemoveVolumes: removeVolumes}).
-			Return(dockerClient.ContainerRemoveResult{}, err).Once()
-	}
-
 	// running returns a running container with the given updates.
 	running := func(updates ...containerfixture.Update) *container.Container {
 		return modelfixture.Container(append([]containerfixture.Update{containerfixture.WithContainerState(dockerContainer.State{Running: true})}, updates...)...)
@@ -1186,6 +1178,19 @@ func expectStop(api *mockContainer.MockAPIClient, containerID string, timeout in
 		Signal:  defaultStopSignal,
 		Timeout: &timeout,
 	}).Return(dockerClient.ContainerStopResult{}, err).Once()
+}
+
+// expectRemove expects one forced removal of the mock container and answers
+// it with err.
+//
+// Parameters:
+//   - api: Mocked Docker API.
+//   - removeVolumes: Whether the removal also removes anonymous volumes.
+//   - err: Error the removal returns, nil for a successful removal.
+func expectRemove(api *mockContainer.MockAPIClient, removeVolumes bool, err error) {
+	api.EXPECT().
+		ContainerRemove(mock.Anything, mockContainerID, dockerClient.ContainerRemoveOptions{Force: true, RemoveVolumes: removeVolumes}).
+		Return(dockerClient.ContainerRemoveResult{}, err).Once()
 }
 
 // stopRemoveContainer returns a container in the given state for the stop and

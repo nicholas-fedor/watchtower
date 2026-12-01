@@ -113,6 +113,7 @@ Environment Variable: WATCHTOWER_REMOVE_VOLUMES
 
 !!! Note
     A container that Watchtower recreates without an update, such as a dependent of an updated container, keeps its anonymous volumes.
+    This option removes them once Watchtower updates that container, unless another container still uses them.
 
     Containers with the Docker `AutoRemove` option enabled are automatically removed by the Docker daemon after stopping.
     Watchtower skips explicit removal in such cases.
