@@ -804,10 +804,12 @@ func (c *Client) StopContainer(ctx context.Context, target *container.Container,
 
 // StopAndRemoveContainer stops and removes a specified container.
 //
-// AutoRemove containers that were running are left for Docker to delete after
-// stop. Non-running AutoRemove containers are removed explicitly so the name
-// is available for recreation. The remove-volumes configuration option does
-// not apply to a container whose replacement keeps its anonymous volumes.
+// The call leaves a running AutoRemove container for Docker to delete after the
+// stop and waits up to 1 minute for that removal before it removes the
+// container itself. It removes non-running AutoRemove containers itself.
+// Either way, the name is free for a replacement when the call returns. The
+// remove-volumes configuration option does not apply to a container whose
+// replacement keeps its anonymous volumes.
 // Once Docker has removed the container, that option also removes the volumes
 // that recreations of the container mounted by name, unless the container's
 // replacement mounts them again.

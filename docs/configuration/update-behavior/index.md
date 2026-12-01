@@ -116,7 +116,8 @@ Environment Variable: WATCHTOWER_REMOVE_VOLUMES
     This option removes them once Watchtower updates that container, unless another container still uses them.
 
     Containers with the Docker `AutoRemove` option enabled are automatically removed by the Docker daemon after stopping.
-    Watchtower skips explicit removal in such cases.
+    Watchtower skips explicit removal in such cases and waits for the daemon to finish removing the container, so its name is free for the replacement.
+    When the daemon fails to remove it or has not removed it within a minute, Watchtower removes it itself.
     The daemon then removes the anonymous volumes of a running one, even when Watchtower recreates it without an update.
     This does not affect named volumes.
 

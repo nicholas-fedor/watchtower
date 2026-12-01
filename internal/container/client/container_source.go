@@ -26,6 +26,16 @@ const (
 	// defaultStopSignal is the default signal for stopping containers ("SIGTERM").
 	defaultStopSignal = "SIGTERM"
 
+	// autoRemoveTimeout is how long the client waits after a stop for Docker
+	// to remove an AutoRemove container before it removes the container itself.
+	autoRemoveTimeout = time.Minute
+	// autoRemoveReserve is the time the wait for an AutoRemove container
+	// leaves before the caller's deadline, for the client's own removal.
+	autoRemoveReserve = 10 * time.Second
+	// waitRegistrationTimeout is how long the daemon has to accept a wait for
+	// a container's removal.
+	waitRegistrationTimeout = 10 * time.Second
+
 	// keptVolumeRemovalAttempts is the number of tries to remove a kept
 	// volume while Docker may still be releasing it.
 	keptVolumeRemovalAttempts = 3
@@ -621,10 +631,11 @@ func stopSourceContainer(log *zerolog.Logger,
 // stopAndRemoveSourceContainer stops and removes the specified container using the Docker API.
 //
 // It first stops the container if running, then removes it with optional volume cleanup.
-// When HostConfig.AutoRemove is set, Docker only removes the container after a started
-// instance exits. Explicit removal is therefore skipped only when the container was
-// running before stop. Non-running containers (for example created but never started)
-// are always removed explicitly so the name is freed for recreation.
+// When HostConfig.AutoRemove is set, Docker removes a running container itself once it
+// exits, so for such a container it waits up to 1 minute after the stop for that removal,
+// ending the wait 10 seconds before the deadline of ctx. It removes the container itself
+// when that removal or the wait fails and when the wait ends without the removal. Either
+// way, the name is free when it returns.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -650,18 +661,60 @@ func stopAndRemoveSourceContainer(log *zerolog.Logger,
 		Logger()
 	clog := &clogVal
 
+	// The stop returns before Docker removes a running AutoRemove container,
+	// which keeps its name until then. A wait registered before the stop
+	// cannot miss that removal. Docker wakes the wait only once it has also
+	// released the container's volumes.
+	removedOnStop := sourceContainer.RemovedOnStop()
+
+	var wait dockerClient.ContainerWaitResult
+
+	if removedOnStop {
+		waitCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+
+		// The call returns once the daemon accepts the wait. A daemon that
+		// does not accept it in time gets the wait canceled, which leaves the
+		// removal to the client without limiting a wait the daemon accepted.
+		registration := time.AfterFunc(waitRegistrationTimeout, cancel)
+
+		wait = api.ContainerWait(waitCtx, string(sourceContainer.ID()), dockerClient.ContainerWaitOptions{
+			Condition: dockerContainer.WaitConditionRemoved,
+		})
+
+		registration.Stop()
+	}
+
 	// Stop the container first.
 	err := stopSourceContainer(log, ctx, api, sourceContainer, timeout)
 	if err != nil {
 		return err
 	}
 
-	// Never-started or already-stopped AutoRemove containers remain until
-	// removed explicitly and would otherwise block name reuse on recreate.
-	if sourceContainer.RemovedOnStop() {
-		clog.Debug().Msg("Skipping container removal due to AutoRemove configuration")
+	if removedOnStop {
+		// The wait ends early enough to leave the client's own removal time
+		// before the caller's deadline.
+		limit := autoRemoveTimeout
+		if deadline, ok := ctx.Deadline(); ok {
+			limit = min(limit, time.Until(deadline)-autoRemoveReserve)
+		}
 
-		return nil
+		// The explicit removal below handles every other outcome. It counts a
+		// container Docker removed in the meantime as removed.
+		select {
+		case result := <-wait.Result:
+			if result.Error == nil {
+				clog.Debug().Msg("AutoRemove removed the container")
+
+				return nil
+			}
+
+			clog.Debug().Str("error", result.Error.Message).Msg("AutoRemove failed to remove the container")
+		case err := <-wait.Error:
+			clog.Debug().Err(err).Msg("Failed to wait for AutoRemove to remove the container")
+		case <-time.After(limit):
+			clog.Debug().Msg("AutoRemove did not remove the container in time")
+		}
 	}
 
 	// Proceed with explicit container removal, including volumes if specified.
@@ -724,16 +777,14 @@ func stopAndRemoveSourceContainer(log *zerolog.Logger,
 //
 // Docker and Podman remove only anonymous volumes with a container, while
 // recreations mount these volumes by name. For a running container with the
-// Docker AutoRemove option, it first waits for Docker to remove the container,
-// and leaves the volumes to it when that removal fails. When the wait finds
-// the container already gone, it tries a volume still in use up to three
-// times, 1 second apart, since Docker may still be releasing it. A volume that
+// Docker AutoRemove option, it tries a volume still in use up to three times,
+// 1 second apart, since Docker may still be releasing it. A volume that
 // another container still uses, or that is already gone, stays as it is. The
 // function logs failures at debug level only.
 //
 // Parameters:
 //   - log: Logger for the removals.
-//   - ctx: Context bounding the wait and the removals.
+//   - ctx: Context bounding the removals.
 //   - api: Docker API client.
 //   - removed: The container the client stopped and removed.
 func removeKeptVolumes(log *zerolog.Logger,
@@ -760,37 +811,13 @@ func removeKeptVolumes(log *zerolog.Logger,
 		return
 	}
 
-	// Docker deletes a removed container from its store before it releases
-	// the container's volumes, and wakes a wait for the removal only after
-	// both. A wait that no longer finds the container can return between
-	// the two, while the volumes are still in use.
+	// Docker stops reporting a removed container before it releases the
+	// container's volumes. When the client removed an AutoRemove container
+	// itself, Docker's own removal may have just finished, with its volumes
+	// still in use.
 	attempts := 1
-
-	// The stop returns before Docker removes an AutoRemove container, and
-	// Docker refuses to remove a volume while a container uses it.
 	if removed.RemovedOnStop() {
-		wait := api.ContainerWait(ctx, string(removed.ID()), dockerClient.ContainerWaitOptions{
-			Condition: dockerContainer.WaitConditionRemoved,
-		})
-
-		// Docker reports a failed removal in the wait's result, and the
-		// container it could not remove still uses the volumes.
-		select {
-		case result := <-wait.Result:
-			if result.Error != nil {
-				clog.Debug().
-					Str("error", result.Error.Message).
-					Msg("Docker failed to remove container, leaving kept volumes")
-
-				return
-			}
-		case err := <-wait.Error:
-			if cerrdefs.IsNotFound(err) {
-				attempts = keptVolumeRemovalAttempts
-			} else {
-				clog.Debug().Err(err).Msg("Failed to wait for container removal")
-			}
-		}
+		attempts = keptVolumeRemovalAttempts
 	}
 
 	for _, volume := range kept {
