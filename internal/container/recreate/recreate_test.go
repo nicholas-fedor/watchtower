@@ -922,7 +922,12 @@ func TestKeepAnonymousVolumes(t *testing.T) {
 
 	// A later recreation that does not keep them declares each volume as
 	// the source container did, so it gets a new anonymous volume there.
-	restoreAnonymousVolumes(log, config, hostConfig)
+	recreated := modelfixture.Container(
+		containerfixture.WithLabels(config.Labels),
+		containerfixture.WithInspectMounts(source.ContainerInfo().Mounts),
+	)
+
+	restoreAnonymousVolumes(log, recreated, config, hostConfig)
 
 	assert.Equal(t, source.GetCreateHostConfig().Binds, hostConfig.Binds)
 	assert.Equal(t, source.GetCreateHostConfig().Mounts, hostConfig.Mounts)
@@ -942,16 +947,20 @@ func TestRestoreAnonymousVolumes(t *testing.T) {
 	t.Run("leaves binds and mounts that name other volumes", func(t *testing.T) {
 		t.Parallel()
 
-		config := &dockerContainer.Config{Labels: map[string]string{
+		source := modelfixture.Container(containerfixture.WithLabels(map[string]string{
 			labels.KeptVolumes: `[{"destination": "/data", "volume": "anonymous-data", "form": "bind"},
 				{"destination": "/cache", "volume": "anonymous-cache", "form": "mount", "noCopy": true}]`,
-		}}
+		}), containerfixture.WithInspectMounts([]dockerContainer.MountPoint{
+			{Type: dockerMount.TypeVolume, Name: "anonymous-data", Destination: "/data"},
+			{Type: dockerMount.TypeVolume, Name: "anonymous-cache", Destination: "/cache"},
+		}))
+		config := source.GetCreateConfig()
 		hostConfig := &dockerContainer.HostConfig{
 			Binds:  []string{"user-data:/data", "config:/config"},
 			Mounts: []dockerMount.Mount{{Type: dockerMount.TypeVolume, Source: "anonymous-cache", Target: "/cache"}},
 		}
 
-		restoreAnonymousVolumes(log, config, hostConfig)
+		restoreAnonymousVolumes(log, source, config, hostConfig)
 
 		assert.Equal(t, []string{"user-data:/data", "config:/config"}, hostConfig.Binds)
 		assert.Equal(t, []dockerMount.Mount{{
@@ -965,10 +974,11 @@ func TestRestoreAnonymousVolumes(t *testing.T) {
 	t.Run("unreadable record", func(t *testing.T) {
 		t.Parallel()
 
-		config := &dockerContainer.Config{Labels: map[string]string{labels.KeptVolumes: "not json"}}
+		source := modelfixture.Container(containerfixture.WithLabels(map[string]string{labels.KeptVolumes: "not json"}))
+		config := source.GetCreateConfig()
 		hostConfig := &dockerContainer.HostConfig{Binds: []string{"anonymous-data:/data:nocopy"}}
 
-		restoreAnonymousVolumes(log, config, hostConfig)
+		restoreAnonymousVolumes(log, source, config, hostConfig)
 
 		assert.Equal(t, []string{"anonymous-data:/data:nocopy"}, hostConfig.Binds)
 		assert.Empty(t, config.Labels)

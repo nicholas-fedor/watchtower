@@ -26,12 +26,14 @@ import (
 	dockerspec "github.com/moby/docker-image-spec/specs-go/v1"
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerImage "github.com/moby/moby/api/types/image"
+	dockerMount "github.com/moby/moby/api/types/mount"
 	dockerSystem "github.com/moby/moby/api/types/system"
 	dockerClient "github.com/moby/moby/client"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	containerImage "github.com/nicholas-fedor/watchtower/internal/container/image"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	mockContainer "github.com/nicholas-fedor/watchtower/internal/container/mocks"
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
@@ -2962,4 +2964,250 @@ func TestGetCurrentWatchtowerContainer_Retries(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestClient_StopAndRemoveContainer_keptVolumes verifies which removals also
+// remove the volumes that recreations of a container mounted by name. The
+// remove-volumes configuration option removes them once Docker has removed
+// the container, unless the container's replacement mounts them again. A
+// volume that another container uses, or that is already gone, does not fail
+// the removal.
+func TestClient_StopAndRemoveContainer_keptVolumes(t *testing.T) {
+	t.Parallel()
+
+	// recorded returns a stopped container that mounts three kept volumes its
+	// label records, followed by updates.
+	recorded := func(updates ...containerfixture.Update) *container.Container {
+		updates = append([]containerfixture.Update{
+			containerfixture.WithContainerState(dockerContainer.State{Running: false}),
+			containerfixture.WithLabels(map[string]string{labels.KeptVolumes: `[
+				{"destination": "/data", "volume": "anonymous-data", "form": "volume"},
+				{"destination": "/cache", "volume": "anonymous-cache", "form": "bind"},
+				{"destination": "/state", "volume": "anonymous-state", "form": "mount"}]`}),
+			containerfixture.WithInspectMounts([]dockerContainer.MountPoint{
+				{Type: dockerMount.TypeVolume, Name: "anonymous-data", Destination: "/data"},
+				{Type: dockerMount.TypeVolume, Name: "anonymous-cache", Destination: "/cache"},
+				{Type: dockerMount.TypeVolume, Name: "anonymous-state", Destination: "/state"},
+			}),
+		}, updates...)
+
+		return modelfixture.Container(updates...)
+	}
+
+	// runningAutoRemove are the updates for a running container that Docker
+	// removes when it stops.
+	runningAutoRemove := []containerfixture.Update{
+		containerfixture.WithContainerState(dockerContainer.State{Running: true}),
+		containerfixture.WithAutoRemove(true),
+	}
+
+	// expectWait expects one wait for the container's removal that ends with
+	// the response or the error passed to it, and never ends when neither is
+	// passed.
+	expectWait := func(api *mockContainer.MockAPIClient, response *dockerContainer.WaitResponse, err error) {
+		result := make(chan dockerContainer.WaitResponse, 1)
+		errs := make(chan error, 1)
+
+		switch {
+		case response != nil:
+			result <- *response
+		case err != nil:
+			errs <- err
+		default:
+		}
+
+		api.EXPECT().ContainerWait(mock.Anything, mockContainerID, dockerClient.ContainerWaitOptions{
+			Condition: dockerContainer.WaitConditionRemoved,
+		}).Return(dockerClient.ContainerWaitResult{Result: result, Error: errs}).Once()
+	}
+
+	// inUse is the error Docker returns for a volume a container still uses.
+	inUse := fmt.Errorf("Error response from daemon: remove anonymous-data: volume is in use: %w", cerrdefs.ErrConflict)
+
+	// expectVolumeRemove expects the removal of one kept volume.
+	expectVolumeRemove := func(api *mockContainer.MockAPIClient, name string, err error) {
+		api.EXPECT().VolumeRemove(mock.Anything, name, dockerClient.VolumeRemoveOptions{Force: false}).
+			Return(dockerClient.VolumeRemoveResult{}, err).Once()
+	}
+
+	t.Run("removes each kept volume after the container", func(t *testing.T) {
+		t.Parallel()
+
+		log, logOutput := logcapture.New(zerolog.DebugLevel)
+		api := newDockerAPI(t)
+		expectRemove(api, true, nil)
+		expectVolumeRemove(api, "anonymous-data", nil)
+		expectVolumeRemove(api, "anonymous-cache", daemonError("remove anonymous-cache: volume is in use"))
+		expectVolumeRemove(api, "anonymous-state", notFoundError("get anonymous-state: no such volume"))
+
+		client := &Client{log: log, api: api, RemoveVolumes: true}
+
+		err := client.StopAndRemoveContainer(t.Context(), recorded(), time.Second)
+		require.NoError(t, err)
+		assert.Contains(t, logOutput.String(), "Removed kept volume")
+		assert.Contains(t, logOutput.String(), "Failed to remove kept volume")
+		assert.Contains(t, logOutput.String(), "Kept volume already removed")
+	})
+
+	t.Run("keeps them without remove-volumes", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		expectRemove(api, false, nil)
+
+		err := (&Client{log: newTestLogger(t), api: api}).StopAndRemoveContainer(t.Context(), recorded(), time.Second)
+		require.NoError(t, err)
+	})
+
+	t.Run("keeps them when the container is not removed", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		expectRemove(api, true, daemonError("server error"))
+
+		client := &Client{log: newTestLogger(t), api: api, RemoveVolumes: true}
+
+		err := client.StopAndRemoveContainer(t.Context(), recorded(), time.Second)
+		require.ErrorContains(t, err, "failed to remove container")
+	})
+
+	// Docker removes a running AutoRemove container after the stop returns,
+	// and the client removes the volumes once the wait for that ends, whether
+	// the wait reports the removal or finds the container already gone.
+	for name, waitErr := range map[string]error{
+		"waits for Docker to remove a running AutoRemove container":   nil,
+		"removes the volumes of an AutoRemove container already gone": notFoundError("No such container: " + mockContainerID),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var response *dockerContainer.WaitResponse
+			if waitErr == nil {
+				response = &dockerContainer.WaitResponse{Error: nil, StatusCode: 0}
+			}
+
+			log, logOutput := logcapture.New(zerolog.DebugLevel)
+			api := newDockerAPI(t)
+			expectStop(api, mockContainerID, 1, nil)
+			expectWait(api, response, waitErr)
+			expectVolumeRemove(api, "anonymous-data", nil)
+			expectVolumeRemove(api, "anonymous-cache", nil)
+			expectVolumeRemove(api, "anonymous-state", nil)
+
+			client := &Client{log: log, api: api, RemoveVolumes: true}
+
+			err := client.StopAndRemoveContainer(t.Context(), recorded(runningAutoRemove...), time.Second)
+			require.NoError(t, err)
+			assert.NotContains(t, logOutput.String(), "Failed to wait for container removal")
+		})
+	}
+
+	t.Run("still removes them when the wait for Docker fails", func(t *testing.T) {
+		t.Parallel()
+
+		log, logOutput := logcapture.New(zerolog.DebugLevel)
+		api := newDockerAPI(t)
+		expectStop(api, mockContainerID, 1, nil)
+		expectWait(api, nil, daemonError("server error"))
+		expectVolumeRemove(api, "anonymous-data", nil)
+		expectVolumeRemove(api, "anonymous-cache", nil)
+		expectVolumeRemove(api, "anonymous-state", nil)
+
+		client := &Client{log: log, api: api, RemoveVolumes: true}
+
+		err := client.StopAndRemoveContainer(t.Context(), recorded(runningAutoRemove...), time.Second)
+		require.NoError(t, err)
+		assert.Contains(t, logOutput.String(), "Failed to wait for container removal")
+	})
+
+	t.Run("leaves them with a running AutoRemove container Docker fails to remove", func(t *testing.T) {
+		t.Parallel()
+
+		log, logOutput := logcapture.New(zerolog.DebugLevel)
+		api := newDockerAPI(t)
+		expectStop(api, mockContainerID, 1, nil)
+		expectWait(api, &dockerContainer.WaitResponse{
+			Error:      &dockerContainer.WaitExitError{Message: "driver failed to remove root filesystem"},
+			StatusCode: 0,
+		}, nil)
+
+		client := &Client{log: log, api: api, RemoveVolumes: true}
+
+		err := client.StopAndRemoveContainer(t.Context(), recorded(runningAutoRemove...), time.Second)
+		require.NoError(t, err)
+		assert.Contains(t, logOutput.String(), "Docker failed to remove container, leaving kept volumes")
+	})
+
+	// Docker deletes a removed container from its store before it releases
+	// the container's volumes, so a wait that no longer finds the container
+	// may see a volume still in use. Only then is the removal tried again.
+	t.Run("retries a volume still in use once the container is gone", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			api := newDockerAPI(t)
+			expectStop(api, mockContainerID, 1, nil)
+			expectWait(api, nil, notFoundError("No such container: "+mockContainerID))
+			expectVolumeRemove(api, "anonymous-data", inUse)
+			expectVolumeRemove(api, "anonymous-data", inUse)
+			expectVolumeRemove(api, "anonymous-data", nil)
+			expectVolumeRemove(api, "anonymous-cache", nil)
+			expectVolumeRemove(api, "anonymous-state", inUse)
+			expectVolumeRemove(api, "anonymous-state", inUse)
+			expectVolumeRemove(api, "anonymous-state", inUse)
+
+			client := &Client{log: newTestLogger(t), api: api, RemoveVolumes: true}
+			start := time.Now()
+
+			err := client.StopAndRemoveContainer(t.Context(), recorded(runningAutoRemove...), time.Second)
+			require.NoError(t, err)
+			assert.Equal(t, 4*time.Second, time.Since(start), "two retries for each of two volumes, 1 second apart")
+		})
+	})
+
+	t.Run("does not retry a volume in use after the wait reports the removal", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		expectStop(api, mockContainerID, 1, nil)
+		expectWait(api, &dockerContainer.WaitResponse{Error: nil, StatusCode: 0}, nil)
+		expectVolumeRemove(api, "anonymous-data", inUse)
+		expectVolumeRemove(api, "anonymous-cache", nil)
+		expectVolumeRemove(api, "anonymous-state", nil)
+
+		client := &Client{log: newTestLogger(t), api: api, RemoveVolumes: true}
+
+		err := client.StopAndRemoveContainer(t.Context(), recorded(runningAutoRemove...), time.Second)
+		require.NoError(t, err)
+	})
+
+	t.Run("leaves them to the replacement of a container recreated for another", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		expectRemove(api, false, nil)
+
+		linked := recorded()
+		linked.SetLinkedToRestarting(true)
+
+		client := &Client{log: newTestLogger(t), api: api, RemoveVolumes: true}
+
+		err := client.StopAndRemoveContainer(t.Context(), linked, time.Second)
+		require.NoError(t, err)
+	})
+
+	t.Run("leaves them to the replacement of a running AutoRemove container recreated for another", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		expectStop(api, mockContainerID, 1, nil)
+
+		linked := recorded(runningAutoRemove...)
+		linked.SetLinkedToRestarting(true)
+
+		client := &Client{log: newTestLogger(t), api: api, RemoveVolumes: true}
+
+		err := client.StopAndRemoveContainer(t.Context(), linked, time.Second)
+		require.NoError(t, err)
+	})
 }

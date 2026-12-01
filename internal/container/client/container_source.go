@@ -22,8 +22,16 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 )
 
-// defaultStopSignal is the default signal for stopping containers ("SIGTERM").
-const defaultStopSignal = "SIGTERM"
+const (
+	// defaultStopSignal is the default signal for stopping containers ("SIGTERM").
+	defaultStopSignal = "SIGTERM"
+
+	// keptVolumeRemovalAttempts is the number of tries to remove a kept
+	// volume while Docker may still be releasing it.
+	keptVolumeRemovalAttempts = 3
+	// keptVolumeRetryDelay is the wait between those attempts.
+	keptVolumeRetryDelay = time.Second
+)
 
 // Errors for listing, inspecting, stopping, and removing source containers.
 var (
@@ -709,6 +717,99 @@ func stopAndRemoveSourceContainer(log *zerolog.Logger,
 		Msg("Container removed successfully")
 
 	return nil
+}
+
+// removeKeptVolumes removes the anonymous volumes that recreations of a
+// removed container mounted by name.
+//
+// Docker and Podman remove only anonymous volumes with a container, while
+// recreations mount these volumes by name. For a running container with the
+// Docker AutoRemove option, it first waits for Docker to remove the container,
+// and leaves the volumes to it when that removal fails. When the wait finds
+// the container already gone, it tries a volume still in use up to three
+// times, 1 second apart, since Docker may still be releasing it. A volume that
+// another container still uses, or that is already gone, stays as it is. The
+// function logs failures at debug level only.
+//
+// Parameters:
+//   - log: Logger for the removals.
+//   - ctx: Context bounding the wait and the removals.
+//   - api: Docker API client.
+//   - removed: The container the client stopped and removed.
+func removeKeptVolumes(log *zerolog.Logger,
+	ctx context.Context,
+	api dockerClient.APIClient,
+	removed *container.Container,
+) {
+	kept := removed.KeptVolumes()
+	if len(kept) == 0 {
+		return
+	}
+
+	clogVal := log.With().
+		Str("container", removed.Name()).
+		Str("id", removed.ID().ShortID()).
+		Logger()
+	clog := &clogVal
+
+	// Docker deletes a removed container from its store before it releases
+	// the container's volumes, and wakes a wait for the removal only after
+	// both. A wait that no longer finds the container can return between
+	// the two, while the volumes are still in use.
+	attempts := 1
+
+	// The stop returns before Docker removes an AutoRemove container, and
+	// Docker refuses to remove a volume while a container uses it.
+	if removed.RemovedOnStop() {
+		wait := api.ContainerWait(ctx, string(removed.ID()), dockerClient.ContainerWaitOptions{
+			Condition: dockerContainer.WaitConditionRemoved,
+		})
+
+		// Docker reports a failed removal in the wait's result, and the
+		// container it could not remove still uses the volumes.
+		select {
+		case result := <-wait.Result:
+			if result.Error != nil {
+				clog.Debug().
+					Str("error", result.Error.Message).
+					Msg("Docker failed to remove container, leaving kept volumes")
+
+				return
+			}
+		case err := <-wait.Error:
+			if cerrdefs.IsNotFound(err) {
+				attempts = keptVolumeRemovalAttempts
+			} else {
+				clog.Debug().Err(err).Msg("Failed to wait for container removal")
+			}
+		}
+	}
+
+	for _, volume := range kept {
+		_, err := api.VolumeRemove(ctx, volume.Volume, dockerClient.VolumeRemoveOptions{Force: false})
+
+		for attempt := 1; attempt < attempts && cerrdefs.IsConflict(err); attempt++ {
+			select {
+			case <-ctx.Done():
+			case <-time.After(keptVolumeRetryDelay):
+			}
+
+			if ctx.Err() != nil {
+				break
+			}
+
+			_, err = api.VolumeRemove(ctx, volume.Volume, dockerClient.VolumeRemoveOptions{Force: false})
+		}
+
+		switch {
+		case err == nil:
+			clog.Debug().Str("volume", volume.Volume).Msg("Removed kept volume")
+		case cerrdefs.IsNotFound(err):
+			clog.Debug().Str("volume", volume.Volume).Msg("Kept volume already removed")
+		default:
+			clog.Debug().Err(err).Str("volume", volume.Volume).Msg("Failed to remove kept volume")
+		}
+	}
 }
 
 // buildListFilterArgs builds filter arguments for retrieving container states.

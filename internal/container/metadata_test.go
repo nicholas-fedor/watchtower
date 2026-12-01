@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dockerContainer "github.com/moby/moby/api/types/container"
+	dockerMount "github.com/moby/moby/api/types/mount"
 
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
@@ -1538,6 +1539,77 @@ func TestContainer_SuccessorChain(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.want, c.SuccessorChain())
+		})
+	}
+}
+
+// TestContainer_KeptVolumes verifies that the kept-volumes label reads as the
+// recorded volumes the container mounts there, and that a missing, unreadable
+// or image-supplied label reads as none. The method leaves out a recorded
+// volume the container does not mount at its destination, since anyone can
+// set the label.
+func TestContainer_KeptVolumes(t *testing.T) {
+	t.Parallel()
+
+	// recorded is a label recording two volumes, one with a trailing slash.
+	recorded := `[{"destination": "/data", "volume": "anonymous-data", "form": "bind"},
+		{"destination": "/cache/", "volume": "anonymous-cache", "form": "mount", "noCopy": true}]`
+
+	// mounts are the container's mounts of both recorded volumes.
+	mounts := []dockerContainer.MountPoint{
+		{Type: dockerMount.TypeVolume, Name: "anonymous-data", Destination: "/data"},
+		{Type: dockerMount.TypeVolume, Name: "anonymous-cache", Destination: "/cache"},
+	}
+
+	tests := []struct {
+		// name is the subtest name.
+		name string
+		// label is the kept-volumes label, where empty counts as none.
+		label string
+		// mounts are the container's mount points.
+		mounts []dockerContainer.MountPoint
+		// imageLabel is the kept-volumes label the image supplies, or empty.
+		imageLabel string
+		// want is the volumes the label reads as.
+		want []KeptVolume
+	}{
+		{name: "no label", mounts: mounts},
+		{name: "unreadable label", label: "not json", mounts: mounts},
+		{name: "supplied by the image", label: recorded, mounts: mounts, imageLabel: recorded},
+		{
+			name:   "recorded volumes",
+			label:  recorded,
+			mounts: mounts,
+			want: []KeptVolume{
+				{Destination: "/data", Volume: "anonymous-data", Form: "bind", NoCopy: false},
+				{Destination: "/cache/", Volume: "anonymous-cache", Form: "mount", NoCopy: true},
+			},
+		},
+		{
+			name:  "volumes the container does not mount there",
+			label: recorded,
+			mounts: []dockerContainer.MountPoint{
+				{Type: dockerMount.TypeVolume, Name: "anonymous-data", Destination: "/other"},
+				{Type: dockerMount.TypeVolume, Name: "anonymous-cache", Destination: "/cache"},
+				{Type: dockerMount.TypeBind, Source: "/srv/data", Destination: "/data"},
+			},
+			want: []KeptVolume{
+				{Destination: "/cache/", Volume: "anonymous-cache", Form: "mount", NoCopy: true},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := MockContainer(
+				containerfixture.WithLabels(map[string]string{labels.KeptVolumes: tt.label}),
+				containerfixture.WithInspectMounts(tt.mounts),
+				containerfixture.WithImageLabels(map[string]string{labels.KeptVolumes: tt.imageLabel}),
+			)
+
+			assert.Equal(t, tt.want, c.KeptVolumes())
 		})
 	}
 }

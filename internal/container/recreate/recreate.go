@@ -24,20 +24,6 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/network"
 )
 
-// keptVolume records an anonymous volume that a recreation mounted by name.
-type keptVolume struct {
-	// Destination is the volume's path in the container, as the container
-	// declared it.
-	Destination string `json:"destination"`
-	// Volume is the name of the volume.
-	Volume string `json:"volume"`
-	// Form is how the container declared the volume: as a bind of the
-	// destination alone, as a volume mount without a source, or neither.
-	Form string `json:"form"`
-	// NoCopy is the mount's own no-copy setting, for a volume mount.
-	NoCopy bool `json:"noCopy,omitempty"`
-}
-
 const (
 	// CleanupTimeout is the timeout for cleanup operations (e.g., container remove).
 	// Using a dedicated timeout ensures cleanup completes even if the parent context is canceled.
@@ -120,7 +106,7 @@ func CreateTarget(log *zerolog.Logger,
 		}
 	} else {
 		syncComposeImageLabel(ctx, api, clog, sourceContainer, config, clientVersion)
-		restoreAnonymousVolumes(clog, config, hostConfig)
+		restoreAnonymousVolumes(clog, sourceContainer, config, hostConfig)
 	}
 
 	// Set MemorySwappiness to nil for Podman compatibility if flag is enabled.
@@ -334,7 +320,7 @@ func keepAnonymousVolumes(
 		return
 	}
 
-	record := readKeptVolumes(clog, config)
+	record := sourceContainer.KeptVolumes()
 	earlier := len(record)
 
 	// Docker names a volume for every volume mount point, including the
@@ -377,7 +363,7 @@ func keepAnonymousVolumes(
 
 		declared[path.Clean(bind)] = true
 		hostConfig.Binds[i] = name + ":" + bind + ":nocopy"
-		record = append(record, keptVolume{Destination: bind, Volume: name, Form: keptAsBind, NoCopy: false})
+		record = append(record, container.KeptVolume{Destination: bind, Volume: name, Form: keptAsBind, NoCopy: false})
 	}
 
 	for i, declaredMount := range hostConfig.Mounts {
@@ -389,7 +375,7 @@ func keepAnonymousVolumes(
 		// volume that is empty.
 		if declaredMount.Type == dockerMount.TypeVolume && declaredMount.Source == "" && volumeAt[target] != "" {
 			options := volumeOptions(declaredMount)
-			record = append(record, keptVolume{
+			record = append(record, container.KeptVolume{
 				Destination: declaredMount.Target,
 				Volume:      volumeAt[target],
 				Form:        keptAsMount,
@@ -415,7 +401,7 @@ func keepAnonymousVolumes(
 		}
 
 		hostConfig.Binds = append(hostConfig.Binds, point.Name+":"+point.Destination+":"+mode)
-		record = append(record, keptVolume{
+		record = append(record, container.KeptVolume{
 			Destination: point.Destination,
 			Volume:      point.Name,
 			Form:        keptAsVolume,
@@ -445,15 +431,17 @@ func keepAnonymousVolumes(
 //
 // Parameters:
 //   - clog: Logger with container context fields.
+//   - sourceContainer: Source container the new container replaces.
 //   - config: Config for the new container, whose labels are updated in
 //     place.
 //   - hostConfig: Host config for the new container, updated in place.
 func restoreAnonymousVolumes(
 	clog *zerolog.Logger,
+	sourceContainer *container.Container,
 	config *dockerContainer.Config,
 	hostConfig *dockerContainer.HostConfig,
 ) {
-	record := readKeptVolumes(clog, config)
+	record := sourceContainer.KeptVolumes()
 	delete(config.Labels, labels.KeptVolumes)
 
 	for _, volume := range record {
@@ -517,35 +505,6 @@ func volumeOptions(declaredMount dockerMount.Mount) dockerMount.VolumeOptions {
 	return *declaredMount.VolumeOptions
 }
 
-// readKeptVolumes returns the volumes a container's labels record as kept by
-// name.
-//
-// A record that cannot be read counts as empty.
-//
-// Parameters:
-//   - clog: Logger with container context fields.
-//   - config: Config whose labels hold the record.
-//
-// Returns:
-//   - []keptVolume: The recorded volumes, empty when there are none.
-func readKeptVolumes(clog *zerolog.Logger, config *dockerContainer.Config) []keptVolume {
-	value := config.Labels[labels.KeptVolumes]
-	if value == "" {
-		return nil
-	}
-
-	var record []keptVolume
-
-	err := json.Unmarshal([]byte(value), &record)
-	if err != nil {
-		clog.Debug().Err(err).Msg("Ignoring unreadable record of kept volumes")
-
-		return nil
-	}
-
-	return record
-}
-
 // writeKeptVolumes records the volumes a container keeps by name in its
 // labels.
 //
@@ -553,7 +512,7 @@ func readKeptVolumes(clog *zerolog.Logger, config *dockerContainer.Config) []kep
 //   - clog: Logger with container context fields.
 //   - config: Config whose labels receive the record.
 //   - record: The kept volumes. An empty record writes nothing.
-func writeKeptVolumes(clog *zerolog.Logger, config *dockerContainer.Config, record []keptVolume) {
+func writeKeptVolumes(clog *zerolog.Logger, config *dockerContainer.Config, record []container.KeptVolume) {
 	if len(record) == 0 {
 		return
 	}

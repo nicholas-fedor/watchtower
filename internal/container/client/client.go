@@ -808,6 +808,9 @@ func (c *Client) StopContainer(ctx context.Context, target *container.Container,
 // stop. Non-running AutoRemove containers are removed explicitly so the name
 // is available for recreation. The remove-volumes configuration option does
 // not apply to a container whose replacement keeps its anonymous volumes.
+// Once Docker has removed the container, that option also removes the volumes
+// that recreations of the container mounted by name, unless the container's
+// replacement mounts them again.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -839,6 +842,12 @@ func (c *Client) StopAndRemoveContainer(ctx context.Context, target *container.C
 		Str("container", target.Name()).
 		Str("image", target.ImageName()).
 		Msg("Stopped and removed container")
+
+	// A container recreated because of another container hands the volumes it
+	// keeps by name to its replacement, which mounts them by name again.
+	if c.RemoveVolumes && !target.RestartsForAnother() {
+		removeKeptVolumes(c.logger(), ctx, c.api, target)
+	}
 
 	return nil
 }

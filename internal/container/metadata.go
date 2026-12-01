@@ -1,22 +1,40 @@
 package container
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"math"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	dockerContainer "github.com/moby/moby/api/types/container"
+	dockerMount "github.com/moby/moby/api/types/mount"
 
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/settings/units"
 )
+
+// KeptVolume records an anonymous volume that a recreation of a container
+// mounted by name, so a later recreation can mount it anonymously again.
+type KeptVolume struct {
+	// Destination is the volume's path in the container, as the container
+	// declared it.
+	Destination string `json:"destination"`
+	// Volume is the name of the volume.
+	Volume string `json:"volume"`
+	// Form is how the container declared the volume: as a bind of the
+	// destination alone, as a volume mount without a source, or neither.
+	Form string `json:"form"`
+	// NoCopy is the mount's own no-copy setting, for a volume mount.
+	NoCopy bool `json:"noCopy,omitempty"`
+}
 
 // hookTimeoutMessages holds the log messages for reading one lifecycle hook's
 // timeout label.
@@ -531,6 +549,60 @@ func (c *Container) SuccessorChain() string {
 	}
 
 	return chain + "," + string(c.ID())
+}
+
+// KeptVolumes returns the anonymous volumes that recreations of the container
+// mounted by name.
+//
+// It leaves out a recorded volume that the container does not mount by that
+// name at that destination. A record the image supplies counts as empty, since
+// only a recreation writes one. An unreadable kept-volumes label also counts
+// as empty, and the method logs it at debug level.
+//
+// Returns:
+//   - []KeptVolume: The volumes the kept-volumes label records, empty when it
+//     records none.
+func (c *Container) KeptVolumes() []KeptVolume {
+	value := c.getLabelValueOrEmpty(labels.KeptVolumes)
+	if value == "" {
+		return nil
+	}
+
+	// No recreation writes a record equal to the image's, since a create
+	// config leaves out the labels the image supplies.
+	if c.imageInfo != nil && c.imageInfo.Config != nil && c.imageInfo.Config.Labels[labels.KeptVolumes] == value {
+		return nil
+	}
+
+	var record []KeptVolume
+
+	err := json.Unmarshal([]byte(value), &record)
+	if err != nil {
+		c.Logger().Debug().
+			Err(err).
+			Str("container", c.Name()).
+			Str("label", labels.KeptVolumes).
+			Msg("Ignoring unreadable record of kept volumes")
+
+		return nil
+	}
+
+	// Trust only a recorded volume that the container mounts by that name at
+	// that destination, since anyone who creates the container can set the
+	// label.
+	mounted := make(map[[2]string]bool)
+
+	if info := c.ContainerInfo(); info != nil {
+		for _, point := range info.Mounts {
+			if point.Type == dockerMount.TypeVolume && point.Name != "" {
+				mounted[[2]string{point.Name, path.Clean(point.Destination)}] = true
+			}
+		}
+	}
+
+	return slices.DeleteFunc(record, func(volume KeptVolume) bool {
+		return !mounted[[2]string{volume.Volume, path.Clean(volume.Destination)}]
+	})
 }
 
 // IsWatchtower identifies if this is the Watchtower container.
