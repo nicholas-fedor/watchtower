@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/go-git/go-git/v5 to v5.19.4 by @renovate[bot] in [#4116](https://github.com/nicholas-fedor/watchtower/pull/4116)
 - Update go-openapi packages by @renovate[bot] in [#4114](https://github.com/nicholas-fedor/watchtower/pull/4114)
 - Update google.golang.org/genproto/googleapis/rpc digest to 28d205f by @renovate[bot] in [#4113](https://github.com/nicholas-fedor/watchtower/pull/4113)
 - Update google.golang.org/genproto/googleapis/api digest to 28d205f by @renovate[bot] in [#4110](https://github.com/nicholas-fedor/watchtower/pull/4110)
