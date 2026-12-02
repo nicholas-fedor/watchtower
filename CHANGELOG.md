@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Rebind a joiner Podman is still stopping by @nicholas-fedor in [#4122](https://github.com/nicholas-fedor/watchtower/pull/4122)
 - Recover containers an interrupted update left renamed by @nicholas-fedor in [#4107](https://github.com/nicholas-fedor/watchtower/pull/4107)
 - Count a removal the daemon finishes after a failed call by @nicholas-fedor in [#4102](https://github.com/nicholas-fedor/watchtower/pull/4102)
 - Wait for Docker to remove AutoRemove containers by @nicholas-fedor in [#4100](https://github.com/nicholas-fedor/watchtower/pull/4100)
