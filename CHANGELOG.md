@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update golang.org/x/tools digest to b983506 by @renovate[bot] in [#4126](https://github.com/nicholas-fedor/watchtower/pull/4126)
 - Update module github.com/huandu/xstrings to v1.6.7 by @renovate[bot] in [#4121](https://github.com/nicholas-fedor/watchtower/pull/4121)
 - Update module github.com/jedib0t/go-pretty/v6 to v6.9.4 by @renovate[bot] in [#4117](https://github.com/nicholas-fedor/watchtower/pull/4117)
 - Update golang.org/x/tools digest to fce5f98 by @renovate[bot] in [#4118](https://github.com/nicholas-fedor/watchtower/pull/4118)
