@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Remove the "How It Works" section by @nicholas-fedor in [#4081](https://github.com/nicholas-fedor/watchtower/pull/4081)
 
+### Tests
+
+- Give the held-container test fresh IDs on every run by @nicholas-fedor in [#4128](https://github.com/nicholas-fedor/watchtower/pull/4128)
+
 ### Continuous Integration
 
 - Check prose in the docs and Go comments with Vale by @nicholas-fedor in [#4085](https://github.com/nicholas-fedor/watchtower/pull/4085)
