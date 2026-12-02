@@ -693,12 +693,12 @@ func TestPlanRestarts_keepsHeldContainers(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			// IDs unique to the subtest keep the process-wide warn-once record
-			// from hiding its warning.
-			vpn := skipTestContainer("held-vpn-"+tt.name+"-id", "vpn", nil)
-			db := skipTestContainer("held-db-"+tt.name+"-id", "db", nil)
-			app := skipTestContainer("held-app-"+tt.name+"-id", "app", map[string]string{labels.DependsOn: "vpn"})
-			joiner := joiningTestContainer("joiner", "held-joiner-"+tt.name+"-id", tt.joiner)
+			// Random IDs keep the process-wide warn-once record from hiding the
+			// warning when the test runs again in the same process.
+			vpn := skipTestContainer(containerfixture.RandomID(), "vpn", nil)
+			db := skipTestContainer(containerfixture.RandomID(), "db", nil)
+			app := skipTestContainer(containerfixture.RandomID(), "app", map[string]string{labels.DependsOn: "vpn"})
+			joiner := joiningTestContainer("joiner", containerfixture.RandomID(), tt.joiner)
 
 			monitored := []*container.Container{vpn, db, app}
 			all := []*container.Container{vpn, db, app, joiner}
