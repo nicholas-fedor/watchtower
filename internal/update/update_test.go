@@ -499,7 +499,12 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 
 		excluded := joiningTestContainer("excluded", "excluded-id", nil)
 		monitorOnly := joiningTestContainer("monitor-only", "monitor-only-id", map[string]string{labels.MonitorOnly: "true"})
-		stopped := joiningTestContainer("stopped", "stopped-id", nil)
+		stopped := modelfixture.Container(
+			containerfixture.WithName("/stopped"),
+			containerfixture.WithID("stopped-id"),
+			containerfixture.WithNetworkMode("container:vpn"),
+			containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited}),
+		)
 		other := skipTestContainer("other-id", "other", nil)
 
 		all := []*container.Container{vpn, other, excluded, monitorOnly}
@@ -510,7 +515,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		require.NoError(t, err)
 
 		client := mockUpdate.NewMockClient(t)
-		client.EXPECT().ListNetworkDependents(mock.Anything).
+		client.EXPECT().ListNetworkDependents(mock.Anything, all).
 			Return([]*container.Container{stopped}, nil).Once()
 
 		restarts, err := planRestarts(log, t.Context(), client, updateParams.Params{},
@@ -540,7 +545,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		require.NoError(t, err)
 
 		client := mockUpdate.NewMockClient(t)
-		client.EXPECT().ListNetworkDependents(mock.Anything).Return(nil, nil).Once()
+		client.EXPECT().ListNetworkDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
 
 		// The session passes a cycle member in skipped. It keeps the image
 		// it runs, so it is still rebound rather than left on a removed
@@ -585,12 +590,91 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		require.NoError(t, err)
 
 		client := mockUpdate.NewMockClient(t)
-		client.EXPECT().ListNetworkDependents(mock.Anything).Return(nil, listErr).Once()
+		client.EXPECT().ListNetworkDependents(mock.Anything, mock.Anything).Return(nil, listErr).Once()
 
 		_, err = planRestarts(log, t.Context(), client, updateParams.Params{},
 			rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), &state.Progress{}, graph, monitored, monitored, nil)
 		require.ErrorIs(t, err, listErr)
 	})
+}
+
+// TestPlanRestarts_protectsRunningJoiners verifies that the plan treats a
+// running joiner of a stale container alike whether the session's listing or
+// the later listing of network dependents returns it. Podman's running filter
+// leaves out a stopping container, which the later listing then returns from
+// outside the dependency graph. The plan rebinds an ordinary joiner after the
+// container it joins and keeps that container in place for a job run.
+func TestPlanRestarts_protectsRunningJoiners(t *testing.T) {
+	t.Parallel()
+
+	for _, kind := range []struct {
+		name         string
+		joinerLabels map[string]string
+		held         bool
+	}{
+		{name: "ordinary", joinerLabels: nil, held: false},
+		{name: "job run", joinerLabels: map[string]string{labels.JobID: "backup"}, held: true},
+	} {
+		for _, laterListing := range []bool{false, true} {
+			source := "session listing"
+			if laterListing {
+				source = "later listing"
+			}
+
+			t.Run(kind.name+" from the "+source, func(t *testing.T) {
+				t.Parallel()
+
+				// IDs unique to the subtest keep the process-wide warn-once
+				// record from hiding a hold's warning.
+				prefix := "protects-" + kind.name + "-" + source + "-"
+				vpn := skipTestContainer(prefix+"vpn-id", "vpn", nil)
+				joiner := joiningTestContainer("joiner", prefix+"joiner-id", kind.joinerLabels)
+				require.True(t, joiner.IsRunning())
+
+				log := newTestLogger(t)
+				config := updateParams.Params{}
+				progress := &state.Progress{}
+
+				vpn.SetStale(true)
+				progress.AddScanned(log, vpn, container.ImageID("sha256:new"), config)
+
+				monitored := []*container.Container{vpn}
+				all := []*container.Container{vpn}
+
+				var unmonitored, dependents []*container.Container
+				if laterListing {
+					dependents = []*container.Container{joiner}
+				} else {
+					all = append(all, joiner)
+					unmonitored = []*container.Container{joiner}
+				}
+
+				graph, err := sorter.NewDependencyGraph(log, monitored, unmonitored, false)
+				require.NoError(t, err)
+
+				client := mockUpdate.NewMockClient(t)
+				client.EXPECT().ListNetworkDependents(mock.Anything, all).Return(dependents, nil).Once()
+
+				restarts, err := planRestarts(log, t.Context(), client, config,
+					rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), progress,
+					graph, all, monitored, nil)
+				require.NoError(t, err)
+
+				if kind.held {
+					assert.Empty(t, restarts)
+					assert.Equal(t, map[string]string{
+						"vpn": "a container that depends on it is not recreated: joiner",
+					}, reportErrors(progress.Report(log).Skipped()))
+
+					return
+				}
+
+				assert.Equal(t, []*container.Container{vpn, joiner}, restarts)
+				assert.True(t, joiner.IsRebinding())
+				assert.Empty(t, progress.Report(log).Skipped())
+			})
+		}
+	}
 }
 
 // TestPlanRestarts_keepsHeldContainers verifies that a container joined by a
@@ -632,7 +716,7 @@ func TestPlanRestarts_keepsHeldContainers(t *testing.T) {
 			require.NoError(t, err)
 
 			client := mockUpdate.NewMockClient(t)
-			client.EXPECT().ListNetworkDependents(mock.Anything).Return(nil, nil).Once()
+			client.EXPECT().ListNetworkDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
 
 			restarts, err := planRestarts(log, t.Context(), client, config,
 				rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), progress,
@@ -668,7 +752,7 @@ func TestPlanRestarts_holdsComposeServices(t *testing.T) {
 	require.NoError(t, err)
 
 	client := mockUpdate.NewMockClient(t)
-	client.EXPECT().ListNetworkDependents(mock.Anything).Return(nil, nil).Once()
+	client.EXPECT().ListNetworkDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
 
 	restarts, err := planRestarts(log, t.Context(), client, config, session, progress,
 		graph, all, members, nil)

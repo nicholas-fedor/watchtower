@@ -573,37 +573,32 @@ func (c *Client) ListLabeledContainers(ctx context.Context, label string) ([]*co
 }
 
 // ListNetworkDependents returns the containers that join another container's
-// network namespace and that the update's own listing leaves out.
+// network namespace, apart from those the caller listed.
 //
-// The update lists running containers, stopped ones with the include-stopped
-// configuration option, and restarting ones with the include-restarting
-// configuration option. This lists the rest of those states and paused
-// containers, so a container that joins a recreated container is found in any
-// state. Only the containers in another container's namespace are inspected,
-// along with those the list reports without a network mode, as Podman before
-// version 6 lists every container.
+// It leaves out a container the daemon is removing or failed to remove. Only
+// the containers in another container's namespace are inspected, along with
+// those the list reports without a network mode, as Podman before version 6
+// lists every container.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
+//   - listed: The containers the caller has already listed.
 //
 // Returns:
 //   - []*container.Container: The dependents, in list order.
 //   - error: Non-nil if listing or an inspect fails for a reason other than
 //     the container being gone.
-func (c *Client) ListNetworkDependents(ctx context.Context) ([]*container.Container, error) {
-	// The states the update lists are left out. The list is read without a
-	// status filter, since Podman rejects a filter for the restarting state
-	// it does not have, and Watchtower may not know it manages Podman, for
-	// example a remote Podman host.
-	listed := buildListFilterArgs(c.ClientOptions, false)["status"]
-	unlistedStates := slices.DeleteFunc([]dockerContainer.ContainerState{
-		dockerContainer.StatePaused,
-		dockerContainer.StateCreated,
-		dockerContainer.StateExited,
-		dockerContainer.StateRestarting,
-	}, func(state dockerContainer.ContainerState) bool {
-		return listed[string(state)]
-	})
+func (c *Client) ListNetworkDependents(
+	ctx context.Context,
+	listed []*container.Container,
+) ([]*container.Container, error) {
+	// Podman lists a stopping container as running but leaves it out of a
+	// listing filtered to running containers, so the caller's containers are
+	// matched by ID rather than by state.
+	listedIDs := make(map[container.ContainerID]bool, len(listed))
+	for _, known := range listed {
+		listedIDs[known.ID()] = true
+	}
 
 	all, err := c.api.ContainerList(ctx, dockerClient.ContainerListOptions{All: true})
 	if err != nil {
@@ -613,7 +608,7 @@ func (c *Client) ListNetworkDependents(ctx context.Context) ([]*container.Contai
 	candidates := make([]dockerContainer.Summary, 0, len(all.Items))
 
 	for _, summary := range all.Items {
-		if !slices.Contains(unlistedStates, summary.State) {
+		if listedIDs[container.ContainerID(summary.ID)] || container.IsRemovalState(summary.State) {
 			continue
 		}
 

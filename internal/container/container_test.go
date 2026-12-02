@@ -2105,6 +2105,27 @@ func TestContainer_IsPaused(t *testing.T) {
 	}
 }
 
+// TestIsRemovalState verifies that the removing and dead states count as a
+// removal and that no other state does.
+func TestIsRemovalState(t *testing.T) {
+	t.Parallel()
+
+	for _, state := range []dockerContainer.ContainerState{dockerContainer.StateRemoving, dockerContainer.StateDead} {
+		assert.True(t, IsRemovalState(state), state)
+	}
+
+	for _, state := range []dockerContainer.ContainerState{
+		dockerContainer.StateCreated,
+		dockerContainer.StateRunning,
+		dockerContainer.StatePaused,
+		dockerContainer.StateRestarting,
+		dockerContainer.StateExited,
+		"",
+	} {
+		assert.False(t, IsRemovalState(state), state)
+	}
+}
+
 // TestContainer_IsBeingRemoved verifies that IsBeingRemoved holds for a
 // container the daemon is removing or failed to remove, and not in any other
 // state or without state data.

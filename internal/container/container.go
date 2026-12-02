@@ -382,7 +382,7 @@ func (c *Container) IsBeingRemoved() bool {
 		return false
 	}
 
-	return info.State.Status == dockerContainer.StateRemoving || info.State.Status == dockerContainer.StateDead
+	return IsRemovalState(info.State.Status)
 }
 
 // Name returns the normalized name of the container.
@@ -625,4 +625,16 @@ func IsOldContainer(name string) bool {
 	n := strings.TrimLeft(name, "/")
 
 	return strings.HasPrefix(n, watchtowerOldPrefix)
+}
+
+// IsRemovalState reports whether a container state means the daemon is
+// removing the container or failed to remove it.
+//
+// Parameters:
+//   - state: The state the daemon reports for the container.
+//
+// Returns:
+//   - bool: True for the removing and dead states, false otherwise.
+func IsRemovalState(state dockerContainer.ContainerState) bool {
+	return state == dockerContainer.StateRemoving || state == dockerContainer.StateDead
 }

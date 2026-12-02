@@ -1880,74 +1880,71 @@ func TestListLabeledContainers(t *testing.T) {
 	}
 }
 
-// TestListNetworkDependents verifies that the containers that join another
-// container's network namespace are listed in every state the update's own
-// listing leaves out. Paused containers are always listed, stopped ones
-// without the include-stopped configuration option, and restarting ones
-// without the include-restarting configuration option. The list is read
-// without a status filter, since Podman rejects one for the restarting state
-// and Watchtower may not know it manages Podman. Dependents are matched by
-// the listed network mode or by inspect where the list leaves the network
-// mode out, as Podman before version 6 does.
+// TestListNetworkDependents verifies which containers the listing returns as
+// network dependents.
 func TestListNetworkDependents(t *testing.T) {
 	t.Parallel()
 
-	supplier := modelfixture.Container(
-		containerfixture.WithName(fixtureNetSupplierContainerName),
-		containerfixture.WithID(string(fixtureNetSupplier.id)),
-	)
 	joinsSupplier := "container:" + string(fixtureNetSupplier.id)
 
-	// The strict mock fails on an inspect of the container in a listed state.
-	t.Run("lists the states the update leaves out", func(t *testing.T) {
+	// Podman lists a container it is stopping as running, so the dependent is
+	// returned in any state outside a removal. The strict mock fails on an
+	// inspect of the container the caller listed.
+	t.Run("leaves out the caller's containers", func(t *testing.T) {
 		t.Parallel()
 
-		tests := []struct {
-			name    string
-			options ClientOptions
-			// kept is a state the update leaves out, and listed one it
-			// lists.
-			kept, listed dockerContainer.ContainerState
-		}{
-			{name: "restarting", kept: dockerContainer.StateRestarting, listed: dockerContainer.StateRunning},
-			{name: "stopped", kept: dockerContainer.StateExited, listed: dockerContainer.StateRunning},
-			{name: "created", kept: dockerContainer.StateCreated, listed: dockerContainer.StateRunning},
-			{
-				name:    "paused with include-stopped and include-restarting",
-				options: ClientOptions{IncludeStopped: true, IncludeRestarting: true},
-				kept:    dockerContainer.StatePaused,
-				listed:  dockerContainer.StateExited,
-			},
-			{
-				name:    "paused with include-restarting",
-				options: ClientOptions{IncludeRestarting: true},
-				kept:    dockerContainer.StatePaused,
-				listed:  dockerContainer.StateRestarting,
-			},
-		}
-
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
+		for _, state := range []dockerContainer.ContainerState{
+			dockerContainer.StateRunning,
+			dockerContainer.StatePaused,
+			dockerContainer.StateRestarting,
+			dockerContainer.StateCreated,
+			dockerContainer.StateExited,
+		} {
+			t.Run(string(state), func(t *testing.T) {
 				t.Parallel()
+
+				supplier := modelfixture.Container(
+					containerfixture.WithName(fixtureNetSupplierContainerName),
+					containerfixture.WithID(string(fixtureNetSupplier.id)),
+				)
+				listed := []*container.Container{modelfixture.Container(containerfixture.WithID(string(fixtureStopped.id)))}
 
 				api := newDockerAPI(t)
 				api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).
 					Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
-						networkSummary(fixtureNetConsumer.id, joinsSupplier, tt.kept),
-						networkSummary(fixtureStopped.id, joinsSupplier, tt.listed),
-						networkSummary("bridged-id", "default", tt.kept),
+						networkSummary(fixtureNetConsumer.id, joinsSupplier, state),
+						networkSummary(fixtureStopped.id, joinsSupplier, dockerContainer.StateRunning),
+						networkSummary("bridged-id", "default", state),
 					}}, nil).Once()
 				expectContainerFixtures(t, api, fixtureNetConsumer)
 
-				client := &Client{ClientOptions: tt.options, log: newTestLogger(t), api: api}
+				client := &Client{log: newTestLogger(t), api: api}
 
-				got, err := client.ListNetworkDependents(t.Context())
+				got, err := client.ListNetworkDependents(t.Context(), listed)
 				require.NoError(t, err)
 				require.Len(t, got, 1)
 				assert.Equal(t, fixtureNetConsumer.id, got[0].ID())
 				assert.True(t, got[0].JoinsNetworkOf(supplier))
 			})
 		}
+	})
+
+	// The strict mock fails on any inspect.
+	t.Run("leaves out containers being removed", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).
+			Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
+				networkSummary(fixtureNetConsumer.id, joinsSupplier, dockerContainer.StateRemoving),
+				networkSummary(fixtureStopped.id, joinsSupplier, dockerContainer.StateDead),
+			}}, nil).Once()
+
+		client := &Client{log: newTestLogger(t), api: api}
+
+		got, err := client.ListNetworkDependents(t.Context(), nil)
+		require.NoError(t, err)
+		assert.Empty(t, got)
 	})
 
 	// Only the dependent gets the full inspect of its image. The strict mock
@@ -1967,7 +1964,7 @@ func TestListNetworkDependents(t *testing.T) {
 
 		client := &Client{log: newTestLogger(t), api: api}
 
-		got, err := client.ListNetworkDependents(t.Context())
+		got, err := client.ListNetworkDependents(t.Context(), nil)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Equal(t, fixtureNetConsumer.id, got[0].ID())
@@ -1982,7 +1979,7 @@ func TestListNetworkDependents(t *testing.T) {
 
 		client := &Client{log: newTestLogger(t), api: api}
 
-		_, err := client.ListNetworkDependents(t.Context())
+		_, err := client.ListNetworkDependents(t.Context(), nil)
 		require.ErrorIs(t, err, errListContainersFailed)
 	})
 
@@ -2006,7 +2003,7 @@ func TestListNetworkDependents(t *testing.T) {
 
 		client := &Client{log: newTestLogger(t), api: api}
 
-		_, err := client.ListNetworkDependents(t.Context())
+		_, err := client.ListNetworkDependents(t.Context(), nil)
 		require.ErrorIs(t, err, errListContainersFailed)
 		require.ErrorIs(t, err, inspectErr)
 	})

@@ -61,9 +61,8 @@ type Client interface {
 	// GetImageDiskUsage returns the daemon's image storage usage.
 	GetImageDiskUsage(ctx context.Context) (containerClient.ImageDiskUsage, error)
 	// ListNetworkDependents returns the containers that join another
-	// container's network namespace and that the session's listing left out,
-	// such as stopped and paused ones.
-	ListNetworkDependents(ctx context.Context) ([]*container.Container, error)
+	// container's network namespace, apart from those the caller listed.
+	ListNetworkDependents(ctx context.Context, listed []*container.Container) ([]*container.Container, error)
 }
 
 // stalenessCheck is the outcome of one container's staleness check, before
@@ -944,8 +943,8 @@ func skipFailedUpdateCheck(
 //   - log: Process logger.
 //   - ctx: Context for cancellation and timeouts.
 //   - client: Container client for the Git image builds, the listing of
-//     stopped network dependents, and the inspection of the containers Compose
-//     created.
+//     network dependents outside the session's listing, and the inspection of
+//     the containers Compose created.
 //   - config: Update parameters.
 //   - gitSession: The session's Git monitor.
 //   - progress: Session progress that receives the rebuild results.
@@ -957,7 +956,7 @@ func skipFailedUpdateCheck(
 //
 // Returns:
 //   - []*container.Container: The containers to restart, in restart order.
-//   - error: Non-nil when a dependency sort or the listing of stopped network
+//   - error: Non-nil when a dependency sort or the listing of network
 //     dependents fails.
 func planRestarts(
 	log *zerolog.Logger,
@@ -1025,7 +1024,7 @@ func planRestarts(
 	var unlistedDependents []*container.Container
 
 	if len(allContainersToRestart) > 0 {
-		unlistedDependents, err = client.ListNetworkDependents(ctx)
+		unlistedDependents, err = client.ListNetworkDependents(ctx, allContainers)
 		if err != nil {
 			return nil, err //nolint:wrapcheck // The client's error already names the failed listing.
 		}
