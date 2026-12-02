@@ -177,7 +177,8 @@ func inspectListedContainers(log *zerolog.Logger,
 	return inspectSummaries(log, ctx, api, containers.Items, filter)
 }
 
-// inspectSummaries inspects each listed container.
+// inspectSummaries inspects each listed container that the daemon is neither
+// removing nor failed to remove.
 //
 // A container removed between the list and its inspect is left out. A
 // container whose image inspect fails is kept without image info.
@@ -205,6 +206,11 @@ func inspectSummaries(log *zerolog.Logger,
 	imageCache := make(map[string]*dockerImage.InspectResponse, len(summaries))
 
 	for _, runningContainer := range summaries {
+		// A caller could only try to remove such a container again.
+		if container.IsRemovalState(runningContainer.State) {
+			continue
+		}
+
 		c, err := getSourceContainer(log, ctx, api, container.ContainerID(runningContainer.ID), imageCache)
 		if err != nil {
 			// Log detailed error information for debugging container inspect failures
@@ -1010,33 +1016,15 @@ func buildListFilterArgs(opts ClientOptions, isPodman bool) dockerClient.Filters
 		statuses = append(statuses, "created", "exited")
 	}
 
-	if opts.IncludeRestarting {
+	// Podman has no restarting state and rejects a restarting status filter,
+	// which fails the whole list.
+	if opts.IncludeRestarting && !isPodman {
 		statuses = append(statuses, "restarting")
 	}
 
-	return statusFilter(isPodman, statuses...)
-}
-
-// statusFilter returns a Docker list filter for containers in the given
-// states.
-//
-// The restarting state is left out on Podman. Podman has no restarting state
-// and rejects a listing that asks for it, which would fail the whole list.
-//
-// Parameters:
-//   - podmanRuntime: Whether the runtime is Podman.
-//   - statuses: The container states to list.
-//
-// Returns:
-//   - dockerClient.Filters: A filter with one status value per state.
-func statusFilter(podmanRuntime bool, statuses ...string) dockerClient.Filters {
 	filterArgs := make(dockerClient.Filters)
 
 	for _, status := range statuses {
-		if podmanRuntime && status == "restarting" {
-			continue
-		}
-
 		filterArgs.Add("status", status)
 	}
 

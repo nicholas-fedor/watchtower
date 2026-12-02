@@ -1829,55 +1829,36 @@ func TestStartContainer_StartsCreatedContainer(t *testing.T) {
 }
 
 // TestListLabeledContainers verifies that a labeled listing asks Docker for
-// the containers whose label is "true" in every state except removing and
-// dead. A stopped or never-started container is listed even when stopped
-// containers are otherwise left out. Podman rejects the restarting status, so
-// a Podman listing leaves it out.
+// the containers whose label value is "true" in every state and inspects
+// them, apart from containers the daemon is removing or left dead.
+//
+// The first summary is how Podman lists a container it is stopping. The
+// strict mock fails on a runtime query and on an inspect of a container in a
+// removal state.
 func TestListLabeledContainers(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name string
-		// podman is the detected runtime.
-		podman bool
-		// statuses are the states the listing asks for.
-		statuses map[string]bool
-	}{
-		{
-			name:     "Docker",
-			statuses: map[string]bool{"created": true, "running": true, "paused": true, "exited": true, "restarting": true},
+	api := newDockerAPI(t)
+	api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{
+		All: true,
+		Filters: dockerClient.Filters{
+			"label": {"com.centurylinklabs.watchtower.ephemeral-orchestrator=true": true},
 		},
-		{
-			name:     "Podman",
-			podman:   true,
-			statuses: map[string]bool{"created": true, "running": true, "paused": true, "exited": true},
-		},
-	}
+	}).Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
+		{ID: string(fixtureRunning.id), State: dockerContainer.StateRunning, Status: "Stopping"},
+		{ID: string(fixtureStopped.id), State: dockerContainer.StateExited},
+		{ID: "removing", State: dockerContainer.StateRemoving},
+		{ID: "dead", State: dockerContainer.StateDead},
+	}}, nil).Once()
+	expectContainerFixtures(t, api, fixtureRunning, fixtureStopped)
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+	client := &Client{log: newTestLogger(t), api: api}
 
-			api := newDockerAPI(t)
-			api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{
-				All: true,
-				Filters: dockerClient.Filters{
-					"label":  {"com.centurylinklabs.watchtower.ephemeral-orchestrator=true": true},
-					"status": tt.statuses,
-				},
-			}).Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
-				{ID: string(fixtureStopped.id)},
-			}}, nil).Once()
-			expectContainerFixtures(t, api, fixtureStopped)
-
-			client := &Client{log: newTestLogger(t), api: api, runtimeDetected: true, podmanRuntime: tt.podman}
-
-			labeled, err := client.ListLabeledContainers(t.Context(), "com.centurylinklabs.watchtower.ephemeral-orchestrator")
-			require.NoError(t, err)
-			require.Len(t, labeled, 1)
-			assert.Equal(t, fixtureStopped.id, labeled[0].ID())
-		})
-	}
+	labeled, err := client.ListLabeledContainers(t.Context(), "com.centurylinklabs.watchtower.ephemeral-orchestrator")
+	require.NoError(t, err)
+	require.Len(t, labeled, 2)
+	assert.Equal(t, fixtureRunning.id, labeled[0].ID())
+	assert.Equal(t, fixtureStopped.id, labeled[1].ID())
 }
 
 // TestListNetworkDependents verifies which containers the listing returns as
@@ -1938,6 +1919,8 @@ func TestListNetworkDependents(t *testing.T) {
 			Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
 				networkSummary(fixtureNetConsumer.id, joinsSupplier, dockerContainer.StateRemoving),
 				networkSummary(fixtureStopped.id, joinsSupplier, dockerContainer.StateDead),
+				networkSummary("removing-id", "", dockerContainer.StateRemoving),
+				networkSummary("dead-id", "", dockerContainer.StateDead),
 			}}, nil).Once()
 
 		client := &Client{log: newTestLogger(t), api: api}
