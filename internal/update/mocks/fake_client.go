@@ -224,7 +224,10 @@ func (client FakeClient) ListLabeledContainers(ctx context.Context, label string
 
 // ListNetworkDependents returns the NetworkDependents in
 // TestData, or ListNetworkDependentsError.
-func (client FakeClient) ListNetworkDependents(ctx context.Context) ([]*container.Container, error) {
+func (client FakeClient) ListNetworkDependents(
+	ctx context.Context,
+	_ []*container.Container,
+) ([]*container.Container, error) {
 	client.TestData.ListNetworkDependentsCount.Add(1)
 
 	if err := client.checkContextCancellation(ctx); err != nil {

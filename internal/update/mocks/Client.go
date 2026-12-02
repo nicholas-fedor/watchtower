@@ -826,8 +826,8 @@ func (_c *MockClient_ListLabeledContainers_Call) RunAndReturn(run func(ctx conte
 }
 
 // ListNetworkDependents provides a mock function for the type MockClient
-func (_mock *MockClient) ListNetworkDependents(ctx context.Context) ([]*container.Container, error) {
-	ret := _mock.Called(ctx)
+func (_mock *MockClient) ListNetworkDependents(ctx context.Context, listed []*container.Container) ([]*container.Container, error) {
+	ret := _mock.Called(ctx, listed)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListNetworkDependents")
@@ -835,18 +835,18 @@ func (_mock *MockClient) ListNetworkDependents(ctx context.Context) ([]*containe
 
 	var r0 []*container.Container
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context) ([]*container.Container, error)); ok {
-		return returnFunc(ctx)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []*container.Container) ([]*container.Container, error)); ok {
+		return returnFunc(ctx, listed)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context) []*container.Container); ok {
-		r0 = returnFunc(ctx)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []*container.Container) []*container.Container); ok {
+		r0 = returnFunc(ctx, listed)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]*container.Container)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context) error); ok {
-		r1 = returnFunc(ctx)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, []*container.Container) error); ok {
+		r1 = returnFunc(ctx, listed)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -860,18 +860,24 @@ type MockClient_ListNetworkDependents_Call struct {
 
 // ListNetworkDependents is a helper method to define mock.On call
 //   - ctx context.Context
-func (_e *MockClient_Expecter) ListNetworkDependents(ctx any) *MockClient_ListNetworkDependents_Call {
-	return &MockClient_ListNetworkDependents_Call{Call: _e.mock.On("ListNetworkDependents", ctx)}
+//   - listed []*container.Container
+func (_e *MockClient_Expecter) ListNetworkDependents(ctx any, listed any) *MockClient_ListNetworkDependents_Call {
+	return &MockClient_ListNetworkDependents_Call{Call: _e.mock.On("ListNetworkDependents", ctx, listed)}
 }
 
-func (_c *MockClient_ListNetworkDependents_Call) Run(run func(ctx context.Context)) *MockClient_ListNetworkDependents_Call {
+func (_c *MockClient_ListNetworkDependents_Call) Run(run func(ctx context.Context, listed []*container.Container)) *MockClient_ListNetworkDependents_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
+		var arg1 []*container.Container
+		if args[1] != nil {
+			arg1 = args[1].([]*container.Container)
+		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -882,7 +888,7 @@ func (_c *MockClient_ListNetworkDependents_Call) Return(containers []*container.
 	return _c
 }
 
-func (_c *MockClient_ListNetworkDependents_Call) RunAndReturn(run func(ctx context.Context) ([]*container.Container, error)) *MockClient_ListNetworkDependents_Call {
+func (_c *MockClient_ListNetworkDependents_Call) RunAndReturn(run func(ctx context.Context, listed []*container.Container) ([]*container.Container, error)) *MockClient_ListNetworkDependents_Call {
 	_c.Call.Return(run)
 	return _c
 }
