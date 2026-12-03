@@ -1411,6 +1411,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#json_report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        JSON Report
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3149,6 +3160,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#json_report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        JSON Report
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3317,6 +3339,13 @@
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>                Type: String
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>             Default: See default templates below
 </code></pre></div>
+<p>The value is a template, or the name of one of these built-in templates:</p>
+<ul>
+<li><code>default-legacy</code>, the <a href="#simple_templates">default simple template</a>, used when the <a href="#notification_report"><code>notification-report</code></a> configuration option is off</li>
+<li><code>default</code>, the default <a href="#report_templates">report template</a>, used when the <a href="#notification_report"><code>notification-report</code></a> configuration option is on</li>
+<li><code>json.v1</code>, the <a href="#json_report">JSON report</a></li>
+<li><code>porcelain.v1.summary-no-log</code> and <code>porcelain.json</code>, the templates of <a href="../../configuration/logging-and-output/#programmatic_output_porcelain">porcelain output</a></li>
+</ul>
 <h3 id="notification_template_file">Notification Template File<a class="headerlink" href="#notification_template_file" title="Permanent link">&para;</a></h3>
 <p>Sets the path to a file containing the Go template used for formatting notification messages.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>            Argument: --notification-template-file
@@ -3593,6 +3622,195 @@
 <a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a>Logs:
 <a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>2025-08-20T06:00:13-07:00 [error] Operation failed. Try again later.
 </code></pre></div>
+<h3 id="json_report">JSON Report<a class="headerlink" href="#json_report" title="Permanent link">&para;</a></h3>
+<p>The built-in <code>json.v1</code> template renders the report data as a JSON document, for integrations that read notifications as data rather than as text.
+Select it with the <a href="#notification_report"><code>notification-report</code></a> configuration option enabled:</p>
+<div class="tabbed-set tabbed-alternate" data-tabs="3:2"><input checked="checked" id="__tabbed_3_1" name="__tabbed_3" type="radio" /><input id="__tabbed_3_2" name="__tabbed_3" type="radio" /><div class="tabbed-labels"><label for="__tabbed_3_1">Docker Compose</label><label for="__tabbed_3_2">Docker CLI</label></div>
+<div class="tabbed-content">
+<div class="tabbed-block">
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="nt">services</span><span class="p">:</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="w">    </span><span class="nt">watchtower</span><span class="p">:</span>
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="w">        </span><span class="nt">image</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">nickfedor/watchtower:latest</span>
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="w">        </span><span class="nt">volumes</span><span class="p">:</span>
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="w">            </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/var/run/docker.sock:/var/run/docker.sock</span>
+<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a><span class="w">        </span><span class="nt">environment</span><span class="p">:</span>
+<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a><span class="w">            </span><span class="nt">WATCHTOWER_NOTIFICATION_REPORT</span><span class="p">:</span><span class="w"> </span><span class="s">"true"</span>
+<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a><span class="w">            </span><span class="nt">WATCHTOWER_NOTIFICATION_URL</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">NOTIFICATION_URL</span>
+<a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a><span class="w">            </span><span class="nt">WATCHTOWER_NOTIFICATION_TEMPLATE</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">json.v1</span>
+</code></pre></div>
+<p>Replace <em><code>NOTIFICATION_URL</code></em> with the URL of your <a href="../../configuration/notifications/#notification_url">notification service</a>.</p>
+</div>
+<div class="tabbed-block">
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>docker<span class="w"> </span>run<span class="w"> </span>-d<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">  </span>--name<span class="w"> </span>watchtower<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">  </span>-v<span class="w"> </span>/var/run/docker.sock:/var/run/docker.sock<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="w">  </span>-e<span class="w"> </span><span class="nv">WATCHTOWER_NOTIFICATION_REPORT</span><span class="o">=</span><span class="s2">"true"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="w">  </span>-e<span class="w"> </span><span class="nv">WATCHTOWER_NOTIFICATION_URL</span><span class="o">=</span><span class="s2">"NOTIFICATION_URL"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="w">  </span>-e<span class="w"> </span><span class="nv">WATCHTOWER_NOTIFICATION_TEMPLATE</span><span class="o">=</span><span class="s2">"json.v1"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="w">  </span>nickfedor/watchtower:latest
+</code></pre></div>
+<p>Replace <em><code>NOTIFICATION_URL</code></em> with the URL of your <a href="../../configuration/notifications/#notification_url">notification service</a>.</p>
+</div>
+</div>
+</div>
+<p>Example document for a session that updated one container:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="p">{</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="w">  </span><span class="nt">"entries"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="w">    </span><span class="p">{</span>
+<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="w">      </span><span class="nt">"data"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="w">        </span><span class="nt">"container"</span><span class="p">:</span><span class="w"> </span><span class="s2">"app"</span><span class="p">,</span>
+<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="w">        </span><span class="nt">"image"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ghcr.io/org/app:latest"</span><span class="p">,</span>
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="w">        </span><span class="nt">"new_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"66a6306db78b"</span>
+<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a><span class="w">      </span><span class="p">},</span>
+<a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a><span class="w">      </span><span class="nt">"level"</span><span class="p">:</span><span class="w"> </span><span class="s2">"info"</span><span class="p">,</span>
+<a id="__codelineno-14-10" name="__codelineno-14-10" href="#__codelineno-14-10"></a><span class="w">      </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Found new image"</span><span class="p">,</span>
+<a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a><span class="w">      </span><span class="nt">"time"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-03T01:04:15Z"</span>
+<a id="__codelineno-14-12" name="__codelineno-14-12" href="#__codelineno-14-12"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-14-13" name="__codelineno-14-13" href="#__codelineno-14-13"></a><span class="w">  </span><span class="p">],</span>
+<a id="__codelineno-14-14" name="__codelineno-14-14" href="#__codelineno-14-14"></a><span class="w">  </span><span class="nt">"host"</span><span class="p">:</span><span class="w"> </span><span class="s2">"myhost"</span><span class="p">,</span>
+<a id="__codelineno-14-15" name="__codelineno-14-15" href="#__codelineno-14-15"></a><span class="w">  </span><span class="nt">"report"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-14-16" name="__codelineno-14-16" href="#__codelineno-14-16"></a><span class="w">    </span><span class="nt">"failed"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
+<a id="__codelineno-14-17" name="__codelineno-14-17" href="#__codelineno-14-17"></a><span class="w">    </span><span class="nt">"fresh"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
+<a id="__codelineno-14-18" name="__codelineno-14-18" href="#__codelineno-14-18"></a><span class="w">    </span><span class="nt">"restarted"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
+<a id="__codelineno-14-19" name="__codelineno-14-19" href="#__codelineno-14-19"></a><span class="w">    </span><span class="nt">"scanned"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-14-20" name="__codelineno-14-20" href="#__codelineno-14-20"></a><span class="w">      </span><span class="p">{</span>
+<a id="__codelineno-14-21" name="__codelineno-14-21" href="#__codelineno-14-21"></a><span class="w">        </span><span class="nt">"currentImageId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"73aaf090f3d8"</span><span class="p">,</span>
+<a id="__codelineno-14-22" name="__codelineno-14-22" href="#__codelineno-14-22"></a><span class="w">        </span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"c79110000000"</span><span class="p">,</span>
+<a id="__codelineno-14-23" name="__codelineno-14-23" href="#__codelineno-14-23"></a><span class="w">        </span><span class="nt">"imageName"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ghcr.io/org/app:latest"</span><span class="p">,</span>
+<a id="__codelineno-14-24" name="__codelineno-14-24" href="#__codelineno-14-24"></a><span class="w">        </span><span class="nt">"latestImageId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"66a6306db78b"</span><span class="p">,</span>
+<a id="__codelineno-14-25" name="__codelineno-14-25" href="#__codelineno-14-25"></a><span class="w">        </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"app"</span><span class="p">,</span>
+<a id="__codelineno-14-26" name="__codelineno-14-26" href="#__codelineno-14-26"></a><span class="w">        </span><span class="nt">"state"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Updated"</span>
+<a id="__codelineno-14-27" name="__codelineno-14-27" href="#__codelineno-14-27"></a><span class="w">      </span><span class="p">}</span>
+<a id="__codelineno-14-28" name="__codelineno-14-28" href="#__codelineno-14-28"></a><span class="w">    </span><span class="p">],</span>
+<a id="__codelineno-14-29" name="__codelineno-14-29" href="#__codelineno-14-29"></a><span class="w">    </span><span class="nt">"skipped"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
+<a id="__codelineno-14-30" name="__codelineno-14-30" href="#__codelineno-14-30"></a><span class="w">    </span><span class="nt">"stale"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
+<a id="__codelineno-14-31" name="__codelineno-14-31" href="#__codelineno-14-31"></a><span class="w">    </span><span class="nt">"updated"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-14-32" name="__codelineno-14-32" href="#__codelineno-14-32"></a><span class="w">      </span><span class="p">{</span>
+<a id="__codelineno-14-33" name="__codelineno-14-33" href="#__codelineno-14-33"></a><span class="w">        </span><span class="nt">"currentImageId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"73aaf090f3d8"</span><span class="p">,</span>
+<a id="__codelineno-14-34" name="__codelineno-14-34" href="#__codelineno-14-34"></a><span class="w">        </span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"c79110000000"</span><span class="p">,</span>
+<a id="__codelineno-14-35" name="__codelineno-14-35" href="#__codelineno-14-35"></a><span class="w">        </span><span class="nt">"imageName"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ghcr.io/org/app:latest"</span><span class="p">,</span>
+<a id="__codelineno-14-36" name="__codelineno-14-36" href="#__codelineno-14-36"></a><span class="w">        </span><span class="nt">"latestImageId"</span><span class="p">:</span><span class="w"> </span><span class="s2">"66a6306db78b"</span><span class="p">,</span>
+<a id="__codelineno-14-37" name="__codelineno-14-37" href="#__codelineno-14-37"></a><span class="w">        </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"app"</span><span class="p">,</span>
+<a id="__codelineno-14-38" name="__codelineno-14-38" href="#__codelineno-14-38"></a><span class="w">        </span><span class="nt">"state"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Updated"</span>
+<a id="__codelineno-14-39" name="__codelineno-14-39" href="#__codelineno-14-39"></a><span class="w">      </span><span class="p">}</span>
+<a id="__codelineno-14-40" name="__codelineno-14-40" href="#__codelineno-14-40"></a><span class="w">    </span><span class="p">]</span>
+<a id="__codelineno-14-41" name="__codelineno-14-41" href="#__codelineno-14-41"></a><span class="w">  </span><span class="p">},</span>
+<a id="__codelineno-14-42" name="__codelineno-14-42" href="#__codelineno-14-42"></a><span class="w">  </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Watchtower updates on myhost"</span>
+<a id="__codelineno-14-43" name="__codelineno-14-43" href="#__codelineno-14-43"></a><span class="p">}</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Key</th>
+<th style="text-align: left;">Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>title</code></td>
+<td style="text-align: left;">The notification title</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>host</code></td>
+<td style="text-align: left;">The host name in the title</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>entries</code></td>
+<td style="text-align: left;">The log entries, each with <code>level</code>, <code>message</code>, <code>data</code> and <code>time</code>. <code>time</code> is in RFC 3339 format.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>report</code></td>
+<td style="text-align: left;">The session report, or <code>null</code> for a notification without one, such as the startup message</td>
+</tr>
+</tbody>
+</table>
+<p>The report has one list for each container status, and each list is present even when empty:</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">List</th>
+<th style="text-align: left;">Containers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>scanned</code></td>
+<td style="text-align: left;">Every container that was not skipped</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>updated</code></td>
+<td style="text-align: left;">Recreated on a newer image</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>restarted</code></td>
+<td style="text-align: left;">Restarted because a container they depend on was updated</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>failed</code></td>
+<td style="text-align: left;">Their update failed</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>skipped</code></td>
+<td style="text-align: left;">Skipped, with the reason in <code>error</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>stale</code></td>
+<td style="text-align: left;">A newer image that was not applied, such as on a monitor-only container</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>fresh</code></td>
+<td style="text-align: left;">Already on the newest image</td>
+</tr>
+</tbody>
+</table>
+<p>In a session's report, each container in <code>scanned</code> is also listed under its status.
+With the <a href="../general-settings/#split_by_container"><code>notification-split-by-container</code></a> configuration option, each notification's <code>updated</code> and <code>restarted</code> lists contain only the container that notification is about, while its other lists cover the whole session.</p>
+<p>Every container has these keys:</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Key</th>
+<th style="text-align: left;">Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>id</code></td>
+<td style="text-align: left;">The short container ID</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>name</code></td>
+<td style="text-align: left;">The container name</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>imageName</code></td>
+<td style="text-align: left;">The image name with its tag</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>currentImageId</code></td>
+<td style="text-align: left;">The short ID of the image the container ran at the session's start</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>latestImageId</code></td>
+<td style="text-align: left;">The short ID of the newest image found</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>state</code></td>
+<td style="text-align: left;"><code>Updated</code>, <code>Restarted</code>, <code>Failed</code>, <code>Skipped</code>, <code>Stale</code> or <code>Fresh</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>error</code></td>
+<td style="text-align: left;">The failure or skip reason. Present only when there is one.</td>
+</tr>
+</tbody>
+</table>
+<p>A container also has the <a href="#git_and_oci_report_fields">Git and OCI report fields</a> that apply to it, under the keys listed there.</p>
+<p>Releases add keys to <code>json.v1</code> but never remove or rename one, so an integration should ignore keys it does not know.
+A change that removes or renames a key would come as a new template name, leaving <code>json.v1</code> unchanged.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Shoutrrr's <a href="https://shoutrrr.nickfedor.com/latest/services/specialized/generic/" rel="noopener noreferrer" target="_blank">generic service</a> sends the document as the request body. With its <code>template=json</code> setting, it sends a JSON object instead, with the document as a string under <code>message</code>.</p>
+</div>
 <h2 id="git_and_oci_report_fields">Git and OCI report fields<a class="headerlink" href="#git_and_oci_report_fields" title="Permanent link">&para;</a></h2>
 <p>Custom report templates can use these fields on each container.
 They are populated even when Git monitoring is off.</p>
@@ -3652,22 +3870,22 @@ They are populated even when Git monitoring is off.</p>
 An OCI version is never copied into it.
 Use <code>.CurrentImageVersion</code> or <code>.LatestImageVersion</code> instead.</p>
 <p>Because the two versions are separate fields, a template can print the transition:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>{{- with .Report -}}
-<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>  {{- range $i, $c := .Updated -}}
-<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>    {{- if $i }}
-<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>{{ end -}}
-<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a>    {{ $c.Name }}: {{ $c.CurrentImageVersion }} → {{ $c.LatestImageVersion }}
-<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>    {{- with $c.Changelog }}
-<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a>{{ . }}
-<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a>    {{- end -}}
-<a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a>  {{- end -}}
-<a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a>{{- end -}}
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>{{- with .Report -}}
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>  {{- range $i, $c := .Updated -}}
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>    {{- if $i }}
+<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>{{ end -}}
+<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>    {{ $c.Name }}: {{ $c.CurrentImageVersion }} → {{ $c.LatestImageVersion }}
+<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>    {{- with $c.Changelog }}
+<a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a>{{ . }}
+<a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a>    {{- end -}}
+<a id="__codelineno-15-9" name="__codelineno-15-9" href="#__codelineno-15-9"></a>  {{- end -}}
+<a id="__codelineno-15-10" name="__codelineno-15-10" href="#__codelineno-15-10"></a>{{- end -}}
 </code></pre></div>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>app: 1.2.2 → 1.2.3
-<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>https://github.com/org/app/releases/tag/v1.2.3
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>app: 1.2.2 → 1.2.3
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>https://github.com/org/app/releases/tag/v1.2.3
 </code></pre></div>
 <p>The built-in <code>default</code> report template prints image IDs, the ref, and the changelog on an updated container when they are set:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>- app (myapp:latest): abcdef123456 updated to 34567890abcd ref v1.2.4 https://github.com/org/app/releases
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>- app (myapp:latest): abcdef123456 updated to 34567890abcd ref v1.2.4 https://github.com/org/app/releases
 </code></pre></div>
 <h3 id="changelog_resolution">Changelog resolution<a class="headerlink" href="#changelog_resolution" title="Permanent link">&para;</a></h3>
 <ol>
@@ -3678,9 +3896,9 @@ Use <code>.CurrentImageVersion</code> or <code>.LatestImageVersion</code> instea
 <li>OCI <code>org.opencontainers.image.documentation</code>.</li>
 </ol>
 <p>An explicit <code>com.centurylinklabs.watchtower.changelog-url</code> label may include placeholders from the new version when known: <code>{major}</code>, <code>{minor}</code>, <code>{patch}</code>, <code>{tag}</code>, <code>{commit}</code>.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="nt">labels</span><span class="p">:</span>
-<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="w">    </span><span class="nt">com.centurylinklabs.watchtower.git-repo</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">https://github.com/org/app.git</span>
-<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a><span class="w">    </span><span class="nt">com.centurylinklabs.watchtower.changelog-url</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">https://github.com/org/app/releases/tag/v{major}.{minor}.{patch}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="nt">labels</span><span class="p">:</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="w">    </span><span class="nt">com.centurylinklabs.watchtower.git-repo</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">https://github.com/org/app.git</span>
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a><span class="w">    </span><span class="nt">com.centurylinklabs.watchtower.changelog-url</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">https://github.com/org/app/releases/tag/v{major}.{minor}.{patch}</span>
 </code></pre></div>
 <p>Malformed or unfilled placeholders are left as-is.
 The session does not fail.</p>
@@ -3705,7 +3923,7 @@ A rate limit on the first candidate abandons the probe rather than spend a secon
 Results are cached per session, so sibling containers on the same image only pay once.</p>
 <h3 id="changelog_in_the_legacy_notification">Changelog in the legacy notification<a class="headerlink" href="#changelog_in_the_legacy_notification" title="Permanent link">&para;</a></h3>
 <p>When the option is enabled and a URL resolves, the <code>default-legacy</code> notification gains one line per updated container:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>Changelog: https://github.com/org/app/releases/tag/v1.2.3
+<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>Changelog: https://github.com/org/app/releases/tag/v1.2.3
 </code></pre></div>
 <p>Nothing is emitted when the option is off, so a default deployment's output is unchanged.</p>
 <h3 id="log_lines_from_a_git_update">Log lines from a Git update<a class="headerlink" href="#log_lines_from_a_git_update" title="Permanent link">&para;</a></h3>
@@ -3763,15 +3981,15 @@ Results are cached per session, so sibling containers on the same image only pay
 <li><em><code>CONTAINER</code></em>: the container name</li>
 </ul>
 <p>The log fields are <code>container</code>, <code>image</code>, <code>repo</code>, <code>ref</code>, <code>commit</code>, <code>changelog</code>, <code>project</code>, <code>dir</code>, and <code>error</code>. A custom simple template reads them from <code>.Data</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>{{- $sep := "" -}}
-<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>{{- range . -}}
-<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>  {{- if eq .Message "Built image from Git URL context" -}}
-<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>    {{- $sep }}{{ .Data.container }} {{ .Data.commit }} {{ .Data.changelog }}
-<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a>    {{- $sep = "\n" -}}
-<a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>  {{- end -}}
-<a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a>{{- end -}}
+<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>{{- $sep := "" -}}
+<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>{{- range . -}}
+<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>  {{- if eq .Message "Built image from Git URL context" -}}
+<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a>    {{- $sep }}{{ .Data.container }} {{ .Data.commit }} {{ .Data.changelog }}
+<a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a>    {{- $sep = "\n" -}}
+<a id="__codelineno-20-6" name="__codelineno-20-6" href="#__codelineno-20-6"></a>  {{- end -}}
+<a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a>{{- end -}}
 </code></pre></div>
-<p>The <code>json</code> notification report emits the same values under camelCase keys: <code>gitRepo</code>, <code>gitRef</code>, <code>changelog</code>, <code>ociSource</code>, <code>imageUrl</code>, <code>documentation</code>, <code>currentImageVersion</code>, <code>latestImageVersion</code>, <code>currentImageRevision</code>, and <code>latestImageRevision</code>.
+<p>The <a href="#json_report">JSON report</a> emits the same values under camelCase keys: <code>gitRepo</code>, <code>gitRef</code>, <code>changelog</code>, <code>ociSource</code>, <code>imageUrl</code>, <code>documentation</code>, <code>currentImageVersion</code>, <code>latestImageVersion</code>, <code>currentImageRevision</code>, and <code>latestImageRevision</code>.
 Porcelain JSON and <code>/v1/check</code> use snake_case instead: <code>git_repo</code>, <code>git_ref</code>, <code>changelog</code>, <code>oci_source</code>, <code>image_url</code>, <code>documentation</code>, <code>current_image_version</code>, <code>latest_image_version</code>, <code>current_revision</code>, and <code>latest_revision</code>.</p>
 <h2 id="cooldown_report_fields">Cooldown report fields<a class="headerlink" href="#cooldown_report_fields" title="Permanent link">&para;</a></h2>
 <p>A container that an <a href="../../advanced-features/image-cooldown/">image cooldown</a> holds back is listed under <code>.Report.Skipped</code>.
@@ -3803,18 +4021,18 @@ They are empty, or the zero time, on a container that no cooldown holds back.</p
 </tr>
 </tbody>
 </table>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>{{- with .Report -}}
-<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>  {{- $sep := "" -}}
-<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>  {{- range .Skipped -}}
-<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>    {{- if .CooldownDelay -}}
-<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>      {{- $sep }}{{ .Name }}: cooldown {{ .CooldownDelay }}
-<a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a>      {{- with .CooldownRemaining }}, eligible in {{ . }}{{ end -}}
-<a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a>      {{- $sep = "\n" -}}
-<a id="__codelineno-18-8" name="__codelineno-18-8" href="#__codelineno-18-8"></a>    {{- end -}}
-<a id="__codelineno-18-9" name="__codelineno-18-9" href="#__codelineno-18-9"></a>  {{- end -}}
-<a id="__codelineno-18-10" name="__codelineno-18-10" href="#__codelineno-18-10"></a>{{- end -}}
+<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>{{- with .Report -}}
+<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>  {{- $sep := "" -}}
+<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a>  {{- range .Skipped -}}
+<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a>    {{- if .CooldownDelay -}}
+<a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a>      {{- $sep }}{{ .Name }}: cooldown {{ .CooldownDelay }}
+<a id="__codelineno-21-6" name="__codelineno-21-6" href="#__codelineno-21-6"></a>      {{- with .CooldownRemaining }}, eligible in {{ . }}{{ end -}}
+<a id="__codelineno-21-7" name="__codelineno-21-7" href="#__codelineno-21-7"></a>      {{- $sep = "\n" -}}
+<a id="__codelineno-21-8" name="__codelineno-21-8" href="#__codelineno-21-8"></a>    {{- end -}}
+<a id="__codelineno-21-9" name="__codelineno-21-9" href="#__codelineno-21-9"></a>  {{- end -}}
+<a id="__codelineno-21-10" name="__codelineno-21-10" href="#__codelineno-21-10"></a>{{- end -}}
 </code></pre></div>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>app: cooldown 1 day, eligible in 6 hours
+<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>app: cooldown 1 day, eligible in 6 hours
 </code></pre></div>
 <p>In the <a href="../template-preview/">template preview</a>, the first skipped container is held back by a cooldown and carries these fields.</p>
 <h2 id="customizing_templates">Customizing Templates<a class="headerlink" href="#customizing_templates" title="Permanent link">&para;</a></h2>
@@ -3865,7 +4083,7 @@ They are empty, or the zero time, on a container that no cooldown holds back.</p
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 02:43:18 UTC"><span class="timeago" datetime="2026-12-03T02:43:18+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 02:43:18 UTC">2026-12-03</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 03:20:38 UTC"><span class="timeago" datetime="2026-12-03T03:20:38+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 03:20:38 UTC">2026-12-03</span>
   </span>
 
     
