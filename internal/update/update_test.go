@@ -299,7 +299,7 @@ func TestCurrentOldInstance(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Same(t, tt.want, currentOldInstance(tt.containers, tt.currentID))
+			assert.Same(t, tt.want, currentOldInstance(tt.containers, updateParams.Params{CurrentContainerID: tt.currentID}))
 		})
 	}
 }

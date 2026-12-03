@@ -117,12 +117,24 @@ func (p Params) AllowsRecreate(c *container.Container) bool {
 
 	// A run-once instance exits after its session, so it never hands over to
 	// a replacement.
-	return !p.SkipSelfUpdate && !p.RunOnce && (p.CurrentContainerID == "" || c.ID() == p.CurrentContainerID)
+	return !p.SkipSelfUpdate && !p.RunOnce && (p.CurrentContainerID == "" || p.IsOwnWatchtower(c))
+}
+
+// IsOwnWatchtower reports whether the container runs this instance and has the
+// Watchtower label. It returns false while the session doesn't know its own
+// container.
+//
+// Parameters:
+//   - c: The container to check.
+//
+// Returns:
+//   - bool: True when the Watchtower container runs this instance.
+func (p Params) IsOwnWatchtower(c *container.Container) bool {
+	return c.IsWatchtower() && p.CurrentContainerID != "" && c.ID() == p.CurrentContainerID
 }
 
 // SelfUpdates reports whether the session's self-update replaces the
-// container, which must be this instance's own Watchtower container with a
-// known ID.
+// container, which must run this instance.
 //
 // It returns false while the session may not recreate the container.
 //
@@ -132,8 +144,7 @@ func (p Params) AllowsRecreate(c *container.Container) bool {
 // Returns:
 //   - bool: True when the session's self-update replaces the container.
 func (p Params) SelfUpdates(c *container.Container) bool {
-	return c.IsWatchtower() && p.CurrentContainerID != "" && c.ID() == p.CurrentContainerID &&
-		p.AllowsRecreate(c)
+	return p.IsOwnWatchtower(c) && p.AllowsRecreate(c)
 }
 
 // ScanStartedData returns the payload of the scan_started event. It copies only
