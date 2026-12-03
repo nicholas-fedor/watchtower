@@ -421,10 +421,18 @@ func TestUpdate_LeavesDependentWatchtowerRunning(t *testing.T) {
 				Return([]*container.Container{app, watchtower}, nil).Once()
 			client.EXPECT().ListLabeledContainers(mock.Anything, mock.Anything).
 				Return([]*container.Container{watchtower}, nil).Maybe()
-			client.EXPECT().IsContainerStale(mock.Anything, app, mock.Anything).
-				Return(true, container.ImageID("sha256:new"), "", nil).Once()
-			client.EXPECT().IsContainerStale(mock.Anything, watchtower, mock.Anything).
-				Return(false, watchtower.ImageID(), "", nil).Maybe()
+			// The session checks the containers in parallel, and the mock formats
+			// the containers that an expectation names while it matches a call.
+			// One expectation that names neither keeps it from reading one
+			// container while another check marks that container stale.
+			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
+				RunAndReturn(func(_ context.Context, c *container.Container, _ updateConfig.Policy) (bool, container.ImageID, string, error) {
+					if c.ID() == app.ID() {
+						return true, container.ImageID("sha256:new"), "", nil
+					}
+
+					return false, c.ImageID(), "", nil
+				})
 			client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
 			client.EXPECT().StopAndRemoveContainer(mock.Anything, app, mock.Anything).Return(nil).Once()
 			client.EXPECT().CreateContainer(mock.Anything, app).
