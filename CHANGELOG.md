@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Release stalled event writes when shutdown ends the stream by @nicholas-fedor in [#4145](https://github.com/nicholas-fedor/watchtower/pull/4145)
 - Keep run-once sessions from recreating their own container by @nicholas-fedor in [#4142](https://github.com/nicholas-fedor/watchtower/pull/4142)
 - List labeled containers Podman is still stopping by @nicholas-fedor in [#4125](https://github.com/nicholas-fedor/watchtower/pull/4125)
 - Rebind a joiner Podman is still stopping by @nicholas-fedor in [#4122](https://github.com/nicholas-fedor/watchtower/pull/4122)
