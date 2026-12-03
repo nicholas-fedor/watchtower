@@ -387,37 +387,59 @@ func TestUpdate_ContainerGoneBeforeStopIsSkipped(t *testing.T) {
 	}
 }
 
-// TestUpdate_SkipSelfUpdateLeavesDependentWatchtowerRunning verifies that
-// while self-updates are disabled, a Watchtower container is not recreated
-// when a container it depends on is updated. Only the dependency is replaced.
-func TestUpdate_SkipSelfUpdateLeavesDependentWatchtowerRunning(t *testing.T) {
+// TestUpdate_LeavesDependentWatchtowerRunning verifies that the session leaves
+// a Watchtower container running when it updates a container that Watchtower
+// depends on, with self-updates turned off or in a run-once session. The session
+// recreates the dependency alone.
+func TestUpdate_LeavesDependentWatchtowerRunning(t *testing.T) {
 	t.Parallel()
 
-	app := skipTestContainer("a000000000000000000000000000000000000000000000000000000000000000", "app", nil)
-	watchtower := skipTestContainer("b000000000000000000000000000000000000000000000000000000000000000", "watchtower",
-		map[string]string{
-			"com.centurylinklabs.watchtower":            "true",
-			"com.centurylinklabs.watchtower.depends-on": "app",
+	const watchtowerID = "b000000000000000000000000000000000000000000000000000000000000000"
+
+	tests := []struct {
+		name   string
+		params updateParams.Params
+	}{
+		{name: "self-updates off", params: updateParams.Params{SkipSelfUpdate: true}},
+		{name: "run-once", params: updateParams.Params{RunOnce: true, CurrentContainerID: watchtowerID}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			app := skipTestContainer("a000000000000000000000000000000000000000000000000000000000000000", "app", nil)
+			watchtower := skipTestContainer(watchtowerID, "watchtower",
+				map[string]string{
+					"com.centurylinklabs.watchtower":            "true",
+					"com.centurylinklabs.watchtower.depends-on": "app",
+				})
+
+			// The mock fails the test on a second recreation.
+			client := newMockClient(t)
+			client.EXPECT().ListContainers(mock.Anything, mock.Anything).
+				Return([]*container.Container{app, watchtower}, nil).Once()
+			client.EXPECT().ListLabeledContainers(mock.Anything, mock.Anything).
+				Return([]*container.Container{watchtower}, nil).Maybe()
+			client.EXPECT().IsContainerStale(mock.Anything, app, mock.Anything).
+				Return(true, container.ImageID("sha256:new"), "", nil).Once()
+			client.EXPECT().IsContainerStale(mock.Anything, watchtower, mock.Anything).
+				Return(false, watchtower.ImageID(), "", nil).Maybe()
+			client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
+			client.EXPECT().StopAndRemoveContainer(mock.Anything, app, mock.Anything).Return(nil).Once()
+			client.EXPECT().CreateContainer(mock.Anything, app).
+				Return(container.ContainerID("e000000000000000000000000000000000000000000000000000000000000000"), nil).Once()
+			client.EXPECT().StartContainerByID(mock.Anything, mock.Anything).Return(nil).Once()
+			client.EXPECT().GetContainer(mock.Anything, mock.Anything).Return(app, nil).Maybe()
+
+			report, _, err := update(newTestLogger(t), t.Context(), client, tt.params, ratelimit.New())
+			require.NoError(t, err)
+
+			assert.Equal(t, []string{app.Name()}, reportNames(report.Updated()))
+			assert.Empty(t, report.Restarted())
+			assert.Empty(t, report.Failed())
 		})
-
-	// The mock fails the test on a second recreation.
-	client := newMockClient(t)
-	client.EXPECT().ListContainers(mock.Anything, mock.Anything).
-		Return([]*container.Container{app, watchtower}, nil).Once()
-	client.EXPECT().IsContainerStale(mock.Anything, app, mock.Anything).
-		Return(true, container.ImageID("sha256:new"), "", nil).Once()
-	client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
-	client.EXPECT().StopAndRemoveContainer(mock.Anything, app, mock.Anything).Return(nil).Once()
-	client.EXPECT().CreateContainer(mock.Anything, app).
-		Return(container.ContainerID("e000000000000000000000000000000000000000000000000000000000000000"), nil).Once()
-	client.EXPECT().StartContainerByID(mock.Anything, mock.Anything).Return(nil).Once()
-	client.EXPECT().GetContainer(mock.Anything, mock.Anything).Return(app, nil).Maybe()
-
-	report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{SkipSelfUpdate: true}, ratelimit.New())
-	require.NoError(t, err)
-
-	assert.Equal(t, []string{app.Name()}, reportNames(report.Updated()))
-	assert.Empty(t, report.Failed())
+	}
 }
 
 // repeatLevel returns n copies of a log level name.

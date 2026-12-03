@@ -118,9 +118,9 @@ func TestParams_DetachedStopTimeout(t *testing.T) {
 	}
 }
 
-// TestParams_AllowsRecreate verifies that a Watchtower container may be
-// recreated only by this instance's self-update, while any other container may
-// always be recreated.
+// TestParams_AllowsRecreate verifies that the session recreates no Watchtower
+// container except for its own self-update, which a run-once session never
+// runs, and that it may recreate any other container.
 func TestParams_AllowsRecreate(t *testing.T) {
 	t.Parallel()
 
@@ -141,6 +141,9 @@ func TestParams_AllowsRecreate(t *testing.T) {
 		{name: "another instance", params: Params{CurrentContainerID: "other-id"}, c: watchtower, want: false},
 		{name: "self-updates off", params: Params{CurrentContainerID: "own-id", SkipSelfUpdate: true}, c: watchtower, want: false},
 		{name: "other container with self-updates off", params: Params{SkipSelfUpdate: true}, c: app, want: true},
+		{name: "run-once", params: Params{CurrentContainerID: "own-id", RunOnce: true}, c: watchtower, want: false},
+		{name: "run-once with own container unknown", params: Params{RunOnce: true}, c: watchtower, want: false},
+		{name: "other container in run-once", params: Params{RunOnce: true}, c: app, want: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
