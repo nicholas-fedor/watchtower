@@ -342,8 +342,11 @@ Select it with the [`notification-report`](#notification_report) configuration o
                 - /var/run/docker.sock:/var/run/docker.sock
             environment:
                 WATCHTOWER_NOTIFICATION_REPORT: "true"
+                WATCHTOWER_NOTIFICATION_URL: NOTIFICATION_URL
                 WATCHTOWER_NOTIFICATION_TEMPLATE: json.v1
     ```
+
+    Replace *`NOTIFICATION_URL`* with the URL of your [notification service](../../configuration/notifications/index.md#notification_url).
 
 === "Docker CLI"
 
@@ -352,9 +355,12 @@ Select it with the [`notification-report`](#notification_report) configuration o
       --name watchtower \
       -v /var/run/docker.sock:/var/run/docker.sock \
       -e WATCHTOWER_NOTIFICATION_REPORT="true" \
+      -e WATCHTOWER_NOTIFICATION_URL="NOTIFICATION_URL" \
       -e WATCHTOWER_NOTIFICATION_TEMPLATE="json.v1" \
       nickfedor/watchtower:latest
     ```
+
+    Replace *`NOTIFICATION_URL`* with the URL of your [notification service](../../configuration/notifications/index.md#notification_url).
 
 <!-- markdownlint-restore -->
 Example document for a session that updated one container:
@@ -416,7 +422,7 @@ The report has one list for each container status, and each list is present even
 
 | List        | Containers                                                              |
 |:------------|:------------------------------------------------------------------------|
-| `scanned`   | Every container that was not skipped, also listed under its status      |
+| `scanned`   | Every container that was not skipped                                    |
 | `updated`   | Recreated on a newer image                                              |
 | `restarted` | Restarted because a container they depend on was updated                |
 | `failed`    | Their update failed                                                     |
@@ -424,17 +430,20 @@ The report has one list for each container status, and each list is present even
 | `stale`     | A newer image that was not applied, such as on a monitor-only container |
 | `fresh`     | Already on the newest image                                             |
 
+In a session's report, each container in `scanned` is also listed under its status.
+With the [`notification-split-by-container`](../general-settings/index.md#split_by_container) configuration option, each notification's `updated` and `restarted` lists contain only the container that notification is about, while its other lists cover the whole session.
+
 Every container has these keys:
 
-| Key              | Value                                                           |
-|:-----------------|:----------------------------------------------------------------|
-| `id`             | The short container ID                                          |
-| `name`           | The container name                                              |
-| `imageName`      | The image name with its tag                                     |
-| `currentImageId` | The short ID of the image the container runs                    |
-| `latestImageId`  | The short ID of the newest image found                          |
-| `state`          | `Updated`, `Restarted`, `Failed`, `Skipped`, `Stale` or `Fresh` |
-| `error`          | The failure or skip reason. Present only when there is one.     |
+| Key              | Value                                                              |
+|:-----------------|:-------------------------------------------------------------------|
+| `id`             | The short container ID                                             |
+| `name`           | The container name                                                 |
+| `imageName`      | The image name with its tag                                        |
+| `currentImageId` | The short ID of the image the container ran at the session's start |
+| `latestImageId`  | The short ID of the newest image found                             |
+| `state`          | `Updated`, `Restarted`, `Failed`, `Skipped`, `Stale` or `Fresh`    |
+| `error`          | The failure or skip reason. Present only when there is one.        |
 
 A container also has the [Git and OCI report fields](#git_and_oci_report_fields) that apply to it, under the keys listed there.
 
