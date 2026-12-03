@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Skip report notifications for unchanged sessions by @nicholas-fedor in [#4135](https://github.com/nicholas-fedor/watchtower/pull/4135)
+
 ### Fixed
 
 - List labeled containers Podman is still stopping by @nicholas-fedor in [#4125](https://github.com/nicholas-fedor/watchtower/pull/4125)
