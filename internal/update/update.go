@@ -633,11 +633,11 @@ func checkStaleness(
 // checkContainerStaleness checks whether one container is stale and will be
 // updated, without recording the result.
 //
-// A Watchtower container is not checked when self-updates are skipped. A
-// Git-watched container is checked against its remote. Any other container is
-// checked against its registry. For a container that will be updated, it also
-// checks that the container can be recreated. It then resolves the latest
-// image's metadata for the report.
+// It skips a Watchtower container that [updateParams.Params.ChecksImage] leaves
+// out. It checks a Git-watched container against its remote and any other
+// container against its registry. For a container the session updates, it
+// also checks that the session can recreate the container. It then resolves
+// the metadata of the image the check found, for the report.
 //
 // Parameters:
 //   - log: Process logger.
@@ -670,9 +670,9 @@ func checkContainerStaleness(
 
 	// Determine if the container is stale and needs updating.
 	switch {
-	case sourceContainer.IsWatchtower() && config.SkipSelfUpdate:
-		// Self-updates are skipped, so Watchtower's own container is not
-		// checked and stays fresh.
+	case !config.ChecksImage(sourceContainer):
+		// The session leaves this Watchtower container alone. It skips the
+		// check and reports the container as fresh.
 	case gitSession.Watching(log, sourceContainer, config):
 		// A Git-watched container is stale when its remote ref has advanced
 		// past the revision it runs. The check returns a Git image ID for the
@@ -844,9 +844,8 @@ func recordStalenessCheck(
 			skipFailedUpdateCheck(log, clog, progress, sourceContainer, result.checkErr, config)
 		}
 
-		// Watchtower's own image is checked only when the session does not
-		// skip self-updates, so a failed check of it is a failed self-update
-		// pull.
+		// A run-once session checks no Watchtower image but its own. A failed
+		// check of that image delays the session's exit.
 		if sourceContainer.IsWatchtower() && !deferred {
 			tally.watchtowerPullFailed = true
 		}

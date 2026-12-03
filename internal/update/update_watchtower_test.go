@@ -304,9 +304,10 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				false,
 			)
 			config := updateParams.Params{
-				Cleanup: true,
-				RunOnce: true,
-				Filter:  filters.WatchtowerContainersFilter,
+				Cleanup:            true,
+				RunOnce:            true,
+				Filter:             filters.WatchtowerContainersFilter,
+				CurrentContainerID: "watchtower",
 			}
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New())
 
@@ -1132,10 +1133,11 @@ func TestSafeguardDelay(t *testing.T) {
 				start := time.Now()
 
 				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-					Cleanup:          true,
-					Filter:           filters.WatchtowerContainersFilter,
-					PullFailureDelay: delay,
-					RunOnce:          tt.runOnce,
+					Cleanup:            true,
+					Filter:             filters.WatchtowerContainersFilter,
+					PullFailureDelay:   delay,
+					RunOnce:            tt.runOnce,
+					CurrentContainerID: "watchtower",
 				}, ratelimit.New())
 
 				require.NoError(t, err)

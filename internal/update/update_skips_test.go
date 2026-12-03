@@ -450,24 +450,37 @@ func TestUpdate_LeavesDependentWatchtowerRunning(t *testing.T) {
 	}
 }
 
-// TestUpdate_RunOnceSelfUpdateSkipLog verifies that a run-once session reports
-// a skipped self-update for its own stale Watchtower container but not for
-// another instance's container or when it doesn't know its own.
-func TestUpdate_RunOnceSelfUpdateSkipLog(t *testing.T) {
+// TestUpdate_WatchtowerImageChecks verifies which Watchtower containers the
+// session checks. A run-once session reports a newer image of its own container
+// as stale and logs the skipped self-update. No session checks another
+// instance's container. A run-once session that doesn't know its own container
+// checks no Watchtower container. The report lists an unchecked container as
+// fresh.
+func TestUpdate_WatchtowerImageChecks(t *testing.T) {
 	t.Parallel()
 
-	const watchtowerID = "c000000000000000000000000000000000000000000000000000000000000000"
+	const (
+		watchtowerID = "c000000000000000000000000000000000000000000000000000000000000000"
+		otherID      = "d000000000000000000000000000000000000000000000000000000000000000"
+	)
 
 	tests := []struct {
-		name string
-		// currentID names the session's own container.
-		currentID container.ContainerID
-		// want holds the levels of the skip message in the log.
-		want []string
+		name   string
+		params updateParams.Params
+		// checked reports whether the session checks the container's image.
+		checked bool
+		// wantLog holds the levels of the run-once skip message in the log.
+		wantLog []string
 	}{
-		{name: "own container", currentID: watchtowerID, want: []string{"info"}},
-		{name: "another instance", currentID: "d000000000000000000000000000000000000000000000000000000000000000"},
-		{name: "own container unknown"},
+		{
+			name:    "own container in run-once",
+			params:  updateParams.Params{RunOnce: true, CurrentContainerID: watchtowerID},
+			checked: true,
+			wantLog: []string{"info"},
+		},
+		{name: "another instance in run-once", params: updateParams.Params{RunOnce: true, CurrentContainerID: otherID}},
+		{name: "own container unknown in run-once", params: updateParams.Params{RunOnce: true}},
+		{name: "another instance", params: updateParams.Params{CurrentContainerID: otherID}},
 	}
 
 	for _, tt := range tests {
@@ -477,23 +490,33 @@ func TestUpdate_RunOnceSelfUpdateSkipLog(t *testing.T) {
 			watchtower := skipTestContainer(watchtowerID, "watchtower",
 				map[string]string{"com.centurylinklabs.watchtower": "true"})
 
+			// The mock fails the test on a check it doesn't expect.
 			client := newMockClient(t)
 			client.EXPECT().ListContainers(mock.Anything, mock.Anything).
 				Return([]*container.Container{watchtower}, nil).Once()
 			client.EXPECT().ListLabeledContainers(mock.Anything, mock.Anything).
 				Return([]*container.Container{watchtower}, nil).Maybe()
-			client.EXPECT().IsContainerStale(mock.Anything, watchtower, mock.Anything).
-				Return(true, container.ImageID("sha256:new"), "", nil).Once()
 
-			var out bytes.Buffer
+			if tt.checked {
+				client.EXPECT().IsContainerStale(mock.Anything, watchtower, mock.Anything).
+					Return(true, container.ImageID("sha256:new"), "", nil).Once()
+			}
 
-			log := zerolog.New(&out).Level(zerolog.DebugLevel)
+			log, buf := logcapture.NewJSON(zerolog.DebugLevel)
 
-			params := updateParams.Params{RunOnce: true, CurrentContainerID: tt.currentID}
-			_, _, err := update(&log, t.Context(), client, params, ratelimit.New())
+			report, _, err := update(log, t.Context(), client, tt.params, ratelimit.New())
 			require.NoError(t, err)
 
-			assert.Equal(t, tt.want, logcapture.Levels(t, out.String(), logging.SelfUpdateSkippedRunOnce))
+			// A newer image makes a checked container stale. The report lists
+			// an unchecked container as fresh.
+			listed := report.Fresh()
+			if tt.checked {
+				listed = report.Stale()
+			}
+
+			assert.Equal(t, []string{watchtower.Name()}, reportNames(listed))
+
+			assert.Equal(t, tt.wantLog, logcapture.Levels(t, buf.String(), logging.SelfUpdateSkippedRunOnce))
 		})
 	}
 }
