@@ -1187,6 +1187,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#notification_report_skip_unchanged" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Notification Report Skip Unchanged
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#notifications_level" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3290,6 +3301,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#notification_report_skip_unchanged" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Notification Report Skip Unchanged
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#notifications_level" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3771,47 +3793,61 @@ When enabled, a separate notification is sent for each container that needs one.
 <a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>                Type: Boolean
 <a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>             Default: false
 </code></pre></div>
+<h2 id="notification_report_skip_unchanged">Notification Report Skip Unchanged<a class="headerlink" href="#notification_report_skip_unchanged" title="Permanent link">&para;</a></h2>
+<p>Skips the report of an update session in which no container needs a notification.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>            Argument: --notification-report-skip-unchanged
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_REPORT_SKIP_UNCHANGED
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>                Type: Boolean
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>             Default: false
+</code></pre></div>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<ul>
+<li>Watchtower still sends the report when the session has a container that gets its own notification with <a href="../../notifications/general-settings/#split_by_container">split notifications</a>, such as an updated container or one that waits out its update cooldown.</li>
+<li>The option needs the <a href="#notification_report"><code>notification-report</code></a> configuration option and has no effect with the <a href="#notification_split_by_container"><code>notification-split-by-container</code></a> configuration option.</li>
+</ul>
+</div>
 <h2 id="notifications_level">Notifications Level<a class="headerlink" href="#notifications_level" title="Permanent link">&para;</a></h2>
 <p>The log level used for sending notifications. Possible values: panic, fatal, error, warn, info or debug.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>            Argument: --notifications-level
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>Environment Variable: WATCHTOWER_NOTIFICATIONS_LEVEL
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>                Type: String
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>             Default: info
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>            Argument: --notifications-level
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>Environment Variable: WATCHTOWER_NOTIFICATIONS_LEVEL
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>                Type: String
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>             Default: info
 </code></pre></div>
 <h2 id="notifications_hostname">Notifications Hostname<a class="headerlink" href="#notifications_hostname" title="Permanent link">&para;</a></h2>
 <p>Custom hostname for notification titles.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>            Argument: --notifications-hostname
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>Environment Variable: WATCHTOWER_NOTIFICATIONS_HOSTNAME
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>                Type: String
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>             Default: None
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>            Argument: --notifications-hostname
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>Environment Variable: WATCHTOWER_NOTIFICATIONS_HOSTNAME
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>                Type: String
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>             Default: None
 </code></pre></div>
 <h2 id="notifications_delay">Notifications Delay<a class="headerlink" href="#notifications_delay" title="Permanent link">&para;</a></h2>
 <p>Delay before sending notifications, expressed in seconds. Watchtower exits at startup if the value is negative.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>            Argument: --notifications-delay
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>Environment Variable: WATCHTOWER_NOTIFICATIONS_DELAY
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>                Type: Integer
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>             Default: None
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>            Argument: --notifications-delay
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>Environment Variable: WATCHTOWER_NOTIFICATIONS_DELAY
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>                Type: Integer
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>             Default: None
 </code></pre></div>
 <h2 id="notification_title_tag">Notification Title Tag<a class="headerlink" href="#notification_title_tag" title="Permanent link">&para;</a></h2>
 <p>Title prefix tag for notifications.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>            Argument: --notification-title-tag
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_TITLE_TAG
-<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>                Type: String
-<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>             Default: None
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>            Argument: --notification-title-tag
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_TITLE_TAG
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>                Type: String
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>             Default: None
 </code></pre></div>
 <h2 id="notification_skip_title">Notification Skip Title<a class="headerlink" href="#notification_skip_title" title="Permanent link">&para;</a></h2>
 <p>Do not pass the title param to notifications.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>            Argument: --notification-skip-title
-<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_SKIP_TITLE
-<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>                Type: Boolean
-<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>             Default: false
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>            Argument: --notification-skip-title
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_SKIP_TITLE
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>                Type: Boolean
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>             Default: false
 </code></pre></div>
 <h2 id="notification_log_stdout">Notification Log Stdout<a class="headerlink" href="#notification_log_stdout" title="Permanent link">&para;</a></h2>
 <p>Write notification logs to stdout instead of logging (to stderr).</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>            Argument: --notification-log-stdout
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_LOG_STDOUT
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>                Type: Boolean
-<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>             Default: false
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>            Argument: --notification-log-stdout
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_LOG_STDOUT
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>                Type: Boolean
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>             Default: false
 </code></pre></div>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
@@ -3820,10 +3856,10 @@ Shoutrrr's own messages, such as a warning that a service sends without TLS, go 
 </div>
 <h2 id="disable_startup_message">Disable Startup Message<a class="headerlink" href="#disable_startup_message" title="Permanent link">&para;</a></h2>
 <p>Suppresses the info-level notification sent when Watchtower starts.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>            Argument: --no-startup-message
-<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>Environment Variable: WATCHTOWER_NO_STARTUP_MESSAGE
-<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>                Type: Boolean
-<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>             Default: false
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>            Argument: --no-startup-message
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>Environment Variable: WATCHTOWER_NO_STARTUP_MESSAGE
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>                Type: Boolean
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>             Default: false
 </code></pre></div>
 <h2 id="deprecated_configuration_options">Deprecated Configuration Options<a class="headerlink" href="#deprecated_configuration_options" title="Permanent link">&para;</a></h2>
 <details class="warning">
@@ -3831,63 +3867,63 @@ Shoutrrr's own messages, such as a warning that a service sends without TLS, go 
 <h3 id="general_options">General Options<a class="headerlink" href="#general_options" title="Permanent link">&para;</a></h3>
 <h4 id="notifications_1">Notifications<a class="headerlink" href="#notifications_1" title="Permanent link">&para;</a></h4>
 <p>Specifies the notification services to use (comma-separated). Legacy providers (email, slack, etc.) are deprecated.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>            Argument: --notifications, -n
-<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>Environment Variable: WATCHTOWER_NOTIFICATIONS
-<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>                Type: String (comma-separated or multiple flags)
-<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>             Default: None
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>            Argument: --notifications, -n
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>Environment Variable: WATCHTOWER_NOTIFICATIONS
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>                Type: String (comma-separated or multiple flags)
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a>             Default: None
 </code></pre></div>
 <h3 id="smtp">SMTP<a class="headerlink" href="#smtp" title="Permanent link">&para;</a></h3>
 <h4 id="email_from">Email From<a class="headerlink" href="#email_from" title="Permanent link">&para;</a></h4>
 <p>The e-mail address from which notifications will be sent.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>            Argument: --notification-email-from
-<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_FROM
-<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>                Type: String
-<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a>             Default: None
-</code></pre></div>
-<h4 id="email_to">Email To<a class="headerlink" href="#email_to" title="Permanent link">&para;</a></h4>
-<p>The e-mail address to which notifications will be sent.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>            Argument: --notification-email-to
-<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_TO
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>            Argument: --notification-email-from
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_FROM
 <a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>                Type: String
 <a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>             Default: None
 </code></pre></div>
-<h4 id="email_server">Email Server<a class="headerlink" href="#email_server" title="Permanent link">&para;</a></h4>
-<p>The SMTP server (IP or FQDN) to send notifications through.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>            Argument: --notification-email-server
-<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SERVER
+<h4 id="email_to">Email To<a class="headerlink" href="#email_to" title="Permanent link">&para;</a></h4>
+<p>The e-mail address to which notifications will be sent.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>            Argument: --notification-email-to
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_TO
 <a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>                Type: String
 <a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>             Default: None
 </code></pre></div>
+<h4 id="email_server">Email Server<a class="headerlink" href="#email_server" title="Permanent link">&para;</a></h4>
+<p>The SMTP server (IP or FQDN) to send notifications through.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>            Argument: --notification-email-server
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SERVER
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>                Type: String
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>             Default: None
+</code></pre></div>
 <h4 id="email_server_tls_skip_verify">Email Server TLS Skip Verify<a class="headerlink" href="#email_server_tls_skip_verify" title="Permanent link">&para;</a></h4>
 <p>Skip verification of the server certificate when using TLS.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>            Argument: --notification-email-server-tls-skip-verify
-<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SERVER_TLS_SKIP_VERIFY
-<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>                Type: Boolean
-<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>             Default: false
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>            Argument: --notification-email-server-tls-skip-verify
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SERVER_TLS_SKIP_VERIFY
+<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>                Type: Boolean
+<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>             Default: false
 </code></pre></div>
 <h4 id="email_server_user">Email Server User<a class="headerlink" href="#email_server_user" title="Permanent link">&para;</a></h4>
 <p>The username for the SMTP server if it requires authentication.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>            Argument: --notification-email-server-user
-<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SERVER_USER
-<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>                Type: String
-<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>             Default: None
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>            Argument: --notification-email-server-user
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SERVER_USER
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>                Type: String
+<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>             Default: None
 </code></pre></div>
 <h4 id="email_server_password">Email Server Password<a class="headerlink" href="#email_server_password" title="Permanent link">&para;</a></h4>
 <p>The password for the SMTP server if it requires authentication.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>            Argument: --notification-email-server-password
-<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PASSWORD
-<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>                Type: String
-<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>             Default: None
+<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>            Argument: --notification-email-server-password
+<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PASSWORD
+<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>                Type: String
+<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a>             Default: None
 </code></pre></div>
 <div class="admonition note">
 <p class="admonition-title">This option can also reference a file, in which case the contents of the file are used.</p>
 </div>
 <h4 id="email_subject_tag">Email Subject Tag<a class="headerlink" href="#email_subject_tag" title="Permanent link">&para;</a></h4>
 <p>Subject prefix tag for notifications via mail.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>            Argument: --notification-email-subjecttag
-<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SUBJECTTAG
-<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>                Type: String
-<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a>             Default: ""
+<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>            Argument: --notification-email-subjecttag
+<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SUBJECTTAG
+<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>                Type: String
+<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a>             Default: ""
 </code></pre></div>
 <div class="admonition deprecated">
 <p class="admonition-title">Deprecated</p>
@@ -3895,17 +3931,17 @@ Shoutrrr's own messages, such as a warning that a service sends without TLS, go 
 </div>
 <h4 id="email_server_port">Email Server Port<a class="headerlink" href="#email_server_port" title="Permanent link">&para;</a></h4>
 <p>The port the SMTP server listens on. Watchtower exits at startup if the value is outside 0 to 65535.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>            Argument: --notification-email-server-port
-<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PORT
-<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>                Type: Integer
-<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a>             Default: 25
+<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>            Argument: --notification-email-server-port
+<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PORT
+<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a>                Type: Integer
+<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a>             Default: 25
 </code></pre></div>
 <h4 id="email_delay">Email Delay<a class="headerlink" href="#email_delay" title="Permanent link">&para;</a></h4>
 <p>The delay (in seconds) between sending notifications if multiple containers are updated at once. Watchtower exits at startup if the value is negative.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>            Argument: --notification-email-delay
-<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_DELAY
-<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a>                Type: Integer
-<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a>             Default: None
+<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>            Argument: --notification-email-delay
+<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_DELAY
+<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>                Type: Integer
+<a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a>             Default: None
 </code></pre></div>
 <div class="admonition deprecated">
 <p class="admonition-title">Deprecated</p>
@@ -3914,29 +3950,29 @@ Shoutrrr's own messages, such as a warning that a service sends without TLS, go 
 <h3 id="gotify">Gotify<a class="headerlink" href="#gotify" title="Permanent link">&para;</a></h3>
 <h4 id="gotify_url">Gotify URL<a class="headerlink" href="#gotify_url" title="Permanent link">&para;</a></h4>
 <p>The URL of the Gotify instance.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>            Argument: --notification-gotify-url
-<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_GOTIFY_URL
-<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>                Type: String
-<a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a>             Default: None
+<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a>            Argument: --notification-gotify-url
+<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_GOTIFY_URL
+<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a>                Type: String
+<a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a>             Default: None
 </code></pre></div>
 <h4 id="gotify_token">Gotify Token<a class="headerlink" href="#gotify_token" title="Permanent link">&para;</a></h4>
 <p>Sets the Gotify application token for notifications.
 A client token is rejected at startup.
 Watchtower sends the token in the <code>X-Gotify-Key</code> header, which keeps it out of the server's access logs.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a>            Argument: --notification-gotify-token
-<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_GOTIFY_TOKEN
-<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a>                Type: String
-<a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a>             Default: None
+<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>            Argument: --notification-gotify-token
+<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_GOTIFY_TOKEN
+<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a>                Type: String
+<a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a>             Default: None
 </code></pre></div>
 <div class="admonition note">
 <p class="admonition-title">This option can also reference a file, in which case the contents of the file are used.</p>
 </div>
 <h4 id="gotify_tls_skip_verify">Gotify TLS Skip Verify<a class="headerlink" href="#gotify_tls_skip_verify" title="Permanent link">&para;</a></h4>
 <p>Skip verification of the server certificate when using TLS.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>            Argument: --notification-gotify-tls-skip-verify
-<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_GOTIFY_TLS_SKIP_VERIFY
-<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a>                Type: Boolean
-<a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a>             Default: false
+<div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a>            Argument: --notification-gotify-tls-skip-verify
+<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_GOTIFY_TLS_SKIP_VERIFY
+<a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a>                Type: Boolean
+<a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a>             Default: false
 </code></pre></div>
 <div class="admonition warning">
 <p class="admonition-title">Deprecated: Use <code>disabletls=yes</code> query parameter in the <code>gotify://</code> URL instead.</p>
@@ -3944,10 +3980,10 @@ Watchtower sends the token in the <code>X-Gotify-Key</code> header, which keeps 
 <h3 id="microsoft_teams">Microsoft Teams<a class="headerlink" href="#microsoft_teams" title="Permanent link">&para;</a></h3>
 <h4 id="microsoft_teams_hook">Microsoft Teams Hook<a class="headerlink" href="#microsoft_teams_hook" title="Permanent link">&para;</a></h4>
 <p>Sets the Microsoft Teams webhook URL for notifications.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a>            Argument: --notification-msteams-hook
-<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_MSTEAMS_HOOK_URL
-<a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a>                Type: String
-<a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a>             Default: None
+<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>            Argument: --notification-msteams-hook
+<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_MSTEAMS_HOOK_URL
+<a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a>                Type: String
+<a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a>             Default: None
 </code></pre></div>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
@@ -3960,17 +3996,17 @@ Watchtower refuses to start with any other URL, such as a retired Office 365 con
 <h3 id="slack">Slack<a class="headerlink" href="#slack" title="Permanent link">&para;</a></h3>
 <h4 id="slack_hook_url">Slack Hook URL<a class="headerlink" href="#slack_hook_url" title="Permanent link">&para;</a></h4>
 <p>Sets the Slack webhook URL for notifications.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>            Argument: --notification-slack-hook-url
-<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_SLACK_HOOK_URL
-<a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a>                Type: String
-<a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a>             Default: None
+<div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a>            Argument: --notification-slack-hook-url
+<a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_SLACK_HOOK_URL
+<a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a>                Type: String
+<a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a>             Default: None
 </code></pre></div>
 <h4 id="slack_identifier">Slack Identifier<a class="headerlink" href="#slack_identifier" title="Permanent link">&para;</a></h4>
 <p>Custom name under which messages are sent.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a>            Argument: --notification-slack-identifier
-<a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_SLACK_IDENTIFIER
-<a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a>                Type: String
-<a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a>             Default: watchtower
+<div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a>            Argument: --notification-slack-identifier
+<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_SLACK_IDENTIFIER
+<a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a>                Type: String
+<a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a>             Default: watchtower
 </code></pre></div>
 <div class="admonition deprecated">
 <p class="admonition-title">Deprecated</p>
@@ -3980,20 +4016,20 @@ Watchtower refuses to start with any other URL, such as a retired Office 365 con
 <p>A Slack channel ID, such as <code>C0123456789</code>, which overrides the default channel of a legacy custom-integration webhook (optional).
 Slack ignores this override for webhooks created by a Slack app, which always post to the channel chosen when the webhook was created.
 A channel name such as <code>#ops</code> or a user such as <code>@alice</code> cannot be carried into the Shoutrrr URL, so Watchtower logs a warning and posts to the webhook's own channel.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a>            Argument: --notification-slack-channel
-<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_SLACK_CHANNEL
-<a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a>                Type: String
-<a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a>             Default: None
+<div class="highlight"><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a>            Argument: --notification-slack-channel
+<a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_SLACK_CHANNEL
+<a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a>                Type: String
+<a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a>             Default: None
 </code></pre></div>
 <div class="admonition note">
 <p class="admonition-title">This option can also reference a file, in which case the contents of the file are used.</p>
 </div>
 <h4 id="slack_icon_emoji">Slack Icon Emoji<a class="headerlink" href="#slack_icon_emoji" title="Permanent link">&para;</a></h4>
 <p>An emoji code string to use in place of the default icon.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a>            Argument: --notification-slack-icon-emoji
-<a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_SLACK_ICON_EMOJI
-<a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a>                Type: String
-<a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a>             Default: None
+<div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a>            Argument: --notification-slack-icon-emoji
+<a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_SLACK_ICON_EMOJI
+<a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a>                Type: String
+<a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a>             Default: None
 </code></pre></div>
 <div class="admonition deprecated">
 <p class="admonition-title">Deprecated</p>
@@ -4001,10 +4037,10 @@ A channel name such as <code>#ops</code> or a user such as <code>@alice</code> c
 </div>
 <h4 id="slack_icon_url">Slack Icon URL<a class="headerlink" href="#slack_icon_url" title="Permanent link">&para;</a></h4>
 <p>An icon image URL string to use in place of the default icon.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a>            Argument: --notification-slack-icon-url
-<a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_SLACK_ICON_URL
-<a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a>                Type: String
-<a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a>             Default: None
+<div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a>            Argument: --notification-slack-icon-url
+<a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a>Environment Variable: WATCHTOWER_NOTIFICATION_SLACK_ICON_URL
+<a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a>                Type: String
+<a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a>             Default: None
 </code></pre></div>
 <div class="admonition deprecated">
 <p class="admonition-title">Deprecated</p>
@@ -4033,7 +4069,7 @@ A channel name such as <code>#ops</code> or a user such as <code>@alice</code> c
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 18, 2026 00:02:29 UTC"><span class="timeago" datetime="2026-11-18T00:02:29+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 18, 2026 00:02:29 UTC">2026-11-18</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 02:43:18 UTC"><span class="timeago" datetime="2026-12-03T02:43:18+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 02:43:18 UTC">2026-12-03</span>
   </span>
 
     
