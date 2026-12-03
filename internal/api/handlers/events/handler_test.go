@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -489,6 +490,60 @@ func TestHandler_Handle_EndsStreamsOnShutdown(t *testing.T) {
 			// shutdown holds it past this timeout.
 			require.NoError(t, app.ShutdownWithTimeout(2*time.Second))
 			assert.Zero(t, b.SubscriberCount())
+		})
+	}
+}
+
+// TestFailWritesOnShutdown verifies that the connection's writes fail once the
+// server shuts down, also when the shutdown has already ended the stream.
+func TestFailWritesOnShutdown(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// shutdown closes the shutdown channel before the call.
+		shutdown bool
+		// streamDone closes the stream's channel before the call.
+		streamDone bool
+		// writesFail expects writes after the call to pass their deadline.
+		writesFail bool
+	}{
+		{name: "server shutting down", shutdown: true, writesFail: true},
+		{name: "stream ended by the shutdown", shutdown: true, streamDone: true, writesFail: true},
+		{name: "stream ended on its own", streamDone: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// A select over two ready channels picks one at random, so repeat
+			// the call to cover both picks.
+			for range 100 {
+				shutdown := make(chan struct{})
+				if tt.shutdown {
+					close(shutdown)
+				}
+
+				streamDone := make(chan struct{})
+				if tt.streamDone {
+					close(streamDone)
+				}
+
+				conn, peer := net.Pipe()
+				go func() { _, _ = io.Copy(io.Discard, peer) }()
+
+				failWritesOnShutdown(conn, shutdown, streamDone)
+				_, err := conn.Write([]byte("event"))
+
+				require.NoError(t, conn.Close())
+
+				if tt.writesFail {
+					require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+				} else {
+					require.NoError(t, err)
+				}
+			}
 		})
 	}
 }

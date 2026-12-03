@@ -223,9 +223,11 @@ func (h *Handler) dispatchEvents(stream *sse.Stream, subCh <-chan observabilityE
 }
 
 // failWritesOnShutdown makes writes to conn fail at once when the server starts
-// shutting down. The server sets no write timeout, so a write to a client that
-// has stopped reading would otherwise block and hold the shutdown open until
-// its grace period ends.
+// shutting down.
+//
+// The server doesn't set a write timeout, so a write to a client that has
+// stopped reading would otherwise block and hold the shutdown open until its
+// grace period ends.
 //
 // Parameters:
 //   - conn: The stream's connection.
@@ -234,8 +236,16 @@ func (h *Handler) dispatchEvents(stream *sse.Stream, subCh <-chan observabilityE
 func failWritesOnShutdown(conn net.Conn, shutdown, streamDone <-chan struct{}) {
 	select {
 	case <-shutdown:
-		_ = conn.SetWriteDeadline(time.Now())
 	case <-streamDone:
+	}
+
+	// A shutdown also ends the stream, so the first select can find both
+	// channels closed and pick the stream's. Check the shutdown again whichever
+	// one it picked.
+	select {
+	case <-shutdown:
+		_ = conn.SetWriteDeadline(time.Now())
+	default:
 	}
 }
 
