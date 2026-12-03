@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- Document the built-in templates and the json report by @nicholas-fedor in [#4139](https://github.com/nicholas-fedor/watchtower/pull/4139)
 - Remove the "How It Works" section by @nicholas-fedor in [#4081](https://github.com/nicholas-fedor/watchtower/pull/4081)
 
 ### Tests
@@ -39,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update google.golang.org/genproto/googleapis/api digest to 22e8acf by @renovate[bot] in [#4133](https://github.com/nicholas-fedor/watchtower/pull/4133)
 - Update golang.org/x/tools digest to 34ba402 by @renovate[bot] in [#4132](https://github.com/nicholas-fedor/watchtower/pull/4132)
 - Update google.golang.org/genproto/googleapis/rpc digest to 22e8acf by @renovate[bot] in [#4137](https://github.com/nicholas-fedor/watchtower/pull/4137)
 - Update step-security/harden-runner action to v2.24.0 by @renovate[bot] in [#4138](https://github.com/nicholas-fedor/watchtower/pull/4138)
