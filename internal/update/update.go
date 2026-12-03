@@ -191,7 +191,7 @@ func update(
 
 	// An old instance's container stops itself rather than run a session.
 	// This catches one restarted despite the startup check.
-	if old := currentOldInstance(allContainers, config.CurrentContainerID); old != nil {
+	if old := currentOldInstance(allContainers, config); old != nil {
 		selfupdate.RetireOldInstance(log, ctx, client, old, config.Scope, config.DetachedTimeout())
 
 		return nil, nil, errOldSelfDetected
@@ -367,32 +367,23 @@ func update(
 	return progress.Report(log), cleanupImageInfos, nil
 }
 
-// currentOldInstance returns the current container when it is an old
-// Watchtower instance with the watchtower-old- name prefix.
+// currentOldInstance returns the session's own Watchtower container when its
+// name has an old instance's watchtower-old- prefix.
 //
 // Parameters:
 //   - containers: Every listed container.
-//   - currentID: The ID of Watchtower's own container, or empty when unknown.
+//   - config: The session's parameters, which identify its own container.
 //
 // Returns:
-//   - *container.Container: The current container, or nil when it is unknown,
-//     not listed, or not an old Watchtower instance.
-func currentOldInstance(containers []*container.Container, currentID container.ContainerID) *container.Container {
-	if currentID == "" {
+//   - *container.Container: The session's own container, or nil unless the
+//     listing holds it under an old instance's name.
+func currentOldInstance(containers []*container.Container, config updateParams.Params) *container.Container {
+	i := slices.IndexFunc(containers, config.IsOwnWatchtower)
+	if i < 0 || !container.IsSuperseded(containers[i]) {
 		return nil
 	}
 
-	i := slices.IndexFunc(containers, func(c *container.Container) bool { return c.ID() == currentID })
-	if i < 0 {
-		return nil
-	}
-
-	current := containers[i]
-	if !current.IsWatchtower() || !container.IsSuperseded(current) {
-		return nil
-	}
-
-	return current
+	return containers[i]
 }
 
 // checkDependencies builds the session's dependency graph and records the
@@ -720,8 +711,9 @@ func checkContainerStaleness(
 	shouldUpdate := staleness.ShouldUpdate(sourceContainer, result.stale, config) &&
 		(!gitWatched || rebuild.Allowed(sourceContainer, config.Policy))
 
-	// Log when skipping Watchtower self-update in run-once mode.
-	if result.stale && sourceContainer.IsWatchtower() && config.RunOnce {
+	// Log when a run-once session skips the self-update that its own newer
+	// image would start.
+	if result.stale && config.RunOnce && config.IsOwnWatchtower(sourceContainer) {
 		clog.Info().Msg(logging.SelfUpdateSkippedRunOnce)
 	}
 

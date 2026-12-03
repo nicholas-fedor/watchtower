@@ -1,0 +1,14 @@
+# Overrides.Spacing
+#
+# Replaces `Google.Spacing` in Go comments. It accepts the code label that
+# starts a Parameters or Returns item, such as `- *container.Container: The
+# container`, whose qualified type has no space after its dot.
+
+# The synced rule, whose message, level, and action this rule keeps.
+extends: Google.Spacing
+
+# The sentence ends to report, except inside a list item's code label, which
+# is one word or a func type up to its colon.
+tokens:
+  - '(?<!(?:^|\n)[ \t]*- (?:func\([^\n:]*|[^\s:]*))[a-z][.?!] {2,}[A-Z]'
+  - '(?<!(?:^|\n)[ \t]*- (?:func\([^\n:]*|[^\s:]*))[a-z][.?!][A-Z]'

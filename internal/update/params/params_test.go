@@ -153,9 +153,10 @@ func TestParams_AllowsRecreate(t *testing.T) {
 	}
 }
 
-// TestParams_SelfUpdates checks that the session self-updates only this
-// instance's own Watchtower container with a known ID. Self-updates that are
-// off and a run-once session both prevent it.
+// TestParams_SelfUpdates checks that the session counts a Watchtower container
+// as its own when its ID matches the session's known current ID and that it
+// self-updates that container alone. Turning self-updates off or running once
+// prevents the self-update but leaves the container the session's own.
 func TestParams_SelfUpdates(t *testing.T) {
 	t.Parallel()
 
@@ -169,19 +170,23 @@ func TestParams_SelfUpdates(t *testing.T) {
 		name   string
 		params Params
 		c      *container.Container
-		want   bool
+		// wantOwn holds the expected IsOwnWatchtower result.
+		wantOwn bool
+		// wantSelfUpdates holds the expected SelfUpdates result.
+		wantSelfUpdates bool
 	}{
-		{name: "own container", params: Params{CurrentContainerID: "own-id"}, c: watchtower, want: true},
-		{name: "own container without the Watchtower label", params: Params{CurrentContainerID: "own-id"}, c: unlabeled, want: false},
-		{name: "own container unknown", params: Params{}, c: watchtower, want: false},
-		{name: "another instance", params: Params{CurrentContainerID: "other-id"}, c: watchtower, want: false},
-		{name: "self-updates off", params: Params{CurrentContainerID: "own-id", SkipSelfUpdate: true}, c: watchtower, want: false},
-		{name: "run-once", params: Params{CurrentContainerID: "own-id", RunOnce: true}, c: watchtower, want: false},
+		{name: "own container", params: Params{CurrentContainerID: "own-id"}, c: watchtower, wantOwn: true, wantSelfUpdates: true},
+		{name: "own container without the Watchtower label", params: Params{CurrentContainerID: "own-id"}, c: unlabeled},
+		{name: "own container unknown", params: Params{}, c: watchtower},
+		{name: "another instance", params: Params{CurrentContainerID: "other-id"}, c: watchtower},
+		{name: "self-updates off", params: Params{CurrentContainerID: "own-id", SkipSelfUpdate: true}, c: watchtower, wantOwn: true},
+		{name: "run-once", params: Params{CurrentContainerID: "own-id", RunOnce: true}, c: watchtower, wantOwn: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, tt.want, tt.params.SelfUpdates(tt.c))
+			assert.Equal(t, tt.wantOwn, tt.params.IsOwnWatchtower(tt.c), "IsOwnWatchtower")
+			assert.Equal(t, tt.wantSelfUpdates, tt.params.SelfUpdates(tt.c), "SelfUpdates")
 		})
 	}
 }

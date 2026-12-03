@@ -421,10 +421,18 @@ func TestUpdate_LeavesDependentWatchtowerRunning(t *testing.T) {
 				Return([]*container.Container{app, watchtower}, nil).Once()
 			client.EXPECT().ListLabeledContainers(mock.Anything, mock.Anything).
 				Return([]*container.Container{watchtower}, nil).Maybe()
-			client.EXPECT().IsContainerStale(mock.Anything, app, mock.Anything).
-				Return(true, container.ImageID("sha256:new"), "", nil).Once()
-			client.EXPECT().IsContainerStale(mock.Anything, watchtower, mock.Anything).
-				Return(false, watchtower.ImageID(), "", nil).Maybe()
+			// The session checks the containers in parallel, and the mock formats
+			// the containers that an expectation names while it matches a call.
+			// One expectation that names neither keeps it from reading one
+			// container while another check marks that container stale.
+			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
+				RunAndReturn(func(_ context.Context, c *container.Container, _ updateConfig.Policy) (bool, container.ImageID, string, error) {
+					if c.ID() == app.ID() {
+						return true, container.ImageID("sha256:new"), "", nil
+					}
+
+					return false, c.ImageID(), "", nil
+				})
 			client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
 			client.EXPECT().StopAndRemoveContainer(mock.Anything, app, mock.Anything).Return(nil).Once()
 			client.EXPECT().CreateContainer(mock.Anything, app).
@@ -438,6 +446,54 @@ func TestUpdate_LeavesDependentWatchtowerRunning(t *testing.T) {
 			assert.Equal(t, []string{app.Name()}, reportNames(report.Updated()))
 			assert.Empty(t, report.Restarted())
 			assert.Empty(t, report.Failed())
+		})
+	}
+}
+
+// TestUpdate_RunOnceSelfUpdateSkipLog verifies that a run-once session reports
+// a skipped self-update for its own stale Watchtower container but not for
+// another instance's container or when it doesn't know its own.
+func TestUpdate_RunOnceSelfUpdateSkipLog(t *testing.T) {
+	t.Parallel()
+
+	const watchtowerID = "c000000000000000000000000000000000000000000000000000000000000000"
+
+	tests := []struct {
+		name string
+		// currentID names the session's own container.
+		currentID container.ContainerID
+		// want holds the levels of the skip message in the log.
+		want []string
+	}{
+		{name: "own container", currentID: watchtowerID, want: []string{"info"}},
+		{name: "another instance", currentID: "d000000000000000000000000000000000000000000000000000000000000000"},
+		{name: "own container unknown"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			watchtower := skipTestContainer(watchtowerID, "watchtower",
+				map[string]string{"com.centurylinklabs.watchtower": "true"})
+
+			client := newMockClient(t)
+			client.EXPECT().ListContainers(mock.Anything, mock.Anything).
+				Return([]*container.Container{watchtower}, nil).Once()
+			client.EXPECT().ListLabeledContainers(mock.Anything, mock.Anything).
+				Return([]*container.Container{watchtower}, nil).Maybe()
+			client.EXPECT().IsContainerStale(mock.Anything, watchtower, mock.Anything).
+				Return(true, container.ImageID("sha256:new"), "", nil).Once()
+
+			var out bytes.Buffer
+
+			log := zerolog.New(&out).Level(zerolog.DebugLevel)
+
+			params := updateParams.Params{RunOnce: true, CurrentContainerID: tt.currentID}
+			_, _, err := update(&log, t.Context(), client, params, ratelimit.New())
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.want, logcapture.Levels(t, out.String(), logging.SelfUpdateSkippedRunOnce))
 		})
 	}
 }
