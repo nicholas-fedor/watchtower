@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/containerd/containerd/v2 to v2.4.3 by @renovate[bot] in [#4148](https://github.com/nicholas-fedor/watchtower/pull/4148)
 - Update golang.org/x/tools digest to 81fb305 by @renovate[bot] in [#4144](https://github.com/nicholas-fedor/watchtower/pull/4144)
 - Update google.golang.org/genproto/googleapis/api digest to 22e8acf by @renovate[bot] in [#4133](https://github.com/nicholas-fedor/watchtower/pull/4133)
 - Update golang.org/x/tools digest to 34ba402 by @renovate[bot] in [#4132](https://github.com/nicholas-fedor/watchtower/pull/4132)
