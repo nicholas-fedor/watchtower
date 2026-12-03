@@ -120,6 +120,23 @@ func (p Params) AllowsRecreate(c *container.Container) bool {
 	return !p.SkipSelfUpdate && !p.RunOnce && (p.CurrentContainerID == "" || p.IsOwnWatchtower(c))
 }
 
+// ChecksImage reports whether the session checks the container's image for an
+// update.
+//
+// The session checks every container it may recreate. A run-once session
+// that doesn't skip self-updates also checks its own Watchtower container.
+// Its report then shows a newer Watchtower image. A failed check of that
+// image delays its exit.
+//
+// Parameters:
+//   - c: The container to check.
+//
+// Returns:
+//   - bool: True when the session checks the container's image.
+func (p Params) ChecksImage(c *container.Container) bool {
+	return p.AllowsRecreate(c) || (p.RunOnce && !p.SkipSelfUpdate && p.IsOwnWatchtower(c))
+}
+
 // IsOwnWatchtower reports whether the container runs this instance and has the
 // Watchtower label. It returns false while the session doesn't know its own
 // container.

@@ -120,7 +120,10 @@ func TestParams_DetachedStopTimeout(t *testing.T) {
 
 // TestParams_AllowsRecreate verifies that the session recreates no Watchtower
 // container except for its own self-update, which a run-once session never
-// runs, and that it may recreate any other container.
+// runs, and that it may recreate any other container. It also verifies that
+// the session checks the image of every container it may recreate. A run-once
+// session also checks its own Watchtower container unless it skips
+// self-updates.
 func TestParams_AllowsRecreate(t *testing.T) {
 	t.Parallel()
 
@@ -134,21 +137,27 @@ func TestParams_AllowsRecreate(t *testing.T) {
 		name   string
 		params Params
 		c      *container.Container
-		want   bool
+		// wantRecreate holds the expected AllowsRecreate result.
+		wantRecreate bool
+		// wantChecks holds the expected ChecksImage result.
+		wantChecks bool
 	}{
-		{name: "own container", params: Params{CurrentContainerID: "own-id"}, c: watchtower, want: true},
-		{name: "own container unknown", params: Params{}, c: watchtower, want: true},
-		{name: "another instance", params: Params{CurrentContainerID: "other-id"}, c: watchtower, want: false},
-		{name: "self-updates off", params: Params{CurrentContainerID: "own-id", SkipSelfUpdate: true}, c: watchtower, want: false},
-		{name: "other container with self-updates off", params: Params{SkipSelfUpdate: true}, c: app, want: true},
-		{name: "run-once", params: Params{CurrentContainerID: "own-id", RunOnce: true}, c: watchtower, want: false},
-		{name: "run-once with own container unknown", params: Params{RunOnce: true}, c: watchtower, want: false},
-		{name: "other container in run-once", params: Params{RunOnce: true}, c: app, want: true},
+		{name: "own container", params: Params{CurrentContainerID: "own-id"}, c: watchtower, wantRecreate: true, wantChecks: true},
+		{name: "own container unknown", params: Params{}, c: watchtower, wantRecreate: true, wantChecks: true},
+		{name: "another instance", params: Params{CurrentContainerID: "other-id"}, c: watchtower},
+		{name: "self-updates off", params: Params{CurrentContainerID: "own-id", SkipSelfUpdate: true}, c: watchtower},
+		{name: "other container with self-updates off", params: Params{SkipSelfUpdate: true}, c: app, wantRecreate: true, wantChecks: true},
+		{name: "run-once", params: Params{CurrentContainerID: "own-id", RunOnce: true}, c: watchtower, wantChecks: true},
+		{name: "run-once with self-updates off", params: Params{CurrentContainerID: "own-id", RunOnce: true, SkipSelfUpdate: true}, c: watchtower},
+		{name: "another instance in run-once", params: Params{CurrentContainerID: "other-id", RunOnce: true}, c: watchtower},
+		{name: "run-once with own container unknown", params: Params{RunOnce: true}, c: watchtower},
+		{name: "other container in run-once", params: Params{RunOnce: true}, c: app, wantRecreate: true, wantChecks: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, tt.want, tt.params.AllowsRecreate(tt.c))
+			assert.Equal(t, tt.wantRecreate, tt.params.AllowsRecreate(tt.c), "AllowsRecreate")
+			assert.Equal(t, tt.wantChecks, tt.params.ChecksImage(tt.c), "ChecksImage")
 		})
 	}
 }
