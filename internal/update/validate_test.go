@@ -1,7 +1,9 @@
 package update
 
 import (
+	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -195,10 +197,23 @@ func TestValidateRollingRestartDependencies(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			// The validation lists every container and applies the filter
-			// itself.
+			// The listing applies the filters it receives, as the client does,
+			// so a validation that passes its filter to the listing misses
+			// the unmonitored targets that still count.
 			mockClient := mockUpdate.NewMockContainerLister(t)
-			mockClient.EXPECT().ListContainers(mock.Anything, mock.Anything).Return(tt.containers, nil)
+			mockClient.EXPECT().ListContainers(mock.Anything, mock.Anything).RunAndReturn(
+				func(_ context.Context, filter ...filters.Filter) ([]*container.Container, error) {
+					listed := make([]*container.Container, 0, len(tt.containers))
+
+					for _, c := range tt.containers {
+						if !slices.ContainsFunc(filter, func(f filters.Filter) bool { return f != nil && !f(c) }) {
+							listed = append(listed, c)
+						}
+					}
+
+					return listed, nil
+				},
+			)
 
 			err := ValidateRollingRestartDependencies(newTestLogger(t), t.Context(), mockClient, tt.filter, tt.useComposeDependsOn)
 
