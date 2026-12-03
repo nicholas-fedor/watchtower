@@ -9,6 +9,7 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
+	"github.com/nicholas-fedor/watchtower/internal/update/sorter"
 )
 
 // ContainerLister lists the containers the validation checks.
@@ -27,9 +28,11 @@ var (
 
 // ValidateRollingRestartDependencies validates the environment for rolling restart updates.
 //
-// It iterates through the filtered containers and returns an error if any
-// container has a linked dependency, which is incompatible with the use of
-// a rolling restart update policy.
+// It returns an error when a monitored container depends on another
+// container, except the container whose network namespace it joins. It
+// resolves links as the update session does. A depends-on entry that doesn't
+// resolve to a monitored container doesn't block rolling restarts, while a
+// legacy link or volumes-from target counts even when the filter leaves it out.
 //
 // Parameters:
 //   - log: Process logger. Required and must be non-nil. A nil logger panics on the first log call.
@@ -49,9 +52,7 @@ func ValidateRollingRestartDependencies(
 ) error {
 	log.Debug().Msg("Performing pre-update rolling restart dependency validation")
 
-	// Obtain the list of filtered containers.
-	containers, err := client.ListContainers(ctx, filter)
-	// Handle errors obtaining the list of containers.
+	containers, err := client.ListContainers(ctx, filters.NoFilter)
 	if err != nil {
 		log.Debug().
 			Err(err).
@@ -60,30 +61,47 @@ func ValidateRollingRestartDependencies(
 		return err //nolint:wrapcheck // The client's error already names the failed listing.
 	}
 
-	// If there's no containers, then log and return nil.
-	if len(containers) == 0 {
-		log.Debug().Msg("No containers found")
+	monitored := monitoredContainers(containers, filter)
+
+	graph, err := sorter.NewDependencyGraph(log,
+		monitored,
+		unmonitoredContainers(containers, monitored),
+		useComposeDependsOn,
+	)
+	if err != nil {
+		// A session that can't build the graph reports it and updates
+		// nothing, so no rolling restart runs.
+		log.Debug().
+			Err(err).
+			Msg("Skipping rolling restart dependency validation")
 
 		return nil
 	}
 
-	// Check each container for links.
-	for _, c := range containers {
-		// If a container has any links, then return an error.
-		links, _ := c.Links(useComposeDependsOn)
-		if len(links) > 0 {
+	// A rolling restart stops and recreates a container together with the
+	// containers that join its network namespace, so that dependency is safe.
+	for _, c := range monitored {
+		var dependencies []string
+
+		for _, target := range containers {
+			if target != c && !c.JoinsNetworkOf(target) && graph.DependsOn(c, target) {
+				dependencies = append(dependencies, target.Name())
+			}
+		}
+
+		if len(dependencies) > 0 {
 			log.Debug().
 				Str("container", c.Name()).
-				Strs("links", links).
+				Strs("dependencies", dependencies).
 				Msg("Found dependencies incompatible with rolling restarts")
 
-			return fmt.Errorf("%w: %q depends on %v", errRollingRestartDependency, c.Name(), links)
+			return fmt.Errorf("%w: %q depends on %v", errRollingRestartDependency, c.Name(), dependencies)
 		}
 	}
 
 	log.Debug().
-		Int("container_count", len(containers)).
-		Msg("Rolling restart dependency validation passed - no dependencies found")
+		Int("container_count", len(monitored)).
+		Msg("Rolling restart dependency validation passed")
 
 	return nil
 }

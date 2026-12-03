@@ -20,364 +20,229 @@ import (
 )
 
 // TestValidateRollingRestartDependencies verifies that rolling restarts are
-// rejected for containers with links and that listing failures are reported.
+// rejected for a monitored container that depends on another container,
+// except the container whose network namespace it joins. It also checks that
+// the validation returns a failed listing's error.
 func TestValidateRollingRestartDependencies(t *testing.T) {
 	t.Parallel()
 
-	// filter accepts every container.
-	filter := filters.Filter(func(filters.FilterableContainer) bool { return true })
-
-	t.Run("ListContainers fails", func(t *testing.T) {
+	t.Run("should return the client's error as it is", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("should return the client's error as it is", func(t *testing.T) {
-			t.Parallel()
+		mockClient := mockUpdate.NewMockContainerLister(t)
+		clientErr := errors.New("failed to list containers: daemon unavailable")
+		mockClient.EXPECT().ListContainers(mock.Anything, mock.Anything).Return(nil, clientErr)
 
-			mockClient := mockUpdate.NewMockContainerLister(t)
-			clientErr := errors.New("failed to list containers: daemon unavailable")
-			mockClient.EXPECT().ListContainers(mock.Anything, mock.Anything).Return(nil, clientErr)
+		err := ValidateRollingRestartDependencies(newTestLogger(t), t.Context(), mockClient, filters.NoFilter, true)
 
-			err := ValidateRollingRestartDependencies(newTestLogger(t), t.Context(), mockClient, filter, true)
-
-			require.Same(t, clientErr, err)
-			require.EqualError(t, err, "failed to list containers: daemon unavailable")
-		})
+		require.Same(t, clientErr, err)
 	})
 
-	t.Run("no containers are found", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("should return nil", func(t *testing.T) {
-			t.Parallel()
-
-			mockClient := mockUpdate.NewMockContainerLister(t)
-			mockClient.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{}, nil)
-
-			err := ValidateRollingRestartDependencies(newTestLogger(t), t.Context(), mockClient, filter, true)
-
-			require.NoError(t, err)
-		})
+	// The Compose services `vpn` and `app`, where `app` joins the network of
+	// `vpn`. Compose adds `vpn` to the depends_on of `app` for its network
+	// mode.
+	composeVPN := dependencyContainer("proj-vpn-1", map[string]string{
+		composeLabels.ComposeProjectLabel: "proj",
+		composeLabels.ComposeServiceLabel: "vpn",
 	})
+	composeApp := dependencyContainer("proj-app-1", map[string]string{
+		composeLabels.ComposeProjectLabel:   "proj",
+		composeLabels.ComposeServiceLabel:   "app",
+		composeLabels.ComposeDependsOnLabel: "vpn:service_started:false",
+	}, containerfixture.WithNetworkMode("container:proj-vpn-1"))
 
-	t.Run("containers have no links", func(t *testing.T) {
-		t.Parallel()
+	// A container whose network mode names the container it joins by its
+	// full ID, as Docker stores it.
+	idVPN := dependencyContainer("vpn", nil)
+	idApp := dependencyContainer("app", map[string]string{containerLabels.DependsOn: "vpn"},
+		containerfixture.WithNetworkMode("container:"+string(idVPN.ID())))
 
-		t.Run("should return nil", func(t *testing.T) {
+	tests := []struct {
+		name       string
+		containers []*container.Container
+		// filter selects the monitored containers, or nil for all.
+		filter              filters.Filter
+		useComposeDependsOn bool
+		// wantErr holds the expected error text after the sentinel. An empty
+		// value means the validation passes.
+		wantErr string
+	}{
+		{name: "no containers"},
+		{
+			name:       "no links",
+			containers: []*container.Container{dependencyContainer("app", nil), dependencyContainer("cache", nil)},
+		},
+		{
+			name: "depends-on label",
+			containers: []*container.Container{
+				dependencyContainer("db", nil),
+				dependencyContainer("redis", nil),
+				dependencyContainer("web", map[string]string{containerLabels.DependsOn: "db,redis"}),
+			},
+			useComposeDependsOn: true,
+			wantErr:             `"web" depends on [db redis]`,
+		},
+		{
+			name: "depends-on label without Compose depends_on",
+			containers: []*container.Container{
+				dependencyContainer("db", nil),
+				dependencyContainer("web", map[string]string{containerLabels.DependsOn: "db"}),
+			},
+			wantErr: `"web" depends on [db]`,
+		},
+		{
+			name: "Compose depends_on",
+			containers: []*container.Container{
+				dependencyContainer("db", nil),
+				dependencyContainer("web", map[string]string{composeLabels.ComposeDependsOnLabel: "db:service_started:false"}),
+			},
+			useComposeDependsOn: true,
+			wantErr:             `"web" depends on [db]`,
+		},
+		{
+			name: "Compose depends_on not read",
+			containers: []*container.Container{
+				dependencyContainer("db", nil),
+				dependencyContainer("web", map[string]string{composeLabels.ComposeDependsOnLabel: "db:service_started:false"}),
+			},
+		},
+		{
+			name:                "depends-on label that names no container",
+			containers:          []*container.Container{dependencyContainer("web", map[string]string{containerLabels.DependsOn: "db"})},
+			useComposeDependsOn: true,
+		},
+		{
+			name: "depends-on label that names a container the filter leaves out",
+			containers: []*container.Container{
+				dependencyContainer("db", nil),
+				dependencyContainer("web", map[string]string{containerLabels.DependsOn: "db"}),
+			},
+			filter:              func(c filters.FilterableContainer) bool { return c.Name() == "web" },
+			useComposeDependsOn: true,
+		},
+		{
+			name: "volumes-from",
+			containers: []*container.Container{
+				dependencyContainer("data", nil),
+				dependencyContainer("app", nil, containerfixture.WithVolumesFrom([]string{"data"})),
+			},
+			wantErr: `"app" depends on [data]`,
+		},
+		{
+			name: "network mode",
+			containers: []*container.Container{
+				dependencyContainer("vpn", nil),
+				dependencyContainer("app", nil, containerfixture.WithNetworkMode("container:vpn")),
+			},
+			useComposeDependsOn: true,
+		},
+		{
+			name:                "Compose network mode",
+			containers:          []*container.Container{composeVPN, composeApp},
+			useComposeDependsOn: true,
+		},
+		{
+			name:                "network mode naming the container by its ID",
+			containers:          []*container.Container{idVPN, idApp},
+			useComposeDependsOn: true,
+		},
+		{
+			name: "network mode and another dependency",
+			containers: []*container.Container{
+				dependencyContainer("vpn", nil),
+				dependencyContainer("db", nil),
+				dependencyContainer("app", map[string]string{containerLabels.DependsOn: "db"},
+					containerfixture.WithNetworkMode("container:vpn")),
+			},
+			useComposeDependsOn: true,
+			wantErr:             `"app" depends on [db]`,
+		},
+		{
+			// The session reports the graph's failure and updates nothing.
+			name: "graph that can't be built",
+			containers: []*container.Container{
+				dependencyContainer("db", nil),
+				dependencyContainer("db", nil),
+				dependencyContainer("web", map[string]string{containerLabels.DependsOn: "db"}),
+			},
+		},
+		{
+			name: "network mode of a container the filter leaves out",
+			containers: []*container.Container{
+				dependencyContainer("vpn", nil),
+				dependencyContainer("app", nil, containerfixture.WithNetworkMode("container:vpn")),
+			},
+			filter: func(c filters.FilterableContainer) bool { return c.Name() == "app" },
+		},
+		{
+			name: "legacy link to a container the filter leaves out",
+			containers: []*container.Container{
+				dependencyContainer("db", nil),
+				dependencyContainer("app", nil, containerfixture.WithLinks([]string{"/db:/app/db"})),
+			},
+			filter:  func(c filters.FilterableContainer) bool { return c.Name() == "app" },
+			wantErr: `"app" depends on [db]`,
+		},
+		{
+			name: "dependency of a container the filter leaves out",
+			containers: []*container.Container{
+				dependencyContainer("data", nil),
+				dependencyContainer("other", nil, containerfixture.WithVolumesFrom([]string{"data"})),
+			},
+			filter: func(c filters.FilterableContainer) bool { return c.Name() == "data" },
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
+			// The listing applies the filters it receives, as the client does,
+			// so a validation that passes its filter to the listing misses
+			// the unmonitored targets that still count.
 			mockClient := mockUpdate.NewMockContainerLister(t)
-			mockClient.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{
-				labeledContainer("app", nil),
-				labeledContainer("cache", nil),
-			}, nil)
+			mockClient.EXPECT().ListContainers(mock.Anything, mock.Anything).RunAndReturn(
+				func(_ context.Context, filter ...filters.Filter) ([]*container.Container, error) {
+					listed := make([]*container.Container, 0, len(tt.containers))
 
-			err := ValidateRollingRestartDependencies(newTestLogger(t), t.Context(), mockClient, filter, true)
+					for _, c := range tt.containers {
+						if !slices.ContainsFunc(filter, func(f filters.Filter) bool { return f != nil && !f(c) }) {
+							listed = append(listed, c)
+						}
+					}
 
-			require.NoError(t, err)
-		})
-	})
+					return listed, nil
+				},
+			)
 
-	t.Run("a container has links", func(t *testing.T) {
-		t.Parallel()
+			err := ValidateRollingRestartDependencies(newTestLogger(t), t.Context(), mockClient, tt.filter, tt.useComposeDependsOn)
 
-		t.Run("should return error with container name and links", func(t *testing.T) {
-			t.Parallel()
+			if tt.wantErr == "" {
+				require.NoError(t, err)
 
-			mockClient := mockUpdate.NewMockContainerLister(t)
-			mockClient.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{
-				labeledContainer("app", nil),
-				labeledContainer("web-container", map[string]string{containerLabels.DependsOn: "db,redis"}),
-			}, nil)
-
-			err := ValidateRollingRestartDependencies(newTestLogger(t), t.Context(), mockClient, filter, true)
+				return
+			}
 
 			require.ErrorIs(t, err, errRollingRestartDependency)
-			assert.Contains(t, err.Error(), `"web-container" depends on [db redis]`)
+			assert.Contains(t, err.Error(), tt.wantErr)
 		})
-
-		t.Run("should return error when Compose depends_on is not read", func(t *testing.T) {
-			t.Parallel()
-
-			// The Watchtower depends-on label counts whether or not Compose
-			// depends_on is read.
-			mockClient := mockUpdate.NewMockContainerLister(t)
-			mockClient.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{
-				labeledContainer("web-container", map[string]string{containerLabels.DependsOn: "db"}),
-			}, nil)
-
-			err := ValidateRollingRestartDependencies(newTestLogger(t), t.Context(), mockClient, filter, false)
-
-			require.ErrorIs(t, err, errRollingRestartDependency)
-			assert.Contains(t, err.Error(), `"web-container" depends on [db]`)
-		})
-	})
-
-	t.Run("a container has only a Compose depends_on label", func(t *testing.T) {
-		t.Parallel()
-
-		// web names db only in its Compose depends_on label, which counts as a
-		// dependency only when Compose depends_on is read.
-		web := labeledContainer("web", map[string]string{
-			composeLabels.ComposeDependsOnLabel: "db:service_started:false",
-		})
-
-		t.Run("should return error when Compose depends_on is read", func(t *testing.T) {
-			t.Parallel()
-
-			mockClient := mockUpdate.NewMockContainerLister(t)
-			mockClient.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{web}, nil)
-
-			err := ValidateRollingRestartDependencies(newTestLogger(t), t.Context(), mockClient, filter, true)
-
-			require.ErrorIs(t, err, errRollingRestartDependency)
-			assert.Contains(t, err.Error(), `"web" depends on [db]`)
-		})
-
-		t.Run("should return nil when Compose depends_on is not read", func(t *testing.T) {
-			t.Parallel()
-
-			mockClient := mockUpdate.NewMockContainerLister(t)
-			mockClient.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{web}, nil)
-
-			err := ValidateRollingRestartDependencies(newTestLogger(t), t.Context(), mockClient, filter, false)
-
-			require.NoError(t, err)
-		})
-	})
+	}
 }
 
-// labeledContainer builds a container from inspect data with the given name
-// and labels.
+// dependencyContainer builds a container with a random ID from a name and
+// labels.
 //
 // Parameters:
 //   - name: Container name.
 //   - labels: Container labels, or nil for none.
+//   - updates: Further changes to the inspect data.
 //
 // Returns:
 //   - *container.Container: The container.
-func labeledContainer(name string, labels map[string]string) *container.Container {
-	return modelfixture.Container(containerfixture.WithName(name), containerfixture.WithLabels(labels))
-}
-
-// listFiltered returns a ListContainers implementation that keeps the
-// containers every given filter accepts, as the client does, and records them
-// in selected.
-//
-// Parameters:
-//   - selected: Receives the containers the filters accept.
-//   - containers: Containers the fake daemon holds.
-//
-// Returns:
-//   - func(context.Context, ...filters.Filter) ([]*container.Container, error): The ListContainers implementation.
-func listFiltered(
-	selected *[]*container.Container,
-	containers ...*container.Container,
-) func(context.Context, ...filters.Filter) ([]*container.Container, error) {
-	return func(_ context.Context, predicates ...filters.Filter) ([]*container.Container, error) {
-		for _, c := range containers {
-			if !slices.ContainsFunc(predicates, func(f filters.Filter) bool { return !f(c) }) {
-				*selected = append(*selected, c)
-			}
-		}
-
-		return *selected, nil
-	}
-}
-
-// TestScopeValidationErrorCases verifies that rolling restart validation
-// checks only the containers a scope filter selects when scope labels are
-// empty, malformed, or conflicting.
-func TestScopeValidationErrorCases(t *testing.T) {
-	t.Parallel()
-
-	t.Run("scope labels are malformed", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("should handle empty scope labels gracefully", func(t *testing.T) {
-			t.Parallel()
-
-			// Test that empty scope labels are treated as unscoped
-			mockClient := mockUpdate.NewMockContainerLister(t)
-
-			// Container with no scope label
-			unscoped := labeledContainer("unscoped", nil)
-
-			// Scoped container the filter excludes
-			scoped := labeledContainer("scoped", map[string]string{containerLabels.Scope: "prod"})
-
-			var selected []*container.Container
-
-			mockClient.EXPECT().
-				ListContainers(mock.Anything, mock.Anything).
-				RunAndReturn(listFiltered(&selected, unscoped, scoped))
-
-			// Create unscoped filter (empty scope should default to unscoped)
-			filter := func(c filters.FilterableContainer) bool {
-				scope, hasScope := c.Scope()
-				if !hasScope || scope == "" {
-					return true // Unscoped containers pass
-				}
-
-				return false
-			}
-
-			err := ValidateRollingRestartDependencies(newTestLogger(t), t.Context(), mockClient, filter, true)
-
-			require.NoError(t, err)
-			assert.Equal(t, []*container.Container{unscoped}, selected)
-		})
-
-		t.Run("should handle containers with invalid scope label formats", func(t *testing.T) {
-			t.Parallel()
-
-			mockClient := mockUpdate.NewMockContainerLister(t)
-
-			// Container with malformed scope label (e.g., contains special chars)
-			container1 := labeledContainer("valid", map[string]string{containerLabels.Scope: "valid-scope"})
-			container2 := labeledContainer("malformed", map[string]string{containerLabels.Scope: "invalid$scope@123"})
-
-			var selected []*container.Container
-
-			mockClient.EXPECT().
-				ListContainers(mock.Anything, mock.Anything).
-				RunAndReturn(listFiltered(&selected, container1, container2))
-
-			// Filter that matches malformed scope
-			filter := func(c filters.FilterableContainer) bool {
-				scope, _ := c.Scope()
-
-				return scope == "invalid$scope@123"
-			}
-
-			err := ValidateRollingRestartDependencies(newTestLogger(t), t.Context(), mockClient, filter, true)
-
-			require.NoError(t, err)
-			assert.Equal(t, []*container.Container{container2}, selected)
-		})
-
-		t.Run("should handle scope labels with whitespace and normalization", func(t *testing.T) {
-			t.Parallel()
-
-			mockClient := mockUpdate.NewMockContainerLister(t)
-
-			// Container with scope label containing leading and trailing spaces
-			spaced := labeledContainer("spaced", map[string]string{containerLabels.Scope: "  spaced scope  "})
-
-			// Container whose scope matches only after trimming
-			trimmed := labeledContainer("trimmed", map[string]string{containerLabels.Scope: "spaced scope"})
-
-			var selected []*container.Container
-
-			mockClient.EXPECT().
-				ListContainers(mock.Anything, mock.Anything).
-				RunAndReturn(listFiltered(&selected, spaced, trimmed))
-
-			// Filter that expects the scope as written
-			filter := func(c filters.FilterableContainer) bool {
-				scope, _ := c.Scope()
-
-				return scope == "  spaced scope  " // Exact match including spaces
-			}
-
-			err := ValidateRollingRestartDependencies(newTestLogger(t), t.Context(), mockClient, filter, true)
-
-			require.NoError(t, err)
-			assert.Equal(t, []*container.Container{spaced}, selected)
-		})
-	})
-
-	t.Run("scope validation encounters errors", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("should handle scope label retrieval errors gracefully", func(t *testing.T) {
-			t.Parallel()
-
-			mockClient := mockUpdate.NewMockContainerLister(t)
-
-			// Container without a scope label
-			unscoped := labeledContainer("unscoped", nil)
-
-			// Scoped container the filter excludes
-			scoped := labeledContainer("scoped", map[string]string{containerLabels.Scope: "prod"})
-
-			var selected []*container.Container
-
-			mockClient.EXPECT().
-				ListContainers(mock.Anything, mock.Anything).
-				RunAndReturn(listFiltered(&selected, unscoped, scoped))
-
-			// Filter that handles missing scopes
-			filter := func(c filters.FilterableContainer) bool {
-				_, hasScope := c.Scope()
-
-				return !hasScope // Include containers without scope labels
-			}
-
-			err := ValidateRollingRestartDependencies(newTestLogger(t), t.Context(), mockClient, filter, true)
-
-			require.NoError(t, err)
-			assert.Equal(t, []*container.Container{unscoped}, selected)
-		})
-
-		t.Run("should validate scope consistency across operations", func(t *testing.T) {
-			t.Parallel()
-
-			mockClient := mockUpdate.NewMockContainerLister(t)
-
-			// Multiple containers that should have consistent scope behavior
-			container1 := labeledContainer("first", map[string]string{containerLabels.Scope: "consistent-scope"})
-			container2 := labeledContainer("second", map[string]string{containerLabels.Scope: "consistent-scope"})
-
-			// Container in another scope the filter excludes
-			other := labeledContainer("other", map[string]string{containerLabels.Scope: "other-scope"})
-
-			var selected []*container.Container
-
-			mockClient.EXPECT().
-				ListContainers(mock.Anything, mock.Anything).
-				RunAndReturn(listFiltered(&selected, container1, other, container2))
-
-			// Filter requiring scope consistency
-			filter := func(c filters.FilterableContainer) bool {
-				scope, hasScope := c.Scope()
-
-				return hasScope && scope == "consistent-scope"
-			}
-
-			err := ValidateRollingRestartDependencies(newTestLogger(t), t.Context(), mockClient, filter, true)
-
-			require.NoError(t, err)
-			assert.Equal(t, []*container.Container{container1, container2}, selected)
-		})
-
-		t.Run("should handle scope label conflicts during validation", func(t *testing.T) {
-			t.Parallel()
-
-			mockClient := mockUpdate.NewMockContainerLister(t)
-
-			// Container whose scope label is present but empty
-			emptyScope := labeledContainer("empty-scope", map[string]string{containerLabels.Scope: ""})
-
-			// Container without a scope label the filter excludes
-			unscoped := labeledContainer("unscoped", nil)
-
-			var selected []*container.Container
-
-			mockClient.EXPECT().
-				ListContainers(mock.Anything, mock.Anything).
-				RunAndReturn(listFiltered(&selected, emptyScope, unscoped))
-
-			// Filter that detects empty scope labels
-			filter := func(c filters.FilterableContainer) bool {
-				scope, hasScope := c.Scope()
-
-				return hasScope && scope == "" // Allow empty scoped containers
-			}
-
-			err := ValidateRollingRestartDependencies(newTestLogger(t), t.Context(), mockClient, filter, true)
-
-			require.NoError(t, err)
-			assert.Equal(t, []*container.Container{emptyScope}, selected)
-		})
-	})
+func dependencyContainer(name string, labels map[string]string, updates ...containerfixture.Update) *container.Container {
+	return modelfixture.Container(append([]containerfixture.Update{
+		containerfixture.WithID(containerfixture.RandomID()),
+		containerfixture.WithName(name),
+		containerfixture.WithLabels(labels),
+	}, updates...)...)
 }

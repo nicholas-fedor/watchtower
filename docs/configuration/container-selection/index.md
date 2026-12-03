@@ -211,7 +211,7 @@ Environment Variable: WATCHTOWER_USE_COMPOSE_DEPENDS_ON
     For more information on Watchtower's handling of linked containers, please reference the [Linked Containers documentation](../../advanced-features/linked-containers/index.md).
 
 !!! Warning
-    Rolling restarts are not supported when any container has linked dependencies (including Docker Compose `depends_on`, Watchtower `depends-on` labels, Docker links, network mode, or `volumes_from` dependencies).
+    Rolling restarts don't support a monitored container that depends on another monitored container through Docker Compose `depends_on` or a Watchtower `depends-on` label, or on any container through a Docker link or `volumes_from`. A dependency on the container whose network it joins doesn't count, since Watchtower recreates the two together. That includes the `depends_on` entry Compose adds for that container.
     When [`rolling-restart`](../../configuration/update-behavior/index.md#rolling_restart) is enabled, the [`use-compose-depends-on`](../../configuration/container-selection/index.md#use_docker_compose_depends-on) configuration option controls whether Docker Compose `depends_on` labels are included in the dependency validation check.
 
 ## Copy Files During Recreate
