@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update golang.org/x/tools digest to 34ba402 by @renovate[bot] in [#4132](https://github.com/nicholas-fedor/watchtower/pull/4132)
+- Update google.golang.org/genproto/googleapis/rpc digest to 22e8acf by @renovate[bot] in [#4137](https://github.com/nicholas-fedor/watchtower/pull/4137)
+- Update step-security/harden-runner action to v2.24.0 by @renovate[bot] in [#4138](https://github.com/nicholas-fedor/watchtower/pull/4138)
 - Update golang.org/x/tools digest to b983506 by @renovate[bot] in [#4126](https://github.com/nicholas-fedor/watchtower/pull/4126)
 - Update module github.com/huandu/xstrings to v1.6.7 by @renovate[bot] in [#4121](https://github.com/nicholas-fedor/watchtower/pull/4121)
 - Update module github.com/jedib0t/go-pretty/v6 to v6.9.4 by @renovate[bot] in [#4117](https://github.com/nicholas-fedor/watchtower/pull/4117)
