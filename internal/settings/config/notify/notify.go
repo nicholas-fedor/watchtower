@@ -36,6 +36,10 @@ type Notify struct {
 	// Report enables report-based notification templates
 	// (--notification-report / WATCHTOWER_NOTIFICATION_REPORT).
 	Report bool
+	// ReportSkipUnchanged skips the report of an update session in which no
+	// container needs a notification (--notification-report-skip-unchanged /
+	// WATCHTOWER_NOTIFICATION_REPORT_SKIP_UNCHANGED).
+	ReportSkipUnchanged bool
 	// SplitByContainer sends a separate notification for each container
 	// (--notification-split-by-container / WATCHTOWER_NOTIFICATION_SPLIT_BY_CONTAINER).
 	SplitByContainer bool

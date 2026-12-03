@@ -549,6 +549,14 @@
   list-parse: none
   hidden: false
   deprecated: ""
+--notification-report-skip-unchanged
+  shorthand: ""
+  kind: bool
+  default: false
+  env: WATCHTOWER_NOTIFICATION_REPORT_SKIP_UNCHANGED
+  list-parse: none
+  hidden: false
+  deprecated: ""
 --notification-title-tag
   shorthand: ""
   kind: string

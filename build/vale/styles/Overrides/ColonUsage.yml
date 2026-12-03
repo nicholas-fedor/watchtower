@@ -1,6 +1,13 @@
-# `ai-tells.ColonUsage`, except a code label that starts a list item, such as
-# `- ctx: The context`, which the Parameters and Returns lists of Go doc
-# comments use.
+# Overrides.ColonUsage
+#
+# Replaces `ai-tells.ColonUsage` in Go comments. It accepts the code label that
+# starts a Parameters or Returns item, such as `- ctx: The context`.
+
+# The synced rule, whose message and level this rule keeps.
 extends: ai-tells.ColonUsage
+
+# The colons to report.
 tokens:
+  # A colon followed by a capitalized word, except after a list item's code
+  # label, which is one word or a func type with its parameters.
   - "(?<!(?:^|\\n)[ \\t]*- (?:func\\([^\\n]*?\\)[^\\n:]*|[^\\s:]+))(?<!:[^ ]+?):\\s(?!I\\b)[A-Z][a-z]*\\b"

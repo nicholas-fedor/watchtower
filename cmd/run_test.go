@@ -459,6 +459,52 @@ func TestRun_RunOnce(t *testing.T) {
 	}
 }
 
+// TestRun_RunOnceReportSkipUnchanged verifies that run passes the
+// notification-report-skip-unchanged configuration option to the update
+// session. A run-once session with no containers sends its report unless the
+// run sets the option.
+func TestRun_RunOnceReportSkipUnchanged(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       []string
+		wantReport bool
+	}{
+		{name: "option set", args: []string{"--notification-report-skip-unchanged"}, wantReport: false},
+		{name: "option unset", args: nil, wantReport: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockClient := mockCmd.NewMockDockerClient(t)
+			mockClient.EXPECT().ListContainers(mock.Anything, withFilter).Return(nil, nil)
+
+			proc := newRunProcess(t, runTestState{client: mockClient})
+			proc.pid = func() int { return 4242 }
+
+			log, logs := logcapture.New(zerolog.InfoLevel)
+
+			reporting, err := notify.NewNotifier(log, notifyConfig.Notify{
+				Level:  "info",
+				URLs:   []string{"logger://"},
+				Report: true,
+			})
+			require.NoError(t, err)
+
+			reporting.RegisterHook(log)
+			proc.notifier = reporting
+			proc.log = log
+
+			args := append([]string{"--run-once", "--no-startup-message", "--notification-report"}, tt.args...)
+			require.NoError(t, proc.run(newRunCommand(t, proc, args...), nil))
+
+			// Close sends every queued notification before it returns.
+			reporting.Close()
+
+			assert.Equal(t, tt.wantReport, strings.Contains(logs.String(), "0 Scanned, 0 Updated"))
+		})
+	}
+}
+
 // TestRun_RunOnceStoppedAtStartup verifies that a run-once process that is
 // told to stop before it announces startup writes no startup message. It makes
 // no update either, so no canceled update is reported as a failure. The

@@ -71,6 +71,13 @@ func Specs() []spec.FlagSpec {
 			Help:    "Use the session report as the notification template data",
 		},
 		{
+			Name:    "notification-report-skip-unchanged",
+			Kind:    spec.KindBool,
+			Default: false,
+			EnvKeys: []string{"WATCHTOWER_NOTIFICATION_REPORT_SKIP_UNCHANGED"},
+			Help:    "Skip the report of an update session in which no container needs a notification",
+		},
+		{
 			Name:    "notification-title-tag",
 			Kind:    spec.KindString,
 			Default: "",

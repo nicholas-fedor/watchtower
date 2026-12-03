@@ -91,6 +91,7 @@ Flags:
       --notification-log-stdout[=true|false]                     Write notification logs to stdout instead of logging (to stderr)
       --notification-msteams-hook string                         The MSTeams WebHook URL to send notifications to (DEPRECATED: Use --notification-url with a teams:// URL.)
       --notification-report[=true|false]                         Use the session report as the notification template data
+      --notification-report-skip-unchanged[=true|false]          Skip the report of an update session in which no container needs a notification
       --notification-skip-title[=true|false]                     Do not pass the title param to notifications
       --notification-slack-channel string                        A Slack channel ID which overrides the default channel of a legacy webhook. Example: C0123456789 (DEPRECATED: Use --notification-url with a slack:// or discord:// URL.)
       --notification-slack-hook-url string                       The Slack Hook URL to send notifications to (DEPRECATED: Use --notification-url with a slack:// or discord:// URL.)

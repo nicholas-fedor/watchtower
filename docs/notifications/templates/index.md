@@ -71,6 +71,9 @@ Environment Variable: WATCHTOWER_NOTIFICATION_REPORT
              Default: false
 ```
 
+!!! Note
+    To skip the report of an update session in which no container needs a notification, set the [`notification-report-skip-unchanged`](../../configuration/notifications/index.md#notification_report_skip_unchanged) configuration option.
+
 The template is a [Go template](https://golang.org/pkg/text/template/){target="_blank" rel="noopener noreferrer"} that processes either a list of log entries (`Message`, `Data`, `Level`, `Time`) captured from [zerolog](https://pkg.go.dev/github.com/rs/zerolog){target="_blank" rel="noopener noreferrer"} events or a `format.Data` struct, depending on the [`notification-report`](#notification_report) configuration option.
 
 ## Simple Templates

@@ -1,0 +1,13 @@
+# Overrides.Colons
+#
+# Replaces `Google.Colons` in Go comments. It accepts the code label that
+# starts a Parameters or Returns item, such as `- bool: True when it worked`.
+
+# The synced rule, whose message, level, scope, and pattern this rule keeps.
+extends: Google.Colons
+
+# Patterns placed before the synced pattern.
+raw:
+  # Skip a capital letter after a list item's code label, which is one word or
+  # a func type with its parameters.
+  - '(?<!(?:^|\n)[ \t]*- (?:func\([^\n]*?\)[^\n:]*|[^\s:]+):\s)'

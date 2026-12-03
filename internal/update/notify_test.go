@@ -743,7 +743,7 @@ func TestRunUpdates(t *testing.T) {
 		t.Run("should not send notifications when notifier is nil", func(t *testing.T) {
 			t.Parallel()
 
-			sendNotifications(newTestLogger(t), nil, nil, false, false, reportfixture.Report())
+			sendNotifications(RunUpdatesWithNotificationsParams{Logger: newTestLogger(t)}, nil, reportfixture.Report())
 		})
 
 		t.Run("should send grouped notification when split is false", func(t *testing.T) {
@@ -755,7 +755,7 @@ func TestRunUpdates(t *testing.T) {
 
 			var batch sessionBatch
 
-			sendNotifications(newTestLogger(t), notifier, batch.record, false, false, report)
+			sendNotifications(RunUpdatesWithNotificationsParams{Logger: newTestLogger(t), Notifier: notifier}, batch.record, report)
 			assert.Len(t, batch.sent, 1)
 		})
 
@@ -772,7 +772,7 @@ func TestRunUpdates(t *testing.T) {
 
 			var batch sessionBatch
 
-			sendNotifications(newTestLogger(t), notifier, batch.record, false, false, report)
+			sendNotifications(RunUpdatesWithNotificationsParams{Logger: newTestLogger(t), Notifier: notifier}, batch.record, report)
 			assert.Empty(t, batch.sent)
 		})
 
@@ -783,7 +783,11 @@ func TestRunUpdates(t *testing.T) {
 
 			var batch sessionBatch
 
-			sendNotifications(newTestLogger(t), notifier, batch.record, true, false, reportfixture.Report())
+			sendNotifications(RunUpdatesWithNotificationsParams{
+				Logger:                       newTestLogger(t),
+				Notifier:                     notifier,
+				NotificationSplitByContainer: true,
+			}, batch.record, reportfixture.Report())
 			assert.Empty(t, batch.sent)
 		})
 	})
@@ -846,7 +850,12 @@ func TestRunUpdates(t *testing.T) {
 
 				var batch sessionBatch
 
-				sendNotifications(newTestLogger(t), notifier, batch.record, true, true, reportfixture.Report(state.UpdatedState))
+				sendNotifications(RunUpdatesWithNotificationsParams{
+					Logger:                       newTestLogger(t),
+					Notifier:                     notifier,
+					NotificationSplitByContainer: true,
+					NotificationReport:           true,
+				}, batch.record, reportfixture.Report(state.UpdatedState))
 				assert.Empty(t, batch.sent)
 			})
 		})
@@ -1813,6 +1822,99 @@ func Test_newScanMetric(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, tt.want, newScanMetric(reportfixture.Report(tt.states...)))
+		})
+	}
+}
+
+// TestNeedsNotification verifies which sessions have a container that needs a
+// notification of its own, which are the containers that split notifications
+// cover. Neither a stale container that Watchtower would have updated nor a
+// container skipped for a reason other than its cooldown needs one.
+func TestNeedsNotification(t *testing.T) {
+	t.Parallel()
+
+	log := newTestLogger(t)
+
+	inCooldown := state.Progress{}
+	cooling, _ := reportfixture.Container(0, state.SkippedState)
+	inCooldown.AddSkipped(log, cooling, errors.New("in cooldown"), updateParams.Params{})
+	inCooldown.SetCooldownInfo(log, cooling.ID(), "1 hour", "24 hours", "23 hours", time.Now().Add(23*time.Hour))
+
+	// A stale container that Watchtower would have updated, such as a
+	// skipped self-update.
+	notMonitorOnly := state.Progress{}
+	stale, newImage := reportfixture.Container(0, state.StaleState)
+	notMonitorOnly.AddScanned(log, stale, newImage, updateParams.Params{})
+
+	staleReport := notMonitorOnly.Report(log)
+	require.Len(t, staleReport.Stale(), 1)
+
+	tests := []struct {
+		report *state.Report
+		name   string
+		want   bool
+	}{
+		{name: "updated container", report: reportfixture.Report(state.UpdatedState, state.FreshState), want: true},
+		{name: "restarted container", report: reportfixture.Report(state.RestartedState, state.FreshState), want: true},
+		{name: "failed container", report: reportfixture.Report(state.FailedState, state.FreshState), want: true},
+		{name: "monitor-only stale container", report: reportfixture.Report(state.StaleState, state.FreshState), want: true},
+		{name: "container in its update cooldown", report: inCooldown.Report(log), want: true},
+		{name: "fresh containers", report: reportfixture.Report(state.FreshState, state.FreshState), want: false},
+		{name: "skipped container", report: reportfixture.Report(state.SkippedState, state.FreshState), want: false},
+		{name: "stale container that is not monitor-only", report: staleReport, want: false},
+		{name: "empty session", report: reportfixture.Report(), want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, needsNotification(tt.report))
+		})
+	}
+}
+
+// TestSendNotifications_ReportSkipUnchanged verifies that the
+// notification-report-skip-unchanged configuration option skips the grouped
+// report of a session in which no container needs a notification of its own.
+// The mock notifier fails the test on a call the case does not expect.
+func TestSendNotifications_ReportSkipUnchanged(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		report        *state.Report
+		name          string
+		skipUnchanged bool
+		wantSent      bool
+	}{
+		{name: "unchanged session", report: reportfixture.Report(state.FreshState), skipUnchanged: true, wantSent: false},
+		{name: "session with an updated container", report: reportfixture.Report(state.UpdatedState), skipUnchanged: true, wantSent: true},
+		{name: "unchanged session without the option", report: reportfixture.Report(state.FreshState), skipUnchanged: false, wantSent: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			notifier := mockUpdate.NewMockNotifier(t)
+			if tt.wantSent {
+				notifier.EXPECT().ShouldSendNotification(tt.report).Return(true)
+			}
+
+			var batch sessionBatch
+
+			sendNotifications(RunUpdatesWithNotificationsParams{
+				Logger:                          newTestLogger(t),
+				Notifier:                        notifier,
+				NotificationReport:              true,
+				NotificationReportSkipUnchanged: tt.skipUnchanged,
+			}, batch.record, tt.report)
+
+			if tt.wantSent {
+				assert.Equal(t, []*state.Report{tt.report}, batch.sent)
+			} else {
+				assert.Empty(t, batch.sent)
+			}
 		})
 	}
 }

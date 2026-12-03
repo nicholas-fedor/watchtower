@@ -1,0 +1,12 @@
+# Overrides.Adverbs
+#
+# Replaces `write-good.Adverbs` in Markdown and Go comments. It accepts an
+# adverb that ends a hyphenated compound, such as the "only" of read-only.
+
+# The synced rule, whose message, level, and word list this rule keeps.
+extends: write-good.Adverbs
+
+# Patterns placed before each word in the list.
+raw:
+  # Skip a word after a hyphen, as `write-good.TooWordy` does.
+  - (?<!-)

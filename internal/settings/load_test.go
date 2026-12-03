@@ -19,6 +19,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/client"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/git"
+	"github.com/nicholas-fedor/watchtower/internal/settings/config/notify"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/settings/flags/spec"
@@ -691,6 +692,7 @@ func TestLoadNotify(t *testing.T) {
 		"--notification-template", "{{.Title}}",
 		"--notification-template-file", "/tpl.tmpl",
 		"--notification-report",
+		"--notification-report-skip-unchanged",
 		"--notification-split-by-container",
 		"--notification-skip-title",
 		"--notification-log-stdout",
@@ -724,6 +726,7 @@ func TestLoadNotify(t *testing.T) {
 	assert.Equal(t, "{{.Title}}", got.Template)
 	assert.Equal(t, "/tpl.tmpl", got.TemplateFile)
 	assert.True(t, got.Report)
+	assert.True(t, got.ReportSkipUnchanged)
 	assert.True(t, got.SplitByContainer)
 	assert.True(t, got.SkipTitle)
 	assert.True(t, got.LogStdout)
@@ -943,6 +946,20 @@ func TestValidate(t *testing.T) {
 		{
 			name: "include-stopped alone",
 			cfg:  Config{Client: client.Client{IncludeStopped: true}},
+		},
+		{
+			name:  "report-skip-unchanged without report warns",
+			cfg:   Config{Notify: notify.Notify{ReportSkipUnchanged: true}},
+			warns: []string{"Notification-report-skip-unchanged has no effect without notification-report"},
+		},
+		{
+			name: "report-skip-unchanged with report",
+			cfg:  Config{Notify: notify.Notify{Report: true, ReportSkipUnchanged: true}},
+		},
+		{
+			name:  "report-skip-unchanged with split-by-container warns",
+			cfg:   Config{Notify: notify.Notify{Report: true, ReportSkipUnchanged: true, SplitByContainer: true}},
+			warns: []string{"Notification-report-skip-unchanged has no effect with notification-split-by-container"},
 		},
 	}
 
