@@ -854,10 +854,10 @@ func restartStaleContainer(
 
 	var predecessor selfupdate.Predecessor
 
-	// Rename Watchtower containers regardless of NoRestart flag,
-	// but skip in run-once mode as there's no need to avoid conflicts
-	// with a continuously running instance.
-	if sourceContainer.IsWatchtower() && !config.RunOnce {
+	// A Watchtower container keeps running while its replacement starts. Its
+	// self-update hands over to an orchestrator or frees the container's name
+	// for the replacement, whatever the no-restart configuration option says.
+	if sourceContainer.IsWatchtower() {
 		// Opt-in ephemeral self-update: use a short-lived orchestrator container
 		// to perform the transition atomically. The orchestrator handles stopping
 		// the old container, creating and starting the new one, and cleanup.

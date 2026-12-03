@@ -87,13 +87,13 @@ func newWatchtowerContainer() *container.Container {
 	)
 }
 
-// Test_restartStaleContainer verifies when restarting a stale Watchtower
-// container renames it first, including run-once mode, an existing old name,
-// and an ephemeral self-update handoff.
+// Test_restartStaleContainer verifies that restarting a stale Watchtower
+// container renames it unless it already has its old name and that an
+// ephemeral self-update counts as a completed handoff.
 func Test_restartStaleContainer(t *testing.T) {
 	t.Parallel()
 
-	t.Run("should not rename Watchtower container in run-once mode", func(t *testing.T) {
+	t.Run("should rename Watchtower container", func(t *testing.T) {
 		t.Parallel()
 
 		client := mockUpdate.CreateFakeClient(
@@ -120,47 +120,7 @@ func Test_restartStaleContainer(t *testing.T) {
 			false,
 			false,
 		)
-		params := updateParams.Params{
-			RunOnce: true,
-		}
-		testContainer := client.TestData.Containers[0]
-		newID, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), testContainer, "", client, params)
-		require.NoError(t, err)
-		assert.False(t, renamed)
-		assert.Equal(t, int32(0), client.TestData.RenameContainerCount.Load())
-		assert.NotEmpty(t, newID)
-	})
-
-	t.Run("should rename Watchtower container when not in run-once mode", func(t *testing.T) {
-		t.Parallel()
-
-		client := mockUpdate.CreateFakeClient(
-			&mockUpdate.TestData{
-				Containers: []*container.Container{
-					mockUpdate.CreateMockContainerWithConfig(
-						"watchtower",
-						"/watchtower",
-						"watchtower:latest",
-						true,
-						false,
-						time.Now(),
-						&dockerContainer.Config{
-							Labels: map[string]string{
-								"com.centurylinklabs.watchtower": "true",
-							},
-						},
-					),
-				},
-				Staleness: map[string]bool{
-					"watchtower": true,
-				},
-			},
-			false,
-			false,
-		)
-		params := updateParams.Params{
-			RunOnce: false,
-		}
+		params := updateParams.Params{}
 		testContainer := client.TestData.Containers[0]
 		newID, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), testContainer, "", client, params)
 		require.NoError(t, err)
@@ -196,9 +156,7 @@ func Test_restartStaleContainer(t *testing.T) {
 			false,
 			false,
 		)
-		params := updateParams.Params{
-			RunOnce: false,
-		}
+		params := updateParams.Params{}
 		testContainer := client.TestData.Containers[0]
 		newID, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), testContainer, "", client, params)
 		require.NoError(t, err)
@@ -329,10 +287,8 @@ func TestDetachedContext(t *testing.T) {
 				)
 
 				// Configure params with the test timeout value.
-				// RunOnce is false to enable the rename path which uses the detached context.
 				params := updateParams.Params{
 					Timeout: tc.timeout,
-					RunOnce: false,
 				}
 
 				testContainer := client.TestData.Containers[0]
@@ -416,7 +372,6 @@ func TestDetachedContext(t *testing.T) {
 
 			params := updateParams.Params{
 				Timeout: 0,
-				RunOnce: false,
 			}
 
 			testContainer := client.TestData.Containers[0]
@@ -513,7 +468,6 @@ func TestDetachedContext(t *testing.T) {
 
 			params := updateParams.Params{
 				Timeout: 0,
-				RunOnce: false,
 			}
 
 			testContainer := client.TestData.Containers[0]
@@ -660,7 +614,6 @@ func TestDetachedContext(t *testing.T) {
 
 					params := updateParams.Params{
 						Timeout: tt.stopTimeout,
-						RunOnce: false,
 					}
 
 					_, _, err := restartStaleContainer(newTestLogger(t),
@@ -725,7 +678,6 @@ func TestDetachedContext(t *testing.T) {
 
 			params := updateParams.Params{
 				Timeout: 0, // Fallback deadline applied to detached context
-				RunOnce: false,
 			}
 
 			testContainer := client.TestData.Containers[0]
@@ -815,7 +767,6 @@ func TestDetachedContext(t *testing.T) {
 
 			params := updateParams.Params{
 				Timeout: 0, // Fallback deadline applied to detached context
-				RunOnce: false,
 			}
 
 			testContainer := client.TestData.Containers[0]
@@ -876,7 +827,6 @@ func TestDetachedContext(t *testing.T) {
 			// Use a timeout of 0 to create a detached context with the fallback deadline.
 			params := updateParams.Params{
 				Timeout: 0,
-				RunOnce: false,
 			}
 
 			testContainer := client.TestData.Containers[0]

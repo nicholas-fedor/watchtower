@@ -100,9 +100,10 @@ func (p Params) DetachedStopTimeout(c *container.Container) time.Duration {
 
 // AllowsRecreate reports whether the session may recreate the container.
 //
-// A Watchtower container may be recreated only while self-updates are on. Even
-// then, it must be this instance's own container, unless that container is
-// unknown.
+// The session recreates no Watchtower container except for its self-update,
+// which needs self-updates turned on and never runs in a run-once session. The
+// container must also belong to this instance, unless the session doesn't know
+// its own container.
 //
 // Parameters:
 //   - c: The container to recreate.
@@ -114,15 +115,16 @@ func (p Params) AllowsRecreate(c *container.Container) bool {
 		return true
 	}
 
-	return !p.SkipSelfUpdate && (p.CurrentContainerID == "" || c.ID() == p.CurrentContainerID)
+	// A run-once instance exits after its session, so it never hands over to
+	// a replacement.
+	return !p.SkipSelfUpdate && !p.RunOnce && (p.CurrentContainerID == "" || c.ID() == p.CurrentContainerID)
 }
 
 // SelfUpdates reports whether the session's self-update replaces the
 // container, which must be this instance's own Watchtower container with a
 // known ID.
 //
-// It returns false while the session may not recreate the container and in a
-// run-once session.
+// It returns false while the session may not recreate the container.
 //
 // Parameters:
 //   - c: The container to check.
@@ -131,7 +133,7 @@ func (p Params) AllowsRecreate(c *container.Container) bool {
 //   - bool: True when the session's self-update replaces the container.
 func (p Params) SelfUpdates(c *container.Container) bool {
 	return c.IsWatchtower() && p.CurrentContainerID != "" && c.ID() == p.CurrentContainerID &&
-		p.AllowsRecreate(c) && !p.RunOnce
+		p.AllowsRecreate(c)
 }
 
 // ScanStartedData returns the payload of the scan_started event. It copies only

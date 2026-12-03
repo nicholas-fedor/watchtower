@@ -27,9 +27,8 @@ var (
 //   - The container is not stale.
 //   - The container is a renamed old Watchtower instance.
 //   - The container is monitor-only.
-//   - The container is Watchtower, and the update runs once or self-updates are
-//     skipped.
-//   - The container is a Watchtower instance other than the current one.
+//   - The session may not recreate the container, as
+//     [updateParams.Params.AllowsRecreate] decides.
 //
 // Parameters:
 //   - c: The container to check.
@@ -56,12 +55,6 @@ func ShouldUpdate(
 
 	// Skip monitor-only containers
 	if c.IsMonitorOnly(config.Policy) {
-		return false
-	}
-
-	// A run-once session never self-updates, and the session recreates no
-	// other Watchtower container.
-	if config.RunOnce && c.IsWatchtower() {
 		return false
 	}
 
