@@ -968,7 +968,9 @@ func shouldRecreate(c *container.Container, wasStopped bool, containers, restart
 // runsUpdateHooks reports whether a container's pre- and post-update hooks
 // run.
 //
-// A rebound container is not updated, so its hooks do not run.
+// A rebound container rejoins a recreated network namespace without changing
+// itself, so its hooks do not run. A container linked to a restarting one runs
+// them, since a container it depends on changed.
 //
 // Parameters:
 //   - c: The container being restarted.
@@ -983,9 +985,10 @@ func runsUpdateHooks(c *container.Container, config updateParams.Params) bool {
 // replacementStarts reports whether a container's replacement is started.
 //
 // A replacement starts when its container was running or with the
-// revive-stopped configuration option. A rebound container keeps its state,
-// so revive-stopped does not start it. The no-restart configuration option
-// leaves every replacement stopped except Watchtower's own.
+// revive-stopped configuration option. A container recreated because of
+// another container keeps its state, since revive-stopped applies to
+// containers with an update of their own. The no-restart configuration
+// option leaves every replacement stopped except Watchtower's own.
 //
 // Parameters:
 //   - c: The container the replacement is created from.
@@ -994,7 +997,7 @@ func runsUpdateHooks(c *container.Container, config updateParams.Params) bool {
 // Returns:
 //   - bool: True when the replacement is started.
 func replacementStarts(c *container.Container, config updateParams.Params) bool {
-	revive := config.ReviveStopped && !c.IsRebinding()
+	revive := config.ReviveStopped && !c.RestartsForAnother()
 
 	return (!config.NoRestart || c.IsWatchtower()) && (c.IsRunning() || revive)
 }

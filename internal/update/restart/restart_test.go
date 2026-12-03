@@ -2450,38 +2450,65 @@ func TestStopStaleContainer_rebinding(t *testing.T) {
 	assert.True(t, stopped)
 }
 
-// TestRestartStaleContainer_rebinding verifies that a rebound container is
-// recreated in the state it was in, without its post-update command.
-func TestRestartStaleContainer_rebinding(t *testing.T) {
+// TestRestartStaleContainer_revive verifies that revive-stopped starts a
+// stopped container that has an update of its own and leaves a container
+// recreated because of another container in its previous state. The strict
+// mock fails on an unexpected start or post-update command lookup.
+func TestRestartStaleContainer_revive(t *testing.T) {
 	t.Parallel()
 
 	params := updateParams.Params{LifecycleHooks: true, ReviveStopped: true}
 
-	t.Run("running container starts again", func(t *testing.T) {
-		t.Parallel()
+	model := func(running bool, update func(*container.Container)) func() *container.Container {
+		return func() *container.Container {
+			c := modelfixture.Container(
+				containerfixture.WithName("/app"),
+				containerfixture.WithID("app-id"),
+				containerfixture.WithContainerState(dockerContainer.State{Running: running}),
+			)
+			update(c)
 
-		c := newRebindingContainer(true)
-		client := mockRestart.NewMockClient(t)
-		client.EXPECT().CreateContainer(mock.Anything, c).Return(container.ContainerID("new-id"), nil).Once()
-		client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-id")).Return(nil).Once()
+			return c
+		}
+	}
+	linked := func(c *container.Container) { c.SetLinkedToRestarting(true) }
+	stale := func(c *container.Container) { c.SetStale(true) }
 
-		newID, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), c, "", client, params)
-		require.NoError(t, err)
-		assert.False(t, renamed)
-		assert.Equal(t, container.ContainerID("new-id"), newID)
-	})
+	tests := []struct {
+		name      string
+		c         func() *container.Container
+		wantStart bool
+	}{
+		{name: "running rebound container starts again", c: func() *container.Container { return newRebindingContainer(true) }, wantStart: true},
+		{name: "stopped rebound container stays stopped", c: func() *container.Container { return newRebindingContainer(false) }},
+		{name: "running linked restart starts again", c: model(true, linked), wantStart: true},
+		{name: "stopped linked restart stays stopped", c: model(false, linked)},
+		{name: "stopped updated container starts", c: model(false, stale), wantStart: true},
+	}
 
-	t.Run("stopped container stays stopped with revive-stopped", func(t *testing.T) {
-		t.Parallel()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		c := newRebindingContainer(false)
-		client := mockRestart.NewMockClient(t)
-		client.EXPECT().CreateContainer(mock.Anything, c).Return(container.ContainerID("new-id"), nil).Once()
+			c := tt.c()
+			client := mockRestart.NewMockClient(t)
+			client.EXPECT().CreateContainer(mock.Anything, c).Return(container.ContainerID("new-id"), nil).Once()
 
-		newID, _, err := restartStaleContainer(newTestLogger(t), t.Context(), c, "", client, params)
-		require.NoError(t, err)
-		assert.Equal(t, container.ContainerID("new-id"), newID)
-	})
+			if tt.wantStart {
+				client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-id")).Return(nil).Once()
+			}
+
+			if tt.wantStart && !c.IsRebinding() {
+				client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-id")).
+					Return(modelfixture.Container(containerfixture.WithID("new-id")), nil).Once()
+			}
+
+			newID, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), c, "", client, params)
+			require.NoError(t, err)
+			assert.False(t, renamed)
+			assert.Equal(t, container.ContainerID("new-id"), newID)
+		})
+	}
 }
 
 // TestRecordRestartOutcomes_rebinding verifies that a failed rebind is
