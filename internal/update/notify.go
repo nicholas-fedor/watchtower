@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,6 +65,9 @@ type RunUpdatesWithNotificationsParams struct {
 	NotificationSplitByContainer bool
 	// NotificationReport enables report-based notification templates.
 	NotificationReport bool
+	// NotificationReportSkipUnchanged skips the grouped report of a session
+	// in which no container needs a notification of its own.
+	NotificationReportSkipUnchanged bool
 }
 
 // reportedError marks an update error whose cause a phase has already logged
@@ -91,6 +95,29 @@ func (e reportedError) Error() string {
 //   - error: The error whose cause was already notified.
 func (e reportedError) Unwrap() error {
 	return e.err
+}
+
+// notificationPass is one category of a session's containers that need a
+// notification of their own, such as the updated containers.
+type notificationPass struct {
+	// include selects the containers of the category that need one. Nil
+	// selects every container.
+	include func(*state.ContainerStatus) bool
+	// category names the category in log lines.
+	category string
+	// reports are the session's containers in the category.
+	reports []*state.ContainerStatus
+}
+
+// notifies reports whether the container needs a notification of its own.
+//
+// Parameters:
+//   - status: A container in the pass's category.
+//
+// Returns:
+//   - bool: True when the pass selects the container.
+func (p notificationPass) notifies(status *state.ContainerStatus) bool {
+	return p.include == nil || p.include(status)
 }
 
 // RunUpdatesWithNotifications runs an update session and reports its results.
@@ -260,17 +287,12 @@ func RunUpdatesWithNotifications(
 	log.Debug().
 		Bool("notification_split_by_container", params.NotificationSplitByContainer).
 		Bool("notification_report", params.NotificationReport).
+		Bool("notification_report_skip_unchanged", params.NotificationReportSkipUnchanged).
 		Bool("notifier_present", params.Notifier != nil).
 		Msg("About to send notifications")
 
 	// Send notifications about update results
-	sendNotifications(log,
-		params.Notifier,
-		send,
-		params.NotificationSplitByContainer,
-		params.NotificationReport,
-		result,
-	)
+	sendNotifications(params, send, result)
 
 	metric = generateAndLogMetric(log, result)
 
@@ -534,23 +556,26 @@ func logUpdateReport(log *zerolog.Logger, result *state.Report) {
 
 // sendNotifications handles sending notifications about update results.
 //
-// It supports both grouped and per-container notifications based on configuration flags.
-// A grouped report below the notifications level is not sent. The session's
-// end then sends the lines it queued, without the report.
+// It supports both grouped and per-container notifications based on the
+// session's notification settings. A grouped report below the notifications
+// level is not sent. With the notification-report-skip-unchanged configuration
+// option, neither is a grouped report of a session in which no container
+// needs a notification of its own. The session's end then sends the lines it
+// queued, without the report.
 //
 // Parameters:
-//   - notifier: Decides which reports are worth a notification. It may be nil.
-//   - send: Sends a report through the session's notification batch. Nil when notifier is nil.
-//   - notificationSplitByContainer: Boolean flag enabling a separate notification for each container.
-//   - notificationReport: Boolean flag enabling report-based notifications.
+//   - params: The session's notifier and notification settings. A session
+//     without a notifier skips this step.
+//   - send: Sends a report through the session's notification batch. Nil when
+//     the session has no notifier.
 //   - result: The report containing the results of the update operation.
-func sendNotifications(log *zerolog.Logger, notifier Notifier, send func(*state.Report),
-	notificationSplitByContainer, notificationReport bool,
-	result *state.Report,
-) {
+func sendNotifications(params RunUpdatesWithNotificationsParams, send func(*state.Report), result *state.Report) {
+	notifier := params.Notifier
 	if notifier == nil {
 		return
 	}
+
+	log := params.Logger
 
 	// notify sends a report through the session's batch when it is worth a
 	// notification at the configured notifications level.
@@ -560,8 +585,14 @@ func sendNotifications(log *zerolog.Logger, notifier Notifier, send func(*state.
 		}
 	}
 
-	if notificationSplitByContainer {
-		sendSplitNotifications(log, notify, notificationReport, result)
+	if params.NotificationSplitByContainer {
+		sendSplitNotifications(log, notify, params.NotificationReport, result)
+
+		return
+	}
+
+	if params.NotificationReportSkipUnchanged && !needsNotification(result) {
+		log.Debug().Msg("Session report skipped because no container needs a notification")
 
 		return
 	}
@@ -571,11 +602,8 @@ func sendNotifications(log *zerolog.Logger, notifier Notifier, send func(*state.
 
 // sendSplitNotifications handles sending notifications when split by container is enabled.
 //
-// It sends one notification for each of these containers:
-//   - an updated or restarted container
-//   - a container whose update failed
-//   - a monitor-only container with a newer image
-//   - a container skipped during its update cooldown
+// It sends one notification for each container in the session that needs a
+// notification of its own.
 //
 // The notificationReport flag picks report-based or filtered entry
 // notifications. A container without a name is skipped. The session report
@@ -599,32 +627,13 @@ func sendSplitNotifications(log *zerolog.Logger, notify func(*state.Report),
 		Int("scanned_count", len(result.Scanned())).
 		Msg("Split notifications: container counts by category")
 
-	// inCooldown reports whether a skipped container waits out its update cooldown.
-	inCooldown := func(status *state.ContainerStatus) bool {
-		return status.CooldownDelay() != ""
-	}
-
-	passes := []struct {
-		include  func(*state.ContainerStatus) bool
-		category string
-		reports  []*state.ContainerStatus
-	}{
-		{include: nil, category: "updated", reports: result.Updated()},
-		{include: nil, category: "restarted", reports: result.Restarted()},
-		{include: nil, category: "failed", reports: result.Failed()},
-		{include: (*state.ContainerStatus).IsMonitorOnly, category: "monitor-only stale", reports: result.Stale()},
-		{include: inCooldown, category: "cooldown-skipped", reports: result.Skipped()},
-	}
-
-	for _, pass := range passes {
+	for _, pass := range notificationPasses(result) {
 		notifyContainers(notifyContainersParams{
 			log:           log,
 			notify:        notify,
-			reports:       pass.reports,
 			result:        result,
-			category:      pass.category,
+			pass:          pass,
 			logBeforeSend: !notificationReport,
-			include:       pass.include,
 		})
 	}
 
@@ -636,30 +645,28 @@ type notifyContainersParams struct {
 	result        *state.Report
 	notify        func(*state.Report)
 	log           *zerolog.Logger
-	include       func(*state.ContainerStatus) bool
-	category      string
-	reports       []*state.ContainerStatus
+	pass          notificationPass
 	logBeforeSend bool
 }
 
 // notifyContainers sends per-container notifications for a report collection.
 //
-// It skips a container without a name. It also skips one that include
-// rejects. A nil include notifies every named container.
+// It skips a container without a name. It also skips one that the pass does
+// not select.
 //
 // Parameters:
 //   - params: Named inputs for the category-specific notification pass.
 func notifyContainers(params notifyContainersParams) {
-	for _, report := range params.reports {
+	for _, report := range params.pass.reports {
 		if strings.TrimSpace(report.Name()) == "" {
 			params.log.Debug().
 				Str("container_id", report.ID().ShortID()).
-				Msg("Encountered " + params.category + " container with empty name, skipping notification")
+				Msg("Encountered " + params.pass.category + " container with empty name, skipping notification")
 
 			continue
 		}
 
-		if params.include != nil && !params.include(report) {
+		if !params.pass.notifies(report) {
 			continue
 		}
 
@@ -667,11 +674,57 @@ func notifyContainers(params notifyContainersParams) {
 			params.log.Debug().
 				Str("container", report.Name()).
 				Str("image", report.ImageName()).
-				Msg("Sending individual notification for " + params.category + " container")
+				Msg("Sending individual notification for " + params.pass.category + " container")
 		}
 
 		params.notify(state.NewSingleContainerReport(report, params.result))
 	}
+}
+
+// notificationPasses returns the categories of a session's containers that
+// need a notification of their own.
+//
+// Every updated, restarted, or failed container needs one. So does a stale
+// container whose monitor-only setting kept Watchtower from updating it and a
+// skipped container that waits out an update cooldown.
+//
+// Parameters:
+//   - result: The session's report.
+//
+// Returns:
+//   - []notificationPass: One pass for each category, in the order the split
+//     notifications go out.
+func notificationPasses(result *state.Report) []notificationPass {
+	// inCooldown reports whether a skipped container waits out its update cooldown.
+	inCooldown := func(status *state.ContainerStatus) bool {
+		return status.CooldownDelay() != ""
+	}
+
+	return []notificationPass{
+		{include: nil, category: "updated", reports: result.Updated()},
+		{include: nil, category: "restarted", reports: result.Restarted()},
+		{include: nil, category: "failed", reports: result.Failed()},
+		{include: (*state.ContainerStatus).IsMonitorOnly, category: "monitor-only stale", reports: result.Stale()},
+		{include: inCooldown, category: "cooldown-skipped", reports: result.Skipped()},
+	}
+}
+
+// needsNotification reports whether any container in the session needs a
+// notification of its own.
+//
+// Parameters:
+//   - result: The session's report.
+//
+// Returns:
+//   - bool: True when a notification pass selects a container.
+func needsNotification(result *state.Report) bool {
+	for _, pass := range notificationPasses(result) {
+		if slices.ContainsFunc(pass.reports, pass.notifies) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // generateAndLogMetric creates a metric from the update results and logs it.

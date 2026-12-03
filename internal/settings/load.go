@@ -669,19 +669,20 @@ func loadAPI(values *flagValues) api.API {
 // loadNotify reads notification settings.
 func loadNotify(values *flagValues) notify.Notify {
 	return notify.Notify{
-		URLs:             values.Strings("notification-url"),
-		LegacyTypes:      values.Strings("notifications"),
-		Level:            values.String("notifications-level"),
-		Template:         values.String("notification-template"),
-		TemplateFile:     values.String("notification-template-file"),
-		Report:           values.Bool("notification-report"),
-		SplitByContainer: values.Bool("notification-split-by-container"),
-		SkipTitle:        values.Bool("notification-skip-title"),
-		LogStdout:        values.Bool("notification-log-stdout"),
-		DelaySeconds:     values.Int("notifications-delay"),
-		Hostname:         values.String("notifications-hostname"),
-		TitleTag:         values.String("notification-title-tag"),
-		EmailSubjectTag:  values.String("notification-email-subjecttag"),
+		URLs:                values.Strings("notification-url"),
+		LegacyTypes:         values.Strings("notifications"),
+		Level:               values.String("notifications-level"),
+		Template:            values.String("notification-template"),
+		TemplateFile:        values.String("notification-template-file"),
+		Report:              values.Bool("notification-report"),
+		ReportSkipUnchanged: values.Bool("notification-report-skip-unchanged"),
+		SplitByContainer:    values.Bool("notification-split-by-container"),
+		SkipTitle:           values.Bool("notification-skip-title"),
+		LogStdout:           values.Bool("notification-log-stdout"),
+		DelaySeconds:        values.Int("notifications-delay"),
+		Hostname:            values.String("notifications-hostname"),
+		TitleTag:            values.String("notification-title-tag"),
+		EmailSubjectTag:     values.String("notification-email-subjecttag"),
 		Legacy: notify.Legacy{
 			EmailFrom:           values.String("notification-email-from"),
 			EmailTo:             values.String("notification-email-to"),
@@ -819,6 +820,23 @@ func validate(log *zerolog.Logger, cfg Config) error {
 			Bool("revive_stopped", cfg.Client.ReviveStopped).
 			Bool("include_stopped", cfg.Client.IncludeStopped).
 			Msg("Revive-stopped has no effect without include-stopped")
+	}
+
+	// Without report mode, the notification template ignores the report, so
+	// skipping it leaves every notification unchanged.
+	if cfg.Notify.ReportSkipUnchanged && !cfg.Notify.Report {
+		log.Warn().
+			Bool("notification_report_skip_unchanged", cfg.Notify.ReportSkipUnchanged).
+			Bool("notification_report", cfg.Notify.Report).
+			Msg("Notification-report-skip-unchanged has no effect without notification-report")
+	}
+
+	// Split notifications never build the grouped report that the option skips.
+	if cfg.Notify.ReportSkipUnchanged && cfg.Notify.SplitByContainer {
+		log.Warn().
+			Bool("notification_report_skip_unchanged", cfg.Notify.ReportSkipUnchanged).
+			Bool("notification_split_by_container", cfg.Notify.SplitByContainer).
+			Msg("Notification-report-skip-unchanged has no effect with notification-split-by-container")
 	}
 
 	return nil

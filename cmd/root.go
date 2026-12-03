@@ -681,15 +681,16 @@ func (p *process) runMain(processCtx context.Context, runCfg settings.RunConfig)
 		}
 
 		return update.RunUpdatesWithNotifications(ctx, update.RunUpdatesWithNotificationsParams{
-			Logger:                       p.log,
-			Client:                       p.client,
-			GitClient:                    gitClient,
-			RateLimiter:                  p.rateLimiter,
-			Notifier:                     p.notifier,
-			NotificationSplitByContainer: p.cfg.Notify.SplitByContainer,
-			NotificationReport:           p.cfg.Notify.Report,
-			EventBroadcaster:             eventsBroadcaster,
-			Update:                       runParams,
+			Logger:                          p.log,
+			Client:                          p.client,
+			GitClient:                       gitClient,
+			RateLimiter:                     p.rateLimiter,
+			Notifier:                        p.notifier,
+			NotificationSplitByContainer:    p.cfg.Notify.SplitByContainer,
+			NotificationReport:              p.cfg.Notify.Report,
+			NotificationReportSkipUnchanged: p.cfg.Notify.ReportSkipUnchanged,
+			EventBroadcaster:                eventsBroadcaster,
+			Update:                          runParams,
 			// Stop the process, as a signal would, when this is an old instance.
 			OnOldSelfDetected: stop,
 		})

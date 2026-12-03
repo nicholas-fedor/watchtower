@@ -1,0 +1,14 @@
+# Overrides.DoubleHyphen
+#
+# Replaces `ai-tells.DoubleHyphen` in Markdown and Go comments. It accepts a
+# command-line flag, such as `--cleanup`.
+
+# The synced rule, whose message and level this rule keeps.
+extends: ai-tells.DoubleHyphen
+
+# The double hyphens to report. A flag matches neither entry.
+tokens:
+  # A double hyphen that does not follow a space or an opening parenthesis.
+  - '(?<![\s(])--'
+  # A double hyphen that does not go on with a lowercase letter.
+  - '--(?![a-z])'

@@ -1,0 +1,14 @@
+# Overrides.TooWordy
+#
+# Replaces `write-good.TooWordy` in Markdown and Go comments. It accepts the
+# monitor-only option's name.
+
+# The synced rule, whose message, level, and word list this rule keeps.
+extends: write-good.TooWordy
+
+# Patterns placed before each word in the list.
+raw:
+  # Skip a word after a hyphen, as the synced rule does.
+  - (?<!-)
+  # Skip the "monitor" of monitor-only.
+  - (?![Mm]onitor-only\b)
