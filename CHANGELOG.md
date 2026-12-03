@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update golang.org/x/tools digest to 81fb305 by @renovate[bot] in [#4144](https://github.com/nicholas-fedor/watchtower/pull/4144)
 - Update google.golang.org/genproto/googleapis/api digest to 22e8acf by @renovate[bot] in [#4133](https://github.com/nicholas-fedor/watchtower/pull/4133)
 - Update golang.org/x/tools digest to 34ba402 by @renovate[bot] in [#4132](https://github.com/nicholas-fedor/watchtower/pull/4132)
 - Update google.golang.org/genproto/googleapis/rpc digest to 22e8acf by @renovate[bot] in [#4137](https://github.com/nicholas-fedor/watchtower/pull/4137)
