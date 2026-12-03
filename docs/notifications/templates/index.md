@@ -15,6 +15,13 @@ Environment Variable: WATCHTOWER_NOTIFICATION_TEMPLATE
              Default: See default templates below
 ```
 
+The value is a template, or the name of one of these built-in templates:
+
+- `default-legacy`, the [default simple template](#simple_templates), used when the [`notification-report`](#notification_report) configuration option is off
+- `default`, the default [report template](#report_templates), used when the [`notification-report`](#notification_report) configuration option is on
+- `json.v1`, the [JSON report](#json_report)
+- `porcelain.v1.summary-no-log` and `porcelain.json`, the templates of [porcelain output](../../configuration/logging-and-output/index.md#programmatic_output_porcelain)
+
 ### Notification Template File
 
 Sets the path to a file containing the Go template used for formatting notification messages.
@@ -320,6 +327,123 @@ Logs:
 2025-08-20T06:00:13-07:00 [error] Operation failed. Try again later.
 ```
 
+### JSON Report
+
+The built-in `json.v1` template renders the report data as a JSON document, for integrations that read notifications as data rather than as text.
+Select it with the [`notification-report`](#notification_report) configuration option enabled:
+<!-- markdownlint-disable -->
+=== "Docker Compose"
+
+    ```yaml
+    services:
+        watchtower:
+            image: nickfedor/watchtower:latest
+            volumes:
+                - /var/run/docker.sock:/var/run/docker.sock
+            environment:
+                WATCHTOWER_NOTIFICATION_REPORT: "true"
+                WATCHTOWER_NOTIFICATION_TEMPLATE: json.v1
+    ```
+
+=== "Docker CLI"
+
+    ```bash
+    docker run -d \
+      --name watchtower \
+      -v /var/run/docker.sock:/var/run/docker.sock \
+      -e WATCHTOWER_NOTIFICATION_REPORT="true" \
+      -e WATCHTOWER_NOTIFICATION_TEMPLATE="json.v1" \
+      nickfedor/watchtower:latest
+    ```
+
+<!-- markdownlint-restore -->
+Example document for a session that updated one container:
+
+```json
+{
+  "entries": [
+    {
+      "data": {
+        "container": "app",
+        "image": "ghcr.io/org/app:latest",
+        "new_id": "66a6306db78b"
+      },
+      "level": "info",
+      "message": "Found new image",
+      "time": "2026-12-03T01:04:15Z"
+    }
+  ],
+  "host": "myhost",
+  "report": {
+    "failed": [],
+    "fresh": [],
+    "restarted": [],
+    "scanned": [
+      {
+        "currentImageId": "73aaf090f3d8",
+        "id": "c79110000000",
+        "imageName": "ghcr.io/org/app:latest",
+        "latestImageId": "66a6306db78b",
+        "name": "app",
+        "state": "Updated"
+      }
+    ],
+    "skipped": [],
+    "stale": [],
+    "updated": [
+      {
+        "currentImageId": "73aaf090f3d8",
+        "id": "c79110000000",
+        "imageName": "ghcr.io/org/app:latest",
+        "latestImageId": "66a6306db78b",
+        "name": "app",
+        "state": "Updated"
+      }
+    ]
+  },
+  "title": "Watchtower updates on myhost"
+}
+```
+
+| Key       | Value                                                                                           |
+|:----------|:------------------------------------------------------------------------------------------------|
+| `title`   | The notification title                                                                          |
+| `host`    | The host name in the title                                                                      |
+| `entries` | The log entries, each with `level`, `message`, `data` and `time`. `time` is in RFC 3339 format. |
+| `report`  | The session report, or `null` for a notification without one, such as the startup message       |
+
+The report has one list for each container status, and each list is present even when empty:
+
+| List        | Containers                                                              |
+|:------------|:------------------------------------------------------------------------|
+| `scanned`   | Every container that was not skipped, also listed under its status      |
+| `updated`   | Recreated on a newer image                                              |
+| `restarted` | Restarted because a container they depend on was updated                |
+| `failed`    | Their update failed                                                     |
+| `skipped`   | Skipped, with the reason in `error`                                     |
+| `stale`     | A newer image that was not applied, such as on a monitor-only container |
+| `fresh`     | Already on the newest image                                             |
+
+Every container has these keys:
+
+| Key              | Value                                                           |
+|:-----------------|:----------------------------------------------------------------|
+| `id`             | The short container ID                                          |
+| `name`           | The container name                                              |
+| `imageName`      | The image name with its tag                                     |
+| `currentImageId` | The short ID of the image the container runs                    |
+| `latestImageId`  | The short ID of the newest image found                          |
+| `state`          | `Updated`, `Restarted`, `Failed`, `Skipped`, `Stale` or `Fresh` |
+| `error`          | The failure or skip reason. Present only when there is one.     |
+
+A container also has the [Git and OCI report fields](#git_and_oci_report_fields) that apply to it, under the keys listed there.
+
+Releases add keys to `json.v1` but never remove or rename one, so an integration should ignore keys it does not know.
+A change that removes or renames a key would come as a new template name, leaving `json.v1` unchanged.
+
+!!! Note
+    Shoutrrr's [generic service](https://shoutrrr.nickfedor.com/latest/services/specialized/generic/){target="_blank" rel="noopener noreferrer"} sends the document as the request body. With its `template=json` setting, it sends a JSON object instead, with the document as a string under `message`.
+
 ## Git and OCI report fields
 
 Custom report templates can use these fields on each container.
@@ -462,7 +586,7 @@ The log fields are `container`, `image`, `repo`, `ref`, `commit`, `changelog`, `
 {{- end -}}
 ```
 
-The `json` notification report emits the same values under camelCase keys: `gitRepo`, `gitRef`, `changelog`, `ociSource`, `imageUrl`, `documentation`, `currentImageVersion`, `latestImageVersion`, `currentImageRevision`, and `latestImageRevision`.
+The [JSON report](#json_report) emits the same values under camelCase keys: `gitRepo`, `gitRef`, `changelog`, `ociSource`, `imageUrl`, `documentation`, `currentImageVersion`, `latestImageVersion`, `currentImageRevision`, and `latestImageRevision`.
 Porcelain JSON and `/v1/check` use snake_case instead: `git_repo`, `git_ref`, `changelog`, `oci_source`, `image_url`, `documentation`, `current_image_version`, `latest_image_version`, `current_revision`, and `latest_revision`.
 
 ## Cooldown report fields
