@@ -235,16 +235,7 @@ func update(
 	// Create a progress tracker for reporting scanned, updated, and skipped containers.
 	progress := &state.Progress{}
 
-	// Filter containers based on the provided filter (e.g., all, specific names).
-	// Use a non-nil empty slice so lifecycle hooks can distinguish a valid empty
-	// snapshot from an uninitialized list.
-	filteredContainers := make([]*container.Container, 0, len(allContainers))
-
-	for _, c := range allContainers {
-		if config.Filter == nil || config.Filter(c) {
-			filteredContainers = append(filteredContainers, c)
-		}
-	}
+	filteredContainers := monitoredContainers(allContainers, config.Filter)
 
 	// Prepare a list of container names and images for detailed debugging output.
 	filteredContainerNames := make([]string, len(filteredContainers))
@@ -1229,6 +1220,30 @@ func inspectUnlisted(
 	}
 
 	return inspected
+}
+
+// monitoredContainers returns the containers of allContainers that the filter
+// selects, or every container for a nil filter.
+//
+// The result is never nil, so lifecycle hooks can tell an empty selection from
+// an uninitialized list.
+//
+// Parameters:
+//   - allContainers: Every listed container.
+//   - filter: The container filter, or nil for every container.
+//
+// Returns:
+//   - []*container.Container: The monitored containers, in listed order.
+func monitoredContainers(allContainers []*container.Container, filter filters.Filter) []*container.Container {
+	monitored := make([]*container.Container, 0, len(allContainers))
+
+	for _, c := range allContainers {
+		if filter == nil || filter(c) {
+			monitored = append(monitored, c)
+		}
+	}
+
+	return monitored
 }
 
 // unmonitoredContainers returns the containers of allContainers that are not

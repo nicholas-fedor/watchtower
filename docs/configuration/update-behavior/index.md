@@ -39,8 +39,8 @@ Environment Variable: WATCHTOWER_ROLLING_RESTART
 
     If a container fails to become healthy within 5 minutes, Watchtower logs a warning but continues with the next container to avoid blocking the entire update process.
 
-!!! Warning "This functionality is currently not supported when used in combination with linked-containers."
-     This limitation exists because linked-containers require coordinated updates across dependency chains, which conflicts with the incremental nature of rolling restarts.
+!!! Warning "Rolling restarts don't support most linked containers."
+    Watchtower exits at startup when a monitored container depends on another container. It accepts a container that depends on nothing but the container whose network it joins, since it stops and recreates the two together. See [Linked Containers](../../advanced-features/linked-containers/index.md).
 
 ## Disk Space Max
 

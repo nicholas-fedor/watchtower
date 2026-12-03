@@ -33,8 +33,8 @@ In most cases, no additional configuration is required. Watchtower automatically
 !!! Note "Docker Compose Considerations"
     When using Docker Compose, Watchtower leverages `depends_on` declarations for dependency detection. Dependencies are resolved using service names, not container names. Ensure your `depends_on` references service names correctly.
 
-!!! Warning "Rolling restart is currently not supported when used in combination with linked-containers."
-    This limitation exists because linked-containers require coordinated updates across dependency chains, which conflicts with the incremental nature of rolling restarts.
+!!! Warning "Rolling restarts don't support most linked containers."
+    With rolling restarts, Watchtower exits at startup when a monitored container depends on another container. It accepts a container that depends on nothing but the container whose network it joins, since it stops and recreates the two together.
 
 ### Disable Docker Compose Depends-On
 
