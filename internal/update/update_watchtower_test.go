@@ -196,7 +196,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 			require.Len(t, cleanupImageInfos, 1, "Cleanup info should be collected for updated container")
 			assert.Equal(t, int32(1), client.TestData.StopContainerCount.Load(), "Container should be stopped")
 			assert.Equal(t, int32(1), client.TestData.CreateContainerCount.Load(), "Container should be created with no-restart")
-			assert.Equal(t, int32(0), client.TestData.StartContainerCount.Load(), "Container should not be started with no-restart")
+			assert.Equal(t, int32(0), client.TestData.StartContainerByIDCount.Load(), "Container should not be started with no-restart")
 		})
 
 		t.Run("should not start a stopped container after update without revive-stopped", func(t *testing.T) {
@@ -234,7 +234,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 			require.Len(t, cleanupImageInfos, 1, "Cleanup info should be collected for updated container")
 			assert.Equal(t, int32(1), client.TestData.StopContainerCount.Load(), "Container should be stopped")
 			assert.Equal(t, int32(1), client.TestData.CreateContainerCount.Load(), "Container should be created")
-			assert.Equal(t, int32(0), client.TestData.StartContainerCount.Load(), "Stopped container should not be started without revive-stopped")
+			assert.Equal(t, int32(0), client.TestData.StartContainerByIDCount.Load(), "Stopped container should not be started without revive-stopped")
 		})
 
 		t.Run("should start a stopped container after update with revive-stopped", func(t *testing.T) {
@@ -273,7 +273,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 			require.Len(t, cleanupImageInfos, 1, "Cleanup info should be collected for updated container")
 			assert.Equal(t, int32(1), client.TestData.StopContainerCount.Load(), "Container should be stopped")
 			assert.Equal(t, int32(1), client.TestData.CreateContainerCount.Load(), "Container should be created")
-			assert.Equal(t, int32(1), client.TestData.StartContainerCount.Load(), "Stopped container should be started with revive-stopped")
+			assert.Equal(t, int32(1), client.TestData.StartContainerByIDCount.Load(), "Stopped container should be started with revive-stopped")
 		})
 
 		t.Run("should not rename Watchtower container in run-once mode", func(t *testing.T) {

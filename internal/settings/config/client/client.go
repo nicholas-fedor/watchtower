@@ -1,6 +1,7 @@
 package client
 
-// Client holds options passed to container.NewClient.
+// Client holds the container client options and the revive-stopped update
+// option, which depends on include-stopped.
 type Client struct {
 	// WarnOnHeadFailure is the HEAD pull failure warning strategy
 	// (--warn-on-head-failure / WATCHTOWER_WARN_ON_HEAD_FAILURE: always, auto, never).

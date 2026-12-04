@@ -413,8 +413,8 @@ func runErrorPropagationTest(
 		client.TestData.ListContainersError = errorToReturn
 	case "StopContainer":
 		client.TestData.StopContainerError = errorToReturn
-	case "StartContainer":
-		client.TestData.StartContainerError = errorToReturn
+	case "StartContainerByID":
+		client.TestData.StartContainerByIDError = errorToReturn
 	}
 
 	report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
@@ -490,13 +490,13 @@ func TestUpdateAction_ErrorPropagationContextErrors(t *testing.T) {
 		})
 	})
 
-	t.Run("StartContainer context error", func(t *testing.T) {
+	t.Run("StartContainerByID context error", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			report, cleanupImageInfos, err := runErrorPropagationTest(
 				t,
 				context.Canceled,
 				allStale,
-				"StartContainer",
+				"StartContainerByID",
 			)
 
 			synctest.Wait()

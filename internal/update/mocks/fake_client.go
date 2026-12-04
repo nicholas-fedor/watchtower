@@ -34,11 +34,9 @@ type TestData struct {
 	IsContainerStaleError      error                                          // Error to return from IsContainerStale (for testing).
 	ListContainersError        error                                          // Error to return from ListContainers (for testing).
 	StopContainerError         error                                          // Error to return from StopContainer (for testing).
-	StartContainerError        error                                          // Error to return from StartContainer (for testing).
 	StartContainerByIDError    error                                          // Error to return from StartContainerByID (for testing).
 	CreateContainerError       error                                          // Error to return from CreateContainer (for testing).
 	RemoveImageError           error                                          // Error to return from RemoveImageByID (for testing).
-	LastStartedContainer       *container.Container                           // Last container passed to StartContainer.
 	SetRestartPolicyCtx        context.Context                                // Last context passed to SetRestartPolicy.
 	CreateContainerCtx         context.Context                                // Last context passed to CreateContainer.
 	RenameContainerCtx         context.Context                                // Last context passed to RenameContainer.
@@ -55,7 +53,6 @@ type TestData struct {
 	LastRenameTarget           string                                         // Last new name passed to RenameContainer.
 	NameOfContainerToKeep      string                                         // Name of the container to avoid stopping.
 	LastContainerChain         string                                         // Last container chain passed to CreateEphemeralOrchestrator.
-	LastStartedContainerID     container.ContainerID                          // ID returned by the last successful StartContainer call.
 	SetRestartPolicyID         container.ContainerID                          // Last container ID passed to SetRestartPolicy.
 	RenameTargets              []string                                       // Ordered list of rename targets.
 	Containers                 []*container.Container                         // List of mock containers.
@@ -63,7 +60,6 @@ type TestData struct {
 	FailedImageIDs             []container.ImageID                            // List of image IDs that should fail removal.
 	StopOrder                  []string                                       // Order in which containers were stopped.
 	CreateOrder                []string                                       // Order in which containers were created.
-	StartOrder                 []string                                       // Order in which containers were started.
 	// OperationOrder records client method names in call order for handoff sequencing assertions.
 	OperationOrder               []string
 	LastRestartPolicy            dockerContainer.RestartPolicy  // Last policy passed to SetRestartPolicy.
@@ -77,7 +73,7 @@ type TestData struct {
 	RenameContainerCount         atomic.Int32                   // Number of times RenameContainer was called.
 	StopContainerCount           atomic.Int32                   // Number of times StopContainer was called.
 	StopAndRemoveContainerCount  atomic.Int32                   // Number of times StopAndRemoveContainer was called.
-	StartContainerCount          atomic.Int32                   // Number of times StartContainer was called.
+	StartContainerByIDCount      atomic.Int32                   // Number of times StartContainerByID was called.
 	CreateContainerCount         atomic.Int32                   // Number of times CreateContainer was called.
 	SetRestartPolicyCount        atomic.Int32                   // Number of times SetRestartPolicy was called.
 	IsContainerStaleCount        atomic.Int32                   // Number of times IsContainerStale was called.
@@ -325,64 +321,11 @@ func (client FakeClient) CreateContainer(ctx context.Context, c *container.Conta
 	return newID, nil
 }
 
-// StartContainer simulates starting a container, returning the container's ID.
-// It provides a minimal implementation for testing purposes.
-// Returns the configured StartContainerError if set.
-func (client FakeClient) StartContainer(ctx context.Context, c *container.Container) (container.ContainerID, error) {
-	client.TestData.StartContainerCount.Add(1)
-	client.TestData.recordOperation("StartContainer")
-	client.TestData.LastStartedContainer = c
-
-	if err := client.checkContextCancellation(ctx); err != nil {
-		return "", err
-	}
-
-	if client.TestData.StartContainerError != nil {
-		return "", client.TestData.StartContainerError
-	}
-
-	client.TestData.StartOrder = append(client.TestData.StartOrder, c.Name())
-
-	// Return a distinct ID so handoff verification can distinguish the replacement
-	// instance from the source, matching real Docker create+start behavior.
-	newID := container.ContainerID(string(c.ID()) + "-started")
-	client.TestData.LastStartedContainerID = newID
-
-	if client.TestData.ContainersByID == nil {
-		client.TestData.ContainersByID = make(map[container.ContainerID]*container.Container)
-	}
-
-	if _, exists := client.TestData.ContainersByID[newID]; !exists {
-		// Register as running so ensureContainerRunning accepts the handoff.
-		labels := map[string]string{}
-		if info := c.ContainerInfo(); info != nil && info.Config != nil && info.Config.Labels != nil {
-			for k, v := range info.Config.Labels {
-				labels[k] = v
-			}
-		}
-
-		client.TestData.ContainersByID[newID] = CreateMockContainerWithConfig(
-			string(newID),
-			c.Name(),
-			c.ImageName(),
-			true,
-			false,
-			time.Now(),
-			&dockerContainer.Config{
-				Image:  c.ImageName(),
-				Labels: labels,
-			},
-		)
-	}
-
-	return newID, nil
-}
-
 // StartContainerByID simulates starting a container by its ID directly.
 // It provides a minimal implementation for testing purposes.
 // Returns the configured StartContainerByIDError if set.
 func (client FakeClient) StartContainerByID(ctx context.Context, containerID container.ContainerID) error {
-	client.TestData.StartContainerCount.Add(1)
+	client.TestData.StartContainerByIDCount.Add(1)
 	client.TestData.recordOperation("StartContainerByID")
 	client.TestData.StartContainerByIDCtx = ctx
 

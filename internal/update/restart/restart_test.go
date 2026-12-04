@@ -324,7 +324,7 @@ func TestDetachedContext(t *testing.T) {
 				assert.Same(t, noRestartCtx, createCtx, "CreateContainer should use the same detached context as SetRestartPolicy")
 				assert.Equal(t, "caller", createCtx.Value(callerKey{}), "the detached context keeps the caller's values")
 				assert.Equal(t, int32(1), client.TestData.CreateContainerCount.Load())
-				assert.Equal(t, int32(1), client.TestData.StartContainerCount.Load())
+				assert.Equal(t, int32(1), client.TestData.StartContainerByIDCount.Load())
 
 				expectedDeadline := time.Now().Add(tc.expectedTimeout)
 				createDeadline, createHasDeadline := createCtx.Deadline()
@@ -416,7 +416,7 @@ func TestDetachedContext(t *testing.T) {
 			assert.Equal(t, int32(2), client.TestData.RenameContainerCount.Load())
 			require.Len(t, client.TestData.RenameTargets, 2)
 			assert.Equal(t, "watchtower", client.TestData.RenameTargets[1])
-			assert.Equal(t, int32(0), client.TestData.StartContainerCount.Load())
+			assert.Equal(t, int32(0), client.TestData.StartContainerByIDCount.Load())
 
 			// Assert that CreateContainer and RenameContainer received distinct contexts.
 			// The first rename (initial handoff) uses the caller context, the second
@@ -498,10 +498,10 @@ func TestDetachedContext(t *testing.T) {
 				)
 			})
 
-			// Wait for StartContainer to be called, indicating the initial rename
-			// and create have completed. Then cancel the parent context.
+			// Wait for the start, which follows the rename and create. Then cancel
+			// the parent context.
 			require.Eventually(t, func() bool {
-				return client.TestData.StartContainerCount.Load() > 0
+				return client.TestData.StartContainerByIDCount.Load() > 0
 			}, 5*time.Second, 10*time.Millisecond)
 
 			parentCancel()
@@ -705,14 +705,13 @@ func TestDetachedContext(t *testing.T) {
 				)
 			})
 
-			// Wait for StartContainer to be called (which means RenameContainer has completed)
-			// before canceling the parent context. This ensures we cancel at the right moment -
-			// after rename succeeds but during/after start fails.
+			// The test cancels the parent context once the failing start runs,
+			// which follows a successful rename.
 			require.Eventually(t, func() bool {
-				return client.TestData.StartContainerCount.Load() > 0
+				return client.TestData.StartContainerByIDCount.Load() > 0
 			}, 5*time.Second, 10*time.Millisecond)
 
-			// Cancel the parent context after StartContainer has been called.
+			// Cancel the parent context after the start.
 			// The detached context should allow cleanup to proceed even though
 			// the parent context is canceled.
 			parentCancel()
@@ -792,11 +791,8 @@ func TestDetachedContext(t *testing.T) {
 		t.Run("restart policy update uses detached context after successful start", func(t *testing.T) {
 			t.Parallel()
 
-			// This test verifies that SetRestartPolicy uses the detached context,
-			// not the parent context. Since StartContainer uses the parent context,
-			// we cannot cancel it before calling restartStaleContainer. Instead, we
-			// verify that SetRestartPolicy is called after a successful start,
-			// demonstrating the detached context is properly created and used.
+			// This test verifies that SetRestartPolicy runs after a successful
+			// start on the detached context that the create also receives.
 
 			// Create a fake client with a Watchtower container that succeeds.
 			client := mockUpdate.CreateFakeClient(
@@ -845,9 +841,9 @@ func TestDetachedContext(t *testing.T) {
 			assert.True(t, renamed)
 			assert.NotEmpty(t, newID)
 
-			// Verify that both StartContainer and SetRestartPolicy were called.
+			// The restart path started the container and set its restart policy.
 			// SetRestartPolicy uses the detached context for the restart policy update.
-			assert.Equal(t, int32(1), client.TestData.StartContainerCount.Load())
+			assert.Equal(t, int32(1), client.TestData.StartContainerByIDCount.Load())
 			assert.Equal(t, int32(1), client.TestData.SetRestartPolicyCount.Load())
 
 			restartCtx := client.TestData.SetRestartPolicyCtx
@@ -1362,7 +1358,7 @@ func TestRestartContainersInSortedOrderCancelRecovery(t *testing.T) {
 
 		assert.Empty(t, failed, "stopped containers must still be recreated after cancel")
 		assert.Equal(t, int32(3), client.TestData.CreateContainerCount.Load())
-		assert.Equal(t, int32(3), client.TestData.StartContainerCount.Load())
+		assert.Equal(t, int32(3), client.TestData.StartContainerByIDCount.Load())
 	})
 }
 
@@ -1807,7 +1803,6 @@ func Test_performRollingRestart(t *testing.T) {
 					},
 					StopOrder:   []string{},
 					CreateOrder: []string{},
-					StartOrder:  []string{},
 				},
 				false,
 				false,

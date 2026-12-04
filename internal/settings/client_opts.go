@@ -17,7 +17,6 @@ func (c Config) ClientOptions() containerClient.ClientOptions {
 		Docker:                  c.Docker,
 		IncludeStopped:          c.Client.IncludeStopped,
 		IncludeRestarting:       c.Client.IncludeRestarting,
-		ReviveStopped:           c.Client.ReviveStopped,
 		RemoveVolumes:           c.Client.RemoveVolumes,
 		DisableMemorySwappiness: c.Compatibility.DisableMemorySwappiness,
 		CPUCopyMode:             c.Compatibility.CPUCopyMode,

@@ -40,9 +40,9 @@ type HandoffClient interface {
 
 	// StopContainer stops the container. The stop waits up to timeout.
 	StopContainer(ctx context.Context, target *container.Container, timeout time.Duration) error
-	// StartContainer creates and starts a container from the given container's
-	// configuration and returns the new container's ID.
-	StartContainer(ctx context.Context, target *container.Container) (container.ContainerID, error)
+	// CreateContainer creates a container from the target's configuration
+	// without starting it and returns the new container's ID.
+	CreateContainer(ctx context.Context, target *container.Container) (container.ContainerID, error)
 	// StartContainerByID starts an existing container.
 	StartContainerByID(ctx context.Context, containerID container.ContainerID) error
 	// RemoveContainer removes the container.
@@ -470,12 +470,9 @@ func orchestrateSelfUpdate(log *zerolog.Logger, ctx context.Context,
 		}
 	}
 
-	newContainerID, err := createAndStartNewContainer(
-		ctx,
-		client,
-		clog,
-		oldContainer,
-	)
+	// CreateContainer builds the replacement from the old container's
+	// configuration, which already specifies the image to run.
+	newContainerID, err := client.CreateContainer(ctx, oldContainer)
 	if err != nil {
 		// Recover any existing predecessor, including one already renamed to
 		// watchtower-old-* from an earlier attempt.
@@ -483,10 +480,10 @@ func orchestrateSelfUpdate(log *zerolog.Logger, ctx context.Context,
 			restoreAndStartOldContainer(ctx, client, clog, oldContainer, env.originalName)
 		}
 
-		return err
+		return err //nolint:wrapcheck // The client's error already names the failed create.
 	}
 
-	err = ensureContainerRunning(ctx, client, clog, newContainerID)
+	err = startNewContainer(ctx, client, clog, newContainerID)
 	if err != nil {
 		// A stop timeout set on the container takes precedence over the 30
 		// seconds passed to the stop, so the removal's bound follows the longer.
@@ -632,7 +629,7 @@ func restartOldContainer(
 
 // inspectOldContainer retrieves the old container's configuration and propagates
 // the container chain label to it. The chain label is set on the old container's
-// config so that StartContainer's GetCreateConfig() includes it on the new container.
+// config so that the create config includes it on the new container.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeouts.
@@ -667,16 +664,12 @@ func inspectOldContainer(
 		return nil, err //nolint:wrapcheck // The client's error already names the failed inspect.
 	}
 
-	if !oldContainer.IsRunning() {
-		clog.Warn().Msg("Old container is not running - proceeding with creation only")
-	}
-
 	clog.Debug().
 		Str("old_name", oldContainer.Name()).
 		Msg("Inspected old container successfully")
 
 	// Propagate the container chain label to the old container's config, so
-	// StartContainer's GetCreateConfig() includes the label on the new container.
+	// the create config includes the label on the new container.
 	if containerChain != "" {
 		oldContainer.SetLabel(labels.ContainerChain, containerChain)
 		clog.Debug().
@@ -877,56 +870,19 @@ func removeOldImage(
 	}
 }
 
-// createAndStartNewContainer creates and starts a new container using the old
-// container's configuration. StartContainer handles config extraction, container
-// creation, renaming, network attachment, and starting.
-//
-// StartContainer resolves the image from the source container's config
-// (GetCreateConfig().Image), which orchestrateSelfUpdate pins to the
-// WT_ORCHESTRATOR_NEW_IMAGE reference beforehand.
+// startNewContainer starts the new Watchtower container and confirms it
+// runs.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeouts.
 //   - client: Container client for Docker operations.
 //   - clog: Logger with container context fields.
-//   - oldContainer: The old container whose config is used for the new one.
+//   - containerID: ID of the container to start.
 //
 // Returns:
-//   - container.ContainerID: ID of the newly created container.
-//   - error: Non-nil if creation or starting fails.
-func createAndStartNewContainer(
-	ctx context.Context,
-	client HandoffClient,
-	clog *zerolog.Logger,
-	oldContainer *container.Container,
-) (container.ContainerID, error) {
-	clog.Debug().Msg("Creating and starting new Watchtower container")
-
-	newContainerID, err := client.StartContainer(
-		ctx,
-		oldContainer,
-	)
-	if err != nil {
-		return "", err //nolint:wrapcheck // The client's error already names the failed create or start.
-	}
-
-	return newContainerID, nil
-}
-
-// ensureContainerRunning verifies the container is running and starts it
-// explicitly if needed. StartContainer may create the container without
-// starting it if the source container was stopped and the reviveStopped
-// option is not enabled.
-//
-// Parameters:
-//   - ctx: Context for cancellation and timeouts.
-//   - client: Container client for Docker operations.
-//   - clog: Logger with container context fields.
-//   - containerID: ID of the container to verify and start.
-//
-// Returns:
-//   - error: Non-nil if the container cannot be verified or started.
-func ensureContainerRunning(
+//   - error: Non-nil if the start fails or the container does not run after
+//     it.
+func startNewContainer(
 	ctx context.Context,
 	client HandoffClient,
 	clog *zerolog.Logger,
@@ -934,29 +890,14 @@ func ensureContainerRunning(
 ) error {
 	clog.Debug().
 		Str("new_id", containerID.ShortID()).
-		Msg("Verifying new container is running")
+		Msg("Starting new Watchtower container")
 
-	ctr, err := client.GetContainer(ctx, containerID)
-	if err != nil {
-		return err //nolint:wrapcheck // The client's error already names the failed inspect.
-	}
-
-	if ctr.IsRunning() {
-		clog.Debug().Msg("New container verified as running")
-
-		return nil
-	}
-
-	// Container was created but not started. Start it explicitly.
-	clog.Debug().Msg("New container was created but not started, starting it now")
-
-	err = client.StartContainerByID(ctx, containerID)
+	err := client.StartContainerByID(ctx, containerID)
 	if err != nil {
 		return err //nolint:wrapcheck // The client's error already names the failed start.
 	}
 
-	// Re-verify the container is running after the explicit start call.
-	ctr, err = client.GetContainer(ctx, containerID)
+	ctr, err := client.GetContainer(ctx, containerID)
 	if err != nil {
 		return err //nolint:wrapcheck // The client's error already names the failed inspect.
 	}

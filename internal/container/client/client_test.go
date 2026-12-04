@@ -1803,31 +1803,6 @@ func TestIsPodmanRuntime_NoFilesystem(t *testing.T) {
 	assert.NotPanics(t, func() { c.isPodmanRuntime(t.Context()) })
 }
 
-// TestStartContainer_StartsCreatedContainer verifies that StartContainer starts
-// the container it created, by the ID the create returned, and returns that ID.
-func TestStartContainer_StartsCreatedContainer(t *testing.T) {
-	t.Parallel()
-
-	const createdID = "created-container-id"
-
-	source := modelfixture.Container(
-		containerfixture.WithNetworkMode("bridge"),
-		containerfixture.WithContainerState(dockerContainer.State{Running: true, Status: "running"}),
-	)
-
-	api := newDockerAPI(t)
-	api.EXPECT().ContainerCreate(mock.Anything, mock.Anything).
-		Return(dockerClient.ContainerCreateResult{ID: createdID}, nil).Once()
-	api.EXPECT().ContainerRename(mock.Anything, createdID, dockerClient.ContainerRenameOptions{NewName: source.Name()}).
-		Return(dockerClient.ContainerRenameResult{}, nil).Once()
-	api.EXPECT().ContainerStart(mock.Anything, createdID, dockerClient.ContainerStartOptions{}).
-		Return(dockerClient.ContainerStartResult{}, nil).Once()
-
-	newID, err := (&Client{log: newTestLogger(t), api: api}).StartContainer(t.Context(), source)
-	require.NoError(t, err)
-	assert.Equal(t, container.ContainerID(createdID), newID)
-}
-
 // TestListLabeledContainers verifies that a labeled listing asks Docker for
 // the containers whose label value is "true" in every state and inspects
 // them, apart from containers the daemon is removing or left dead.
@@ -2009,37 +1984,23 @@ func networkSummary(id container.ContainerID, mode string, state dockerContainer
 	return summary
 }
 
-// TestCreateFailureNamedOnce verifies that a failed create, through
-// CreateContainer or StartContainer, returns the recreation's error without a
-// second prefix and is logged once, by the recreation.
+// TestCreateFailureNamedOnce verifies that a failed create returns the
+// recreation's error without a second prefix and that the recreation alone
+// logs it.
 func TestCreateFailureNamedOnce(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name   string
-		create func(c *Client, ctx context.Context, source *container.Container) (container.ContainerID, error)
-	}{
-		{name: "CreateContainer", create: (*Client).CreateContainer},
-		{name: "StartContainer", create: (*Client).StartContainer},
-	}
+	api := newDockerAPI(t)
+	api.EXPECT().ContainerCreate(mock.Anything, mock.Anything).
+		Return(dockerClient.ContainerCreateResult{}, daemonError("create failed")).Once()
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+	log, logOutput := logcapture.New(zerolog.DebugLevel)
+	source := modelfixture.Container(containerfixture.WithNetworkMode("bridge"))
 
-			api := newDockerAPI(t)
-			api.EXPECT().ContainerCreate(mock.Anything, mock.Anything).
-				Return(dockerClient.ContainerCreateResult{}, daemonError("create failed")).Once()
-
-			log, logOutput := logcapture.New(zerolog.DebugLevel)
-			source := modelfixture.Container(containerfixture.WithNetworkMode("bridge"))
-
-			newID, err := tt.create(&Client{log: log, api: api}, t.Context(), source)
-			require.EqualError(t, err, "failed to create container: Error response from daemon: create failed")
-			assert.Empty(t, newID)
-			assert.Equal(t, 1, strings.Count(logOutput.String(), "create failed"), "one log line carries the failure")
-		})
-	}
+	newID, err := (&Client{log: log, api: api}).CreateContainer(t.Context(), source)
+	require.EqualError(t, err, "failed to create container: Error response from daemon: create failed")
+	assert.Empty(t, newID)
+	assert.Equal(t, 1, strings.Count(logOutput.String(), "create failed"), "one log line carries the failure")
 }
 
 // TestClientIsContainerStale_NamesEngine verifies that a pull the engine

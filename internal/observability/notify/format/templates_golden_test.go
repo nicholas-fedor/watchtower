@@ -40,7 +40,6 @@ var legacyTemplateMessages = []string{
 	logging.StoppingContainer,
 	logging.StartedNewContainer,
 	logging.StoppingLinkedContainer,
-	logging.StartedLinkedContainer,
 	logging.RemovingImage,
 	logging.ImageUsageCheckFailed,
 	logging.WithinCooldown,
@@ -137,7 +136,7 @@ func goldenEntryData(message string) map[string]any {
 		}
 	case logging.StoppingContainer, logging.StoppingLinkedContainer:
 		return map[string]any{"container": "app", "id": "c79110000000"}
-	case logging.StartedNewContainer, logging.StartedLinkedContainer:
+	case logging.StartedNewContainer:
 		return map[string]any{"container": "app", "new_id": "d0a110000000"}
 	case logging.RemovingImage:
 		return map[string]any{
