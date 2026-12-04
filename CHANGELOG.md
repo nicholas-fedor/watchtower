@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep containers in place for dependents that are not recreated by @nicholas-fedor in [#4077](https://github.com/nicholas-fedor/watchtower/pull/4077)
 - Rebuild existing images in git-monitored compose applies by @nicholas-fedor in [#4071](https://github.com/nicholas-fedor/watchtower/pull/4071)
 
+### Changed
+
+- Start the new watchtower container after creating it by @nicholas-fedor in [#4163](https://github.com/nicholas-fedor/watchtower/pull/4163)
+
 ### Documentation
 
 - Document the built-in templates and the json report by @nicholas-fedor in [#4139](https://github.com/nicholas-fedor/watchtower/pull/4139)
@@ -46,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update alpine docker tag to v3.25.0 by @renovate[bot] in [#4165](https://github.com/nicholas-fedor/watchtower/pull/4165)
 - Update opentelemetry-go monorepo to v1.48.0 by @renovate[bot] in [#4162](https://github.com/nicholas-fedor/watchtower/pull/4162)
 - Update golang.org/x/tools digest to 152e83c by @renovate[bot] in [#4158](https://github.com/nicholas-fedor/watchtower/pull/4158)
 - Update golang.org/x/tools digest to 698e01e by @renovate[bot] in [#4154](https://github.com/nicholas-fedor/watchtower/pull/4154)
