@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/gofiber/contrib/v3/swaggo to v1.0.20 by @renovate[bot] in [#4169](https://github.com/nicholas-fedor/watchtower/pull/4169)
+- Update alpine:3.25.0 docker digest to 6944791 by @renovate[bot] in [#4168](https://github.com/nicholas-fedor/watchtower/pull/4168)
 - Update alpine docker tag to v3.25.0 by @renovate[bot] in [#4165](https://github.com/nicholas-fedor/watchtower/pull/4165)
 - Update opentelemetry-go monorepo to v1.48.0 by @renovate[bot] in [#4162](https://github.com/nicholas-fedor/watchtower/pull/4162)
 - Update golang.org/x/tools digest to 152e83c by @renovate[bot] in [#4158](https://github.com/nicholas-fedor/watchtower/pull/4158)
