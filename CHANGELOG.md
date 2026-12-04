@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Leave stopped dependents stopped with revive-stopped by @nicholas-fedor in [#4160](https://github.com/nicholas-fedor/watchtower/pull/4160)
 - Skip update checks of other watchtower instances by @nicholas-fedor in [#4151](https://github.com/nicholas-fedor/watchtower/pull/4151)
 - Stop logging run-once self-update skips for other instances by @nicholas-fedor in [#4149](https://github.com/nicholas-fedor/watchtower/pull/4149)
 - Release stalled event writes when shutdown ends the stream by @nicholas-fedor in [#4145](https://github.com/nicholas-fedor/watchtower/pull/4145)
