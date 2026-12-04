@@ -77,6 +77,11 @@ const orchestratorTimeout = 5 * time.Minute
 // orchestratorStopTimeout defines the timeout for stopping the old container.
 const orchestratorStopTimeout = 30 * time.Second
 
+// orchestratorReplacementTimeout bounds creating, starting and verifying the
+// replacement once the old container is gone, which runs detached from the
+// orchestration context.
+const orchestratorReplacementTimeout = 2 * time.Minute
+
 // orchestratorCreateTimeout is the timeout for the detached context used when
 // creating the ephemeral orchestrator container.
 const orchestratorCreateTimeout = 60 * time.Second
@@ -241,6 +246,8 @@ func StartOrchestrator(log *zerolog.Logger, ctx context.Context,
 //
 // Stop before create releases published host ports. Rename keeps the stopped
 // predecessor for recovery if create or start fails (restore name and start).
+// A predecessor with the AutoRemove option is deleted by Docker on stop and
+// skips the rename, so a failed create or start has nothing to restore.
 //
 // RunOrchestrator logs each failure before returning it, at error level, or at
 // debug level when a stop signal that canceled ctx caused it.
@@ -399,6 +406,11 @@ func readOrchestratorEnv() (orchestratorEnv, error) {
 // is started again. On create/start/verify failure after rename, the original
 // name is restored and the old container is started again.
 //
+// Docker deletes a running predecessor with the AutoRemove option when it
+// stops, so its replacement takes the free name without a rename. Once the
+// predecessor is gone, neither a stop signal nor the handoff's deadline ends
+// the handoff. A replacement that fails then leaves no Watchtower running.
+//
 // Parameters:
 //   - ctx: Context for cancellation and timeouts.
 //   - client: Container client for Docker operations.
@@ -449,14 +461,21 @@ func orchestrateSelfUpdate(log *zerolog.Logger, ctx context.Context,
 		oldContainer.SetNetworkContainer(env.networkContainer)
 	}
 
-	// Free host ports before create. Keep the container so rename can preserve
-	// it for recovery if the replacement fails.
+	// Free host ports before create.
 	oldGone, err := stopOldContainer(ctx, client, clog, oldContainer)
 	if err != nil {
 		return err
 	}
 
-	if !oldGone {
+	if oldGone {
+		// With no predecessor left to start again, a replacement cut short by
+		// a stop signal or the handoff's deadline would leave no Watchtower
+		// running.
+		var cancel context.CancelFunc
+
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), orchestratorReplacementTimeout)
+		defer cancel()
+	} else {
 		// A predecessor that already has its old name from an earlier attempt
 		// is not renamed again. Recovery depends only on the predecessor still
 		// existing, so it restores and restarts that one too.
@@ -682,13 +701,15 @@ func inspectOldContainer(
 
 // stopOldContainer stops the old container so published host ports are released
 // before the replacement is created. The container is left in place for rename
-// and optional recovery.
+// and optional recovery, unless Docker deletes it on stop because it runs with
+// the AutoRemove option. The call then waits for that deletion, so the name is
+// free when it returns.
 //
 // A stop that has begun runs to its end with a context of its own, bounded by
 // the longer of 30 seconds and the container's stop timeout plus 30 seconds.
-// A stop signal that cancels ctx during it therefore leaves the container
-// stopped, and the rename that follows fails on ctx and starts the container
-// again. When ctx has ended before the stop begins, the container is left
+// A stop signal that cancels ctx during it therefore still leaves the
+// container stopped, or deleted when it runs with the AutoRemove option.
+// When ctx has ended before the stop begins, the container is left
 // running. A failed stop is checked against the container's state with a
 // context of its own, bounded like a recovery step.
 //
@@ -699,7 +720,7 @@ func inspectOldContainer(
 //   - oldContainer: The old Watchtower container to stop.
 //
 // Returns:
-//   - oldGone: True when the container is already absent (NotFound on stop).
+//   - oldGone: True when the container is absent after the stop.
 //   - error: Non-nil if stopping fails fatally while the container still runs.
 func stopOldContainer(
 	ctx context.Context,
@@ -721,11 +742,17 @@ func stopOldContainer(
 	)
 	defer cancelStop()
 
-	err := client.StopContainer(
-		stopCtx,
-		oldContainer,
-		orchestratorStopTimeout,
-	)
+	// A rename that loses the race against Docker's deletion of the container
+	// would end the handoff before any replacement exists.
+	removedOnStop := oldContainer.RemovedOnStop()
+
+	var err error
+	if removedOnStop {
+		err = client.StopAndRemoveContainer(stopCtx, oldContainer, orchestratorStopTimeout)
+	} else {
+		err = client.StopContainer(stopCtx, oldContainer, orchestratorStopTimeout)
+	}
+
 	if err != nil {
 		if cerrdefs.IsNotFound(err) {
 			clog.Debug().Msg("Old container already removed")
@@ -767,7 +794,7 @@ func stopOldContainer(
 
 	clog.Debug().Msg("Old container stopped")
 
-	return false, nil
+	return removedOnStop, nil
 }
 
 // removeOldContainer removes the renamed predecessor after a successful handoff.

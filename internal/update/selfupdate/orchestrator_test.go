@@ -239,7 +239,9 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 	tests := []struct {
 		name string
 		// oldName is the old container's name. Empty means the original name.
-		oldName      string
+		oldName string
+		// autoRemove gives the old container the Docker AutoRemove option.
+		autoRemove   bool
 		originalName string
 		cleanup      bool
 		setup        func(client *mockSelfupdate.MockHandoffClient, old *container.Container)
@@ -338,6 +340,63 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 				"CreateContainer 01d",
 				"StartContainerByID 0e0",
 				"GetContainer 0e0",
+			},
+		},
+		{
+			// Docker deletes the container when it stops. A rename that loses
+			// the race against that deletion would stop the handoff before any
+			// replacement exists.
+			name:       "AutoRemove old container is removed with the stop and not renamed",
+			autoRemove: true,
+			setup: func(client *mockSelfupdate.MockHandoffClient, old *container.Container) {
+				expectOldInspect(client, old)
+				client.EXPECT().StopAndRemoveContainer(mock.Anything, old, orchestratorStopTimeout).Return(nil)
+				expectNewStart(client, old, nil)
+				expectNewRunning(client, true)
+			},
+			wantCalls: []string{
+				"GetContainer 01d",
+				"StopAndRemoveContainer 01d",
+				"CreateContainer 01d",
+				"StartContainerByID 0e0",
+				"GetContainer 0e0",
+			},
+		},
+		{
+			name:       "failed start after an AutoRemove old container leaves nothing to restore",
+			autoRemove: true,
+			setup: func(client *mockSelfupdate.MockHandoffClient, old *container.Container) {
+				expectOldInspect(client, old)
+				client.EXPECT().StopAndRemoveContainer(mock.Anything, old, orchestratorStopTimeout).Return(nil).Once()
+				expectNewStart(client, old, errOrchestratorTestDocker)
+
+				failedNew := orchestratorContainer(orchestratorNewID, "/watchtower", false)
+				client.EXPECT().GetContainer(mock.Anything, container.ContainerID(orchestratorNewID)).Return(failedNew, nil).Once()
+				client.EXPECT().StopAndRemoveContainer(mock.Anything, failedNew, orchestratorStopTimeout).Return(nil).Once()
+			},
+			wantErr: errOrchestratorTestDocker,
+			wantCalls: []string{
+				"GetContainer 01d",
+				"StopAndRemoveContainer 01d",
+				"CreateContainer 01d",
+				"StartContainerByID 0e0",
+				"GetContainer 0e0",
+				"StopAndRemoveContainer 0e0",
+			},
+		},
+		{
+			name:       "create failure after an AutoRemove old container leaves nothing to restore",
+			autoRemove: true,
+			setup: func(client *mockSelfupdate.MockHandoffClient, old *container.Container) {
+				expectOldInspect(client, old)
+				client.EXPECT().StopAndRemoveContainer(mock.Anything, old, orchestratorStopTimeout).Return(nil).Once()
+				client.EXPECT().CreateContainer(mock.Anything, old).Return("", errOrchestratorTestDocker).Once()
+			},
+			wantErr: errOrchestratorTestDocker,
+			wantCalls: []string{
+				"GetContainer 01d",
+				"StopAndRemoveContainer 01d",
+				"CreateContainer 01d",
 			},
 		},
 		{
@@ -554,6 +613,8 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			}
 
 			old := orchestratorContainer(orchestratorOldID, oldName, true)
+			old.ContainerInfo().HostConfig.AutoRemove = tt.autoRemove
+
 			client := mockSelfupdate.NewMockHandoffClient(t)
 			tt.setup(client, old)
 
@@ -587,7 +648,8 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 // the stop begins leaves the old container running. A signal while Docker
 // stops the old container lets the stop finish on a context of its own. The
 // rename then fails on the canceled context, and the old container is started
-// again on a live context.
+// again on a live context. When Docker deletes the old container on stop, the
+// replacement is created and started on a live context instead.
 func TestOrchestrateSelfUpdate_StopSignal(t *testing.T) {
 	t.Parallel()
 
@@ -599,8 +661,12 @@ func TestOrchestrateSelfUpdate_StopSignal(t *testing.T) {
 	}
 
 	tests := []struct {
-		name      string
-		setup     func(t *testing.T, client *mockSelfupdate.MockHandoffClient, old *container.Container, cancel context.CancelFunc)
+		name string
+		// autoRemove gives the old container the Docker AutoRemove option.
+		autoRemove bool
+		setup      func(t *testing.T, client *mockSelfupdate.MockHandoffClient, old *container.Container, cancel context.CancelFunc)
+		// wantErr is the error the handoff returns. Nil means it completes.
+		wantErr   error
 		wantCalls []string
 	}{
 		{
@@ -613,6 +679,7 @@ func TestOrchestrateSelfUpdate_StopSignal(t *testing.T) {
 						return old, nil
 					}).Once()
 			},
+			wantErr:   context.Canceled,
 			wantCalls: []string{"GetContainer 01d"},
 		},
 		{
@@ -640,11 +707,48 @@ func TestOrchestrateSelfUpdate_StopSignal(t *testing.T) {
 						return nil
 					}).Once()
 			},
+			wantErr: context.Canceled,
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
 				"RenameContainer 01d to watchtower-old-01d000000000",
 				"StartContainerByID 01d",
+			},
+		},
+		{
+			name:       "while an AutoRemove old container stops",
+			autoRemove: true,
+			setup: func(t *testing.T, client *mockSelfupdate.MockHandoffClient, old *container.Container, cancel context.CancelFunc) {
+				t.Helper()
+
+				expectOldInspect(client, old)
+				client.EXPECT().StopAndRemoveContainer(mock.Anything, old, orchestratorStopTimeout).
+					RunAndReturn(func(ctx context.Context, _ *container.Container, _ time.Duration) error {
+						cancel()
+						requireLive(t, ctx)
+
+						return nil
+					}).Once()
+				client.EXPECT().CreateContainer(mock.Anything, old).
+					RunAndReturn(func(ctx context.Context, _ *container.Container) (container.ContainerID, error) {
+						requireLive(t, ctx)
+
+						return container.ContainerID(orchestratorNewID), nil
+					}).Once()
+				client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID(orchestratorNewID)).
+					RunAndReturn(func(ctx context.Context, _ container.ContainerID) error {
+						requireLive(t, ctx)
+
+						return nil
+					}).Once()
+				expectNewRunning(client, true)
+			},
+			wantCalls: []string{
+				"GetContainer 01d",
+				"StopAndRemoveContainer 01d",
+				"CreateContainer 01d",
+				"StartContainerByID 0e0",
+				"GetContainer 0e0",
 			},
 		},
 	}
@@ -657,11 +761,17 @@ func TestOrchestrateSelfUpdate_StopSignal(t *testing.T) {
 			defer cancel()
 
 			old := orchestratorContainer(orchestratorOldID, orchestratorOldName, true)
+			old.ContainerInfo().HostConfig.AutoRemove = tt.autoRemove
+
 			client := mockSelfupdate.NewMockHandoffClient(t)
 			tt.setup(t, client, old, cancel)
 
 			err := orchestrateSelfUpdate(newTestLogger(t), ctx, client, handoffEnv(orchestratorOldID))
-			require.ErrorIs(t, err, context.Canceled)
+			if tt.wantErr == nil {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, tt.wantErr)
+			}
 
 			assert.Equal(t, tt.wantCalls, orchestratorCalls(client))
 		})
