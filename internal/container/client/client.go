@@ -146,7 +146,6 @@ type ClientOptions struct {
 	Registry                registryConfig.Registry
 	RemoveVolumes           bool
 	IncludeStopped          bool
-	ReviveStopped           bool
 	IncludeRestarting       bool
 	DisableMemorySwappiness bool
 }
@@ -901,7 +900,18 @@ func (c *Client) CreateContainer(ctx context.Context, target *container.Containe
 			Str("new_id", newID.ShortID()).
 			Msg("Failed to copy files into new container")
 
-		cleanupFailedStartContainer(ctx, c.api, clog, newID)
+		// The container never ran, so a forced removal on a detached context
+		// deletes it even after the caller's context ends.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recreate.CleanupTimeout)
+		defer cancel()
+
+		_, rmErr := c.api.ContainerRemove(cleanupCtx, string(newID), dockerClient.ContainerRemoveOptions{Force: true})
+		if rmErr != nil {
+			clog.Debug().
+				Err(rmErr).
+				Str("new_id", newID.ShortID()).
+				Msg("Failed to clean up container after copy-file error")
+		}
 
 		return "", err
 	}
@@ -913,47 +923,10 @@ func (c *Client) CreateContainer(ctx context.Context, target *container.Containe
 	return newID, nil
 }
 
-// StartContainer creates and starts a new container based on an
-// existing container's configuration.
-//
-// Parameters:
-//   - ctx: Context for cancellation and timeout control.
-//   - target: Source container to replicate.
-//
-// Returns:
-//   - container.ContainerID: ID of the new container.
-//   - error: Non-nil if creation/start fails, nil on success.
-func (c *Client) StartContainer(ctx context.Context, target *container.Container) (container.ContainerID, error) {
-	clogVal := c.logger().With().
-		Str("container", target.Name()).
-		Str("image", target.ImageName()).
-		Logger()
-	clog := &clogVal
-
-	newID, err := c.CreateContainer(ctx, target)
-	if err != nil {
-		return "", err
-	}
-
-	err = startTargetContainer(ctx, c.api, clog, target, newID, c.ReviveStopped)
-	if err != nil {
-		return "", err
-	}
-
-	return newID, nil
-}
-
 // StartContainerByID starts a container by its ID directly.
 //
-// Unlike StartContainer, this does not create a new container from a source
-// configuration. It directly starts an existing, already-created container
-// using the Docker API's ContainerStart method. Callers are responsible for
-// checking whether the container should be started, for example under the
-// revive-stopped and no-restart configuration options.
-//
-// Callers use it to start a created replacement, to recover an orphaned
-// Watchtower container, and, in the ephemeral orchestrator, to start the new
-// container or restart the old one when a self-update fails.
+// It starts the container unconditionally. Callers apply the revive-stopped
+// and no-restart configuration options before they call it.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.

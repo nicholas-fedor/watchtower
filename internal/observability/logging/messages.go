@@ -144,9 +144,6 @@ const (
 	StoppingLinkedContainer = "Stopping linked container"
 	// StartedNewContainer is logged after Watchtower starts a container.
 	StartedNewContainer = "Started new container"
-	// StartedLinkedContainer is logged after Watchtower starts a container
-	// that restarts with one it updates.
-	StartedLinkedContainer = "Started linked container"
 	// EphemeralSelfUpdateStarting is logged when the short-lived orchestrator
 	// of an ephemeral self-update has started.
 	EphemeralSelfUpdateStarting = "Starting Watchtower ephemeral self-update"

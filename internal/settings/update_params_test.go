@@ -195,7 +195,6 @@ func TestClientOptionsMapsClientAndCompat(t *testing.T) {
 		Client: client.Client{
 			IncludeStopped:    true,
 			IncludeRestarting: true,
-			ReviveStopped:     true,
 			RemoveVolumes:     true,
 			WarnOnHeadFailure: "always",
 		},
@@ -209,7 +208,6 @@ func TestClientOptionsMapsClientAndCompat(t *testing.T) {
 	opts := cfg.ClientOptions()
 	assert.True(t, opts.IncludeStopped)
 	assert.True(t, opts.IncludeRestarting)
-	assert.True(t, opts.ReviveStopped)
 	assert.True(t, opts.RemoveVolumes)
 	assert.True(t, opts.DisableMemorySwappiness)
 	assert.Equal(t, "auto", opts.CPUCopyMode)

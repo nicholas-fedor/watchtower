@@ -28,7 +28,7 @@ type Config struct {
 	Docker docker.Docker
 	// Logging holds console log format and level settings.
 	Logging logging.Logging
-	// Client holds options passed to container.NewClient (include-stopped, revive-stopped, etc.).
+	// Client holds container selection and client options (include-stopped, revive-stopped, etc.).
 	Client client.Client
 	// Compatibility holds runtime compatibility options (for example Podman CPU/memory).
 	Compatibility compatibility.Compatibility

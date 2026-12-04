@@ -1015,7 +1015,8 @@ func preRunExitHelper(t *testing.T, helperCase string) {
 		mockClient.EXPECT().GetContainer(mock.Anything, selfID).Return(old, nil).Once()
 		mockClient.EXPECT().StopContainer(mock.Anything, old, mock.Anything).Return(nil).Once()
 		mockClient.EXPECT().RenameContainer(mock.Anything, old, mock.Anything).Return(nil).Once()
-		mockClient.EXPECT().StartContainer(mock.Anything, old).Return(replacementID, nil).Once()
+		mockClient.EXPECT().CreateContainer(mock.Anything, old).Return(replacementID, nil).Once()
+		mockClient.EXPECT().StartContainerByID(mock.Anything, replacementID).Return(nil).Once()
 		mockClient.EXPECT().GetContainer(mock.Anything, replacementID).Return(replacement, nil).Once()
 		mockClient.EXPECT().RemoveContainer(mock.Anything, old).Return(nil).Once()
 	case "invalid-restart-of-old-instance", "invalid-restart-of-old-instance-in-run-once",

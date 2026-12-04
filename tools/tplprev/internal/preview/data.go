@@ -255,7 +255,7 @@ func (p *PreviewData) dataForMessage(msg, name, image string) map[string]any {
 		return map[string]any{"image": image, "new_id": newID}
 	case "Stopping container", "Stopping linked container":
 		return map[string]any{"container": name, "id": cid}
-	case "Started new container", "Started linked container":
+	case "Started new container":
 		return map[string]any{"container": name, "new_id": newID}
 	case "Removing image":
 		return map[string]any{"image_name": image, "image_id": oldID}

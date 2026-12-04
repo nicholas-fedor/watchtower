@@ -90,7 +90,6 @@ var infoMessages = []string{
 	"Stopping container",
 	"Started new container",
 	"Stopping linked container",
-	"Started linked container",
 	"Removing image",
 	"Successfully removed all excess Watchtower containers",
 	"Image is within cooldown period - not eligible for update",
@@ -110,7 +109,6 @@ var infoMessages = []string{
 var warningMessages = []string{
 	"Failed to stop container",
 	"Failed to remove image",
-	"Failed to start new container",
 	"Update session failed",
 	"Failed to find new image",
 	"Failed to list containers",
@@ -126,7 +124,6 @@ var errorMessages = []string{
 	"Update package download failed. Try again later.",
 	"Failed to stop container",
 	"Failed to remove image",
-	"Failed to start new container",
 	"Update session failed",
 	"Failed to find new image",
 	"Failed to list containers",

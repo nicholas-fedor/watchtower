@@ -193,6 +193,42 @@ func TestClientCopyFileStore(t *testing.T) {
 		assert.False(t, stored)
 	})
 
+	// The copy cancels the caller's context before it fails. The forced
+	// removal must still receive a live context.
+	t.Run("create removes the container when the injection fails", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		source := modelfixture.Container(
+			containerfixture.WithNetworkMode("bridge"),
+			containerfixture.WithLabels(map[string]string{labels.CopyFile: "/app/config.yaml"}),
+		)
+
+		api := newDockerAPI(t)
+		expectConfigCopy(t, api)
+		expectDaemonInfo(api)
+		api.EXPECT().ContainerCreate(mock.Anything, mock.Anything).
+			Return(dockerClient.ContainerCreateResult{ID: testTargetID}, nil).Once()
+		api.EXPECT().ContainerRename(mock.Anything, testTargetID, dockerClient.ContainerRenameOptions{NewName: source.Name()}).
+			Return(dockerClient.ContainerRenameResult{}, nil).Once()
+		api.EXPECT().CopyToContainer(mock.Anything, testTargetID, mock.Anything).
+			RunAndReturn(func(context.Context, string, dockerClient.CopyToContainerOptions) (dockerClient.CopyToContainerResult, error) {
+				cancel()
+
+				return dockerClient.CopyToContainerResult{}, errors.New("denied")
+			}).Once()
+		expectForceRemove(api)
+
+		cli := &Client{log: newTestLogger(t), api: api}
+		require.NoError(t, cli.SnapshotCopyFiles(ctx, source))
+
+		newID, err := cli.CreateContainer(ctx, source)
+		require.ErrorContains(t, err, "failed to copy file into new container")
+		assert.Empty(t, newID)
+	})
+
 	t.Run("discard drops the snapshot", func(t *testing.T) {
 		t.Parallel()
 

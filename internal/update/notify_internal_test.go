@@ -254,7 +254,7 @@ func Test_executeUpdate(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, report)
 		require.NotNil(t, cleanupInfos)
-		assert.Equal(t, int32(1), client.TestData.StartContainerCount.Load())
+		assert.Equal(t, int32(1), client.TestData.StartContainerByIDCount.Load())
 	})
 
 	t.Run("should propagate RunOnce mode and skip Watchtower self-update", func(t *testing.T) {
@@ -299,7 +299,7 @@ func Test_executeUpdate(t *testing.T) {
 		require.NotNil(t, report)
 		require.NotNil(t, cleanupInfos)
 		assert.Equal(t, int32(0), client.TestData.RenameContainerCount.Load())
-		assert.Equal(t, int32(0), client.TestData.StartContainerCount.Load())
+		assert.Equal(t, int32(0), client.TestData.StartContainerByIDCount.Load())
 	})
 
 	t.Run("should call SetRestartPolicy for Watchtower restart policy changes", func(t *testing.T) {
