@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Replace an autoremove watchtower without renaming it by @nicholas-fedor in [#4170](https://github.com/nicholas-fedor/watchtower/pull/4170)
 - Leave stopped dependents stopped with revive-stopped by @nicholas-fedor in [#4160](https://github.com/nicholas-fedor/watchtower/pull/4160)
 - Skip update checks of other watchtower instances by @nicholas-fedor in [#4151](https://github.com/nicholas-fedor/watchtower/pull/4151)
 - Stop logging run-once self-update skips for other instances by @nicholas-fedor in [#4149](https://github.com/nicholas-fedor/watchtower/pull/4149)
@@ -50,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/gofiber/contrib/v3/zerolog to v1.1.14 by @renovate[bot] in [#4172](https://github.com/nicholas-fedor/watchtower/pull/4172)
 - Update module github.com/gofiber/contrib/v3/swaggo to v1.0.20 by @renovate[bot] in [#4169](https://github.com/nicholas-fedor/watchtower/pull/4169)
 - Update alpine:3.25.0 docker digest to 6944791 by @renovate[bot] in [#4168](https://github.com/nicholas-fedor/watchtower/pull/4168)
 - Update alpine docker tag to v3.25.0 by @renovate[bot] in [#4165](https://github.com/nicholas-fedor/watchtower/pull/4165)
