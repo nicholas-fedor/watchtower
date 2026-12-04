@@ -25,6 +25,8 @@ Environment Variable: WATCHTOWER_REVIVE_STOPPED
 !!! Note
     Requires the [include-stopped](#include_stopped_containers) configuration option. Without it, Watchtower updates no stopped containers, so this option has no effect. Watchtower logs a warning at startup when it is set alone.
 
+    A stopped container whose own image is unchanged stays stopped, even when Watchtower recreates it because a container it depends on was updated.
+
 ## Include Restarting Containers
 
 Includes containers in the restarting state for monitoring and updates.
