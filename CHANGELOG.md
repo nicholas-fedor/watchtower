@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update opentelemetry-go monorepo to v1.48.0 by @renovate[bot] in [#4162](https://github.com/nicholas-fedor/watchtower/pull/4162)
 - Update golang.org/x/tools digest to 152e83c by @renovate[bot] in [#4158](https://github.com/nicholas-fedor/watchtower/pull/4158)
 - Update golang.org/x/tools digest to 698e01e by @renovate[bot] in [#4154](https://github.com/nicholas-fedor/watchtower/pull/4154)
 - Update module github.com/containerd/containerd/v2 to v2.4.3 by @renovate[bot] in [#4148](https://github.com/nicholas-fedor/watchtower/pull/4148)
