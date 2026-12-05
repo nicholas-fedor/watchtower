@@ -117,16 +117,16 @@ func (_c *MockRollbackClient_GetContainer_Call) RunAndReturn(run func(ctx contex
 }
 
 // RenameContainer provides a mock function for the type MockRollbackClient
-func (_mock *MockRollbackClient) RenameContainer(ctx context.Context, target *container.Container, newName string) error {
-	ret := _mock.Called(ctx, target, newName)
+func (_mock *MockRollbackClient) RenameContainer(ctx context.Context, containerID container.ContainerID, newName string) error {
+	ret := _mock.Called(ctx, containerID, newName)
 
 	if len(ret) == 0 {
 		panic("no return value specified for RenameContainer")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, string) error); ok {
-		r0 = returnFunc(ctx, target, newName)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, container.ContainerID, string) error); ok {
+		r0 = returnFunc(ctx, containerID, newName)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -140,21 +140,21 @@ type MockRollbackClient_RenameContainer_Call struct {
 
 // RenameContainer is a helper method to define mock.On call
 //   - ctx context.Context
-//   - target *container.Container
+//   - containerID container.ContainerID
 //   - newName string
-func (_e *MockRollbackClient_Expecter) RenameContainer(ctx any, target any, newName any) *MockRollbackClient_RenameContainer_Call {
-	return &MockRollbackClient_RenameContainer_Call{Call: _e.mock.On("RenameContainer", ctx, target, newName)}
+func (_e *MockRollbackClient_Expecter) RenameContainer(ctx any, containerID any, newName any) *MockRollbackClient_RenameContainer_Call {
+	return &MockRollbackClient_RenameContainer_Call{Call: _e.mock.On("RenameContainer", ctx, containerID, newName)}
 }
 
-func (_c *MockRollbackClient_RenameContainer_Call) Run(run func(ctx context.Context, target *container.Container, newName string)) *MockRollbackClient_RenameContainer_Call {
+func (_c *MockRollbackClient_RenameContainer_Call) Run(run func(ctx context.Context, containerID container.ContainerID, newName string)) *MockRollbackClient_RenameContainer_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 *container.Container
+		var arg1 container.ContainerID
 		if args[1] != nil {
-			arg1 = args[1].(*container.Container)
+			arg1 = args[1].(container.ContainerID)
 		}
 		var arg2 string
 		if args[2] != nil {
@@ -174,7 +174,7 @@ func (_c *MockRollbackClient_RenameContainer_Call) Return(err error) *MockRollba
 	return _c
 }
 
-func (_c *MockRollbackClient_RenameContainer_Call) RunAndReturn(run func(ctx context.Context, target *container.Container, newName string) error) *MockRollbackClient_RenameContainer_Call {
+func (_c *MockRollbackClient_RenameContainer_Call) RunAndReturn(run func(ctx context.Context, containerID container.ContainerID, newName string) error) *MockRollbackClient_RenameContainer_Call {
 	_c.Call.Return(run)
 	return _c
 }

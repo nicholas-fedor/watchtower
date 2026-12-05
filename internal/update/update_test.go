@@ -143,7 +143,8 @@ func TestUpdate_ListingFailure(t *testing.T) {
 // containers again after a container left under its temporary name takes its
 // own name back, since the first listing names it and its joiners by the
 // temporary name. A name filter for the container's own name then selects it,
-// and the session checks it for an update.
+// and the session checks it for an update. The test builds its client mock
+// without the shared helper, whose recovery listing finds nothing.
 func TestUpdate_RecoversContainersLeftRenamed(t *testing.T) {
 	t.Parallel()
 
@@ -155,12 +156,15 @@ func TestUpdate_RecoversContainersLeftRenamed(t *testing.T) {
 	)
 	restored := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"), running)
 
-	client := newMockClient(t)
+	client := mockUpdate.NewMockClient(t)
+	client.EXPECT().ListNetworkDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
 	mock.InOrder(
 		client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{renamed}, nil).Once(),
+		client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).
+			Return([]*container.Container{renamed}, nil).Once(),
 		client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).
 			Return(nil, cerrdefs.ErrNotFound.WithMessage("No such container: vpn")).Once(),
-		client.EXPECT().RenameContainer(mock.Anything, renamed, "vpn").Return(nil).Once(),
+		client.EXPECT().RenameContainer(mock.Anything, renamed.ID(), "vpn").Return(nil).Once(),
 		client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{restored}, nil).Once(),
 		client.EXPECT().IsContainerStale(mock.Anything, restored, mock.Anything).
 			Return(false, container.ImageID(""), "", nil).Once(),
@@ -184,7 +188,9 @@ func TestUpdate_RecoversContainersLeftRenamed(t *testing.T) {
 // TestUpdate_LeavesContainersUnderTemporaryName verifies that a session does
 // not update a container that recovery left under its temporary name, here
 // because a started container has its name. The session's filter leaves the
-// container out, and the strict client mock fails the test on any update call.
+// container out, and the strict client mock fails the test on any update call
+// or a second listing. The test builds the mock without the shared helper,
+// whose recovery listing finds nothing.
 func TestUpdate_LeavesContainersUnderTemporaryName(t *testing.T) {
 	t.Parallel()
 
@@ -196,8 +202,11 @@ func TestUpdate_LeavesContainersUnderTemporaryName(t *testing.T) {
 	)
 	holder := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("other-vpn"), running)
 
-	client := newMockClient(t)
+	client := mockUpdate.NewMockClient(t)
+	client.EXPECT().ListNetworkDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{renamed}, nil).Once()
+	client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).
+		Return([]*container.Container{renamed}, nil).Once()
 	client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(holder, nil).Once()
 
 	log := newTestLogger(t)

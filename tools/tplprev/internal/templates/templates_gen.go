@@ -126,6 +126,8 @@ var Templates = map[string]string{
     Restored the name of {{with (index $e.Data "container")}}{{.}}{{else}}a container{{end}} after an interrupted update
 {{- else if eq $msg "Could not restore container name after an interrupted update" -}}
     Could not restore the name of {{with (index $e.Data "container")}}{{.}}{{else}}a container{{end}} after an interrupted update{{with (index $e.Data "error")}}: {{.}}{{end}}
+{{- else if eq $msg "Could not start container after an interrupted update" -}}
+    Could not start {{with (index $e.Data "container")}}{{.}}{{else}}a container{{end}} after an interrupted update{{with (index $e.Data "error")}}: {{.}}{{end}}
 {{- else if eq $msg "Ignoring depends-on entry that names no container" -}}
     Ignored depends-on {{with (index $e.Data "depends_on")}}{{.}}{{else}}entry{{end}} for {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}: no container has that name
 {{- else if eq $msg "Skipping container update (self-dependency)" -}}

@@ -59,7 +59,7 @@ func predecessorOf(t *testing.T, source *container.Container) Predecessor {
 
 	renamer := mockSelfupdate.NewMockRenamer(t)
 	if !container.IsOldContainer(source.Name()) {
-		renamer.EXPECT().RenameContainer(mock.Anything, source, source.OldWatchtowerName()).Return(nil).Once()
+		renamer.EXPECT().RenameContainer(mock.Anything, source.ID(), source.OldWatchtowerName()).Return(nil).Once()
 	}
 
 	predecessor, err := NewPredecessor(newTestLogger(t), t.Context(), renamer, source)
@@ -108,7 +108,7 @@ func TestNewPredecessor(t *testing.T) {
 		renameErr := errors.New("failed to rename container: daemon unavailable")
 
 		renamer := mockSelfupdate.NewMockRenamer(t)
-		renamer.EXPECT().RenameContainer(mock.Anything, source, source.OldWatchtowerName()).Return(renameErr).Once()
+		renamer.EXPECT().RenameContainer(mock.Anything, source.ID(), source.OldWatchtowerName()).Return(renameErr).Once()
 
 		predecessor, err := NewPredecessor(newTestLogger(t), t.Context(), renamer, source)
 		require.Same(t, renameErr, err)
@@ -132,18 +132,19 @@ func newTemporaryRename(t *testing.T, source *container.Container) TemporaryRena
 	t.Helper()
 
 	renamer := mockSelfupdate.NewMockRenamer(t)
-	renamer.EXPECT().RenameContainer(mock.Anything, source, source.ReplacedName()).Return(nil).Once()
+	renamer.EXPECT().RenameContainer(mock.Anything, source.ID(), source.ReplacedName()).Return(nil).Once()
 
-	rename, err := RenameForReplacement(t.Context(), renamer, source, source.ReplacedName())
-	require.NoError(t, err)
+	rename := NewTemporaryRename(source)
+	require.NoError(t, rename.Rename(t.Context(), renamer, source.ReplacedName()))
 
 	return rename
 }
 
-// TestRenameForReplacement verifies that a container is renamed to its
-// temporary name and that a failed rename returns the client's error without
-// renaming anything.
-func TestRenameForReplacement(t *testing.T) {
+// TestTemporaryRename_Rename verifies that Rename gives a container its
+// temporary name and that a failed rename returns the client's error and
+// leaves the container under its own name. A rollback after the failed rename
+// then removes the replacement and renames nothing.
+func TestTemporaryRename_Rename(t *testing.T) {
 	t.Parallel()
 
 	t.Run("renames the container", func(t *testing.T) {
@@ -160,10 +161,22 @@ func TestRenameForReplacement(t *testing.T) {
 		renameErr := errors.New("failed to rename container: daemon unavailable")
 
 		renamer := mockSelfupdate.NewMockRenamer(t)
-		renamer.EXPECT().RenameContainer(mock.Anything, source, source.ReplacedName()).Return(renameErr).Once()
+		renamer.EXPECT().RenameContainer(mock.Anything, source.ID(), source.ReplacedName()).Return(renameErr).Once()
 
-		rename, err := RenameForReplacement(t.Context(), renamer, source, source.ReplacedName())
+		rename := NewTemporaryRename(source)
+		err := rename.Rename(t.Context(), renamer, source.ReplacedName())
 		require.Same(t, renameErr, err)
+		assert.False(t, rename.HasTemporaryName())
+
+		// The strict mock fails on any rename of the source.
+		failed := mockUpdate.CreateMockContainer(string(renameReplacementID), "/app-replacement", "app:latest", time.Now())
+		client := mockSelfupdate.NewMockRollbackClient(t)
+		mock.InOrder(
+			client.EXPECT().GetContainer(mock.Anything, renameReplacementID).Return(failed, nil).Once(),
+			client.EXPECT().StopAndRemoveContainer(mock.Anything, failed, mock.Anything).Return(nil).Once(),
+		)
+
+		require.NoError(t, rename.Rollback(newTestLogger(t), t.Context(), client, renameReplacementID, updateParams.Params{}))
 		assert.False(t, rename.HasTemporaryName())
 	})
 }
@@ -179,7 +192,7 @@ func TestResumeRename(t *testing.T) {
 	require.True(t, rename.HasTemporaryName())
 
 	client := mockSelfupdate.NewMockRollbackClient(t)
-	client.EXPECT().RenameContainer(mock.Anything, source, "app").Return(nil).Once()
+	client.EXPECT().RenameContainer(mock.Anything, source.ID(), "app").Return(nil).Once()
 
 	require.NoError(t, rename.Rollback(newTestLogger(t), t.Context(), client, "", updateParams.Params{}))
 	assert.False(t, rename.HasTemporaryName())
@@ -203,7 +216,7 @@ func TestPredecessor_Abort(t *testing.T) {
 		cause := errors.New("failed to create container: daemon unavailable")
 
 		client := mockSelfupdate.NewMockPredecessorClient(t)
-		client.EXPECT().RenameContainer(mock.Anything, source, "watchtower").Return(nil).Once()
+		client.EXPECT().RenameContainer(mock.Anything, source.ID(), "watchtower").Return(nil).Once()
 
 		err := predecessor.Abort(t.Context(), client, "", updateParams.Params{}, cause)
 		require.Same(t, cause, err)
@@ -248,7 +261,7 @@ func TestPredecessor_Abort(t *testing.T) {
 		cause := errors.New("failed to create container: daemon unavailable")
 
 		client := mockSelfupdate.NewMockPredecessorClient(t)
-		client.EXPECT().RenameContainer(mock.Anything, source, "watchtower").
+		client.EXPECT().RenameContainer(mock.Anything, source.ID(), "watchtower").
 			Return(errors.New("failed to rename container: daemon unavailable")).Once()
 
 		err := predecessor.Abort(t.Context(), client, "", updateParams.Params{}, cause)
@@ -306,7 +319,7 @@ func TestTemporaryRename_Rollback(t *testing.T) {
 		rename := newTemporaryRename(t, source)
 
 		client := mockSelfupdate.NewMockRollbackClient(t)
-		client.EXPECT().RenameContainer(mock.Anything, source, "app").Return(nil).Once()
+		client.EXPECT().RenameContainer(mock.Anything, source.ID(), "app").Return(nil).Once()
 
 		require.NoError(t, rename.Rollback(newTestLogger(t), t.Context(), client, "", updateParams.Params{}))
 		assert.False(t, rename.HasTemporaryName())
@@ -323,7 +336,7 @@ func TestTemporaryRename_Rollback(t *testing.T) {
 		removal := client.EXPECT().GetContainer(mock.Anything, renameReplacementID).Return(failed, nil).Once()
 		stop := client.EXPECT().StopAndRemoveContainer(mock.Anything, failed, time.Second).Return(nil).Once().
 			NotBefore(removal)
-		client.EXPECT().RenameContainer(mock.Anything, source, "app").Return(nil).Once().NotBefore(stop)
+		client.EXPECT().RenameContainer(mock.Anything, source.ID(), "app").Return(nil).Once().NotBefore(stop)
 
 		err := rename.Rollback(newTestLogger(t), t.Context(), client, renameReplacementID,
 			updateParams.Params{Timeout: time.Second})
@@ -360,7 +373,7 @@ func TestTemporaryRename_Rollback(t *testing.T) {
 				deadline, hasDeadline := ctx.Deadline()
 
 				return ctx.Err() == nil && hasDeadline && deadline.Equal(time.Now().Add(40*time.Second))
-			}), source, "app").Return(nil).Once()
+			}), source.ID(), "app").Return(nil).Once()
 
 			err := rename.Rollback(newTestLogger(t), ctx, client, "", updateParams.Params{Timeout: 10 * time.Second})
 			require.NoError(t, err)
@@ -375,7 +388,7 @@ func TestTemporaryRename_Rollback(t *testing.T) {
 		renameErr := errors.New("failed to rename container: daemon unavailable")
 
 		client := mockSelfupdate.NewMockRollbackClient(t)
-		client.EXPECT().RenameContainer(mock.Anything, source, "app").Return(renameErr).Once()
+		client.EXPECT().RenameContainer(mock.Anything, source.ID(), "app").Return(renameErr).Once()
 
 		err := rename.Rollback(newTestLogger(t), t.Context(), client, "", updateParams.Params{})
 		require.Same(t, renameErr, err)

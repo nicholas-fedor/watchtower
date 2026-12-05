@@ -422,14 +422,20 @@ func TestRun_RunOnce(t *testing.T) {
 		{
 			name:       "outside a container",
 			hostBinary: true,
-			want:       []string{"GetVersion", "ListContainers filtered"},
+			want:       []string{"GetVersion", "ListContainers filtered", "ListContainersNamed"},
 		},
 		{
 			// The old-instance cleanup lists the Watchtower containers to find
 			// the current one's scope and skips when it is not listed.
 			name:    "in a container",
 			current: currentWatchtower(),
-			want:    []string{"GetVersion", "ListContainers filtered", "ListLabeledContainers", "SetRestartPolicy c0c0 no"},
+			want: []string{
+				"GetVersion",
+				"ListContainers filtered",
+				"ListContainersNamed",
+				"ListLabeledContainers",
+				"SetRestartPolicy c0c0 no",
+			},
 		},
 	}
 
@@ -438,6 +444,7 @@ func TestRun_RunOnce(t *testing.T) {
 			mockClient := mockCmd.NewMockDockerClient(t)
 			mockClient.EXPECT().GetVersion().Return("1.47")
 			mockClient.EXPECT().ListContainers(mock.Anything, withFilter).Return(nil, nil)
+			mockClient.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil)
 			mockClient.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).Return(nil, nil).Maybe()
 			mockClient.EXPECT().SetRestartPolicy(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 
@@ -477,6 +484,7 @@ func TestRun_RunOnceReportSkipUnchanged(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			mockClient := mockCmd.NewMockDockerClient(t)
 			mockClient.EXPECT().ListContainers(mock.Anything, withFilter).Return(nil, nil)
+			mockClient.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil)
 
 			proc := newRunProcess(t, runTestState{client: mockClient})
 			proc.pid = func() int { return 4242 }
@@ -695,6 +703,7 @@ func TestRun_PublishedPortsBlockSelfUpdates(t *testing.T) {
 
 			mockClient := mockCmd.NewMockDockerClient(t)
 			mockClient.EXPECT().ListContainers(mock.Anything, withFilter).Return([]*container.Container{current}, nil)
+			mockClient.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil)
 			mockClient.EXPECT().ListLabeledContainers(mock.Anything, orchestratorLabelKey).Return(nil, nil)
 			mockClient.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).Return([]*container.Container{current}, nil)
 			mockClient.EXPECT().GetVersion().Return("1.47")
@@ -723,6 +732,7 @@ func TestRun_ScheduledUpdate(t *testing.T) {
 
 	mockClient := mockCmd.NewMockDockerClient(t)
 	mockClient.EXPECT().ListContainers(mock.Anything, withFilter).Return([]*container.Container{current}, nil)
+	mockClient.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil)
 	mockClient.EXPECT().ListLabeledContainers(mock.Anything, orchestratorLabelKey).Return(nil, nil)
 	mockClient.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).Return([]*container.Container{current}, nil)
 	mockClient.EXPECT().GetVersion().Return("1.47")
@@ -780,6 +790,7 @@ func TestRun_UpdatesAfterCleanup(t *testing.T) {
 
 			return []*container.Container{current}, nil
 		})
+	mockClient.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil)
 
 	proc := newRunProcess(t, runTestState{client: mockClient, current: current, currentID: current.ID()})
 
@@ -917,6 +928,7 @@ func TestRun_APISharesUpdateLock(t *testing.T) {
 
 	mockClient := mockCmd.NewMockDockerClient(t)
 	mockClient.EXPECT().ListContainers(mock.Anything, withFilter).Return([]*container.Container{current}, nil)
+	mockClient.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil)
 	mockClient.EXPECT().ListLabeledContainers(mock.Anything, orchestratorLabelKey).Return(nil, nil)
 	mockClient.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).Return([]*container.Container{current}, nil)
 	mockClient.EXPECT().GetVersion().Return("1.47").Maybe()

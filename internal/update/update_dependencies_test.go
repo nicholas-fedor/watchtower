@@ -713,8 +713,8 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 			require.Len(t, cleanupImageInfos, 3)
 			// Verify stop order: dependents first (reverse dependency order)
 			assert.Equal(t, []string{"container-a", "container-b", "container-c"}, client.TestData.StopOrder)
-			// Verify create order: dependencies first
-			assert.Equal(t, []string{"container-c", "container-b", "container-a"}, client.TestData.CreateOrder)
+			// Verify start order: dependencies first
+			assert.Equal(t, []string{"container-c", "container-b", "container-a"}, client.TestData.StartOrder)
 		})
 	})
 	t.Run("only necessary containers restarted", func(t *testing.T) {
@@ -1602,13 +1602,13 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 			// db should be last in stop order
 			assert.Equal(t, "db", stopOrder[len(stopOrder)-1])
 
-			// Verify create order: db first, then dependents
-			createOrder := client.TestData.CreateOrder
-			require.Len(t, createOrder, 4)
-			assert.Equal(t, "db", createOrder[0])
-			assert.Contains(t, createOrder, "app-1")
-			assert.Contains(t, createOrder, "app-2")
-			assert.Contains(t, createOrder, "app-3")
+			// Verify start order: db first, then dependents
+			startOrder := client.TestData.StartOrder
+			require.Len(t, startOrder, 4)
+			assert.Equal(t, "db", startOrder[0])
+			assert.Contains(t, startOrder, "app-1")
+			assert.Contains(t, startOrder, "app-2")
+			assert.Contains(t, startOrder, "app-3")
 		})
 	})
 
@@ -2046,8 +2046,8 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 			// Verify stop order: reverse dependency order
 			assert.Equal(t, []string{"c-service2", "b-service1", "d-service3"}, client.TestData.StopOrder)
 
-			// Verify create order: dependency order
-			assert.Equal(t, []string{"d-service3", "b-service1", "c-service2"}, client.TestData.CreateOrder)
+			// Verify start order: dependency order
+			assert.Equal(t, []string{"d-service3", "b-service1", "c-service2"}, client.TestData.StartOrder)
 
 			// Verify cleanup for updated containers
 			require.Len(t, cleanupImageInfos, 3)

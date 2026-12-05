@@ -1,6 +1,7 @@
 package container
 
 import (
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -58,10 +59,33 @@ const (
 	// container it replaces.
 	watchtowerOldPrefix = "watchtower-old-"
 
-	// replacedInfix joins a container's name and short ID in the name it takes
-	// while its replacement is created.
+	// replacedInfix joins the name and short ID of a container that was
+	// running in the name it takes once it steps aside for its replacement.
 	replacedInfix = "-replaced-"
+
+	// replacedStoppedInfix joins the name and short ID of a container that was
+	// not running in the name it takes once it steps aside for its
+	// replacement.
+	replacedStoppedInfix = "-replaced-stopped-"
+
+	// replacementInfix joins a container's name and short ID in the name its
+	// replacement takes until the container steps aside.
+	replacementInfix = "-replacement-"
+
+	// TemporaryNamePattern matches the names an update gives a container and
+	// its replacement while it replaces the container, in the regular
+	// expression syntax of the daemon's name filter.
+	TemporaryNamePattern = `(` + replacedInfix + `|` + replacedStoppedInfix + `|` + replacementInfix + `)` +
+		shortIDPattern + `$`
+
+	// shortIDPattern matches the short container ID that ends a temporary
+	// name.
+	shortIDPattern = `[0-9a-f]{12}`
 )
+
+// replacementNamePattern matches the name [Container.ReplacementName] gives a
+// replacement and captures the replaced container's name and short ID.
+var replacementNamePattern = regexp.MustCompile(`^(.+)` + replacementInfix + `(` + shortIDPattern + `)$`)
 
 // nopLog returns a fresh discarded logger for optional construction and fallbacks.
 // It is not a package-level logger store: each call allocates a new Nop instance.
@@ -405,14 +429,20 @@ func (c *Container) OldWatchtowerName() string {
 	return watchtowerOldPrefix + c.ID().ShortID()
 }
 
-// ReplacedName returns the name a container takes while its replacement is
-// created under its own name.
+// ReplacedName returns the name a container takes once it steps aside for
+// its replacement.
 //
 // The name is the container's name followed by "-replaced-" and its short ID.
+// A container that is not running gets "-replaced-stopped-" instead. The name
+// then records whether the container ran before the update.
 //
 // Returns:
-//   - string: The container's name while it is being replaced.
+//   - string: The container's name while its replacement takes over.
 func (c *Container) ReplacedName() string {
+	if !c.IsRunning() {
+		return c.Name() + replacedStoppedInfix + c.ID().ShortID()
+	}
+
 	return c.Name() + replacedInfix + c.ID().ShortID()
 }
 
@@ -420,10 +450,56 @@ func (c *Container) ReplacedName() string {
 // name [Container.ReplacedName] gives it.
 //
 // Returns:
-//   - string: The container's own name.
+//   - string: The container's own name, which is its current name when it
+//     has no temporary name.
 //   - bool: True when the container has its temporary name, false otherwise.
 func (c *Container) NameBeforeReplacement() (string, bool) {
+	if name, found := strings.CutSuffix(c.Name(), replacedStoppedInfix+c.ID().ShortID()); found {
+		return name, true
+	}
+
 	return strings.CutSuffix(c.Name(), replacedInfix+c.ID().ShortID())
+}
+
+// StoppedBeforeReplacement reports whether a container's temporary name
+// records that the container had stopped before it stepped aside for its
+// replacement.
+//
+// Returns:
+//   - bool: True for a name [Container.ReplacedName] gives a stopped
+//     container, false otherwise.
+func (c *Container) StoppedBeforeReplacement() bool {
+	return strings.HasSuffix(c.Name(), replacedStoppedInfix+c.ID().ShortID())
+}
+
+// ReplacementName returns the name a replacement of the container takes while
+// the container still has its own name.
+//
+// The name is the container's name followed by "-replacement-" and its short
+// ID.
+//
+// Returns:
+//   - string: The replacement's name until the container steps aside.
+func (c *Container) ReplacementName() string {
+	return c.Name() + replacementInfix + c.ID().ShortID()
+}
+
+// ReplacementOf returns the container that a container under the name
+// [Container.ReplacementName] gives would replace.
+//
+// Returns:
+//   - name: The replaced container's own name.
+//   - shortID: The replaced container's short ID.
+//   - found: True when the container has a replacement's name.
+//
+//nolint:nonamedreturns // Same-type returns need names.
+func (c *Container) ReplacementOf() (name, shortID string, found bool) {
+	match := replacementNamePattern.FindStringSubmatch(c.Name())
+	if match == nil {
+		return "", "", false
+	}
+
+	return match[1], match[2], true
 }
 
 // ImageID returns the ID of the container's image.

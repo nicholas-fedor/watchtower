@@ -34,21 +34,19 @@ const (
 	manifestsMinAPIVersion = "1.48"
 )
 
-// Errors for creating and renaming replacement containers.
+// Errors for creating replacement containers.
 var (
 	// errInspectImageFailed indicates a failure to inspect an image from the Docker daemon.
 	errInspectImageFailed = errors.New("failed to inspect image")
 	// errCreateContainerFailed indicates a failure to create a new container.
 	errCreateContainerFailed = errors.New("failed to create container")
-	// errRenameContainerFailed indicates a failure to give a created container the source container's name.
-	errRenameContainerFailed = errors.New("failed to rename container")
 )
 
-// CreateTarget creates a new container based on the source container's
-// configuration but does not start it. It applies the provided network configuration,
-// renames the container, and attaches additional networks for legacy API versions.
-// A container recreated because of another container keeps the image it runs
-// and its anonymous volumes.
+// CreateTarget creates a container from the source container's configuration
+// and network settings under the name passed in, without starting it. On API
+// versions before 1.44 it connects the networks beyond the first one after the
+// create. A container recreated because of another container keeps the image
+// it runs and its anonymous volumes.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -56,6 +54,7 @@ var (
 //   - sourceContainer: Source container to replicate.
 //   - networkConfig: Network configuration to apply to the new container.
 //   - clientVersion: Docker API version used by the client.
+//   - name: Name of the new container.
 //   - disableMemorySwappiness: If true, disables memory swappiness for Podman compatibility.
 //   - cpuCopyMode: CPU copy mode for container recreation, used for compatibility with Podman.
 //   - isPodman: If true, indicates Podman is being used for CPU compatibility.
@@ -69,6 +68,7 @@ func CreateTarget(log *zerolog.Logger,
 	sourceContainer *container.Container,
 	networkConfig *dockerNetwork.NetworkingConfig,
 	clientVersion string,
+	name string,
 	disableMemorySwappiness bool,
 	cpuCopyMode string,
 	isPodman bool,
@@ -140,7 +140,7 @@ func CreateTarget(log *zerolog.Logger,
 			Config:           config,
 			HostConfig:       hostConfig,
 			NetworkingConfig: createNetworkConfig,
-			Name:             "",
+			Name:             name,
 		},
 	)
 	if err != nil {
@@ -155,42 +155,6 @@ func CreateTarget(log *zerolog.Logger,
 	clog.Debug().
 		Str("new_id", string(createdContainerID)).
 		Msg("Created container successfully")
-
-	// Rename the container to the correct name to avoid conflicts during self-update
-	clog.Debug().Msg("Renaming container to correct name")
-
-	_, err = api.ContainerRename(
-		ctx,
-		createdContainer.ID,
-		dockerClient.ContainerRenameOptions{
-			NewName: sourceContainer.Name(),
-		},
-	)
-	if err != nil {
-		clog.Debug().
-			Err(err).
-			Msg("Failed to rename container")
-
-		// Clean up the created container to avoid orphaned resources
-		cleanupCtx, cancel := context.WithTimeout(
-			context.WithoutCancel(ctx),
-			CleanupTimeout,
-		)
-		defer cancel()
-
-		_, rmErr := api.ContainerRemove(
-			cleanupCtx,
-			createdContainer.ID,
-			dockerClient.ContainerRemoveOptions{Force: true},
-		)
-		if rmErr != nil {
-			clog.Warn().
-				Err(rmErr).
-				Msg("Failed to clean up container after rename error")
-		}
-
-		return "", fmt.Errorf("%w: %w", errRenameContainerFailed, err)
-	}
 
 	// Attach additional networks for legacy API if needed.
 	if versions.LessThan(clientVersion, "1.44") && len(networkConfig.EndpointsConfig) > 1 {

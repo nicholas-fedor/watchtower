@@ -49,8 +49,8 @@ func (_m *MockHandoffClient) EXPECT() *MockHandoffClient_Expecter {
 }
 
 // CreateContainer provides a mock function for the type MockHandoffClient
-func (_mock *MockHandoffClient) CreateContainer(ctx context.Context, target *container.Container) (container.ContainerID, error) {
-	ret := _mock.Called(ctx, target)
+func (_mock *MockHandoffClient) CreateContainer(ctx context.Context, target *container.Container, name string) (container.ContainerID, error) {
+	ret := _mock.Called(ctx, target, name)
 
 	if len(ret) == 0 {
 		panic("no return value specified for CreateContainer")
@@ -58,16 +58,16 @@ func (_mock *MockHandoffClient) CreateContainer(ctx context.Context, target *con
 
 	var r0 container.ContainerID
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container) (container.ContainerID, error)); ok {
-		return returnFunc(ctx, target)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, string) (container.ContainerID, error)); ok {
+		return returnFunc(ctx, target, name)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container) container.ContainerID); ok {
-		r0 = returnFunc(ctx, target)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, string) container.ContainerID); ok {
+		r0 = returnFunc(ctx, target, name)
 	} else {
 		r0 = ret.Get(0).(container.ContainerID)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, *container.Container) error); ok {
-		r1 = returnFunc(ctx, target)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, *container.Container, string) error); ok {
+		r1 = returnFunc(ctx, target, name)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -82,11 +82,12 @@ type MockHandoffClient_CreateContainer_Call struct {
 // CreateContainer is a helper method to define mock.On call
 //   - ctx context.Context
 //   - target *container.Container
-func (_e *MockHandoffClient_Expecter) CreateContainer(ctx any, target any) *MockHandoffClient_CreateContainer_Call {
-	return &MockHandoffClient_CreateContainer_Call{Call: _e.mock.On("CreateContainer", ctx, target)}
+//   - name string
+func (_e *MockHandoffClient_Expecter) CreateContainer(ctx any, target any, name any) *MockHandoffClient_CreateContainer_Call {
+	return &MockHandoffClient_CreateContainer_Call{Call: _e.mock.On("CreateContainer", ctx, target, name)}
 }
 
-func (_c *MockHandoffClient_CreateContainer_Call) Run(run func(ctx context.Context, target *container.Container)) *MockHandoffClient_CreateContainer_Call {
+func (_c *MockHandoffClient_CreateContainer_Call) Run(run func(ctx context.Context, target *container.Container, name string)) *MockHandoffClient_CreateContainer_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -96,9 +97,14 @@ func (_c *MockHandoffClient_CreateContainer_Call) Run(run func(ctx context.Conte
 		if args[1] != nil {
 			arg1 = args[1].(*container.Container)
 		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -109,7 +115,7 @@ func (_c *MockHandoffClient_CreateContainer_Call) Return(containerID container.C
 	return _c
 }
 
-func (_c *MockHandoffClient_CreateContainer_Call) RunAndReturn(run func(ctx context.Context, target *container.Container) (container.ContainerID, error)) *MockHandoffClient_CreateContainer_Call {
+func (_c *MockHandoffClient_CreateContainer_Call) RunAndReturn(run func(ctx context.Context, target *container.Container, name string) (container.ContainerID, error)) *MockHandoffClient_CreateContainer_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -303,16 +309,16 @@ func (_c *MockHandoffClient_RemoveImageByID_Call) RunAndReturn(run func(ctx cont
 }
 
 // RenameContainer provides a mock function for the type MockHandoffClient
-func (_mock *MockHandoffClient) RenameContainer(ctx context.Context, target *container.Container, newName string) error {
-	ret := _mock.Called(ctx, target, newName)
+func (_mock *MockHandoffClient) RenameContainer(ctx context.Context, containerID container.ContainerID, newName string) error {
+	ret := _mock.Called(ctx, containerID, newName)
 
 	if len(ret) == 0 {
 		panic("no return value specified for RenameContainer")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, string) error); ok {
-		r0 = returnFunc(ctx, target, newName)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, container.ContainerID, string) error); ok {
+		r0 = returnFunc(ctx, containerID, newName)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -326,21 +332,21 @@ type MockHandoffClient_RenameContainer_Call struct {
 
 // RenameContainer is a helper method to define mock.On call
 //   - ctx context.Context
-//   - target *container.Container
+//   - containerID container.ContainerID
 //   - newName string
-func (_e *MockHandoffClient_Expecter) RenameContainer(ctx any, target any, newName any) *MockHandoffClient_RenameContainer_Call {
-	return &MockHandoffClient_RenameContainer_Call{Call: _e.mock.On("RenameContainer", ctx, target, newName)}
+func (_e *MockHandoffClient_Expecter) RenameContainer(ctx any, containerID any, newName any) *MockHandoffClient_RenameContainer_Call {
+	return &MockHandoffClient_RenameContainer_Call{Call: _e.mock.On("RenameContainer", ctx, containerID, newName)}
 }
 
-func (_c *MockHandoffClient_RenameContainer_Call) Run(run func(ctx context.Context, target *container.Container, newName string)) *MockHandoffClient_RenameContainer_Call {
+func (_c *MockHandoffClient_RenameContainer_Call) Run(run func(ctx context.Context, containerID container.ContainerID, newName string)) *MockHandoffClient_RenameContainer_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 *container.Container
+		var arg1 container.ContainerID
 		if args[1] != nil {
-			arg1 = args[1].(*container.Container)
+			arg1 = args[1].(container.ContainerID)
 		}
 		var arg2 string
 		if args[2] != nil {
@@ -360,7 +366,7 @@ func (_c *MockHandoffClient_RenameContainer_Call) Return(err error) *MockHandoff
 	return _c
 }
 
-func (_c *MockHandoffClient_RenameContainer_Call) RunAndReturn(run func(ctx context.Context, target *container.Container, newName string) error) *MockHandoffClient_RenameContainer_Call {
+func (_c *MockHandoffClient_RenameContainer_Call) RunAndReturn(run func(ctx context.Context, containerID container.ContainerID, newName string) error) *MockHandoffClient_RenameContainer_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -28,12 +28,20 @@ type Client interface {
 	selfupdate.OrchestratorCreator
 	selfupdate.PredecessorClient
 
+	// StopContainer stops the container. The stop waits up to timeout.
+	StopContainer(ctx context.Context, target *container.Container, timeout time.Duration) error
 	// StopAndRemoveContainer stops the container and removes it. The stop
 	// waits up to timeout.
 	StopAndRemoveContainer(ctx context.Context, target *container.Container, timeout time.Duration) error
-	// CreateContainer creates a container from the given container's
-	// configuration without starting it. It returns the new container's ID.
-	CreateContainer(ctx context.Context, target *container.Container) (container.ContainerID, error)
+	// RemoveContainer removes the container with force.
+	RemoveContainer(ctx context.Context, target *container.Container) error
+	// CreateContainer creates a container from the target's configuration
+	// and gives it the name passed in, without starting it. It returns the
+	// new container's ID.
+	CreateContainer(ctx context.Context, target *container.Container, name string) (container.ContainerID, error)
+	// ListContainersNamed returns the containers in any state whose name
+	// matches the pattern.
+	ListContainersNamed(ctx context.Context, pattern string) ([]*container.Container, error)
 	// StartContainerByID starts an existing container.
 	StartContainerByID(ctx context.Context, containerID container.ContainerID) error
 	// WaitForContainerHealthy waits until the container is healthy, for up to
@@ -65,18 +73,25 @@ const (
 )
 
 // Run stops and recreates the containers an update session restarts, and
-// records in progress each container that was not replaced.
+// records in progress each container that it did not replace.
 //
-// The containers must be in dependency order. With rolling restarts, each
-// container is stopped and recreated before the next one. Otherwise every
-// stale container is marked for update, then every container stops in reverse
-// order before any is recreated in order. A container that others join is
-// replaced before it is removed, so after a failed replacement they join the
-// restored container again. Without rolling restarts, this needs a
-// host config that names no container earlier in the list. A container the
-// session left untouched on purpose is recorded as skipped. One example is a container whose
-// pre-update hook asked to skip it. Any other failure is recorded as failed.
-// The old images of replaced containers are added to cleanupImageInfos.
+// The containers must be in dependency order. With rolling restarts,
+// Watchtower stops and recreates each container before the next one.
+// Otherwise it marks every stale container for update and stops every
+// container in reverse order before it recreates any of them in order.
+// Watchtower creates each replacement before its container stops, unless the
+// replacement refers to a container recreated before it. A container keeps
+// its name until it stops and then steps aside under a temporary name.
+// Watchtower removes it after its replacement has started. When a replacement
+// fails, Watchtower removes it, and the container takes its name back and
+// starts again if it ran before. Docker deletes a running container with the
+// AutoRemove option when it stops, so a replacement that fails after that
+// stays as the last copy of its configuration.
+//
+// Run records a container the session left untouched on purpose as skipped,
+// such as one whose pre-update hook asked to skip it, and any other failure
+// as failed. It adds the old images of replaced containers to
+// cleanupImageInfos.
 //
 // Parameters:
 //   - log: Session logger.
@@ -120,7 +135,7 @@ func Run(
 		}
 	}
 
-	failedStop, stopped := stopContainersInReversedOrder(
+	failedStop, stepped := stopContainersInReversedOrder(
 		log,
 		ctx,
 		containers,
@@ -135,11 +150,13 @@ func Run(
 		containers,
 		client,
 		config,
-		stopped,
+		stepped,
 		cleanupImageInfos,
 		progress,
 	)
 	recordRestartOutcomes(log, progress, containers, failedStart, config)
+
+	commitAll(log, ctx, containers, stepped, client, config)
 
 	return nil
 }
@@ -150,9 +167,11 @@ func Run(
 // collecting cleaned image info for stale containers only to ensure proper cleanup.
 // A container is stopped and recreated with the rest of its span, the later
 // containers that join its network namespace and the containers placed
-// between them. A span stops as a restart that is not rolling does, so each
-// joiner stops before the container it joins is removed while each network
-// group keeps its own replacement. No cancellation leaves a member removed.
+// between them. A span stops as a restart that is not rolling does, which
+// stops each joiner before the container it joins. Watchtower removes the old
+// containers of a span after every replacement in the span has started and
+// finished its health wait. A canceled update leaves each member of a span
+// either replaced or untouched.
 // The function checks for context cancellation at the start of each iteration to enable
 // prompt exit when the context is canceled.
 //
@@ -217,16 +236,16 @@ func performRollingRestart(
 
 		// The spans before this one are recreated already, so none can hold
 		// a container this span's create configs name.
-		spanFailed, stopped := stopContainersInReversedOrder(log, ctx, span, client, config)
+		spanFailed, stepped := stopContainersInReversedOrder(log, ctx, span, client, config)
 		maps.Copy(failed, spanFailed)
 
 		for _, c := range span {
-			created, wasStopped := stopped[c.ID()]
+			replacement, wasStopped := stepped[c.ID()]
 			if !c.ToRestart() || !shouldRecreate(c, wasStopped, containers, restarted) {
 				continue
 			}
 
-			err := replaceContainer(log, ctx, c, created, client, config, cleanupImageInfos, progress)
+			err := replaceContainer(log, ctx, c, replacement, client, config, cleanupImageInfos, progress)
 			if err != nil {
 				failed[c.ID()] = err
 
@@ -237,6 +256,8 @@ func performRollingRestart(
 				restarted = append(restarted, c)
 			}
 		}
+
+		commitAll(log, ctx, span, stepped, client, config)
 	}
 
 	return failed, nil
@@ -249,8 +270,7 @@ func performRollingRestart(
 //   - log: Process logger.
 //   - ctx: Context for cancellation and timeouts.
 //   - c: Container to replace, already stopped unless it is Watchtower's own.
-//   - created: The replacement when it was created before c was stopped, or
-//     empty to create it.
+//   - replacement: The container's replacement, nil for Watchtower's own container.
 //   - client: Container client for Docker operations.
 //   - config: Update options controlling restart behavior.
 //   - cleanupImageInfos: Collects the image of an updated container for cleanup.
@@ -262,7 +282,7 @@ func replaceContainer(
 	log *zerolog.Logger,
 	ctx context.Context,
 	c *container.Container,
-	created container.ContainerID,
+	replacement *containerReplacement,
 	client Client,
 	config updateParams.Params,
 	cleanupImageInfos *[]cleanup.RemovedImageInfo,
@@ -280,7 +300,7 @@ func replaceContainer(
 	newContainerID, renamed, err := restartStaleContainer(log,
 		ctx,
 		c,
-		created,
+		replacement,
 		client,
 		config,
 	)
@@ -352,13 +372,14 @@ func recordReplacement(
 // stopContainersInReversedOrder stops containers in reverse order.
 //
 // It stops each container, tracking the stopped containers and errors, to prepare for restarts while
-// respecting dependency order. A container followed by the rebound containers
-// that join its network namespace is replaced first, so a failed replacement
-// leaves them in place or recreates them against the restored container. A
-// container whose host config names a container earlier in the list is
-// stopped after its rebound containers instead. A group that a container
-// which could not be stopped still joins is left as it is. Its first
-// container fails and the rest are skipped.
+// respecting dependency order. Each stopped container steps aside for its
+// replacement. A container followed by the rebound containers that join its
+// network namespace gets its replacement before they stop, which leaves them
+// in place when that replacement fails. A container whose host config refers
+// to a container earlier in the list stops after its rebound containers
+// instead. When a container that Watchtower could not stop still joins a
+// group, Watchtower leaves the group untouched. Its first container fails and
+// Watchtower skips the rest.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeouts.
@@ -368,18 +389,17 @@ func recordReplacement(
 //
 // Returns:
 //   - map[container.ContainerID]error: Map of container IDs to errors for failed stops.
-//   - map[container.ContainerID]container.ContainerID: Each stopped and removed
-//     container with the replacement already created for it, empty when
-//     none was created.
+//   - map[container.ContainerID]*containerReplacement: The replacement of each
+//     container that stopped and stepped aside.
 func stopContainersInReversedOrder(
 	log *zerolog.Logger,
 	ctx context.Context,
 	containers []*container.Container,
 	client Client,
 	config updateParams.Params,
-) (map[container.ContainerID]error, map[container.ContainerID]container.ContainerID) {
+) (map[container.ContainerID]error, map[container.ContainerID]*containerReplacement) {
 	failed := make(map[container.ContainerID]error, len(containers))
-	stopped := make(map[container.ContainerID]container.ContainerID, len(containers))
+	stepped := make(map[container.ContainerID]*containerReplacement, len(containers))
 
 	groups := networkGroups(containers)
 
@@ -394,13 +414,13 @@ func stopContainersInReversedOrder(
 		// Check for context cancellation to avoid additional work when context is canceled.
 		// The current group and the ones before it are skipped.
 		if ctx.Err() != nil {
-			skipCanceled(log, ctx, containers[:start+len(group)], failed, stopped)
+			skipCanceled(log, ctx, containers[:start+len(group)], failed, stepped)
 
-			return failed, stopped
+			return failed, stepped
 		}
 
 		// A container after the group that could not be stopped still joins
-		// a member, so removing that member would cut its network. The group
+		// a member, so stopping that member would cut its network. The group
 		// stays as it is, and its head then holds the namespace it joins in
 		// turn.
 		later := containers[start+len(group):]
@@ -409,15 +429,15 @@ func stopContainersInReversedOrder(
 			return holdsMember(group, c, failed[c.ID()])
 		})
 		if held >= 0 {
-			heldBy(group, later[held], failed[later[held].ID()], failed, stopped)
+			heldBy(group, later[held], failed[later[held].ID()], failed, stepped)
 
 			continue
 		}
 
-		stopGroup(log, ctx, group, containers[:start], later, client, config, failed, stopped)
+		stopGroup(log, ctx, group, containers, client, config, failed, stepped)
 	}
 
-	return failed, stopped
+	return failed, stepped
 }
 
 // recordRestartOutcomes records each container whose stop or restart did not succeed.
@@ -509,66 +529,103 @@ func recordRestartOutcomes(
 	}
 }
 
-// stopStaleContainer stops and removes a container that is marked for restart.
+// stopStaleContainer stops a container marked for restart and puts it aside
+// for its replacement.
 //
-// Watchtower containers and containers not marked for restart are left running,
-// and the restart phase replaces Watchtower containers itself. When lifecycle
-// hooks are enabled, the pre-update hook runs first and can skip the container.
-// A container that no longer exists is also skipped, so it is not recreated
-// from the scan's inspect data.
+// Watchtower skips a container that no longer exists rather than recreate it
+// from the scan's inspect data. Before a container that Docker deletes on
+// stop steps aside, Watchtower removes the containers that stepped aside
+// while they join it.
 //
 // Parameters:
 //   - log: Logger for stop diagnostics.
 //   - ctx: Context for cancellation and timeouts.
 //   - c: Container to stop.
+//   - containers: The containers in restart order, including the one to stop.
 //   - client: Container client for Docker operations.
 //   - config: Update options specifying stop timeout and lifecycle hooks.
+//   - stepped: The replacement of each container that stepped aside before
+//     this one.
 //
 // Returns:
-//   - bool: True when the container was stopped and removed.
-//   - error: A skip when the pre-update hook skips the container or it no longer
-//     exists, another error when a step fails, and nil otherwise.
+//   - *containerReplacement: The container's replacement once it stepped
+//     aside.
+//   - error: Nil on success. A failed step returns its error, which counts as
+//     a skip when the pre-update hook skips the container or it no longer
+//     exists.
 func stopStaleContainer(
 	log *zerolog.Logger,
 	ctx context.Context,
 	c *container.Container,
+	containers []*container.Container,
 	client Client,
 	config updateParams.Params,
-) (bool, error) {
-	fields := map[string]any{
-		"container": c.Name(),
-		"image":     c.ImageName(),
+	stepped map[container.ContainerID]*containerReplacement,
+) (*containerReplacement, error) {
+	replacement, err := prepareReplacement(log, ctx, c, containers, client, config)
+	if err != nil {
+		return nil, err
 	}
 
-	// Skip Watchtower containers to avoid self-interruption.
-	if c.IsWatchtower() {
-		log.Debug().
-			Fields(fields).
-			Msg("Skipping Watchtower container")
+	clogVal := log.With().Str("container", c.Name()).Str("image", c.ImageName()).Logger()
 
-		return false, nil
+	err = replacement.stepAside(&clogVal, ctx, client, config, stepped)
+	if err != nil {
+		return nil, err
 	}
 
-	// Skip containers not marked for restart (e.g., not stale or linked).
-	if !c.ToRestart() {
-		return false, nil
-	}
+	return replacement, nil
+}
 
-	log.Debug().
-		Fields(fields).
-		Msg("Stopping container for restart")
+// prepareReplacement readies a container marked for restart for its
+// replacement while it still runs.
+//
+// With lifecycle hooks on, the pre-update hook runs first and can skip the
+// container. Watchtower then creates the replacement while the container
+// still runs, unless the replacement refers to a container recreated before
+// this one. A failed create leaves the container untouched.
+//
+// Parameters:
+//   - log: Logger for stop diagnostics.
+//   - ctx: Context for cancellation and timeouts.
+//   - c: Container to replace.
+//   - containers: The containers in restart order, including the one to replace.
+//   - client: Container client for Docker operations.
+//   - config: Update options specifying lifecycle hooks.
+//
+// Returns:
+//   - *containerReplacement: The container's replacement, created when it
+//     does not wait for another container's replacement.
+//   - error: Nil on success. A failed step returns its error, which counts as
+//     a skip when the pre-update hook skips the container.
+func prepareReplacement(
+	log *zerolog.Logger,
+	ctx context.Context,
+	c *container.Container,
+	containers []*container.Container,
+	client Client,
+	config updateParams.Params,
+) (*containerReplacement, error) {
+	clogVal := log.With().Str("container", c.Name()).Str("image", c.ImageName()).Logger()
+	clog := &clogVal
+
+	clog.Debug().Msg("Stopping container for restart")
 
 	err := prepareStop(log, ctx, c, client, config)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 
-	err = stopAndRemove(log, ctx, c, client, config)
-	if err != nil {
-		return false, err
+	replacement := newContainerReplacement(c, containers)
+
+	if createsEarly(c, containers) {
+		err = replacement.create(clog, ctx, client, config, c.ReplacementName())
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	return true, nil
+	return replacement, nil
 }
 
 // prepareStop readies a container to be stopped and recreated.
@@ -651,44 +708,7 @@ func prepareStop(
 	return nil
 }
 
-// stopAndRemove stops and removes a container whose copy files are stored.
-//
-// The stop and the removal run to their end when the update is canceled,
-// since Docker finishes a stop it has begun. A stop cut short would leave the
-// container stopped but not removed, so it would not be recreated. They keep
-// ctx's values and get the longer of the configured and the container's stop
-// timeout, plus 30 seconds. A container that no longer exists is skipped, so
-// it is not recreated from the scan's inspect data.
-//
-// Parameters:
-//   - log: Session logger.
-//   - ctx: The update's context.
-//   - c: Container to stop.
-//   - client: Container client for Docker operations.
-//   - config: Update options specifying the stop timeout.
-//
-// Returns:
-//   - error: A skip when the container no longer exists, the client's error
-//     when the stop or removal fails, and nil otherwise.
-func stopAndRemove(
-	log *zerolog.Logger,
-	ctx context.Context,
-	c *container.Container,
-	client Client,
-	config updateParams.Params,
-) error {
-	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedStopTimeout(c))
-	defer cancel()
-
-	err := client.StopAndRemoveContainer(stopCtx, c, config.Timeout)
-	if err == nil {
-		return nil
-	}
-
-	return abandonStop(log, client, c, err, "Failed to stop container")
-}
-
-// abandonStop handles a step that failed before a container's removal.
+// abandonStop handles a step that failed before a container stepped aside.
 //
 // Nothing recreates the container, so its stored copy files are dropped. A
 // container the daemon no longer has was removed after the scan and is
@@ -696,7 +716,7 @@ func stopAndRemove(
 // a removed container.
 //
 // Parameters:
-//   - log: Session logger.
+//   - log: Logger with fields for the container.
 //   - client: Container client for Docker operations.
 //   - c: The container whose step failed.
 //   - err: The client's error.
@@ -708,10 +728,7 @@ func stopAndRemove(
 func abandonStop(log *zerolog.Logger, client Client, c *container.Container, err error, failure string) error {
 	client.DiscardCopyFiles(c.ID())
 
-	event := log.Debug().
-		Err(err).
-		Str("container", c.Name()).
-		Str("image", c.ImageName())
+	event := log.Debug().Err(err)
 
 	if cerrdefs.IsNotFound(err) {
 		event.Msg("Container no longer exists, skipping it")
@@ -735,8 +752,8 @@ func abandonStop(log *zerolog.Logger, client Client, c *container.Container, err
 //   - containers: List of containers to restart.
 //   - client: Container client for Docker operations.
 //   - config: Update options controlling restart behavior.
-//   - stopped: Each stopped container with the replacement already created
-//     for it, empty when none was created.
+//   - stepped: The replacement of each container that stopped and stepped
+//     aside.
 //   - cleanupImageInfos: Pointer to slice to collect cleaned image info for deferred cleanup.
 //   - progress: Progress tracker to update with new container IDs.
 //
@@ -748,7 +765,7 @@ func restartContainersInSortedOrder(
 	containers []*container.Container,
 	client Client,
 	config updateParams.Params,
-	stopped map[container.ContainerID]container.ContainerID,
+	stepped map[container.ContainerID]*containerReplacement,
 	cleanupImageInfos *[]cleanup.RemovedImageInfo,
 	progress *state.Progress,
 ) map[container.ContainerID]error {
@@ -764,15 +781,15 @@ func restartContainersInSortedOrder(
 			continue
 		}
 
-		created, wasStopped := stopped[c.ID()]
+		replacement, wasStopped := stepped[c.ID()]
 		recreate := shouldRecreate(c, wasStopped, containers, restarted)
 
-		if !config.AllowsRecreate(c) {
+		if !wasStopped && !config.AllowsRecreate(c) {
 			continue
 		}
 
-		// Parent cancellation must not strand containers already removed in the
-		// stop phase. restartStaleContainer uses a detached context for create/start,
+		// Parent cancellation must not strand containers stopped in the stop
+		// phase. restartStaleContainer uses a detached context for create/start,
 		// so continue recreating stopped (and self-update) instances. Containers that
 		// were never stopped can be skipped safely.
 		if ctx.Err() != nil {
@@ -797,7 +814,7 @@ func restartContainersInSortedOrder(
 			continue
 		}
 
-		newContainerID, renamed, err := restartStaleContainer(log, ctx, c, created, client, config)
+		newContainerID, renamed, err := restartStaleContainer(log, ctx, c, replacement, client, config)
 		if err != nil {
 			failed[c.ID()] = err
 
@@ -817,13 +834,15 @@ func restartContainersInSortedOrder(
 // restartStaleContainer restarts a stale container.
 //
 // It renames Watchtower containers if applicable, starts a new container,
-// and runs post-update hooks.
+// and runs post-update hooks. Watchtower undoes a failed replacement of any
+// other container. That container takes its name back and starts again if it
+// ran before the update.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeouts.
 //   - sourceContainer: Container to restart.
-//   - created: The replacement when it was created before sourceContainer
-//     was stopped, empty to create it here.
+//   - replacement: The replacement of sourceContainer, which stepped aside for it.
+//     Watchtower's own container keeps running and has none.
 //   - client: Container client for Docker operations.
 //   - config: Update options controlling restart and lifecycle hooks.
 //
@@ -836,80 +855,119 @@ func restartStaleContainer(
 	log *zerolog.Logger,
 	ctx context.Context,
 	sourceContainer *container.Container,
-	created container.ContainerID,
+	replacement *containerReplacement,
 	client Client,
 	config updateParams.Params,
 ) (container.ContainerID, bool, error) {
-	// Create a detached context to survive parent context cancellation.
-	// This ensures container cleanup and update operations complete even if the
-	// parent context is canceled during the restart process.
-	detachedCtx, cancelDetached := context.WithTimeout(context.WithoutCancel(ctx), config.CreateStartTimeout())
-
-	defer cancelDetached()
-
 	fields := map[string]any{
 		"container": sourceContainer.Name(),
 		"image":     sourceContainer.ImageName(),
 	}
 
-	var predecessor selfupdate.Predecessor
-
-	// A Watchtower container keeps running while its replacement starts. Its
-	// self-update hands over to an orchestrator or frees the container's name
-	// for the replacement, whatever the no-restart configuration option says.
 	if sourceContainer.IsWatchtower() {
-		// Opt-in ephemeral self-update: use a short-lived orchestrator container
-		// to perform the transition atomically. The orchestrator handles stopping
-		// the old container, creating and starting the new one, and cleanup.
-		// StartOrchestrator returns immediately after starting the orchestrator.
-		// The orchestrator completes the replacement asynchronously. The current
-		// Watchtower process will be stopped by the orchestrator shortly after.
-		if config.EphemeralSelfUpdate {
-			log.Debug().
-				Fields(fields).
-				Msg("Using ephemeral self-update")
+		return replaceWatchtower(log, ctx, sourceContainer, client, config, fields)
+	}
 
-			_, renamed, err := selfupdate.StartOrchestrator(log,
-				ctx,
-				client,
-				sourceContainer,
-				config,
-			)
-			if err != nil {
-				return "", false, err //nolint:wrapcheck // The orchestrator's error already names the step that failed.
-			}
+	clogVal := log.With().Fields(fields).Logger()
+	clog := &clogVal
 
-			// Skip health check and post-update hooks: the new container's ID is
-			// not known to this process, and the orchestrator will stop this process
-			// shortly. The new Watchtower instance handles its own lifecycle.
-			return "", renamed, nil
-		}
-
-		var err error
-
-		predecessor, err = selfupdate.NewPredecessor(log, ctx, client, sourceContainer)
+	// The create waits until now unless the replacement already exists from
+	// before the source container stopped.
+	if replacement.newID == "" {
+		err := replacement.create(clog, ctx, client, config, sourceContainer.Name())
 		if err != nil {
-			return "", false, err //nolint:wrapcheck // The client's error already names the failed rename.
+			return "", false, replacement.restore(clog, ctx, client, config, err)
 		}
 	}
 
-	// Create the new container with updated configuration, unless it was
-	// created before the source container was stopped.
-	newContainerID := created
-	if newContainerID == "" {
-		var err error
+	if replacementStarts(sourceContainer, config) {
+		// The start and the post-update hook run on a detached context and
+		// finish even when a stop signal cancels the update.
+		detachedCtx, cancelDetached := context.WithTimeout(context.WithoutCancel(ctx), config.CreateStartTimeout())
+		defer cancelDetached()
 
-		newContainerID, err = client.CreateContainer(detachedCtx, sourceContainer)
+		err := startReplacement(log, detachedCtx, client, sourceContainer, replacement.newID, config, fields)
 		if err != nil {
-			log.Debug().
-				Err(err).
-				Fields(fields).
-				Msg("Failed to create container")
-
-			err = predecessor.Abort(ctx, client, "", config, err)
-
-			return "", predecessor.HasOldName(), err
+			return "", false, replacement.restore(clog, ctx, client, config, err)
 		}
+	}
+
+	return replacement.newID, false, nil
+}
+
+// replaceWatchtower replaces Watchtower's own container, which keeps running
+// while its replacement starts.
+//
+// Its self-update hands over to an orchestrator or frees the container's name
+// for the replacement, whatever the no-restart configuration option says.
+//
+// Parameters:
+//   - log: Process logger.
+//   - ctx: Context for cancellation and timeouts.
+//   - sourceContainer: Watchtower's own container.
+//   - client: Container client for Docker operations.
+//   - config: Update options controlling restart and lifecycle hooks.
+//   - fields: Log fields that name the container and image.
+//
+// Returns:
+//   - container.ContainerID: ID of the new container, or empty when a step fails or the ephemeral
+//     orchestrator takes over.
+//   - bool: True when the Watchtower container keeps its "watchtower-old-" name, false otherwise.
+//   - error: Non-nil if the self-update fails, nil on success.
+func replaceWatchtower(
+	log *zerolog.Logger,
+	ctx context.Context,
+	sourceContainer *container.Container,
+	client Client,
+	config updateParams.Params,
+	fields map[string]any,
+) (container.ContainerID, bool, error) {
+	// The create and the start run on a detached context and finish even when
+	// a stop signal cancels the update.
+	detachedCtx, cancelDetached := context.WithTimeout(context.WithoutCancel(ctx), config.CreateStartTimeout())
+
+	defer cancelDetached()
+
+	// The opt-in ephemeral self-update hands the replacement to a short-lived
+	// orchestrator container. StartOrchestrator returns once the orchestrator
+	// has started, and the orchestrator then stops this process and replaces
+	// its container.
+	if config.EphemeralSelfUpdate {
+		log.Debug().
+			Fields(fields).
+			Msg("Using ephemeral self-update")
+
+		_, renamed, err := selfupdate.StartOrchestrator(log,
+			ctx,
+			client,
+			sourceContainer,
+			config,
+		)
+		if err != nil {
+			return "", false, err //nolint:wrapcheck // The orchestrator's error already names the step that failed.
+		}
+
+		// The health check and the post-update hook need the new container's
+		// ID, which this process never learns before the orchestrator stops
+		// it. The new Watchtower instance handles its own lifecycle.
+		return "", renamed, nil
+	}
+
+	predecessor, err := selfupdate.NewPredecessor(log, ctx, client, sourceContainer)
+	if err != nil {
+		return "", false, err //nolint:wrapcheck // The client's error already names the failed rename.
+	}
+
+	newContainerID, err := client.CreateContainer(detachedCtx, sourceContainer, sourceContainer.Name())
+	if err != nil {
+		log.Debug().
+			Err(err).
+			Fields(fields).
+			Msg("Failed to create container")
+
+		err = predecessor.Abort(ctx, client, "", config, err)
+
+		return "", predecessor.HasOldName(), err
 	}
 
 	if replacementStarts(sourceContainer, config) {
@@ -930,7 +988,7 @@ func restartStaleContainer(
 
 // shouldRecreate reports whether the restart phase should recreate a container.
 //
-// A container the stop phase stopped and removed needs recreating. So does
+// A container that stepped aside in the stop phase needs recreating. So does
 // Watchtower's own container, which the stop phase leaves running for its
 // self-update to replace. A rebound Watchtower container whose network
 // container is in the restart list should wait until that container's
@@ -939,7 +997,7 @@ func restartStaleContainer(
 //
 // Parameters:
 //   - c: A container marked for restart.
-//   - wasStopped: Whether the stop phase stopped and removed the container.
+//   - wasStopped: Whether the container stepped aside in the stop phase.
 //   - containers: The containers being restarted.
 //   - restarted: The containers whose replacement the restart phase has
 //     started so far.

@@ -92,7 +92,7 @@ When a writable mount sits above the labeled path, Watchtower reads the file out
 Watchtower reads labeled files while the old container is still running and writes them afterwards, so the two moments are never the same instant.
 
 The write lands in the mount rather than in the container's own filesystem, and removing the container does not undo it.
-If the update fails after the file is written, the mount keeps that content even though no container is running.
+If the update fails after Watchtower writes the file, the mount keeps that content. The old container then sees that content too, while it keeps running or after Watchtower restores it. Watchtower can't restore a container that Docker deleted when it stopped.
 Use a [named volume](https://docs.docker.com/engine/storage/volumes/){target="_blank" rel="noopener noreferrer"} or a bind mount that you control if another process also writes to the same path, and avoid labeling a file that must never be rewritten.
 
 ### Skipped
@@ -120,9 +120,7 @@ Watchtower copies labeled files in two phases and a failure in either one stops 
 | The file is larger than 1 MiB | The file exceeds the per-file cap. |
 | The archive is unsafe | The archive contains traversal entries, extra members, or special file types. |
 
-**After the container is stopped.** Watchtower writes the files into the replacement container. A failure here discards the replacement, and the container is not recreated for that cycle.
-
-For a container whose network other containers join, Watchtower writes the files into the replacement before it stops the container, so a file under a mount stays in the mount even when the update is undone (see [Linked Containers](../linked-containers/index.md)).
+**When Watchtower creates the replacement.** Watchtower writes the files into the replacement container. It creates the replacement before the old container stops, unless the replacement waits for another container's replacement (see [Replacements](../../configuration/update-behavior/index.md#replacements)). A failure here discards the replacement, and the old container keeps running or starts again, so Watchtower doesn't update it that cycle. A running container with the Docker `AutoRemove` option is the exception when its replacement waits for another container's replacement. Docker deletes it when it stops, before Watchtower writes the files, so Watchtower can't start it again.
 
 | Condition | Why |
 | --- | --- |

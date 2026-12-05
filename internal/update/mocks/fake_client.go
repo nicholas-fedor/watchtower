@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -60,6 +61,7 @@ type TestData struct {
 	FailedImageIDs             []container.ImageID                            // List of image IDs that should fail removal.
 	StopOrder                  []string                                       // Order in which containers were stopped.
 	CreateOrder                []string                                       // Order in which containers were created.
+	StartOrder                 []string                                       // Names of the containers started by ID, in start order.
 	// OperationOrder records client method names in call order for handoff sequencing assertions.
 	OperationOrder               []string
 	LastRestartPolicy            dockerContainer.RestartPolicy  // Last policy passed to SetRestartPolicy.
@@ -84,6 +86,9 @@ type TestData struct {
 	ListNetworkDependentsCount   atomic.Int32                   // Number of times ListNetworkDependents was called.
 	LastCleanup                  bool                           // Last cleanup flag passed to CreateEphemeralOrchestrator.
 }
+
+// createdIDSuffix ends the ID of every container the fake creates.
+const createdIDSuffix = "-recreated"
 
 // recordOperation appends an operation name to OperationOrder for sequencing tests.
 //
@@ -218,6 +223,17 @@ func (client FakeClient) ListLabeledContainers(ctx context.Context, label string
 	return labeled, nil
 }
 
+// ListContainersNamed simulates listing the containers whose name matches a
+// pattern. It lists none, since the fake leaves no container under a
+// temporary name.
+func (client FakeClient) ListContainersNamed(ctx context.Context, _ string) ([]*container.Container, error) {
+	if err := client.checkContextCancellation(ctx); err != nil {
+		return nil, err
+	}
+
+	return nil, nil
+}
+
 // ListNetworkDependents returns the NetworkDependents in
 // TestData, or ListNetworkDependentsError.
 func (client FakeClient) ListNetworkDependents(
@@ -239,10 +255,23 @@ func (client FakeClient) ListNetworkDependents(
 
 // StopContainer simulates stopping a container by marking it in the Stopped map.
 // It records the container's ID as stopped, increments the StopContainerCount,
-// and returns nil for simplicity.
+// and returns nil for simplicity. A replacement the fake created stops without
+// counting toward StopContainerCount or the injected stop failures, so those
+// describe the containers a test lists.
 func (client FakeClient) StopContainer(ctx context.Context, c *container.Container, _ time.Duration) error {
-	client.TestData.StopContainerCount.Add(1)
 	client.TestData.recordOperation("StopContainer")
+
+	if strings.HasSuffix(string(c.ID()), createdIDSuffix) {
+		if err := client.checkContextCancellation(ctx); err != nil {
+			return err
+		}
+
+		client.Stopped[string(c.ID())] = true
+
+		return nil
+	}
+
+	client.TestData.StopContainerCount.Add(1)
 
 	if err := client.checkContextCancellation(ctx); err != nil {
 		return err
@@ -287,7 +316,11 @@ func (client FakeClient) IsContainerRunning(c *container.Container) bool {
 // Returns the configured CreateContainerError if set.
 // On success it returns a distinct container ID so callers can distinguish the
 // new instance from the source (required for self-update failure cleanup tests).
-func (client FakeClient) CreateContainer(ctx context.Context, c *container.Container) (container.ContainerID, error) {
+func (client FakeClient) CreateContainer(
+	ctx context.Context,
+	c *container.Container,
+	_ string,
+) (container.ContainerID, error) {
 	client.TestData.CreateContainerCount.Add(1)
 	client.TestData.CreateContainerCtx = ctx
 
@@ -301,7 +334,7 @@ func (client FakeClient) CreateContainer(ctx context.Context, c *container.Conta
 
 	client.TestData.CreateOrder = append(client.TestData.CreateOrder, c.Name())
 
-	newID := container.ContainerID(string(c.ID()) + "-recreated")
+	newID := container.ContainerID(string(c.ID()) + createdIDSuffix)
 	client.TestData.LastCreatedContainerID = newID
 
 	// Register a lookup entry so GetContainer(newID) succeeds for cleanup paths.
@@ -341,6 +374,8 @@ func (client FakeClient) StartContainerByID(ctx context.Context, containerID con
 	delete(client.Stopped, string(containerID))
 
 	if c, ok := client.TestData.ContainersByID[containerID]; ok {
+		client.TestData.StartOrder = append(client.TestData.StartOrder, c.Name())
+
 		if info := c.ContainerInfo(); info != nil && info.State != nil {
 			info.State.Running = true
 		}
@@ -351,7 +386,7 @@ func (client FakeClient) StartContainerByID(ctx context.Context, containerID con
 
 // RenameContainer simulates renaming a container, incrementing the RenameContainerCount.
 // It returns nil to indicate success without modifying any state.
-func (client FakeClient) RenameContainer(ctx context.Context, _ *container.Container, newName string) error {
+func (client FakeClient) RenameContainer(ctx context.Context, _ container.ContainerID, newName string) error {
 	client.TestData.RenameContainerCount.Add(1)
 	client.TestData.LastRenameTarget = newName
 	client.TestData.RenameTargets = append(client.TestData.RenameTargets, newName)

@@ -75,10 +75,14 @@ func TestUpdate_PostChecksTargetCurrentContainers(t *testing.T) {
 				afterUpdate = appContainer(newID)
 
 				client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{})
-				client.EXPECT().StopAndRemoveContainer(mock.Anything, scanned, mock.Anything).Return(nil).Once()
-				client.EXPECT().CreateContainer(mock.Anything, scanned).Return(container.ContainerID(newID), nil).Once()
+				client.EXPECT().CreateContainer(mock.Anything, scanned, scanned.ReplacementName()).
+					Return(container.ContainerID(newID), nil).Once()
+				client.EXPECT().StopContainer(mock.Anything, scanned, mock.Anything).Return(nil).Once()
+				client.EXPECT().RenameContainer(mock.Anything, scanned.ID(), scanned.ReplacedName()).Return(nil).Once()
+				client.EXPECT().RenameContainer(mock.Anything, container.ContainerID(newID), scanned.Name()).Return(nil).Once()
 				client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID(newID)).Return(nil).Once()
 				client.EXPECT().GetContainer(mock.Anything, container.ContainerID(newID)).Return(afterUpdate, nil)
+				client.EXPECT().RemoveContainer(mock.Anything, scanned).Return(nil).Once()
 			}
 
 			// The scan lists the container before the update, and the post-checks

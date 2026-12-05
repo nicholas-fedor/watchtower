@@ -1,0 +1,763 @@
+package restart
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/rs/zerolog"
+
+	cerrdefs "github.com/containerd/errdefs"
+
+	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
+	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
+	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
+	"github.com/nicholas-fedor/watchtower/internal/update/selfupdate"
+)
+
+// containerReplacement is the replacement of one container during an update.
+//
+// The container keeps its name and keeps running until it stops. It then
+// steps aside under its temporary name, and Watchtower removes it once its
+// replacement has started. Until that point, Watchtower undoes a failed
+// replacement and gives the container its name back. Docker deletes a running
+// container with the AutoRemove option when it stops, so Watchtower cannot
+// bring that one back.
+type containerReplacement struct {
+	// source is the container to replace.
+	source *container.Container
+	// newID is the replacement, empty while none exists.
+	newID container.ContainerID
+	// aside is the source's rename to its temporary name.
+	aside selfupdate.TemporaryRename
+	// joiners are the containers the update may recreate against the source.
+	joiners []*container.Container
+}
+
+// Errors for replacing a container.
+var (
+	// errNotRestored indicates that Watchtower could not restore a container after its replacement failed.
+	errNotRestored = errors.New("could not restore the container")
+	// errNameTaken indicates that the name of a container left under its temporary name belongs to a container
+	// that has started.
+	errNameTaken = errors.New("the name belongs to a container that has started")
+	// errReplacementKept indicates that Watchtower kept a replacement because Docker may still be removing the
+	// container whose stop failed.
+	errReplacementKept = errors.New("kept the replacement, since Docker may still be removing the container")
+	// errNameInOtherScope indicates that the name of a container left under its temporary name belongs to a
+	// container in another scope.
+	errNameInOtherScope = errors.New("the name belongs to a container in another scope")
+)
+
+// RecoverReplaced finishes or undoes what an interrupted update left behind
+// while it replaced containers.
+//
+// It lists the containers under a temporary name in every state, since a
+// container that steps aside has stopped. A container left under its
+// temporary name takes its name back when no container has that name or a
+// replacement that never started has it, which recovery removes first.
+// Before that, a stopped container that ran before the update starts again
+// under its temporary name, which records whether it ran. One that cannot
+// start keeps its temporary name for the next session. Recovery removes a
+// stopped container whose name a started replacement has, as the update would
+// have done next. A replacement that never started counts as one that took
+// over when the update leaves it stopped: under the no-restart option, and for
+// a container that was not running unless the revive-stopped option is on.
+// Recovery also removes a replacement that never started and still waits
+// under its own temporary name, while the container it replaces exists and
+// Docker is not removing it.
+//
+// Recovery skips containers outside the instance's scope. It also runs under
+// the monitor-only option, since it undoes a state Watchtower itself left.
+// Each later session tries again what recovery leaves.
+//
+// Parameters:
+//   - log: Session logger.
+//   - ctx: Context for the listing and the inspects.
+//   - client: Container client for Docker operations.
+//   - config: Update options holding the scope and the stop timeout.
+//
+// Returns:
+//   - bool: True when recovery tried to give a container its name back. The
+//     caller then lists the containers again, since its listing may show the
+//     container's joiners still bound to it under the temporary name.
+func RecoverReplaced(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	config updateParams.Params,
+) bool {
+	leftovers, err := client.ListContainersNamed(ctx, container.TemporaryNamePattern)
+	if err != nil {
+		log.Debug().Err(err).Msg("Failed to list containers an interrupted update may have left")
+
+		return false
+	}
+
+	scope := labels.NormalizeScope(config.Scope)
+	recovered := false
+
+	for _, c := range leftovers {
+		if c.NormalizedScope() != scope {
+			continue
+		}
+
+		if name, found := c.NameBeforeReplacement(); found {
+			recovered = recoverSource(log, ctx, client, c, name, config) || recovered
+
+			continue
+		}
+
+		if name, shortID, found := c.ReplacementOf(); found {
+			removeUnplacedReplacement(log, ctx, client, c, name, shortID)
+		}
+	}
+
+	return recovered
+}
+
+// newContainerReplacement returns the replacement of a container that still
+// has its own name.
+//
+// Parameters:
+//   - source: The container to replace.
+//   - containers: The containers in restart order, which the update may
+//     recreate against the source.
+//
+// Returns:
+//   - *containerReplacement: The replacement, with nothing created yet.
+func newContainerReplacement(source *container.Container, containers []*container.Container) *containerReplacement {
+	return &containerReplacement{source: source, aside: selfupdate.NewTemporaryRename(source), joiners: containers}
+}
+
+// create creates the source's replacement under the name passed in.
+//
+// The create keeps the values of the update's context but not its
+// cancellation, since a create cut short could leave a container with the
+// name. Its bound matches the start of a replacement.
+//
+// Parameters:
+//   - log: Logger with fields for the source.
+//   - ctx: The update's context.
+//   - client: Container client for Docker operations.
+//   - config: Update options holding the bound.
+//   - name: The replacement's name.
+//
+// Returns:
+//   - error: The client's error when the create fails.
+func (r *containerReplacement) create(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	config updateParams.Params,
+	name string,
+) error {
+	createCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.CreateStartTimeout())
+	defer cancel()
+
+	newID, err := client.CreateContainer(createCtx, r.source, name)
+	if err != nil {
+		log.Debug().Err(err).Msg("Failed to create container")
+
+		return err //nolint:wrapcheck // The client's error already names the failed create.
+	}
+
+	r.newID = newID
+
+	return nil
+}
+
+// stepAside stops the source and frees its name for the replacement.
+//
+// Docker deletes a running source with the AutoRemove option when it stops.
+// Before that stop, Watchtower confirms the source still exists and removes
+// the containers that stepped aside while they join it. Any other source
+// takes its temporary name after it stops, which keeps its name resolving to
+// it while it runs. A replacement created before the stop then takes the name.
+// The stop and the renames run to their end even when a stop signal cancels
+// the update, since Docker finishes a stop it has begun. The stop keeps the
+// values of the update's context and gets the longer of the configured and
+// the source's stop timeout, plus 30 seconds. The renames share a bound of the
+// stop timeout plus 30 seconds.
+//
+// On failure Watchtower removes the replacement and gives the source its name
+// back where it can. The caller then starts the source again. When Docker
+// deleted a source with the AutoRemove option during a failed stop, the
+// replacement takes over. When Docker may still be removing it, Watchtower
+// keeps the replacement under its temporary name.
+//
+// Parameters:
+//   - log: Logger with fields for the source.
+//   - ctx: The update's context.
+//   - client: Container client for Docker operations.
+//   - config: Update options holding the stop timeout.
+//   - stepped: The replacement of each container that stepped aside before
+//     the source.
+//
+// Returns:
+//   - error: Nil on success. A failed step returns the client's error, which
+//     counts as a skip when the source no longer exists.
+func (r *containerReplacement) stepAside(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	config updateParams.Params,
+	stepped map[container.ContainerID]*containerReplacement,
+) error {
+	gone := r.source.RemovedOnStop()
+
+	var err error
+	if gone {
+		err = r.stopAndRemove(log, ctx, client, config, stepped)
+	} else {
+		stopCtx, cancelStop := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedStopTimeout(r.source))
+		err = client.StopContainer(stopCtx, r.source, config.Timeout)
+
+		cancelStop()
+	}
+
+	if err != nil {
+		// The source kept its name, which leaves the discard no rename back
+		// to fail.
+		if !errors.Is(err, errReplacementKept) {
+			_ = r.discard(log, ctx, client, config)
+		}
+
+		return abandonStop(log, client, r.source, err, "Failed to stop container")
+	}
+
+	renameCtx, cancelRename := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedTimeout())
+	defer cancelRename()
+
+	if !gone {
+		err = r.aside.Rename(renameCtx, client, r.source.ReplacedName())
+		if err != nil {
+			_ = r.discard(log, ctx, client, config)
+
+			return abandonStop(log, client, r.source, err, "Failed to rename container aside for its replacement")
+		}
+	}
+
+	if r.newID == "" {
+		return nil
+	}
+
+	err = client.RenameContainer(renameCtx, r.newID, r.source.Name())
+	if err != nil {
+		log.Debug().Err(err).Msg("Failed to give the replacement the container's name")
+
+		// A source the daemon removed leaves its replacement as the last copy
+		// of its configuration.
+		if !gone {
+			err = errors.Join(err, r.discard(log, ctx, client, config))
+		}
+
+		return err
+	}
+
+	return nil
+}
+
+// restore undoes a failed replacement and gives the source back its name and
+// its running state.
+//
+// Watchtower removes the replacement and the source takes its name back. A
+// source that ran before the update starts again, under its temporary name
+// when the rename back fails. These steps keep the values of the update's
+// context but not its cancellation. The rename and the start each get the
+// stop timeout plus 30 seconds. A source without its temporary name no
+// longer exists, since Docker deleted it when it stopped or Watchtower removed
+// it as a joiner of such a container. Any replacement of it stays as the last
+// copy of its configuration.
+//
+// Parameters:
+//   - log: Logger with fields for the source.
+//   - ctx: The update's context.
+//   - client: Container client for Docker operations.
+//   - config: Update options. The removal waits up to the stop timeout.
+//   - cause: The error that failed the replacement.
+//
+// Returns:
+//   - error: cause, joined with the failed steps when Watchtower could not
+//     restore the source.
+func (r *containerReplacement) restore(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	config updateParams.Params,
+	cause error,
+) error {
+	if !r.aside.HasTemporaryName() {
+		return cause
+	}
+
+	restoreErr := errors.Join(
+		r.discard(log, ctx, client, config),
+		startAgain(ctx, r.source, client, config),
+	)
+	if restoreErr != nil {
+		return fmt.Errorf("%w, and %w: %w", cause, errNotRestored, restoreErr)
+	}
+
+	log.Debug().Msg("Restored container after its replacement failed")
+
+	return cause
+}
+
+// discard removes the replacement and gives the source its name back, without
+// starting it.
+//
+// When the rename back fails, the containers that join the source's network
+// join it by ID instead. Their replacements then find it under its temporary
+// name.
+//
+// Parameters:
+//   - log: Logger with fields for the source.
+//   - ctx: The update's context.
+//   - client: Container client for Docker operations.
+//   - config: Update options. The removal waits up to the stop timeout.
+//
+// Returns:
+//   - error: The client's error when the rename back fails.
+func (r *containerReplacement) discard(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	config updateParams.Params,
+) error {
+	newID := r.newID
+	r.newID = ""
+
+	err := r.aside.Rollback(log, ctx, client, newID, config)
+	if err != nil {
+		for _, joiner := range r.joiners {
+			if joiner.JoinsNetworkOf(r.source) {
+				joiner.SetNetworkContainer(string(r.source.ID()))
+			}
+		}
+	}
+
+	return err //nolint:wrapcheck // The client's error already names the failed rename.
+}
+
+// commit removes the source once its replacement has taken over.
+//
+// A source left after a failed removal keeps its temporary name, and a later
+// session removes it.
+//
+// Parameters:
+//   - log: Session logger.
+//   - ctx: The update's context.
+//   - client: Container client for Docker operations.
+//   - config: Update options holding the stop timeout.
+func (r *containerReplacement) commit(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	config updateParams.Params,
+) {
+	if r.newID == "" || !r.aside.HasTemporaryName() {
+		return
+	}
+
+	_ = r.remove(log, ctx, client, config, "Failed to remove container after its replacement took over")
+}
+
+// release removes the source after it stepped aside and before its
+// replacement takes over.
+//
+// The source then has no temporary name, which the restore and the commit
+// read as a source that no longer exists. A replacement created later comes
+// from the configuration the scan read.
+//
+// Parameters:
+//   - log: Session logger.
+//   - ctx: The update's context.
+//   - client: Container client for Docker operations.
+//   - config: Update options holding the stop timeout.
+func (r *containerReplacement) release(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	config updateParams.Params,
+) {
+	err := r.remove(log, ctx, client, config, "Failed to remove container that joins a container removed on stop")
+	if err != nil {
+		return
+	}
+
+	r.aside = selfupdate.NewTemporaryRename(r.source)
+}
+
+// remove removes the source with force.
+//
+// The removal keeps the values of the update's context but not its
+// cancellation and gets the stop timeout plus 30 seconds. A failed removal
+// logs the message passed in at debug level.
+//
+// Parameters:
+//   - log: Session logger.
+//   - ctx: The update's context.
+//   - client: Container client for Docker operations.
+//   - config: Update options holding the stop timeout.
+//   - failure: The debug message for a failed removal.
+//
+// Returns:
+//   - error: The client's error when the removal fails.
+func (r *containerReplacement) remove(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	config updateParams.Params,
+	failure string,
+) error {
+	removeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedTimeout())
+	defer cancel()
+
+	err := client.RemoveContainer(removeCtx, r.source)
+	if err != nil {
+		log.Debug().
+			Err(err).
+			Str("container", r.source.Name()).
+			Str("image", r.source.ImageName()).
+			Msg(failure)
+	}
+
+	return err //nolint:wrapcheck // The client's error already names the failed removal.
+}
+
+// stopAndRemove lets a source with the AutoRemove option go.
+//
+// Watchtower first removes the containers that stepped aside while they join
+// the source, innermost first. Their old copies cannot run once Docker deletes
+// the source, and Podman refuses to delete a container that another one joins.
+// Their replacements come from the configuration the scan read. Before
+// that removal, Watchtower confirms the source still exists, since a source
+// already gone leaves nothing to replace. The stop keeps the values of the
+// update's context and gets the longer of the configured and the source's
+// stop timeout, plus 30 seconds.
+//
+// Parameters:
+//   - log: Logger with fields for the source.
+//   - ctx: The update's context.
+//   - client: Container client for Docker operations.
+//   - config: Update options holding the stop timeout.
+//   - stepped: The replacement of each container that stepped aside before
+//     the source.
+//
+// Returns:
+//   - error: Nil once Docker deleted the source. A source gone before the stop
+//     returns the client's not-found error. A failed stop of a source that can
+//     start again returns the client's error. When Docker may still be
+//     removing the source, the error wraps errReplacementKept and the
+//     replacement stays.
+func (r *containerReplacement) stopAndRemove(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	config updateParams.Params,
+	stepped map[container.ContainerID]*containerReplacement,
+) error {
+	steppedAside := func(member *container.Container) bool {
+		_, ok := stepped[member.ID()]
+
+		return ok
+	}
+
+	joiners := joinersOf(r.source, r.joiners, steppedAside)
+	if len(joiners) > 0 {
+		_, err := r.inspect(ctx, client, config)
+		if err != nil {
+			return err
+		}
+
+		for _, joiner := range slices.Backward(joiners) {
+			stepped[joiner.ID()].release(log, ctx, client, config)
+		}
+	}
+
+	stopCtx, cancelStop := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedStopTimeout(r.source))
+	defer cancelStop()
+
+	err := client.StopAndRemoveContainer(stopCtx, r.source, config.Timeout)
+	if err == nil || cerrdefs.IsNotFound(err) {
+		return err //nolint:wrapcheck // The client's error already names the missing container.
+	}
+
+	// Docker may delete the source although its stop failed, or still be
+	// removing it.
+	current, inspectErr := r.inspect(ctx, client, config)
+
+	switch {
+	case cerrdefs.IsNotFound(inspectErr):
+		return nil
+	case inspectErr != nil:
+		return fmt.Errorf("%w: %w", errReplacementKept, errors.Join(err, inspectErr))
+	case current.IsBeingRemoved():
+		return fmt.Errorf("%w: %w", errReplacementKept, err)
+	default:
+		return err //nolint:wrapcheck // The client's error already names the failed stop.
+	}
+}
+
+// inspect reads the source's current state.
+//
+// The inspect keeps the values of the update's context but not its
+// cancellation and gets the stop timeout plus 30 seconds, since a stop that
+// ran out of time has used up its own bound.
+//
+// Parameters:
+//   - ctx: The update's context.
+//   - client: Container client for Docker operations.
+//   - config: Update options holding the stop timeout.
+//
+// Returns:
+//   - *container.Container: The source as the daemon reports it.
+//   - error: The client's error when the inspect fails.
+func (r *containerReplacement) inspect(
+	ctx context.Context,
+	client Client,
+	config updateParams.Params,
+) (*container.Container, error) {
+	inspectCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedTimeout())
+	defer cancel()
+
+	return client.GetContainer(inspectCtx, r.source.ID()) //nolint:wrapcheck // The client's error already names the failed inspect.
+}
+
+// createsEarly reports whether Watchtower can create a container's
+// replacement while the container still runs.
+//
+// The daemon binds a replacement to the containers its configuration refers
+// to when it creates it. A replacement that refers to a container recreated
+// before it waits until that container's replacement exists.
+//
+// Parameters:
+//   - c: The container to replace.
+//   - containers: The containers in restart order, including the one to replace.
+//
+// Returns:
+//   - bool: True unless the replacement refers to a container recreated
+//     before it.
+func createsEarly(c *container.Container, containers []*container.Container) bool {
+	before := containers[:max(slices.Index(containers, c), 0)]
+
+	return !slices.ContainsFunc(c.CreateConfigTargets(before), (*container.Container).ToRestart)
+}
+
+// commitAll removes each container whose replacement took over, in reverse
+// restart order. A container that joins another container's network then goes
+// before that container, as Podman requires.
+//
+// Parameters:
+//   - log: Session logger.
+//   - ctx: The update's context.
+//   - containers: The containers in restart order.
+//   - stepped: The replacement of each container that stepped aside.
+//   - client: Container client for Docker operations.
+//   - config: Update options holding the stop timeout.
+func commitAll(
+	log *zerolog.Logger,
+	ctx context.Context,
+	containers []*container.Container,
+	stepped map[container.ContainerID]*containerReplacement,
+	client Client,
+	config updateParams.Params,
+) {
+	for _, c := range slices.Backward(containers) {
+		if r, ok := stepped[c.ID()]; ok {
+			r.commit(log, ctx, client, config)
+		}
+	}
+}
+
+// recoverSource settles a container an interrupted update left under its
+// temporary name.
+//
+// Parameters:
+//   - log: Session logger.
+//   - ctx: Context for the inspects.
+//   - client: Container client for Docker operations.
+//   - c: The container under its temporary name.
+//   - name: The container's own name.
+//   - config: Update options holding the stop timeout and the no-restart
+//     option.
+//
+// Returns:
+//   - bool: True when recovery tried to give the container its name back.
+func recoverSource(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	c *container.Container,
+	name string,
+	config updateParams.Params,
+) bool {
+	clogVal := log.With().
+		Str("container", name).
+		Str("id", c.ID().ShortID()).
+		Logger()
+	clog := &clogVal
+
+	replacementID, err := leftReplacement(ctx, client, c, name)
+
+	// A replacement the update meant to leave stopped took over although it
+	// never started. The update leaves every replacement stopped under the
+	// no-restart option, and the replacement of a container that was not
+	// running unless the revive-stopped option is on.
+	if err == nil && replacementID != "" &&
+		(config.NoRestart || (c.StoppedBeforeReplacement() && !config.ReviveStopped)) {
+		err = errNameTaken
+	}
+
+	switch {
+	case errors.Is(err, errNameTaken) && !c.IsRunning():
+		err = client.RemoveContainer(ctx, c)
+		if err != nil {
+			clog.Debug().Err(err).Msg("Failed to remove container whose replacement took over")
+
+			return false
+		}
+
+		clog.Debug().Msg("Removed container whose replacement took over")
+
+		return false
+	case err != nil:
+		clog.Debug().Err(err).Msg("Leaving container under its temporary name")
+
+		return false
+	}
+
+	// A container that ran before the update starts before it takes its name
+	// back. After a failed start it keeps its temporary name, and the next
+	// session tries again.
+	if !c.IsRunning() && !c.StoppedBeforeReplacement() {
+		startCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedTimeout())
+		defer cancel()
+
+		err = client.StartContainerByID(startCtx, c.ID())
+		if err != nil {
+			clog.Warn().Err(err).Msg(logging.RestoredContainerNotStarted)
+
+			return false
+		}
+	}
+
+	rename := selfupdate.ResumeRename(c, name)
+
+	// A failed rollback may still have removed the replacement.
+	err = rename.Rollback(clog, ctx, client, replacementID, config)
+	if err != nil {
+		clog.Warn().Err(err).Msg(logging.ReplacedNameNotRestored)
+
+		return true
+	}
+
+	clog.Info().Msg(logging.ReplacedNameRestored)
+
+	return true
+}
+
+// removeUnplacedReplacement removes a replacement that an interrupted update
+// created and never started, while the container it replaces exists.
+//
+// Recovery keeps a replacement whose container no longer exists or that
+// Docker is removing, since it may be the last copy of that container's
+// configuration.
+//
+// Parameters:
+//   - log: Session logger.
+//   - ctx: Context for the inspect and the removal.
+//   - client: Container client for Docker operations.
+//   - c: The replacement under its temporary name.
+//   - name: The replaced container's own name.
+//   - shortID: The replaced container's short ID.
+func removeUnplacedReplacement(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	c *container.Container,
+	name, shortID string,
+) {
+	clogVal := log.With().
+		Str("container", name).
+		Str("new_id", c.ID().ShortID()).
+		Logger()
+	clog := &clogVal
+
+	if !c.IsCreated() {
+		clog.Debug().Msg("Leaving a replacement that has started")
+
+		return
+	}
+
+	source, err := client.GetContainer(ctx, container.ContainerID(shortID))
+	if err != nil {
+		clog.Debug().Err(err).Msg("Leaving a replacement whose container cannot be inspected")
+
+		return
+	}
+
+	ownName, _ := source.NameBeforeReplacement()
+
+	if source.ID().ShortID() != shortID || ownName != name || source.IsBeingRemoved() {
+		clog.Debug().Msg("Leaving a replacement whose container is gone")
+
+		return
+	}
+
+	err = client.RemoveContainer(ctx, c)
+	if err != nil {
+		clog.Debug().Err(err).Msg("Failed to remove replacement an interrupted update left")
+
+		return
+	}
+
+	clog.Debug().Msg("Removed replacement an interrupted update left")
+}
+
+// leftReplacement returns the replacement that took the name of a container
+// an interrupted update left under its temporary name.
+//
+// A container in another scope that has the name belongs to another
+// Watchtower instance, so recovery leaves both containers alone.
+//
+// Parameters:
+//   - ctx: Context for the inspect.
+//   - client: Container client for Docker operations.
+//   - c: The container under its temporary name.
+//   - name: The container's own name.
+//
+// Returns:
+//   - container.ContainerID: The replacement that never started, or empty
+//     when no container has the name.
+//   - error: errNameTaken when a container that has started has the name and
+//     errNameInOtherScope when a container in another scope has it. A failed
+//     inspect returns its own error.
+func leftReplacement(
+	ctx context.Context,
+	client Client,
+	c *container.Container,
+	name string,
+) (container.ContainerID, error) {
+	holder, err := client.GetContainer(ctx, container.ContainerID(name))
+
+	switch {
+	case cerrdefs.IsNotFound(err):
+		return "", nil
+	case err != nil:
+		return "", err //nolint:wrapcheck // The client's error already names the failed inspect.
+	case holder.Name() != name:
+		// The daemon resolves a name before an ID prefix, so a match by
+		// prefix means no container has the name.
+		return "", nil
+	case holder.NormalizedScope() != c.NormalizedScope():
+		return "", errNameInOtherScope
+	case !holder.IsCreated():
+		return "", errNameTaken
+	default:
+		return holder.ID(), nil
+	}
+}
