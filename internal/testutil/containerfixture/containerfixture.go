@@ -326,6 +326,20 @@ func WithNetworkMode(mode string) Update {
 	}
 }
 
+// WithResolvConfPath sets the host path of the resolv.conf the container
+// mounts.
+//
+// Parameters:
+//   - path: Host path of the resolv.conf.
+//
+// Returns:
+//   - Update: Function to set ResolvConfPath in the container inspect data.
+func WithResolvConfPath(path string) Update {
+	return func(c *dockerContainer.InspectResponse, _ *dockerImage.InspectResponse) {
+		c.ResolvConfPath = path
+	}
+}
+
 // WithNetworkSettings sets network settings for the mock container.
 //
 // Parameters:
