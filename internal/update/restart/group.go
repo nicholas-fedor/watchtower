@@ -221,7 +221,7 @@ func stopNetworkGroup(
 		return
 	}
 
-	replacement, err := prepareReplacement(log, ctx, head, containers, client, config)
+	replacement, err := prepareReplacement(log, ctx, head, containers, client, config, stepped)
 	if err != nil {
 		failed[head.ID()] = err
 		keepMembers(group, failed, stepped)
@@ -260,7 +260,7 @@ func stopNetworkGroup(
 		return
 	}
 
-	err = replacement.stepAside(clog, ctx, client, config, stepped)
+	err = replacement.stepAside(clog, ctx, client, config)
 	if err != nil {
 		failed[head.ID()] = err
 

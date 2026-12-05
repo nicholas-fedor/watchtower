@@ -246,14 +246,12 @@ func performRollingRestart(
 			}
 
 			err := replaceContainer(log, ctx, c, replacement, client, config, cleanupImageInfos, progress)
-			if err != nil {
-				failed[c.ID()] = err
-
-				continue
+			if replacementRuns(c, config, err) {
+				restarted = append(restarted, c)
 			}
 
-			if replacementStarts(c, config) {
-				restarted = append(restarted, c)
+			if err != nil {
+				failed[c.ID()] = err
 			}
 		}
 
@@ -266,6 +264,10 @@ func performRollingRestart(
 // replaceContainer recreates and starts one container of a rolling restart,
 // then waits for it to become healthy.
 //
+// When its replacement fails and Watchtower recreates it against the
+// replacement of the container whose network it joins, the rolling restart
+// waits for the recreated container in the same way.
+//
 // Parameters:
 //   - log: Process logger.
 //   - ctx: Context for cancellation and timeouts.
@@ -277,7 +279,9 @@ func performRollingRestart(
 //   - progress: Progress tracker to update with new container IDs.
 //
 // Returns:
-//   - error: Non-nil when the container could not be recreated or started.
+//   - error: Non-nil when the container's update failed, also when
+//     Watchtower recreated the container against the replacement of the
+//     container whose network it joins.
 func replaceContainer(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -304,11 +308,15 @@ func replaceContainer(
 		client,
 		config,
 	)
-	if err != nil {
+
+	switch {
+	case err == nil:
+		recordReplacement(log, c, newContainerID, renamed, cleanupImageInfos, progress)
+	case errors.Is(err, errRejoined):
+		newContainerID = replacement.newID
+	default:
 		return err
 	}
-
-	recordReplacement(log, c, newContainerID, renamed, cleanupImageInfos, progress)
 
 	// Wait for the container to become healthy if it has a health check.
 	// An ephemeral self-update returns no container ID, because the
@@ -330,7 +338,7 @@ func replaceContainer(
 		}
 	}
 
-	return nil
+	return err
 }
 
 // recordReplacement records a container's replacement in progress and adds
@@ -562,14 +570,14 @@ func stopStaleContainer(
 	config updateParams.Params,
 	stepped map[container.ContainerID]*containerReplacement,
 ) (*containerReplacement, error) {
-	replacement, err := prepareReplacement(log, ctx, c, containers, client, config)
+	replacement, err := prepareReplacement(log, ctx, c, containers, client, config, stepped)
 	if err != nil {
 		return nil, err
 	}
 
 	clogVal := log.With().Str("container", c.Name()).Str("image", c.ImageName()).Logger()
 
-	err = replacement.stepAside(&clogVal, ctx, client, config, stepped)
+	err = replacement.stepAside(&clogVal, ctx, client, config)
 	if err != nil {
 		return nil, err
 	}
@@ -592,6 +600,8 @@ func stopStaleContainer(
 //   - containers: The containers in restart order, including the one to replace.
 //   - client: Container client for Docker operations.
 //   - config: Update options specifying lifecycle hooks.
+//   - stepped: The replacement of each container that steps aside in the same
+//     stop phase.
 //
 // Returns:
 //   - *containerReplacement: The container's replacement, created when it
@@ -605,6 +615,7 @@ func prepareReplacement(
 	containers []*container.Container,
 	client Client,
 	config updateParams.Params,
+	stepped map[container.ContainerID]*containerReplacement,
 ) (*containerReplacement, error) {
 	clogVal := log.With().Str("container", c.Name()).Str("image", c.ImageName()).Logger()
 	clog := &clogVal
@@ -616,7 +627,7 @@ func prepareReplacement(
 		return nil, err
 	}
 
-	replacement := newContainerReplacement(c, containers)
+	replacement := newContainerReplacement(c, containers, stepped)
 
 	if createsEarly(c, containers) {
 		err = replacement.create(clog, ctx, client, config, c.ReplacementName())
@@ -815,14 +826,14 @@ func restartContainersInSortedOrder(
 		}
 
 		newContainerID, renamed, err := restartStaleContainer(log, ctx, c, replacement, client, config)
+		if replacementRuns(c, config, err) {
+			restarted = append(restarted, c)
+		}
+
 		if err != nil {
 			failed[c.ID()] = err
 
 			continue
-		}
-
-		if replacementStarts(c, config) {
-			restarted = append(restarted, c)
 		}
 
 		recordReplacement(log, c, newContainerID, renamed, cleanupImageInfos, progress)
@@ -1021,6 +1032,26 @@ func shouldRecreate(c *container.Container, wasStopped bool, containers, restart
 	// container did not restart would rejoin the same namespace or fail to
 	// find that container.
 	return slices.ContainsFunc(restarted, c.JoinsNetworkOf) || !slices.ContainsFunc(containers, c.JoinsNetworkOf)
+}
+
+// replacementRuns reports whether a container the restart phase recreated
+// still runs afterward.
+//
+// When the replacement of a container fails after the replacement of the
+// container whose network it joins took over, Watchtower recreates it against
+// that replacement. The recreated container runs although the update failed,
+// so the containers that join it follow it as they follow a replacement that
+// started.
+//
+// Parameters:
+//   - c: The container the restart phase recreated.
+//   - config: Update options controlling restart behavior.
+//   - err: The error the recreation returned.
+//
+// Returns:
+//   - bool: True when the replacement or its recreation started.
+func replacementRuns(c *container.Container, config updateParams.Params, err error) bool {
+	return (err == nil || errors.Is(err, errRejoined)) && replacementStarts(c, config)
 }
 
 // runsUpdateHooks reports whether a container's pre- and post-update hooks
