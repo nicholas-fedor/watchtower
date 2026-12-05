@@ -520,14 +520,14 @@ func TestReplacement_restoreJoiner(t *testing.T) {
 	cause := errors.New("start failed")
 	createErr := errors.New("create failed")
 
-	// setup returns the replacement of a joiner of the vpn container that
-	// stepped aside, with vpnReplacement as the ID of the replacement that
-	// took over from the vpn container.
+	// setup returns the replacement of a joiner that stepped aside, with
+	// joinedReplacement as the ID of the replacement that took over from the
+	// container it joins.
 	setup := func(
 		t *testing.T,
 		client *mockRestart.MockClient,
 		running bool,
-		vpnReplacement container.ContainerID,
+		joinedReplacement container.ContainerID,
 	) *containerReplacement {
 		t.Helper()
 
@@ -537,7 +537,7 @@ func TestReplacement_restoreJoiner(t *testing.T) {
 
 		vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"))
 		provider := newContainerReplacement(vpn, nil, nil)
-		provider.newID = vpnReplacement
+		provider.newID = joinedReplacement
 
 		r.stepped = map[container.ContainerID]*containerReplacement{vpn.ID(): provider, r.source.ID(): r}
 
