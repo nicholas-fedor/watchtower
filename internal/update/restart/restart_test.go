@@ -2470,6 +2470,69 @@ func TestReplacementRuns(t *testing.T) {
 	}
 }
 
+// TestReplaceContainer_rejoined verifies that a rolling restart waits on the
+// health check of a container recreated against the replacement of the
+// container whose network it joins. The wait matches the one for a
+// replacement that started, and the result still reports the failed update.
+// Watchtower doesn't wait for a recreated container left stopped, and the
+// strict mock fails on any other wait.
+func TestReplaceContainer_rejoined(t *testing.T) {
+	t.Parallel()
+
+	startErr := errors.New("start failed")
+
+	for _, running := range []bool{true, false} {
+		t.Run(fmt.Sprintf("running=%t", running), func(t *testing.T) {
+			t.Parallel()
+
+			client := mockRestart.NewMockClient(t)
+			r := steppedAside(t, client, "",
+				containerfixture.WithNetworkMode("container:vpn"),
+				containerfixture.WithContainerState(dockerContainer.State{Running: running}))
+			r.source.SetStale(true)
+
+			vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"))
+			provider := newContainerReplacement(vpn, nil, nil)
+			provider.newID = "new-vpn"
+			r.stepped = map[container.ContainerID]*containerReplacement{vpn.ID(): provider, r.source.ID(): r}
+
+			// A stopped container's replacement never starts. Its create alone
+			// fails it.
+			created, createErr := container.ContainerID("new-app"), error(nil)
+			if !running {
+				created, createErr = "", errors.New("create failed")
+			}
+
+			calls := []*mock.Call{client.EXPECT().CreateContainer(liveContext, r.source, "app").Return(created, createErr).Once()}
+			if running {
+				calls = append(calls, client.EXPECT().StartContainerByID(liveContext, container.ContainerID("new-app")).Return(startErr).Once())
+				calls = append(calls, expectReplacementRemoved(client, "new-app")...)
+			}
+
+			calls = append(calls,
+				client.EXPECT().SnapshotCopyFiles(liveContext, r.source).Return(nil).Once(),
+				client.EXPECT().CreateContainer(liveContext, r.source, "app").Return("rejoined-app", nil).Once(),
+			)
+			if running {
+				calls = append(calls,
+					client.EXPECT().StartContainerByID(liveContext, container.ContainerID("rejoined-app")).Return(nil).Once(),
+					client.EXPECT().WaitForContainerHealthy(mock.Anything, container.ContainerID("rejoined-app"), mock.Anything).
+						Return(nil).Once(),
+				)
+			}
+
+			mock.InOrder(calls...)
+
+			var images []cleanup.RemovedImageInfo
+
+			err := replaceContainer(newTestLogger(t), t.Context(), r.source, r, client, updateParams.Params{}, &images, nil)
+
+			require.ErrorIs(t, err, errRejoined)
+			assert.Empty(t, images)
+		})
+	}
+}
+
 // rebound returns a rebound container named name, with the ID name-id, that
 // joins the network namespace of the container named provider.
 func rebound(name, provider string, updates ...containerfixture.Update) *container.Container {

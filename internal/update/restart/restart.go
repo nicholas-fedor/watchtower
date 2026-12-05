@@ -264,6 +264,10 @@ func performRollingRestart(
 // replaceContainer recreates and starts one container of a rolling restart,
 // then waits for it to become healthy.
 //
+// When its replacement fails and Watchtower recreates it against the
+// replacement of the container whose network it joins, the rolling restart
+// waits for the recreated container in the same way.
+//
 // Parameters:
 //   - log: Process logger.
 //   - ctx: Context for cancellation and timeouts.
@@ -275,7 +279,9 @@ func performRollingRestart(
 //   - progress: Progress tracker to update with new container IDs.
 //
 // Returns:
-//   - error: Non-nil when the container could not be recreated or started.
+//   - error: Non-nil when the container's update failed, also when
+//     Watchtower recreated the container against the replacement of the
+//     container whose network it joins.
 func replaceContainer(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -302,11 +308,15 @@ func replaceContainer(
 		client,
 		config,
 	)
-	if err != nil {
+
+	switch {
+	case err == nil:
+		recordReplacement(log, c, newContainerID, renamed, cleanupImageInfos, progress)
+	case errors.Is(err, errRejoined):
+		newContainerID = replacement.newID
+	default:
 		return err
 	}
-
-	recordReplacement(log, c, newContainerID, renamed, cleanupImageInfos, progress)
 
 	// Wait for the container to become healthy if it has a health check.
 	// An ephemeral self-update returns no container ID, because the
@@ -328,7 +338,7 @@ func replaceContainer(
 		}
 	}
 
-	return nil
+	return err
 }
 
 // recordReplacement records a container's replacement in progress and adds
