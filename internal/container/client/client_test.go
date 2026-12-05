@@ -548,6 +548,33 @@ func TestClient(t *testing.T) {
 		})
 	})
 
+	t.Run("removing a container that does not run", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("removes it without force", func(t *testing.T) {
+			t.Parallel()
+
+			api := newDockerAPI(t)
+			api.EXPECT().ContainerRemove(mock.Anything, mockContainerID, dockerClient.ContainerRemoveOptions{}).
+				Return(dockerClient.ContainerRemoveResult{}, nil).Once()
+
+			err := (&Client{log: newTestLogger(t), api: api}).RemoveStoppedContainer(t.Context(), modelfixture.Container())
+			require.NoError(t, err)
+		})
+
+		t.Run("removes its anonymous volumes with remove-volumes", func(t *testing.T) {
+			t.Parallel()
+
+			api := newDockerAPI(t)
+			api.EXPECT().ContainerRemove(mock.Anything, mockContainerID, dockerClient.ContainerRemoveOptions{RemoveVolumes: true}).
+				Return(dockerClient.ContainerRemoveResult{}, nil).Once()
+
+			err := (&Client{log: newTestLogger(t), api: api, RemoveVolumes: true}).
+				RemoveStoppedContainer(t.Context(), modelfixture.Container())
+			require.NoError(t, err)
+		})
+	})
+
 	t.Run("listing containers", func(t *testing.T) {
 		t.Parallel()
 

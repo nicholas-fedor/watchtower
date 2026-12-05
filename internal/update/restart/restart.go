@@ -35,6 +35,9 @@ type Client interface {
 	StopAndRemoveContainer(ctx context.Context, target *container.Container, timeout time.Duration) error
 	// RemoveContainer removes the container with force.
 	RemoveContainer(ctx context.Context, target *container.Container) error
+	// RemoveStoppedContainer removes the container unless it runs. A
+	// container already gone counts as removed.
+	RemoveStoppedContainer(ctx context.Context, target *container.Container) error
 	// CreateContainer creates a container from the target's configuration
 	// and gives it the name passed in, without starting it. It returns the
 	// new container's ID.

@@ -44,8 +44,8 @@ var (
 	// errNotRestored indicates that Watchtower could not restore a container after its replacement failed.
 	errNotRestored = errors.New("could not restore the container")
 	// errNameTaken indicates that the name of a container left under its temporary name belongs to a container
-	// that has started.
-	errNameTaken = errors.New("the name belongs to a container that has started")
+	// that recovery leaves in place.
+	errNameTaken = errors.New("another container holds the name")
 	// errReplacementKept indicates that Watchtower kept a replacement because Docker may still be removing the
 	// container whose stop failed.
 	errReplacementKept = errors.New("kept the replacement, since Docker may still be removing the container")
@@ -63,21 +63,24 @@ var (
 // It lists the containers under a temporary name in every state, since a
 // container that steps aside has stopped. A container left under its
 // temporary name takes its name back when no container has that name or a
-// replacement that never started has it, which recovery removes first.
-// Before that, a stopped container that ran before the update starts again
-// under its temporary name, which records whether it ran. One that cannot
-// start keeps its temporary name for the next session. Recovery removes a
-// stopped container whose name a started replacement has, as the update would
-// have done next. A replacement that never started counts as one that took
-// over when the update leaves it stopped: under the no-restart option, and for
-// a container that was not running unless the revive-stopped option is on.
+// replacement that never started has it, which recovery removes first. A
+// stopped container that ran before the update then starts again before it
+// takes the name back, while its temporary name still records that it ran.
+// One that cannot start keeps its temporary name for the next session.
+// Recovery removes a stopped container whose name a started replacement has,
+// as the update would have done next. A replacement that never started counts
+// as one that took over when the update leaves it stopped: under the
+// no-restart option, and for a container that was not running unless the
+// revive-stopped option is on.
 // Recovery also removes a replacement that never started and still waits
 // under its own temporary name, while the container it replaces exists and
 // Docker is not removing it.
 //
 // Recovery skips containers outside the instance's scope. It also runs under
 // the monitor-only option, since it undoes a state Watchtower itself left.
-// Each later session tries again what recovery leaves.
+// It never forces a removal. The daemon then refuses to remove a container
+// that started after the listing or the inspect. Each later session tries
+// again what recovery leaves.
 //
 // Parameters:
 //   - log: Session logger.
@@ -86,9 +89,11 @@ var (
 //   - config: Update options holding the scope and the stop timeout.
 //
 // Returns:
-//   - bool: True when recovery tried to give a container its name back. The
-//     caller then lists the containers again, since its listing may show the
-//     container's joiners still bound to it under the temporary name.
+//   - bool: True when recovery removed a replacement that had a container's
+//     name or tried to give a container its name back. The caller then lists
+//     the containers again, since its listing may show the removed
+//     replacement or the container's joiners still bound to it under the
+//     temporary name.
 func RecoverReplaced(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -695,7 +700,8 @@ func commitAll(
 //     option.
 //
 // Returns:
-//   - bool: True when recovery tried to give the container its name back.
+//   - bool: True when recovery removed the replacement that had the
+//     container's name or tried to give the container its name back.
 func recoverSource(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -710,20 +716,20 @@ func recoverSource(
 		Logger()
 	clog := &clogVal
 
-	replacementID, err := leftReplacement(ctx, client, c, name)
+	holder, err := leftReplacement(ctx, client, c, name)
 
 	// A replacement the update meant to leave stopped took over although it
 	// never started. The update leaves every replacement stopped under the
 	// no-restart option, and the replacement of a container that was not
 	// running unless the revive-stopped option is on.
-	if err == nil && replacementID != "" &&
+	if err == nil && holder != nil &&
 		(config.NoRestart || (c.StoppedBeforeReplacement() && !config.ReviveStopped)) {
 		err = errNameTaken
 	}
 
 	switch {
 	case errors.Is(err, errNameTaken) && !c.IsRunning():
-		err = client.RemoveContainer(ctx, c)
+		err = client.RemoveStoppedContainer(ctx, c)
 		if err != nil {
 			clog.Debug().Err(err).Msg("Failed to remove container whose replacement took over")
 
@@ -739,6 +745,17 @@ func recoverSource(
 		return false
 	}
 
+	// A replacement started since the inspect keeps the name. Recovery then
+	// leaves the container alone rather than start a second copy of it.
+	if holder != nil {
+		err = client.RemoveStoppedContainer(ctx, holder)
+		if err != nil {
+			clog.Warn().Err(err).Msg(logging.ReplacedNameNotRestored)
+
+			return false
+		}
+	}
+
 	// A container that ran before the update starts before it takes its name
 	// back. After a failed start it keeps its temporary name, and the next
 	// session tries again.
@@ -750,14 +767,13 @@ func recoverSource(
 		if err != nil {
 			clog.Warn().Err(err).Msg(logging.RestoredContainerNotStarted)
 
-			return false
+			return holder != nil
 		}
 	}
 
 	rename := selfupdate.ResumeRename(c, name)
 
-	// A failed rollback may still have removed the replacement.
-	err = rename.Rollback(clog, ctx, client, replacementID, config)
+	err = rename.Rollback(clog, ctx, client, "", config)
 	if err != nil {
 		clog.Warn().Err(err).Msg(logging.ReplacedNameNotRestored)
 
@@ -817,7 +833,7 @@ func removeUnplacedReplacement(
 		return
 	}
 
-	err = client.RemoveContainer(ctx, c)
+	err = client.RemoveStoppedContainer(ctx, c)
 	if err != nil {
 		clog.Debug().Err(err).Msg("Failed to remove replacement an interrupted update left")
 
@@ -830,8 +846,9 @@ func removeUnplacedReplacement(
 // leftReplacement returns the replacement that took the name of a container
 // an interrupted update left under its temporary name.
 //
-// A container in another scope that has the name belongs to another
-// Watchtower instance, so recovery leaves both containers alone.
+// Any container in the created state that has the name counts as the
+// replacement. A container in another scope that has the name belongs to
+// another Watchtower instance, so recovery leaves both containers alone.
 //
 // Parameters:
 //   - ctx: Context for the inspect.
@@ -840,9 +857,9 @@ func removeUnplacedReplacement(
 //   - name: The container's own name.
 //
 // Returns:
-//   - container.ContainerID: The replacement that never started, or empty
-//     when no container has the name.
-//   - error: errNameTaken when a container that has started has the name and
+//   - *container.Container: The replacement that never started, or nil when
+//     no container has the name.
+//   - error: errNameTaken when a container in another state has the name and
 //     errNameInOtherScope when a container in another scope has it. A failed
 //     inspect returns its own error.
 func leftReplacement(
@@ -850,23 +867,24 @@ func leftReplacement(
 	client Client,
 	c *container.Container,
 	name string,
-) (container.ContainerID, error) {
+) (*container.Container, error) {
 	holder, err := client.GetContainer(ctx, container.ContainerID(name))
 
 	switch {
-	case cerrdefs.IsNotFound(err):
-		return "", nil
-	case err != nil:
-		return "", err //nolint:wrapcheck // The client's error already names the failed inspect.
-	case holder.Name() != name:
+	case cerrdefs.IsNotFound(err) || (err == nil && holder.Name() != name):
 		// The daemon resolves a name before an ID prefix, so a match by
 		// prefix means no container has the name.
-		return "", nil
+		return nil, nil //nolint:nilnil // No container has the name.
+	case err != nil:
+		return nil, err //nolint:wrapcheck // The client's error already names the failed inspect.
 	case holder.NormalizedScope() != c.NormalizedScope():
-		return "", errNameInOtherScope
+		return nil, errNameInOtherScope
 	case !holder.IsCreated():
-		return "", errNameTaken
+		return nil, errNameTaken
 	default:
-		return holder.ID(), nil
+		// The replacement's image and settings differ from the old
+		// container's where the update changed them, so they cannot confirm
+		// it.
+		return holder, nil
 	}
 }
