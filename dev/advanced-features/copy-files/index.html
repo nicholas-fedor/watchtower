@@ -3375,7 +3375,7 @@ Compose writes that file into the mount on every create, and Watchtower now does
 <p>When a writable mount sits above the labeled path, Watchtower reads the file out of that mount and writes it back into it on every update, so a change made to the mount after the read is overwritten by the older content.
 Watchtower reads labeled files while the old container is still running and writes them afterwards, so the two moments are never the same instant.</p>
 <p>The write lands in the mount rather than in the container's own filesystem, and removing the container does not undo it.
-If the update fails after the file is written, the mount keeps that content even though no container is running.
+If the update fails after Watchtower writes the file, the mount keeps that content. The old container then sees that content too, while it keeps running or after Watchtower restores it. Watchtower can't restore a container that Docker deleted when it stopped.
 Use a <a href="https://docs.docker.com/engine/storage/volumes/" rel="noopener noreferrer" target="_blank">named volume</a> or a bind mount that you control if another process also writes to the same path, and avoid labeling a file that must never be rewritten.</p>
 <h3 id="skipped">Skipped<a class="headerlink" href="#skipped" title="Permanent link">&para;</a></h3>
 <p>A skipped path is logged and does not block the update.</p>
@@ -3438,8 +3438,7 @@ Use a <a href="https://docs.docker.com/engine/storage/volumes/" rel="noopener no
 </tr>
 </tbody>
 </table>
-<p><strong>After the container is stopped.</strong> Watchtower writes the files into the replacement container. A failure here discards the replacement, and the container is not recreated for that cycle.</p>
-<p>For a container whose network other containers join, Watchtower writes the files into the replacement before it stops the container, so a file under a mount stays in the mount even when the update is undone (see <a href="../linked-containers/">Linked Containers</a>).</p>
+<p><strong>When Watchtower creates the replacement.</strong> Watchtower writes the files into the replacement container. It creates the replacement before the old container stops, unless the replacement waits for another container's replacement (see <a href="../../configuration/update-behavior/#replacements">Replacements</a>). A failure here discards the replacement, and the old container keeps running or starts again, so Watchtower doesn't update it that cycle. A running container with the Docker <code>AutoRemove</code> option is the exception when its replacement waits for another container's replacement. Docker deletes it when it stops, before Watchtower writes the files, so Watchtower can't start it again.</p>
 <table>
 <thead>
 <tr>
@@ -3512,7 +3511,7 @@ A container with no user set receives files as root, so only files owned by root
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 1, 2026 05:17:10 UTC"><span class="timeago" datetime="2026-12-01T05:17:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 1, 2026 05:17:10 UTC">2026-12-01</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 5, 2026 07:08:23 UTC"><span class="timeago" datetime="2026-12-05T07:08:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 5, 2026 07:08:23 UTC">2026-12-05</span>
   </span>
 
     
