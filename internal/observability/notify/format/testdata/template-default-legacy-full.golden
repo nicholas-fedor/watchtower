@@ -63,6 +63,7 @@ Could not update app: no image info available
 Could not inspect container abcdef123456 that Compose created. It may lose its network if it joins a recreated container: failed to inspect container: daemon unavailable
 Restored the name of vpn after an interrupted update
 Could not restore the name of vpn after an interrupted update: failed to rename container: Conflict. The container name "/vpn" is already in use
+Could not start vpn after an interrupted update: failed to start container abcdef123456: driver failed programming external connectivity
 Skipped vpn: backup-job depends on it and is not recreated
 Unrecognized message with fields | alpha=one beta=2 
 Unrecognized message without fields

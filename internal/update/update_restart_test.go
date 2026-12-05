@@ -1439,9 +1439,9 @@ func TestUpdateAction_Restarts(t *testing.T) {
 				require.Len(t, report.Updated(), 1)
 				require.Len(t, report.Restarted(), 2)
 
-				// Dependents stop first, and dependencies are created first.
+				// Dependents stop first while the replacements of dependencies start first.
 				assert.Equal(t, []string{"priority-a", "priority-b", "priority-c"}, client.TestData.StopOrder)
-				assert.Equal(t, []string{"priority-c", "priority-b", "priority-a"}, client.TestData.CreateOrder)
+				assert.Equal(t, []string{"priority-c", "priority-b", "priority-a"}, client.TestData.StartOrder)
 			})
 
 			t.Run("should handle mixed update types in restart sequences", func(t *testing.T) {

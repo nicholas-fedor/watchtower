@@ -617,11 +617,21 @@
     {
       "data": {
         "container": "vpn",
-        "dependent": "backup-job"
+        "error": "failed to start container abcdef123456: driver failed programming external connectivity",
+        "id": "abcdef123456"
       },
       "level": "warning",
-      "message": "Skipping container update (a container that depends on it is not recreated)",
+      "message": "Could not start container after an interrupted update",
       "time": "2026-10-07T12:01:05Z"
+    },
+    {
+      "data": {
+        "container": "vpn",
+        "dependent": "backup-job"
+      },
+      "level": "error",
+      "message": "Skipping container update (a container that depends on it is not recreated)",
+      "time": "2026-10-07T12:01:06Z"
     },
     {
       "data": {

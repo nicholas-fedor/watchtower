@@ -198,11 +198,11 @@ func update(
 	}
 
 	// Recovery waits for the old-instance check, since the current instance
-	// may be replacing the container an old one would recover. It runs before
-	// the filter, which rejects a temporary name. The session lists the
-	// containers again after a recovery, since this listing shows a recovered
-	// container and its joiners under that name.
-	if restart.RecoverReplaced(log, ctx, client, allContainers, config) {
+	// may be replacing the container an old one would recover. The session
+	// lists the containers again after a recovery, since this listing may
+	// show a recovered container's joiners bound to it under its temporary
+	// name.
+	if restart.RecoverReplaced(log, ctx, client, config) {
 		allContainers, err = client.ListContainers(ctx, filters.NoFilter)
 		if err != nil {
 			return nil, nil, err //nolint:wrapcheck // The client's error already names the failed listing.

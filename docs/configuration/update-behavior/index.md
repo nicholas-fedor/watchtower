@@ -5,6 +5,58 @@ The default staleness signal is a registry digest change.
 [Git monitoring](../git-monitoring/index.md) is an alternate signal that still ends in this same container update process (or Compose apply for a local path context).
 See [Advanced Features → Git Monitoring](../../advanced-features/git-monitoring/index.md#interaction_with_other_update_options).
 
+## Replacements
+
+Watchtower keeps the old container until its replacement has started. It replaces each container in these steps:
+
+1. Watchtower creates the replacement while the old container still runs.
+2. Watchtower stops the old container and renames it aside.
+3. The replacement takes the container's name. Watchtower starts it when the old container was running, unless you set the no-restart configuration option. The revive-stopped configuration option also starts the replacement of a stopped container that has an update of its own. Watchtower leaves a stopped container stopped when it recreates that container because another container changed.
+4. Watchtower removes the old container once every replacement has taken over, including one it leaves stopped. With [rolling restarts](#rolling_restart), it removes the old containers after their replacements' health waits.
+
+A replacement that refers to another container recreated in the same update, through its network, a link or volumes-from, waits for that container's replacement. Watchtower creates it at step 3 instead of step 1.
+
+### Temporary Names
+
+During an update, the containers involved have these names. `NAME` is the container's name and `ID` is the old container's short ID.
+
+| Name                       | Container                                                 |
+| -------------------------- | --------------------------------------------------------- |
+| `NAME-replacement-ID`      | The replacement, until the old container steps aside      |
+| `NAME-replaced-ID`         | The old container, which was running before the update    |
+| `NAME-replaced-stopped-ID` | The old container, which wasn't running before the update |
+
+Watchtower doesn't update a container while it has a temporary name.
+
+### Failed Replacements
+
+When Watchtower can't create or start a replacement, it removes the replacement and gives the old container its name back. An old container that ran before the update then starts again. When the replacement fails before the old container stops, the old container never stops.
+
+### Containers Removed on Stop
+
+Docker deletes a running container with the `AutoRemove` option (`docker run --rm`) when it stops, so Watchtower can't restore it after a failed replacement. Watchtower also handles these containers differently in the following ways:
+
+- Watchtower skips such a container if Docker deleted it before the stop, as after a one-off job ends.
+- When its stop fails while Docker may still be removing it, Watchtower keeps the replacement under `NAME-replacement-ID` and reports the failure.
+- Watchtower removes the stopped containers that join such a container before it stops. They can't run without it, and Podman refuses to delete it while they exist. Their replacements come from the configuration Watchtower read when the update began. If Watchtower stops before it creates them, recreate those containers yourself.
+
+### Interrupted Updates
+
+If Watchtower stops during an update, containers can keep a temporary name. The next session finishes or undoes the update, and each later session retries what it leaves.
+
+For an old container under `NAME-replaced-ID` or `NAME-replaced-stopped-ID`, the next session checks which container has `NAME`:
+
+| Container with `NAME`                           | What the next session does                                                                                                                                                                          |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| None                                            | Gives the old container its name back. An old container under `NAME-replaced-ID` starts first and keeps its temporary name when it can't start. One under `NAME-replaced-stopped-ID` stays stopped. |
+| A replacement the update hadn't started yet     | Removes the replacement, then handles the old container as when no container has `NAME`.                                                                                                            |
+| A replacement the update meant to leave stopped | Removes the old container, since the replacement took over.                                                                                                                                         |
+| A started replacement                           | Removes the old container once it's stopped.                                                                                                                                                        |
+
+The update leaves a replacement stopped with the no-restart configuration option. It also leaves the replacement of an old container under `NAME-replaced-stopped-ID` stopped, unless you set the revive-stopped configuration option. The next session reads both options from its own configuration, not from the interrupted update. If you turn on the no-restart configuration option before that session, the session removes an old container whose replacement never started. That replacement then takes over without starting, as the option asks.
+
+The next session removes a replacement under `NAME-replacement-ID` that never started while its old container exists. When the old container no longer exists or Docker is removing it, the session keeps the replacement as the last copy of its configuration. To restore the container, rename the replacement to `NAME` and start it.
+
 ## Disable Container Restart
 
 Stops and removes the old containers and creates new ones with the updated image, but does not start the new containers.

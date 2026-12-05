@@ -41,8 +41,9 @@ type HandoffClient interface {
 	// StopContainer stops the container. The stop waits up to timeout.
 	StopContainer(ctx context.Context, target *container.Container, timeout time.Duration) error
 	// CreateContainer creates a container from the target's configuration
-	// without starting it and returns the new container's ID.
-	CreateContainer(ctx context.Context, target *container.Container) (container.ContainerID, error)
+	// under the name passed in, without starting it, and returns the new
+	// container's ID.
+	CreateContainer(ctx context.Context, target *container.Container, name string) (container.ContainerID, error)
 	// StartContainerByID starts an existing container.
 	StartContainerByID(ctx context.Context, containerID container.ContainerID) error
 	// RemoveContainer removes the container.
@@ -490,8 +491,10 @@ func orchestrateSelfUpdate(log *zerolog.Logger, ctx context.Context,
 	}
 
 	// CreateContainer builds the replacement from the old container's
-	// configuration, which already specifies the image to run.
-	newContainerID, err := client.CreateContainer(ctx, oldContainer)
+	// configuration, which already specifies the image to run. The
+	// replacement takes the original name, since a predecessor that an
+	// earlier attempt left under its old name still has that name.
+	newContainerID, err := client.CreateContainer(ctx, oldContainer, env.originalName)
 	if err != nil {
 		// Recover any existing predecessor, including one already renamed to
 		// watchtower-old-* from an earlier attempt.
@@ -591,7 +594,7 @@ func restoreAndStartOldContainer(
 	recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestratorRecoveryTimeout)
 	defer cancel()
 
-	err := client.RenameContainer(recoveryCtx, oldContainer, originalName)
+	err := client.RenameContainer(recoveryCtx, oldContainer.ID(), originalName)
 	if err != nil {
 		clog.Error().
 			Err(err).

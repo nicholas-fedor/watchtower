@@ -28,34 +28,40 @@ func staleMockContainer() *container.Container {
 	return source
 }
 
-// TestStopStaleContainerCopyFile verifies that a stale container's labeled
-// files are snapshotted before it stops and kept on success, that a failed
-// snapshot prevents the stop and is reported as such, and that the snapshot is
-// discarded when the stop fails or the container is already gone.
+// TestStopStaleContainerCopyFile verifies that Watchtower snapshots the
+// labeled files of a stale container before it creates the replacement and
+// does not discard the snapshot on success. When the snapshot fails,
+// Watchtower returns its error without stopping the container. When the stop
+// fails or the container has already disappeared, Watchtower discards the
+// snapshot and removes the replacement.
 func TestStopStaleContainerCopyFile(t *testing.T) {
 	t.Parallel()
 
-	t.Run("snapshots before stop and does not discard on success", func(t *testing.T) {
+	t.Run("snapshots before the create and does not discard on success", func(t *testing.T) {
 		t.Parallel()
 
 		source := staleMockContainer()
 		client := mockRestart.NewMockClient(t)
-		client.EXPECT().
-			SnapshotCopyFiles(mock.Anything, source).
-			Return(nil)
-		client.EXPECT().
-			StopAndRemoveContainer(mock.Anything, source, time.Second).
-			Return(nil)
+		mock.InOrder(
+			client.EXPECT().SnapshotCopyFiles(mock.Anything, source).Return(nil).Once(),
+			expectEarlyCreate(client, source, "new-app"),
+			client.EXPECT().StopContainer(mock.Anything, source, time.Second).Return(nil).Once(),
+			client.EXPECT().RenameContainer(mock.Anything, source.ID(), source.ReplacedName()).Return(nil).Once(),
+			expectPlaced(client, source, "new-app"),
+		)
 
-		stopped, err := stopStaleContainer(
+		r, err := stopStaleContainer(
 			newTestLogger(t),
 			t.Context(),
 			source,
+			nil,
 			client,
 			updateParams.Params{Timeout: time.Second},
+			nil,
 		)
 		require.NoError(t, err)
-		assert.True(t, stopped)
+		require.NotNil(t, r)
+		assert.Equal(t, container.ContainerID("new-app"), r.newID)
 	})
 
 	t.Run("does not stop when snapshot fails", func(t *testing.T) {
@@ -73,8 +79,10 @@ func TestStopStaleContainerCopyFile(t *testing.T) {
 			newTestLogger(t),
 			t.Context(),
 			source,
+			nil,
 			client,
 			updateParams.Params{Timeout: time.Second},
+			nil,
 		)
 		require.ErrorIs(t, err, snapshotErr)
 		assert.ErrorContains(t, err, "snapshot copy-file paths")
@@ -84,21 +92,25 @@ func TestStopStaleContainerCopyFile(t *testing.T) {
 		t.Parallel()
 
 		source := staleMockContainer()
+		unstarted := mockUpdate.CreateMockContainer("new-app", "/app-replacement", "app:latest", time.Now())
 		client := mockRestart.NewMockClient(t)
-		client.EXPECT().
-			SnapshotCopyFiles(mock.Anything, source).
-			Return(nil)
-		client.EXPECT().
-			StopAndRemoveContainer(mock.Anything, source, time.Second).
-			Return(errors.New("busy"))
-		client.EXPECT().DiscardCopyFiles(source.ID())
+		mock.InOrder(
+			client.EXPECT().SnapshotCopyFiles(mock.Anything, source).Return(nil).Once(),
+			expectEarlyCreate(client, source, "new-app"),
+			client.EXPECT().StopContainer(mock.Anything, source, time.Second).Return(errors.New("busy")).Once(),
+			client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-app")).Return(unstarted, nil).Once(),
+			client.EXPECT().StopAndRemoveContainer(mock.Anything, unstarted, mock.Anything).Return(nil).Once(),
+			client.EXPECT().DiscardCopyFiles(source.ID()).Once(),
+		)
 
 		_, err := stopStaleContainer(
 			newTestLogger(t),
 			t.Context(),
 			source,
+			nil,
 			client,
 			updateParams.Params{Timeout: time.Second},
+			nil,
 		)
 		require.Error(t, err)
 	})
@@ -107,23 +119,27 @@ func TestStopStaleContainerCopyFile(t *testing.T) {
 		t.Parallel()
 
 		source := staleMockContainer()
+		unstarted := mockUpdate.CreateMockContainer("new-app", "/app-replacement", "app:latest", time.Now())
 		client := mockRestart.NewMockClient(t)
-		client.EXPECT().
-			SnapshotCopyFiles(mock.Anything, source).
-			Return(nil)
-		client.EXPECT().
-			StopAndRemoveContainer(mock.Anything, source, time.Second).
-			Return(cerrdefs.ErrNotFound)
-		client.EXPECT().DiscardCopyFiles(source.ID())
+		mock.InOrder(
+			client.EXPECT().SnapshotCopyFiles(mock.Anything, source).Return(nil).Once(),
+			expectEarlyCreate(client, source, "new-app"),
+			client.EXPECT().StopContainer(mock.Anything, source, time.Second).Return(cerrdefs.ErrNotFound).Once(),
+			client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-app")).Return(unstarted, nil).Once(),
+			client.EXPECT().StopAndRemoveContainer(mock.Anything, unstarted, mock.Anything).Return(nil).Once(),
+			client.EXPECT().DiscardCopyFiles(source.ID()).Once(),
+		)
 
-		stopped, err := stopStaleContainer(
+		r, err := stopStaleContainer(
 			newTestLogger(t),
 			t.Context(),
 			source,
+			nil,
 			client,
 			updateParams.Params{Timeout: time.Second},
+			nil,
 		)
-		assert.False(t, stopped)
+		assert.Nil(t, r)
 		assert.True(t, isSkip(err))
 		assert.ErrorIs(t, err, errContainerGone)
 	})

@@ -100,9 +100,11 @@ func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) 
 				// Only one container is replaced. The session ends while waiting
 				// for the replacement to become healthy, so the rolling restart
 				// stops before the other container.
-				client.EXPECT().StopAndRemoveContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
-				client.EXPECT().CreateContainer(mock.Anything, mock.Anything).Return(newID, nil).Once()
+				client.EXPECT().CreateContainer(mock.Anything, mock.Anything, mock.Anything).Return(newID, nil).Once()
+				client.EXPECT().StopContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
+				client.EXPECT().RenameContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil).Times(2)
 				client.EXPECT().StartContainerByID(mock.Anything, newID).Return(nil).Once()
+				client.EXPECT().RemoveContainer(mock.Anything, mock.Anything).Return(nil).Once()
 				client.EXPECT().WaitForContainerHealthy(mock.Anything, newID, mock.Anything).
 					RunAndReturn(func(context.Context, container.ContainerID, time.Duration) error {
 						endSession()

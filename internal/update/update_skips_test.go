@@ -99,7 +99,7 @@ func TestUpdate_PreUpdateExitCode75IsSkipped(t *testing.T) {
 
 // TestUpdate_CanceledContainersAreSkipped verifies that the containers a
 // canceled update never touched are reported as skipped, not failed, while a
-// container already stopped is still recreated, in both restart modes.
+// container already stopped is still replaced, in both restart modes.
 func TestUpdate_CanceledContainersAreSkipped(t *testing.T) {
 	t.Parallel()
 
@@ -125,7 +125,9 @@ func TestUpdate_CanceledContainersAreSkipped(t *testing.T) {
 			// so stopped needs no lock.
 			var stopped string
 
-			client.EXPECT().StopAndRemoveContainer(mock.Anything, mock.Anything, mock.Anything).
+			client.EXPECT().CreateContainer(mock.Anything, mock.Anything, mock.Anything).
+				Return(container.ContainerID("e000000000000000000000000000000000000000000000000000000000000000"), nil).Once()
+			client.EXPECT().StopContainer(mock.Anything, mock.Anything, mock.Anything).
 				RunAndReturn(func(_ context.Context, c *container.Container, _ time.Duration) error {
 					stopped = c.Name()
 
@@ -133,10 +135,10 @@ func TestUpdate_CanceledContainersAreSkipped(t *testing.T) {
 
 					return nil
 				}).Once()
-			client.EXPECT().CreateContainer(mock.Anything, mock.Anything).
-				Return(container.ContainerID("e000000000000000000000000000000000000000000000000000000000000000"), nil).Once()
+			// The stopped container steps aside and its replacement takes its name.
+			client.EXPECT().RenameContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil).Times(2)
 			client.EXPECT().StartContainerByID(mock.Anything, mock.Anything).Return(nil).Once()
-			client.EXPECT().GetContainer(mock.Anything, mock.Anything).Return(first, nil).Maybe()
+			client.EXPECT().RemoveContainer(mock.Anything, mock.Anything).Return(nil).Once()
 			client.EXPECT().WaitForContainerHealthy(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 
 			report, _, _ := update(newTestLogger(t), ctx, client, updateParams.Params{RollingRestart: rolling}, ratelimit.New())
@@ -267,10 +269,12 @@ func TestUpdate_CheckTimeoutSkipsOnlyItsContainer(t *testing.T) {
 	assert.Equal(t, []string{"fresh"}, reportNames(report.Scanned()))
 }
 
-// TestUpdate_CanceledRecreateFailureIsFailed verifies that a container stopped
-// before an update is canceled, whose recreation then fails, is reported as
-// failed even though the failure wraps the cancellation, while the container
-// the update never touched is reported as skipped.
+// TestUpdate_CanceledRecreateFailureIsFailed verifies that a container which
+// stopped before the update's cancellation and whose replacement then fails to
+// start counts as failed even though the failure wraps the cancellation,
+// while the container the update never touched counts as skipped. Watchtower
+// removes the failed replacement so the container can take its name back and
+// start.
 func TestUpdate_CanceledRecreateFailureIsFailed(t *testing.T) {
 	t.Parallel()
 
@@ -287,20 +291,44 @@ func TestUpdate_CanceledRecreateFailureIsFailed(t *testing.T) {
 		Return(true, container.ImageID("sha256:new"), "", nil)
 	client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
 
-	// update stops containers one at a time on the calling goroutine, so
-	// stopped needs no lock.
-	var stopped string
+	// update stops containers one at a time on the calling goroutine. The
+	// variables the stop sets don't need a lock.
+	var (
+		stopped   string
+		stoppedID container.ContainerID
+	)
 
-	client.EXPECT().StopAndRemoveContainer(mock.Anything, mock.Anything, mock.Anything).
+	newID := container.ContainerID("e000000000000000000000000000000000000000000000000000000000000000")
+	replacement := skipTestContainer(string(newID), "app-replacement", nil)
+
+	// The steps after the stop run on a context without the update's
+	// cancellation.
+	liveCtx := mock.MatchedBy(func(ctx context.Context) bool {
+		return ctx.Err() == nil
+	})
+
+	client.EXPECT().CreateContainer(mock.Anything, mock.Anything, mock.Anything).Return(newID, nil).Once()
+	client.EXPECT().StopContainer(mock.Anything, mock.Anything, mock.Anything).
 		RunAndReturn(func(_ context.Context, c *container.Container, _ time.Duration) error {
 			stopped = c.Name()
+			stoppedID = c.ID()
 
 			cancel()
 
 			return nil
 		}).Once()
-	client.EXPECT().CreateContainer(mock.Anything, mock.Anything).
-		Return(container.ContainerID(""), fmt.Errorf("create container: %w", context.Canceled)).Once()
+	// The container steps aside and its replacement takes the name. After
+	// Watchtower removes the failed replacement, the container takes its name
+	// back.
+	client.EXPECT().RenameContainer(liveCtx, mock.Anything, mock.Anything).Return(nil).Times(3)
+	client.EXPECT().StartContainerByID(mock.Anything, newID).
+		Return(fmt.Errorf("start container: %w", context.Canceled)).Once()
+	client.EXPECT().GetContainer(liveCtx, newID).Return(replacement, nil).Once()
+	client.EXPECT().StopAndRemoveContainer(liveCtx, replacement, mock.Anything).Return(nil).Once()
+	// The container that took its name back starts again.
+	client.EXPECT().StartContainerByID(liveCtx, mock.MatchedBy(func(id container.ContainerID) bool {
+		return id == stoppedID
+	})).Return(nil).Once()
 
 	report, _, _ := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New())
 	require.NotNil(t, report)
@@ -311,16 +339,17 @@ func TestUpdate_CanceledRecreateFailureIsFailed(t *testing.T) {
 	}
 
 	failed := reportErrors(report.Failed())
-	require.Contains(t, failed, stopped, "the container left stopped is a failure")
+	require.Contains(t, failed, stopped, "the container whose replacement failed is a failure")
 	assert.Len(t, failed, 1)
 	assert.Equal(t, []string{untouched}, reportNames(report.Skipped()))
 }
 
 // TestUpdate_StopFailureStaysFailedWhenCanceled verifies that a container
 // whose stop fails while the update is canceled stays reported as failed with
-// the stop error. It is started again despite the cancellation, since nothing
-// recreates it. The restart phase skips it because it was never stopped, and
-// that skip must not replace the failure.
+// the stop error. Watchtower removes the replacement it created before the
+// stop and starts the container again despite the cancellation, since nothing
+// replaces it. The restart phase skips the container because it never
+// stopped, but that skip must not replace the failure.
 func TestUpdate_StopFailureStaysFailedWhenCanceled(t *testing.T) {
 	t.Parallel()
 
@@ -334,12 +363,19 @@ func TestUpdate_StopFailureStaysFailedWhenCanceled(t *testing.T) {
 	client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
 		Return(true, container.ImageID("sha256:new"), "", nil)
 	client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
-	client.EXPECT().StopAndRemoveContainer(mock.Anything, app, mock.Anything).
+
+	newID := container.ContainerID("e000000000000000000000000000000000000000000000000000000000000000")
+	replacement := skipTestContainer(string(newID), app.ReplacementName(), nil)
+
+	client.EXPECT().CreateContainer(mock.Anything, app, app.ReplacementName()).Return(newID, nil).Once()
+	client.EXPECT().StopContainer(mock.Anything, app, mock.Anything).
 		RunAndReturn(func(context.Context, *container.Container, time.Duration) error {
 			cancel()
 
 			return errors.New("failed to stop container: daemon unavailable")
 		}).Once()
+	client.EXPECT().GetContainer(mock.Anything, newID).Return(replacement, nil).Once()
+	client.EXPECT().StopAndRemoveContainer(mock.Anything, replacement, mock.Anything).Return(nil).Once()
 	// The start runs on a context without the update's cancellation.
 	client.EXPECT().StartContainerByID(mock.MatchedBy(func(startCtx context.Context) bool {
 		return startCtx.Err() == nil
@@ -353,10 +389,11 @@ func TestUpdate_StopFailureStaysFailedWhenCanceled(t *testing.T) {
 		reportErrors(report.Failed()))
 }
 
-// TestUpdate_ContainerGoneBeforeStopIsSkipped verifies that a container which
-// no longer exists when the update stops it, for example one removed or
-// replaced after the scan, is reported as skipped and is not recreated from
-// the scan's inspect data, in both restart modes.
+// TestUpdate_ContainerGoneBeforeStopIsSkipped verifies that in both restart
+// modes a container which disappears before the update stops it, such as
+// one removed or replaced after the scan, counts as skipped. Watchtower
+// removes the replacement it created from the scan's inspect data before the
+// stop without starting it.
 func TestUpdate_ContainerGoneBeforeStopIsSkipped(t *testing.T) {
 	t.Parallel()
 
@@ -366,14 +403,20 @@ func TestUpdate_ContainerGoneBeforeStopIsSkipped(t *testing.T) {
 
 			app := skipTestContainer("a000000000000000000000000000000000000000000000000000000000000000", "app", nil)
 
-			// The mock fails the test on any call to recreate the container.
+			newID := container.ContainerID("e000000000000000000000000000000000000000000000000000000000000000")
+			replacement := skipTestContainer(string(newID), app.ReplacementName(), nil)
+
+			// The mock fails the test on any rename or start.
 			client := newMockClient(t)
 			client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{app}, nil).Once()
 			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
 				Return(true, container.ImageID("sha256:new"), "", nil)
 			client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
-			client.EXPECT().StopAndRemoveContainer(mock.Anything, app, mock.Anything).
+			client.EXPECT().CreateContainer(mock.Anything, app, app.ReplacementName()).Return(newID, nil).Once()
+			client.EXPECT().StopContainer(mock.Anything, app, mock.Anything).
 				Return(fmt.Errorf("no such container: %w", cerrdefs.ErrNotFound)).Once()
+			client.EXPECT().GetContainer(mock.Anything, newID).Return(replacement, nil).Once()
+			client.EXPECT().StopAndRemoveContainer(mock.Anything, replacement, mock.Anything).Return(nil).Once()
 
 			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{RollingRestart: rolling}, ratelimit.New())
 			require.NoError(t, err)
@@ -434,11 +477,15 @@ func TestUpdate_LeavesDependentWatchtowerRunning(t *testing.T) {
 					return false, c.ImageID(), "", nil
 				})
 			client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
-			client.EXPECT().StopAndRemoveContainer(mock.Anything, app, mock.Anything).Return(nil).Once()
-			client.EXPECT().CreateContainer(mock.Anything, app).
-				Return(container.ContainerID("e000000000000000000000000000000000000000000000000000000000000000"), nil).Once()
-			client.EXPECT().StartContainerByID(mock.Anything, mock.Anything).Return(nil).Once()
-			client.EXPECT().GetContainer(mock.Anything, mock.Anything).Return(app, nil).Maybe()
+
+			newID := container.ContainerID("e000000000000000000000000000000000000000000000000000000000000000")
+
+			client.EXPECT().CreateContainer(mock.Anything, app, app.ReplacementName()).Return(newID, nil).Once()
+			client.EXPECT().StopContainer(mock.Anything, app, mock.Anything).Return(nil).Once()
+			client.EXPECT().RenameContainer(mock.Anything, app.ID(), app.ReplacedName()).Return(nil).Once()
+			client.EXPECT().RenameContainer(mock.Anything, newID, app.Name()).Return(nil).Once()
+			client.EXPECT().StartContainerByID(mock.Anything, newID).Return(nil).Once()
+			client.EXPECT().RemoveContainer(mock.Anything, app).Return(nil).Once()
 
 			report, _, err := update(newTestLogger(t), t.Context(), client, tt.params, ratelimit.New())
 			require.NoError(t, err)

@@ -1,0 +1,1046 @@
+package restart
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/rs/zerolog"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+
+	cerrdefs "github.com/containerd/errdefs"
+	dockerContainer "github.com/moby/moby/api/types/container"
+	dockerImage "github.com/moby/moby/api/types/image"
+
+	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
+	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
+	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
+	mockRestart "github.com/nicholas-fedor/watchtower/internal/update/restart/mocks"
+)
+
+// expectEarlyCreate expects the create of a container's replacement while the
+// container still has its name.
+//
+// Parameters:
+//   - client: The client mock.
+//   - c: The container to replace.
+//   - newID: The replacement's ID.
+//
+// Returns:
+//   - *mock.Call: The expected create.
+func expectEarlyCreate(client *mockRestart.MockClient, c *container.Container, newID container.ContainerID) *mock.Call {
+	return client.EXPECT().CreateContainer(mock.Anything, c, c.ReplacementName()).Return(newID, nil).Once()
+}
+
+// expectStepAside expects a container's stop and its rename to its temporary
+// name, both on a context that is not canceled.
+//
+// Parameters:
+//   - client: The client mock.
+//   - c: The container that steps aside.
+//
+// Returns:
+//   - []*mock.Call: The expected stop and rename, in order.
+func expectStepAside(client *mockRestart.MockClient, c *container.Container) []*mock.Call {
+	return []*mock.Call{
+		client.EXPECT().StopContainer(liveContext, c, mock.Anything).Return(nil).Once(),
+		client.EXPECT().RenameContainer(liveContext, c.ID(), c.ReplacedName()).Return(nil).Once(),
+	}
+}
+
+// expectPlaced expects a replacement created before the stop to take the
+// name of the container it replaces.
+//
+// Parameters:
+//   - client: The client mock.
+//   - c: The container that stepped aside.
+//   - newID: The replacement's ID.
+//
+// Returns:
+//   - *mock.Call: The expected rename.
+func expectPlaced(client *mockRestart.MockClient, c *container.Container, newID container.ContainerID) *mock.Call {
+	return client.EXPECT().RenameContainer(liveContext, newID, c.Name()).Return(nil).Once()
+}
+
+// replacementIDs returns the replacement ID of each container that stepped
+// aside, with an empty ID for a container whose replacement Watchtower
+// creates later.
+//
+// Parameters:
+//   - stepped: The replacements of the containers that stepped aside.
+//
+// Returns:
+//   - map[container.ContainerID]container.ContainerID: Each container's
+//     replacement ID.
+func replacementIDs(stepped map[container.ContainerID]*containerReplacement) map[container.ContainerID]container.ContainerID {
+	ids := make(map[container.ContainerID]container.ContainerID, len(stepped))
+	for id, r := range stepped {
+		ids[id] = r.newID
+	}
+
+	return ids
+}
+
+// steppedAside returns the replacement of a running app container that
+// stopped and stepped aside, with the replacement named newID already
+// created.
+//
+// Parameters:
+//   - t: The test.
+//   - client: The client mock, which expects the stop and the rename.
+//   - updates: Changes to the app container.
+//
+// Returns:
+//   - *containerReplacement: The replacement.
+func steppedAside(
+	t *testing.T,
+	client *mockRestart.MockClient,
+	newID container.ContainerID,
+	updates ...containerfixture.Update,
+) *containerReplacement {
+	t.Helper()
+
+	source := modelfixture.Container(append([]containerfixture.Update{
+		containerfixture.WithName("/app"),
+		containerfixture.WithID("app-id"),
+		containerfixture.WithContainerState(dockerContainer.State{Running: true}),
+	}, updates...)...)
+
+	r := newContainerReplacement(source, nil)
+	expectStepAside(client, source)
+
+	require.NoError(t, r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}, nil))
+
+	r.newID = newID
+
+	return r
+}
+
+// newAutoRemoveSource returns a running container with AutoRemove, which the
+// daemon removes when it stops.
+//
+// Returns:
+//   - *container.Container: The container.
+func newAutoRemoveSource() *container.Container {
+	return modelfixture.Container(
+		containerfixture.WithContainerState(dockerContainer.State{Running: true}),
+		containerfixture.WithAutoRemove(true),
+	)
+}
+
+// TestCreatesEarly verifies which replacements Watchtower creates while
+// their container still runs. A replacement waits for the replacement of a
+// container recreated before it when it refers to that container through the
+// network container, a legacy link or volumes-from, but not when it refers to
+// an unchanged container or to one recreated after it.
+func TestCreatesEarly(t *testing.T) {
+	t.Parallel()
+
+	recreated := modelfixture.Container(containerfixture.WithName("/db"), containerfixture.WithID("db-id"))
+	recreated.SetStale(true)
+
+	kept := modelfixture.Container(containerfixture.WithName("/db"), containerfixture.WithID("db-id"))
+
+	tests := []struct {
+		name   string
+		update containerfixture.Update
+		before []*container.Container
+		want   bool
+	}{
+		{name: "names nothing", update: containerfixture.WithName("/app"), before: []*container.Container{recreated}, want: true},
+		{name: "joins a recreated container", update: containerfixture.WithNetworkMode("container:db"), before: []*container.Container{recreated}},
+		{name: "links to a recreated container", update: containerfixture.WithLinks([]string{"/db:/app/db"}), before: []*container.Container{recreated}},
+		{name: "takes volumes from a recreated container", update: containerfixture.WithVolumesFrom([]string{"db"}), before: []*container.Container{recreated}},
+		{name: "joins a recreated container by ID", update: containerfixture.WithNetworkMode("container:db-id"), before: []*container.Container{recreated}},
+		{name: "takes read-only volumes from a recreated container", update: containerfixture.WithVolumesFrom([]string{"db:ro"}), before: []*container.Container{recreated}},
+		{name: "takes read-only volumes from a container left as it is", update: containerfixture.WithVolumesFrom([]string{"db:ro"}), before: []*container.Container{kept}, want: true},
+		{name: "joins a container left as it is", update: containerfixture.WithNetworkMode("container:db"), before: []*container.Container{kept}, want: true},
+		{name: "joins a container not before it", update: containerfixture.WithNetworkMode("container:db"), want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := modelfixture.Container(containerfixture.WithName("/app"), containerfixture.WithID("app-id"), tt.update)
+
+			assert.Equal(t, tt.want, createsEarly(c, append(slices.Clone(tt.before), c)))
+		})
+	}
+}
+
+// TestReplacement_stepAsideAutoRemove verifies that Watchtower stops and
+// removes a running container with the AutoRemove option rather than
+// renaming it, since Docker deletes it when it stops. A replacement created
+// before the stop then takes its name. When that rename fails, Watchtower
+// keeps the replacement because no other copy of the container's
+// configuration exists. After a failed stop, the replacement takes the name
+// when Docker deleted the container anyway, also when the stop used up its
+// time limit, so the containers that join it have a container to rejoin.
+// Watchtower removes the replacement when the container still exists, and
+// keeps it under its temporary name when Docker may still be removing the
+// container. A container gone before the stop, such as a one-off job that
+// ended, counts as a skip, and Watchtower removes its replacement. The strict mock fails on any
+// other removal of the replacement.
+func TestReplacement_stepAsideAutoRemove(t *testing.T) {
+	t.Parallel()
+
+	renameErr := errors.New("rename failed")
+
+	for _, placeErr := range []error{nil, renameErr} {
+		t.Run(fmt.Sprint(placeErr), func(t *testing.T) {
+			t.Parallel()
+
+			source := modelfixture.Container(
+				containerfixture.WithName("/app"),
+				containerfixture.WithID("app-id"),
+				containerfixture.WithContainerState(dockerContainer.State{Running: true}),
+				containerfixture.WithAutoRemove(true),
+			)
+
+			client := mockRestart.NewMockClient(t)
+			mock.InOrder(
+				client.EXPECT().StopAndRemoveContainer(liveContext, source, mock.Anything).Return(nil).Once(),
+				client.EXPECT().RenameContainer(liveContext, container.ContainerID("new-app"), "app").Return(placeErr).Once(),
+			)
+
+			r := newContainerReplacement(source, nil)
+			r.newID = "new-app"
+			err := r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}, nil)
+
+			require.ErrorIs(t, err, placeErr)
+			assert.False(t, r.aside.HasTemporaryName())
+			assert.Equal(t, container.ContainerID("new-app"), r.newID)
+		})
+	}
+
+	t.Run("failed stop of a container Docker deleted places the replacement", func(t *testing.T) {
+		t.Parallel()
+
+		source := newAutoRemoveSource()
+
+		client := mockRestart.NewMockClient(t)
+		mock.InOrder(
+			client.EXPECT().StopAndRemoveContainer(liveContext, source, mock.Anything).Return(errors.New("removal failed")).Once(),
+			client.EXPECT().GetContainer(liveContext, source.ID()).Return(nil, cerrdefs.ErrNotFound).Once(),
+			client.EXPECT().RenameContainer(liveContext, container.ContainerID("new-app"), source.Name()).Return(nil).Once(),
+		)
+
+		r := newContainerReplacement(source, nil)
+		r.newID = "new-app"
+
+		require.NoError(t, r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}, nil))
+		assert.Equal(t, container.ContainerID("new-app"), r.newID)
+	})
+
+	t.Run("stop that ran out of time still finds a container Docker deleted", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			source := newAutoRemoveSource()
+
+			client := mockRestart.NewMockClient(t)
+			mock.InOrder(
+				client.EXPECT().StopAndRemoveContainer(mock.Anything, source, mock.Anything).
+					RunAndReturn(func(ctx context.Context, _ *container.Container, _ time.Duration) error {
+						<-ctx.Done()
+
+						return ctx.Err()
+					}).Once(),
+				client.EXPECT().GetContainer(liveContext, source.ID()).Return(nil, cerrdefs.ErrNotFound).Once(),
+				client.EXPECT().RenameContainer(liveContext, container.ContainerID("new-app"), source.Name()).Return(nil).Once(),
+			)
+
+			r := newContainerReplacement(source, nil)
+			r.newID = "new-app"
+
+			require.NoError(t, r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}, nil))
+			assert.Equal(t, container.ContainerID("new-app"), r.newID)
+		})
+	})
+
+	t.Run("failed stop of a container that still exists drops the replacement", func(t *testing.T) {
+		t.Parallel()
+
+		source := newAutoRemoveSource()
+		stopErr := errors.New("removal failed")
+		unstarted := modelfixture.Container(containerfixture.WithID("new-app"))
+
+		client := mockRestart.NewMockClient(t)
+		mock.InOrder(
+			client.EXPECT().StopAndRemoveContainer(liveContext, source, mock.Anything).Return(stopErr).Once(),
+			client.EXPECT().GetContainer(liveContext, source.ID()).Return(source, nil).Once(),
+			client.EXPECT().GetContainer(liveContext, container.ContainerID("new-app")).Return(unstarted, nil).Once(),
+			client.EXPECT().StopAndRemoveContainer(liveContext, unstarted, mock.Anything).Return(nil).Once(),
+			client.EXPECT().DiscardCopyFiles(source.ID()).Return().Once(),
+		)
+
+		r := newContainerReplacement(source, nil)
+		r.newID = "new-app"
+
+		require.ErrorIs(t, r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}, nil), stopErr)
+		assert.Empty(t, r.newID)
+	})
+
+	t.Run("container gone before the stop is skipped", func(t *testing.T) {
+		t.Parallel()
+
+		source := newAutoRemoveSource()
+		unstarted := modelfixture.Container(containerfixture.WithID("new-app"))
+
+		client := mockRestart.NewMockClient(t)
+		mock.InOrder(
+			client.EXPECT().StopAndRemoveContainer(liveContext, source, mock.Anything).Return(cerrdefs.ErrNotFound).Once(),
+			client.EXPECT().GetContainer(liveContext, container.ContainerID("new-app")).Return(unstarted, nil).Once(),
+			client.EXPECT().StopAndRemoveContainer(liveContext, unstarted, mock.Anything).Return(nil).Once(),
+			client.EXPECT().DiscardCopyFiles(source.ID()).Return().Once(),
+		)
+
+		r := newContainerReplacement(source, nil)
+		r.newID = "new-app"
+
+		err := r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}, nil)
+
+		require.ErrorIs(t, err, errContainerGone)
+		assert.True(t, isSkip(err))
+		assert.Empty(t, r.newID)
+	})
+
+	// A container Docker is still removing, or one Watchtower cannot inspect,
+	// may disappear once Docker finishes. Its replacement stays.
+	for _, tt := range []struct {
+		name       string
+		current    *container.Container
+		inspectErr error
+	}{
+		{
+			name: "being removed",
+			current: modelfixture.Container(containerfixture.WithContainerState(dockerContainer.State{
+				Status: dockerContainer.StateRemoving,
+			})),
+		},
+		{name: "dead", current: modelfixture.Container(containerfixture.WithContainerState(dockerContainer.State{
+			Status: dockerContainer.StateDead, Dead: true,
+		}))},
+		{name: "inspect failed", inspectErr: errors.New("inspect timed out")},
+	} {
+		t.Run("failed stop of a container "+tt.name+" keeps the replacement", func(t *testing.T) {
+			t.Parallel()
+
+			source := newAutoRemoveSource()
+			stopErr := errors.New("removal failed")
+
+			client := mockRestart.NewMockClient(t)
+			mock.InOrder(
+				client.EXPECT().StopAndRemoveContainer(liveContext, source, mock.Anything).Return(stopErr).Once(),
+				client.EXPECT().GetContainer(liveContext, source.ID()).Return(tt.current, tt.inspectErr).Once(),
+				client.EXPECT().DiscardCopyFiles(source.ID()).Return().Once(),
+			)
+
+			r := newContainerReplacement(source, nil)
+			r.newID = "new-app"
+
+			err := r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}, nil)
+
+			require.ErrorIs(t, err, errReplacementKept)
+			require.ErrorIs(t, err, stopErr)
+			assert.False(t, isSkip(err))
+			assert.Equal(t, container.ContainerID("new-app"), r.newID)
+		})
+	}
+}
+
+// TestReplacement_restore verifies that Watchtower removes a failed
+// replacement, after which the container it replaces takes its name back and
+// starts again if it ran before the update. A container that had stopped
+// before the update remains stopped. When the rename back fails, the
+// container still starts under its temporary name and the error reports that
+// Watchtower could not restore it, and the containers that join its network
+// then join it by ID. A container the daemon removed when it stopped, or one
+// Watchtower released before its replacement took over, leaves the
+// replacement in place.
+func TestReplacement_restore(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("start failed")
+	renameErr := errors.New("rename failed")
+	startErr := errors.New("start of the container failed")
+
+	tests := []struct {
+		name string
+		// stopped makes the container one that was not running.
+		stopped bool
+		// renameErr fails the rename back.
+		renameErr error
+		// startErr fails the container's start.
+		startErr error
+		// wantErrs lists the errors the result wraps.
+		wantErrs []error
+		// wantNotRestored reports whether the result says the container was
+		// not restored.
+		wantNotRestored bool
+	}{
+		{name: "running container starts again", wantErrs: []error{cause}},
+		{name: "stopped container stays stopped", stopped: true, wantErrs: []error{cause}},
+		{
+			name:            "failed rename back still starts the container",
+			renameErr:       renameErr,
+			wantErrs:        []error{cause, renameErr},
+			wantNotRestored: true,
+		},
+		{
+			name:            "failed start is reported",
+			startErr:        startErr,
+			wantErrs:        []error{cause, startErr},
+			wantNotRestored: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := mockRestart.NewMockClient(t)
+			r := steppedAside(t, client, "new-app",
+				containerfixture.WithContainerState(dockerContainer.State{Running: !tt.stopped}))
+
+			failedNew := modelfixture.Container(containerfixture.WithID("new-app"))
+			calls := []*mock.Call{
+				client.EXPECT().GetContainer(liveContext, container.ContainerID("new-app")).Return(failedNew, nil).Once(),
+				client.EXPECT().StopAndRemoveContainer(liveContext, failedNew, mock.Anything).Return(nil).Once(),
+				client.EXPECT().RenameContainer(liveContext, r.source.ID(), "app").Return(tt.renameErr).Once(),
+			}
+
+			if !tt.stopped {
+				calls = append(calls, client.EXPECT().StartContainerByID(liveContext, r.source.ID()).Return(tt.startErr).Once())
+			}
+
+			mock.InOrder(calls...)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			err := r.restore(newTestLogger(t), ctx, client, updateParams.Params{}, cause)
+
+			for _, want := range tt.wantErrs {
+				require.ErrorIs(t, err, want)
+			}
+
+			assert.Equal(t, tt.wantNotRestored, errors.Is(err, errNotRestored))
+			assert.Empty(t, r.newID)
+		})
+	}
+
+	t.Run("failed rename back makes joiners join the container by ID", func(t *testing.T) {
+		t.Parallel()
+
+		client := mockRestart.NewMockClient(t)
+		r := steppedAside(t, client, "")
+
+		joiner := modelfixture.Container(containerfixture.WithName("/sidecar"), containerfixture.WithNetworkMode("container:app"))
+		other := modelfixture.Container(containerfixture.WithName("/web"), containerfixture.WithNetworkMode("container:db"))
+		r.joiners = []*container.Container{r.source, joiner, other}
+
+		client.EXPECT().RenameContainer(liveContext, r.source.ID(), "app").Return(renameErr).Once()
+		client.EXPECT().StartContainerByID(liveContext, r.source.ID()).Return(nil).Once()
+
+		err := r.restore(newTestLogger(t), t.Context(), client, updateParams.Params{}, cause)
+
+		require.ErrorIs(t, err, errNotRestored)
+		assert.Equal(t, string(r.source.ID()), joiner.NetworkContainer())
+		assert.Equal(t, "db", other.NetworkContainer())
+	})
+
+	t.Run("container the daemon removed keeps the replacement", func(t *testing.T) {
+		t.Parallel()
+
+		r := newContainerReplacement(newAutoRemoveSource(), nil)
+		r.newID = "new-app"
+
+		err := r.restore(newTestLogger(t), t.Context(), mockRestart.NewMockClient(t), updateParams.Params{}, cause)
+
+		require.ErrorIs(t, err, cause)
+		assert.Equal(t, container.ContainerID("new-app"), r.newID)
+	})
+
+	t.Run("container Watchtower released keeps the replacement", func(t *testing.T) {
+		t.Parallel()
+
+		client := mockRestart.NewMockClient(t)
+		r := steppedAside(t, client, "new-app")
+
+		client.EXPECT().RemoveContainer(liveContext, r.source).Return(nil).Once()
+		r.release(newTestLogger(t), t.Context(), client, updateParams.Params{})
+
+		err := r.restore(newTestLogger(t), t.Context(), client, updateParams.Params{}, cause)
+
+		require.ErrorIs(t, err, cause)
+		assert.Equal(t, container.ContainerID("new-app"), r.newID)
+		assert.False(t, r.aside.HasTemporaryName())
+	})
+}
+
+// TestReplacement_commit verifies that Watchtower removes a container whose
+// replacement exists through a context that the update's cancellation does
+// not reach and logs a failed removal at debug level. It does not remove a
+// container restored after a failed replacement or one the daemon removed
+// when it stopped. The strict mock fails on any other removal.
+func TestReplacement_commit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("removes the container whose replacement took over", func(t *testing.T) {
+		t.Parallel()
+
+		for _, removeErr := range []error{nil, errors.New("remove failed")} {
+			client := mockRestart.NewMockClient(t)
+			r := steppedAside(t, client, "new-app")
+			client.EXPECT().RemoveContainer(liveContext, r.source).Return(removeErr).Once()
+
+			log, output := logcapture.New(zerolog.DebugLevel)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			r.commit(log, ctx, client, updateParams.Params{})
+
+			assert.Equal(t, removeErr != nil,
+				strings.Contains(output.String(), "Failed to remove container after its replacement took over"))
+		}
+	})
+
+	t.Run("leaves a container restored after its replacement failed", func(t *testing.T) {
+		t.Parallel()
+
+		client := mockRestart.NewMockClient(t)
+		r := steppedAside(t, client, "new-app")
+
+		failedNew := modelfixture.Container(containerfixture.WithID("new-app"))
+		mock.InOrder(
+			client.EXPECT().GetContainer(liveContext, container.ContainerID("new-app")).Return(failedNew, nil).Once(),
+			client.EXPECT().StopAndRemoveContainer(liveContext, failedNew, mock.Anything).Return(nil).Once(),
+			client.EXPECT().RenameContainer(liveContext, r.source.ID(), "app").Return(nil).Once(),
+			client.EXPECT().StartContainerByID(liveContext, r.source.ID()).Return(nil).Once(),
+		)
+
+		cause := errors.New("start failed")
+		require.ErrorIs(t, r.restore(newTestLogger(t), t.Context(), client, updateParams.Params{}, cause), cause)
+		require.False(t, r.aside.HasTemporaryName())
+
+		// The strict mock fails on a removal of the restored container.
+		r.commit(newTestLogger(t), t.Context(), client, updateParams.Params{})
+	})
+
+	t.Run("leaves a restored or deleted container", func(t *testing.T) {
+		t.Parallel()
+
+		client := mockRestart.NewMockClient(t)
+
+		restored := steppedAside(t, client, "")
+		restored.commit(newTestLogger(t), t.Context(), client, updateParams.Params{})
+
+		deleted := newContainerReplacement(newAutoRemoveSource(), nil)
+		deleted.newID = "new-app"
+		deleted.commit(newTestLogger(t), t.Context(), client, updateParams.Params{})
+	})
+}
+
+// TestCommitAll verifies that Watchtower removes the containers whose
+// replacements took over in reverse restart order, which puts a container
+// that joins another ahead of the container it joins, as Podman requires.
+func TestCommitAll(t *testing.T) {
+	t.Parallel()
+
+	client := mockRestart.NewMockClient(t)
+
+	vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"))
+	app := modelfixture.Container(containerfixture.WithName("/app"), containerfixture.WithID("app-id"),
+		containerfixture.WithNetworkMode("container:vpn"))
+	untouched := modelfixture.Container(containerfixture.WithName("/other"), containerfixture.WithID("other-id"))
+
+	stepped := map[container.ContainerID]*containerReplacement{}
+
+	for _, c := range []*container.Container{vpn, app} {
+		expectStepAside(client, c)
+
+		r := newContainerReplacement(c, nil)
+		require.NoError(t, r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}, nil))
+		r.newID = "new-" + c.ID()
+		stepped[c.ID()] = r
+	}
+
+	mock.InOrder(
+		client.EXPECT().RemoveContainer(mock.Anything, app).Return(nil).Once(),
+		client.EXPECT().RemoveContainer(mock.Anything, vpn).Return(nil).Once(),
+	)
+
+	commitAll(newTestLogger(t), t.Context(), []*container.Container{vpn, untouched, app}, stepped, client, updateParams.Params{})
+}
+
+// TestRestartStaleContainer_replacement verifies the restart phase of a
+// container that stepped aside. Watchtower starts a replacement created
+// before the stop without a create and otherwise creates the replacement
+// under the container's name. After a failed create or start, Watchtower
+// removes the replacement and restores the container, which takes its name
+// back and starts again.
+func TestRestartStaleContainer_replacement(t *testing.T) {
+	t.Parallel()
+
+	createErr := errors.New("create failed")
+	startErr := errors.New("start failed")
+
+	tests := []struct {
+		name string
+		// early makes the replacement one created before the container
+		// stopped.
+		early bool
+		// createErr fails the create.
+		createErr error
+		// startErr fails the start.
+		startErr error
+	}{
+		{name: "replacement created early starts", early: true},
+		{name: "replacement is created and starts"},
+		{name: "failed create restores the container", createErr: createErr},
+		{name: "failed start restores the container", startErr: startErr},
+		{name: "failed start of an early replacement restores the container", early: true, startErr: startErr},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := mockRestart.NewMockClient(t)
+
+			var newID container.ContainerID
+			if tt.early {
+				newID = "new-app"
+			}
+
+			r := steppedAside(t, client, newID)
+			source := r.source
+			source.SetStale(true)
+
+			var calls []*mock.Call
+
+			if !tt.early {
+				created := container.ContainerID("new-app")
+				if tt.createErr != nil {
+					created = ""
+				}
+
+				calls = append(calls, client.EXPECT().CreateContainer(liveContext, source, "app").Return(created, tt.createErr).Once())
+			}
+
+			if tt.createErr == nil {
+				calls = append(calls,
+					client.EXPECT().StartContainerByID(liveContext, container.ContainerID("new-app")).Return(tt.startErr).Once())
+			}
+
+			wantErr := tt.createErr
+			if wantErr == nil {
+				wantErr = tt.startErr
+			}
+
+			if wantErr != nil {
+				if tt.startErr != nil {
+					failedNew := modelfixture.Container(containerfixture.WithID("new-app"))
+					calls = append(calls,
+						client.EXPECT().GetContainer(liveContext, container.ContainerID("new-app")).Return(failedNew, nil).Once(),
+						client.EXPECT().StopAndRemoveContainer(liveContext, failedNew, mock.Anything).Return(nil).Once(),
+					)
+				}
+
+				calls = append(calls,
+					client.EXPECT().RenameContainer(liveContext, source.ID(), "app").Return(nil).Once(),
+					client.EXPECT().StartContainerByID(liveContext, source.ID()).Return(nil).Once(),
+				)
+			}
+
+			mock.InOrder(calls...)
+
+			gotID, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), source, r, client, updateParams.Params{})
+
+			assert.False(t, renamed)
+
+			if wantErr == nil {
+				require.NoError(t, err)
+				assert.Equal(t, container.ContainerID("new-app"), gotID)
+
+				return
+			}
+
+			require.ErrorIs(t, err, wantErr)
+			assert.Empty(t, gotID)
+			assert.False(t, r.aside.HasTemporaryName())
+		})
+	}
+}
+
+// TestRecoverReplaced verifies how a session finishes or undoes what an
+// interrupted update left behind while it replaced containers. The cases
+// cover these outcomes:
+//   - a container left under its temporary name takes its name back when the
+//     name is free or belongs to a replacement that never started, which
+//     Watchtower removes first
+//   - a name is also free when its inspect matched another container by an
+//     ID prefix
+//   - a stopped container first starts when its temporary name records that
+//     it ran before the update, whatever its restart policy, and one that
+//     cannot start keeps its temporary name
+//   - Watchtower removes a stopped container whose name belongs to a started
+//     replacement, or to one that never started when the update leaves it
+//     stopped: under the no-restart option, and for a container that was not
+//     running unless the revive-stopped option is on
+//   - Watchtower leaves a running container, one whose inspect fails and
+//     one whose name a container in another scope has in place
+//   - Watchtower removes a replacement that never started while the container
+//     it replaces exists and Docker is not removing it, and keeps it otherwise
+//   - Watchtower leaves a container in another scope alone
+//   - the monitor-only option does not stop the recovery
+func TestRecoverReplaced(t *testing.T) {
+	t.Parallel()
+
+	inspectErr := errors.New("inspect failed")
+
+	// aside returns the vpn container under the temporary name of a container
+	// that ran before the update.
+	aside := func(state dockerContainer.State, updates ...containerfixture.Update) *container.Container {
+		return modelfixture.Container(append([]containerfixture.Update{
+			containerfixture.WithName("/vpn-replaced-0123456789ab"),
+			containerfixture.WithID("0123456789abcdef"),
+			containerfixture.WithContainerState(state),
+		}, updates...)...)
+	}
+
+	// stoppedAside returns the vpn container under the temporary name of a
+	// container that was not running before the update.
+	stoppedAside := func() *container.Container {
+		return aside(dockerContainer.State{Status: dockerContainer.StateExited},
+			containerfixture.WithName("/vpn-replaced-stopped-0123456789ab"))
+	}
+
+	running := dockerContainer.State{Running: true, Status: dockerContainer.StateRunning}
+	exited := dockerContainer.State{Status: dockerContainer.StateExited}
+	created := dockerContainer.State{Status: dockerContainer.StateCreated}
+
+	holder := func(state dockerContainer.State) *container.Container {
+		return modelfixture.Container(
+			containerfixture.WithName("/vpn"),
+			containerfixture.WithID("holder-id"),
+			containerfixture.WithContainerState(state),
+		)
+	}
+
+	unplaced := func(state dockerContainer.State) *container.Container {
+		return modelfixture.Container(
+			containerfixture.WithName("/vpn-replacement-0123456789ab"),
+			containerfixture.WithID("new-vpn-id"),
+			containerfixture.WithContainerState(state),
+		)
+	}
+
+	tests := []struct {
+		name string
+		// leftover is the container the listing returns.
+		leftover func() *container.Container
+		// scope is the instance's scope.
+		scope string
+		// noRestart sets the no-restart option.
+		noRestart bool
+		// revive sets the revive-stopped option.
+		revive bool
+		// expect sets the client calls after the listing, in order.
+		expect func(client *mockRestart.MockClient, c *container.Container)
+		// want is the result RecoverReplaced returns.
+		want bool
+		// wantLog is a line the recovery logs, empty for none checked.
+		wantLog string
+	}{
+		{
+			name:     "running container takes its free name back",
+			leftover: func() *container.Container { return aside(running) },
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(nil, cerrdefs.ErrNotFound).Once(),
+					client.EXPECT().RenameContainer(mock.Anything, c.ID(), "vpn").Return(nil).Once(),
+				)
+			},
+			want:    true,
+			wantLog: logging.ReplacedNameRestored,
+		},
+		{
+			name:     "running container takes its name back when the inspect matched an ID prefix",
+			leftover: func() *container.Container { return aside(running) },
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				prefixMatch := modelfixture.Container(
+					containerfixture.WithName("/db"),
+					containerfixture.WithID("vpn0123456789"),
+					containerfixture.WithContainerState(running),
+				)
+
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(prefixMatch, nil).Once(),
+					client.EXPECT().RenameContainer(mock.Anything, c.ID(), "vpn").Return(nil).Once(),
+				)
+			},
+			want:    true,
+			wantLog: logging.ReplacedNameRestored,
+		},
+		{
+			name:     "stopped container starts and takes its name back from an unstarted replacement",
+			leftover: func() *container.Container { return aside(exited) },
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				replacement := holder(created)
+
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(replacement, nil).Once(),
+					client.EXPECT().StartContainerByID(liveContext, c.ID()).Return(nil).Once(),
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("holder-id")).Return(replacement, nil).Once(),
+					client.EXPECT().StopAndRemoveContainer(mock.Anything, replacement, mock.Anything).Return(nil).Once(),
+					client.EXPECT().RenameContainer(mock.Anything, c.ID(), "vpn").Return(nil).Once(),
+				)
+			},
+			want:    true,
+			wantLog: logging.ReplacedNameRestored,
+		},
+		{
+			name: "stopped container that ran starts without a restart policy",
+			leftover: func() *container.Container {
+				return aside(exited, func(inspect *dockerContainer.InspectResponse, _ *dockerImage.InspectResponse) {
+					inspect.HostConfig.RestartPolicy = dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyDisabled}
+				})
+			},
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(nil, cerrdefs.ErrNotFound).Once(),
+					client.EXPECT().StartContainerByID(liveContext, c.ID()).Return(nil).Once(),
+					client.EXPECT().RenameContainer(mock.Anything, c.ID(), "vpn").Return(nil).Once(),
+				)
+			},
+			want: true,
+		},
+		{
+			name:     "container stopped before the update takes its name back and stays stopped",
+			leftover: stoppedAside,
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(nil, cerrdefs.ErrNotFound).Once(),
+					client.EXPECT().RenameContainer(mock.Anything, c.ID(), "vpn").Return(nil).Once(),
+				)
+			},
+			want: true,
+		},
+		{
+			name:     "container stopped before the update is removed when its unstarted replacement took over",
+			leftover: stoppedAside,
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(holder(created), nil).Once(),
+					client.EXPECT().RemoveContainer(mock.Anything, c).Return(nil).Once(),
+				)
+			},
+		},
+		{
+			name:     "container stopped before the update takes its name back from an unstarted replacement under revive-stopped",
+			leftover: stoppedAside,
+			revive:   true,
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				replacement := holder(created)
+
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(replacement, nil).Once(),
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("holder-id")).Return(replacement, nil).Once(),
+					client.EXPECT().StopAndRemoveContainer(mock.Anything, replacement, mock.Anything).Return(nil).Once(),
+					client.EXPECT().RenameContainer(mock.Anything, c.ID(), "vpn").Return(nil).Once(),
+				)
+			},
+			want:    true,
+			wantLog: logging.ReplacedNameRestored,
+		},
+		{
+			name:     "failed start is reported and keeps the temporary name for the next session",
+			leftover: func() *container.Container { return aside(exited) },
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(nil, cerrdefs.ErrNotFound).Once(),
+					client.EXPECT().StartContainerByID(liveContext, c.ID()).Return(errors.New("start failed")).Once(),
+				)
+			},
+			wantLog: logging.RestoredContainerNotStarted,
+		},
+		{
+			name:     "failed rename back is reported",
+			leftover: func() *container.Container { return aside(running) },
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(nil, cerrdefs.ErrNotFound).Once(),
+					client.EXPECT().RenameContainer(mock.Anything, c.ID(), "vpn").Return(errors.New("rename failed")).Once(),
+				)
+			},
+			want:    true,
+			wantLog: logging.ReplacedNameNotRestored,
+		},
+		{
+			name:     "stopped container whose replacement took over is removed",
+			leftover: func() *container.Container { return aside(exited) },
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(holder(running), nil).Once(),
+					client.EXPECT().RemoveContainer(mock.Anything, c).Return(nil).Once(),
+				)
+			},
+		},
+		{
+			name:      "stopped container whose replacement stays stopped under no-restart is removed",
+			leftover:  func() *container.Container { return aside(exited) },
+			noRestart: true,
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(holder(created), nil).Once(),
+					client.EXPECT().RemoveContainer(mock.Anything, c).Return(nil).Once(),
+				)
+			},
+		},
+		{
+			name:     "running container whose name a started container has is left",
+			leftover: func() *container.Container { return aside(running) },
+			expect: func(client *mockRestart.MockClient, _ *container.Container) {
+				client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(holder(running), nil).Once()
+			},
+		},
+		{
+			name:     "container whose name a container in another scope has is left",
+			leftover: func() *container.Container { return aside(exited) },
+			expect: func(client *mockRestart.MockClient, _ *container.Container) {
+				other := modelfixture.Container(
+					containerfixture.WithName("/vpn"),
+					containerfixture.WithID("holder-id"),
+					containerfixture.WithContainerState(created),
+					containerfixture.WithLabels(map[string]string{labels.Scope: "dev"}),
+				)
+
+				client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(other, nil).Once()
+			},
+		},
+		{
+			name:     "container whose name cannot be inspected is left",
+			leftover: func() *container.Container { return aside(running) },
+			expect: func(client *mockRestart.MockClient, _ *container.Container) {
+				client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(nil, inspectErr).Once()
+			},
+		},
+		{
+			name:     "container in another scope is left",
+			leftover: func() *container.Container { return aside(running) },
+			scope:    "other",
+			expect:   func(*mockRestart.MockClient, *container.Container) {},
+		},
+		{
+			name:     "unstarted replacement of an existing container is removed",
+			leftover: func() *container.Container { return unplaced(created) },
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				source := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("0123456789abcdef"))
+
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("0123456789ab")).Return(source, nil).Once(),
+					client.EXPECT().RemoveContainer(mock.Anything, c).Return(nil).Once(),
+				)
+			},
+		},
+		{
+			name:     "unstarted replacement of a container under its temporary name is removed",
+			leftover: func() *container.Container { return unplaced(created) },
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("0123456789ab")).
+						Return(aside(exited), nil).Once(),
+					client.EXPECT().RemoveContainer(mock.Anything, c).Return(nil).Once(),
+				)
+			},
+		},
+		{
+			name:     "unstarted replacement of a container that is gone is kept",
+			leftover: func() *container.Container { return unplaced(created) },
+			expect: func(client *mockRestart.MockClient, _ *container.Container) {
+				client.EXPECT().GetContainer(mock.Anything, container.ContainerID("0123456789ab")).
+					Return(nil, cerrdefs.ErrNotFound).Once()
+			},
+		},
+		{
+			name:     "unstarted replacement of a container Docker is removing is kept",
+			leftover: func() *container.Container { return unplaced(created) },
+			expect: func(client *mockRestart.MockClient, _ *container.Container) {
+				removing := modelfixture.Container(
+					containerfixture.WithName("/vpn"),
+					containerfixture.WithID("0123456789abcdef"),
+					containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateRemoving}),
+				)
+
+				client.EXPECT().GetContainer(mock.Anything, container.ContainerID("0123456789ab")).Return(removing, nil).Once()
+			},
+		},
+		{
+			name:     "unstarted replacement of another container is kept",
+			leftover: func() *container.Container { return unplaced(created) },
+			expect: func(client *mockRestart.MockClient, _ *container.Container) {
+				other := modelfixture.Container(containerfixture.WithName("/db"), containerfixture.WithID("0123456789abcdef"))
+
+				client.EXPECT().GetContainer(mock.Anything, container.ContainerID("0123456789ab")).Return(other, nil).Once()
+			},
+		},
+		{
+			name:     "started replacement is kept",
+			leftover: func() *container.Container { return unplaced(running) },
+			expect:   func(*mockRestart.MockClient, *container.Container) {},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			leftover := tt.leftover()
+
+			client := mockRestart.NewMockClient(t)
+			client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).
+				Return([]*container.Container{leftover}, nil).Once()
+			tt.expect(client, leftover)
+
+			log, output := logcapture.New(zerolog.DebugLevel)
+
+			got := RecoverReplaced(log, t.Context(), client, updateParams.Params{
+				Scope:         tt.scope,
+				MonitorOnly:   true,
+				NoRestart:     tt.noRestart,
+				ReviveStopped: tt.revive,
+			})
+
+			assert.Equal(t, tt.want, got)
+
+			if tt.wantLog != "" {
+				assert.Contains(t, output.String(), tt.wantLog)
+			}
+		})
+	}
+
+	t.Run("failed listing recovers nothing", func(t *testing.T) {
+		t.Parallel()
+
+		client := mockRestart.NewMockClient(t)
+		client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).
+			Return(nil, errors.New("list failed")).Once()
+
+		assert.False(t, RecoverReplaced(newTestLogger(t), t.Context(), client, updateParams.Params{}))
+	})
+}

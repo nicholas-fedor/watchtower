@@ -29,6 +29,7 @@ type FilterableContainer interface {
 	IsWatchtower() bool                    // Check if Watchtower instance.
 	IsJobRun() bool                        // Check if a run of a Docker Engine job.
 	NameBeforeReplacement() (string, bool) // Own name, and whether it has its temporary name.
+	ReplacementOf() (string, string, bool) // Replaced container's name and short ID, and whether one exists.
 	Enabled() (bool, bool)                 // Enabled status and presence.
 	Scope() (string, bool)                 // Scope value and presence.
 	NormalizedScope() string               // Scope, or "none" when unset or empty.
@@ -157,18 +158,22 @@ func excludeJobRunsFilterChain(baseFilter Filter) Filter {
 }
 
 // excludeReplacedFilterChain wraps a base filter so that it rejects a
-// container under the temporary name an update gives it while it creates the
-// replacement.
+// container or a replacement under the temporary name it has while an update
+// replaces the container.
 //
 // Parameters:
 //   - baseFilter: Base filter to chain.
 //
 // Returns:
-//   - Filter: Filter function that excludes containers under their temporary
-//     name and applies the base filter.
+//   - Filter: Filter function that excludes containers under a temporary name
+//     and applies the base filter.
 func excludeReplacedFilterChain(baseFilter Filter) Filter {
 	return func(c FilterableContainer) bool {
 		if _, renamed := c.NameBeforeReplacement(); renamed {
+			return false
+		}
+
+		if _, _, replacement := c.ReplacementOf(); replacement {
 			return false
 		}
 

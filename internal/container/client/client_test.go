@@ -1997,7 +1997,7 @@ func TestCreateFailureNamedOnce(t *testing.T) {
 	log, logOutput := logcapture.New(zerolog.DebugLevel)
 	source := modelfixture.Container(containerfixture.WithNetworkMode("bridge"))
 
-	newID, err := (&Client{log: log, api: api}).CreateContainer(t.Context(), source)
+	newID, err := (&Client{log: log, api: api}).CreateContainer(t.Context(), source, source.Name())
 	require.EqualError(t, err, "failed to create container: Error response from daemon: create failed")
 	assert.Empty(t, newID)
 	assert.Equal(t, 1, strings.Count(logOutput.String(), "create failed"), "one log line carries the failure")
@@ -2176,7 +2176,7 @@ func TestClientWrappers(t *testing.T) {
 		api.EXPECT().ContainerRename(mock.Anything, mockContainerID, dockerClient.ContainerRenameOptions{NewName: "new-name"}).
 			Return(dockerClient.ContainerRenameResult{}, nil).Once()
 
-		require.NoError(t, (&Client{log: log, api: api}).RenameContainer(t.Context(), modelfixture.Container(), "new-name"))
+		require.NoError(t, (&Client{log: log, api: api}).RenameContainer(t.Context(), modelfixture.Container().ID(), "new-name"))
 		assert.Contains(t, logOutput.String(), "Renamed container successfully")
 	})
 
@@ -2188,7 +2188,7 @@ func TestClientWrappers(t *testing.T) {
 		api.EXPECT().ContainerRename(mock.Anything, mockContainerID, dockerClient.ContainerRenameOptions{NewName: "new-name"}).
 			Return(dockerClient.ContainerRenameResult{}, daemonError("rename failed")).Once()
 
-		err := (&Client{log: log, api: api}).RenameContainer(t.Context(), modelfixture.Container(), "new-name")
+		err := (&Client{log: log, api: api}).RenameContainer(t.Context(), modelfixture.Container().ID(), "new-name")
 		require.EqualError(t, err, "failed to rename container: Error response from daemon: rename failed")
 		assert.Equal(t, 1, strings.Count(logOutput.String(), "Failed to rename container"), "one log line carries the failure")
 	})
@@ -3120,5 +3120,101 @@ func TestClient_StopAndRemoveContainer_keptVolumes(t *testing.T) {
 
 		err := client.StopAndRemoveContainer(t.Context(), linked, time.Second)
 		require.NoError(t, err)
+	})
+}
+
+// TestClient_RemoveContainer_volumes verifies that RemoveContainer applies the
+// remove-volumes configuration option as StopAndRemoveContainer does. It
+// removes a container's anonymous volumes and then the volumes recreations
+// of it mounted by name, also when the container is already gone. A container
+// whose replacement keeps its anonymous volumes keeps both, and without the
+// option the removal keeps every volume.
+func TestClient_RemoveContainer_volumes(t *testing.T) {
+	t.Parallel()
+
+	keptVolume := []containerfixture.Update{
+		containerfixture.WithContainerState(dockerContainer.State{Running: false}),
+		containerfixture.WithLabels(map[string]string{labels.KeptVolumes: `[
+				{"destination": "/data", "volume": "anonymous-data", "form": "volume"}]`}),
+		containerfixture.WithBinds([]string{"anonymous-data:/data:nocopy"}),
+		containerfixture.WithInspectMounts([]dockerContainer.MountPoint{
+			{Type: dockerMount.TypeVolume, Name: "anonymous-data", Destination: "/data"},
+		}),
+	}
+
+	tests := []struct {
+		name          string
+		removeVolumes bool
+		linked        bool
+		gone          bool
+		wantAnonymous bool
+		wantKept      bool
+	}{
+		{name: "removes both with remove-volumes", removeVolumes: true, wantAnonymous: true, wantKept: true},
+		{name: "removes kept volumes of a container already gone", removeVolumes: true, gone: true, wantAnonymous: true, wantKept: true},
+		{name: "keeps both for a replacement that keeps them", removeVolumes: true, linked: true},
+		{name: "keeps both without remove-volumes"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			target := modelfixture.Container(keptVolume...)
+			target.SetLinkedToRestarting(tt.linked)
+
+			var removeErr error
+			if tt.gone {
+				removeErr = cerrdefs.ErrNotFound
+			}
+
+			api := newDockerAPI(t)
+			expectRemove(api, tt.wantAnonymous, removeErr)
+
+			if tt.wantKept {
+				api.EXPECT().VolumeRemove(mock.Anything, "anonymous-data", dockerClient.VolumeRemoveOptions{Force: false}).
+					Return(dockerClient.VolumeRemoveResult{}, nil).Once()
+			}
+
+			client := &Client{log: newTestLogger(t), api: api, RemoveVolumes: tt.removeVolumes}
+
+			require.NoError(t, client.RemoveContainer(t.Context(), target))
+		})
+	}
+}
+
+// TestClient_ListContainersNamed verifies that ListContainersNamed queries
+// the daemon for containers in every state whose name matches the pattern and
+// returns the error of a failed listing.
+func TestClient_ListContainersNamed(t *testing.T) {
+	t.Parallel()
+
+	wantOptions := dockerClient.ContainerListOptions{
+		All:     true,
+		Filters: make(dockerClient.Filters).Add("name", container.TemporaryNamePattern),
+	}
+
+	t.Run("lists every state by name", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		api.EXPECT().ContainerList(mock.Anything, wantOptions).Return(dockerClient.ContainerListResult{}, nil).Once()
+
+		containers, err := (&Client{log: newTestLogger(t), api: api}).
+			ListContainersNamed(t.Context(), container.TemporaryNamePattern)
+		require.NoError(t, err)
+		assert.Empty(t, containers)
+	})
+
+	t.Run("returns a failed listing", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		api.EXPECT().ContainerList(mock.Anything, wantOptions).
+			Return(dockerClient.ContainerListResult{}, daemonError("server error")).Once()
+
+		_, err := (&Client{log: newTestLogger(t), api: api}).
+			ListContainersNamed(t.Context(), container.TemporaryNamePattern)
+		require.Error(t, err)
 	})
 }

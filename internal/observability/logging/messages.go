@@ -84,6 +84,9 @@ const (
 	// ReplacedNameNotRestored is logged when a container that an interrupted
 	// update left under its temporary name cannot take its own name back.
 	ReplacedNameNotRestored = "Could not restore container name after an interrupted update"
+	// RestoredContainerNotStarted reports a container that an interrupted
+	// update stopped and that cannot start again.
+	RestoredContainerNotStarted = "Could not start container after an interrupted update"
 	// SelfUpdateSkippedRunOnce is logged when a run-once session leaves
 	// Watchtower's own container alone.
 	SelfUpdateSkippedRunOnce = "Skipping Watchtower self-update in run-once mode"

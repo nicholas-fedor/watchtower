@@ -211,8 +211,6 @@ func TestClientCopyFileStore(t *testing.T) {
 		expectDaemonInfo(api)
 		api.EXPECT().ContainerCreate(mock.Anything, mock.Anything).
 			Return(dockerClient.ContainerCreateResult{ID: testTargetID}, nil).Once()
-		api.EXPECT().ContainerRename(mock.Anything, testTargetID, dockerClient.ContainerRenameOptions{NewName: source.Name()}).
-			Return(dockerClient.ContainerRenameResult{}, nil).Once()
 		api.EXPECT().CopyToContainer(mock.Anything, testTargetID, mock.Anything).
 			RunAndReturn(func(context.Context, string, dockerClient.CopyToContainerOptions) (dockerClient.CopyToContainerResult, error) {
 				cancel()
@@ -224,7 +222,7 @@ func TestClientCopyFileStore(t *testing.T) {
 		cli := &Client{log: newTestLogger(t), api: api}
 		require.NoError(t, cli.SnapshotCopyFiles(ctx, source))
 
-		newID, err := cli.CreateContainer(ctx, source)
+		newID, err := cli.CreateContainer(ctx, source, source.Name())
 		require.ErrorContains(t, err, "failed to copy file into new container")
 		assert.Empty(t, newID)
 	})

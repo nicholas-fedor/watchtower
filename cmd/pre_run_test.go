@@ -413,6 +413,7 @@ func TestPreRun_loadsSettingsOnce(t *testing.T) {
 	mockClient := mockCmd.NewMockDockerClient(t)
 	mockClient.EXPECT().GetVersion().Return("1.47")
 	mockClient.EXPECT().ListContainers(mock.Anything, withFilter).Return(nil, nil)
+	mockClient.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil)
 
 	proc := newPreRunProcess(t, mockClient, selfDetection{})
 
@@ -444,6 +445,7 @@ func TestPreRun_scopeLabel(t *testing.T) {
 	mockClient.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).Return(self, nil)
 	mockClient.EXPECT().GetVersion().Return("1.47").Maybe()
 	mockClient.EXPECT().ListContainers(mock.Anything, withFilter).Return(nil, nil).Maybe()
+	mockClient.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil).Maybe()
 	mockClient.EXPECT().ListLabeledContainers(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
 	mockClient.EXPECT().SetRestartPolicy(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 
@@ -1012,13 +1014,17 @@ func preRunExitHelper(t *testing.T, helperCase string) {
 			nil,
 		)
 
-		mockClient.EXPECT().GetContainer(mock.Anything, selfID).Return(old, nil).Once()
-		mockClient.EXPECT().StopContainer(mock.Anything, old, mock.Anything).Return(nil).Once()
-		mockClient.EXPECT().RenameContainer(mock.Anything, old, mock.Anything).Return(nil).Once()
-		mockClient.EXPECT().CreateContainer(mock.Anything, old).Return(replacementID, nil).Once()
-		mockClient.EXPECT().StartContainerByID(mock.Anything, replacementID).Return(nil).Once()
-		mockClient.EXPECT().GetContainer(mock.Anything, replacementID).Return(replacement, nil).Once()
-		mockClient.EXPECT().RemoveContainer(mock.Anything, old).Return(nil).Once()
+		// The old container steps aside under its old name before the
+		// orchestrator creates the replacement under the original one.
+		mock.InOrder(
+			mockClient.EXPECT().GetContainer(mock.Anything, selfID).Return(old, nil).Once(),
+			mockClient.EXPECT().StopContainer(mock.Anything, old, mock.Anything).Return(nil).Once(),
+			mockClient.EXPECT().RenameContainer(mock.Anything, old.ID(), old.OldWatchtowerName()).Return(nil).Once(),
+			mockClient.EXPECT().CreateContainer(mock.Anything, old, "watchtower").Return(replacementID, nil).Once(),
+			mockClient.EXPECT().StartContainerByID(mock.Anything, replacementID).Return(nil).Once(),
+			mockClient.EXPECT().GetContainer(mock.Anything, replacementID).Return(replacement, nil).Once(),
+			mockClient.EXPECT().RemoveContainer(mock.Anything, old).Return(nil).Once(),
+		)
 	case "invalid-restart-of-old-instance", "invalid-restart-of-old-instance-in-run-once",
 		"invalid-restart-of-old-instance-restarts-kept":
 		old := selfContainer("/watchtower-old-cccccccccccc", "")

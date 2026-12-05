@@ -100,6 +100,7 @@ var legacyTemplateMessages = []string{
 	logging.ComposeContainerUninspected,
 	logging.ReplacedNameRestored,
 	logging.ReplacedNameNotRestored,
+	logging.RestoredContainerNotStarted,
 	logging.DependentNotRecreated,
 }
 
@@ -240,6 +241,12 @@ func goldenEntryData(message string) map[string]any {
 			"container": "vpn",
 			"id":        "abcdef123456",
 			"error":     "failed to rename container: Conflict. The container name \"/vpn\" is already in use",
+		}
+	case logging.RestoredContainerNotStarted:
+		return map[string]any{
+			"container": "vpn",
+			"id":        "abcdef123456",
+			"error":     "failed to start container abcdef123456: driver failed programming external connectivity",
 		}
 	case logging.DependentNotRecreated:
 		return map[string]any{"container": "vpn", "dependent": "backup-job"}

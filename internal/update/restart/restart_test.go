@@ -28,6 +28,7 @@ import (
 	mockUpdate "github.com/nicholas-fedor/watchtower/internal/update/mocks"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 	mockRestart "github.com/nicholas-fedor/watchtower/internal/update/restart/mocks"
+	"github.com/nicholas-fedor/watchtower/internal/update/selfupdate"
 	"github.com/nicholas-fedor/watchtower/internal/update/state"
 )
 
@@ -122,7 +123,7 @@ func Test_restartStaleContainer(t *testing.T) {
 		)
 		params := updateParams.Params{}
 		testContainer := client.TestData.Containers[0]
-		newID, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), testContainer, "", client, params)
+		newID, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), testContainer, nil, client, params)
 		require.NoError(t, err)
 		assert.True(t, renamed)
 		assert.Equal(t, int32(1), client.TestData.RenameContainerCount.Load())
@@ -158,7 +159,7 @@ func Test_restartStaleContainer(t *testing.T) {
 		)
 		params := updateParams.Params{}
 		testContainer := client.TestData.Containers[0]
-		newID, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), testContainer, "", client, params)
+		newID, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), testContainer, nil, client, params)
 		require.NoError(t, err)
 		assert.True(t, renamed)
 		assert.Equal(t, int32(0), client.TestData.RenameContainerCount.Load())
@@ -197,7 +198,7 @@ func Test_restartStaleContainer(t *testing.T) {
 			Cleanup:             true,
 		}
 		testContainer := client.TestData.Containers[0]
-		newID, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), testContainer, "", client, params)
+		newID, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), testContainer, nil, client, params)
 		require.NoError(t, err)
 		assert.True(t, renamed)
 		assert.Empty(t, newID)
@@ -297,7 +298,7 @@ func TestDetachedContext(t *testing.T) {
 				newID, renamed, err := restartStaleContainer(newTestLogger(t),
 					context.WithValue(t.Context(), callerKey{}, "caller"),
 					testContainer,
-					"",
+					nil,
 					client,
 					params,
 				)
@@ -396,7 +397,7 @@ func TestDetachedContext(t *testing.T) {
 				_, renamed, err = restartStaleContainer(newTestLogger(t),
 					parentCtx,
 					testContainer,
-					"",
+					nil,
 					client,
 					params,
 				)
@@ -492,7 +493,7 @@ func TestDetachedContext(t *testing.T) {
 				_, renamed, err = restartStaleContainer(newTestLogger(t),
 					parentCtx,
 					testContainer,
-					"",
+					nil,
 					client,
 					params,
 				)
@@ -619,7 +620,7 @@ func TestDetachedContext(t *testing.T) {
 					_, _, err := restartStaleContainer(newTestLogger(t),
 						t.Context(),
 						client.TestData.Containers[0],
-						"",
+						nil,
 						client,
 						params,
 					)
@@ -699,7 +700,7 @@ func TestDetachedContext(t *testing.T) {
 				_, renamed, err = restartStaleContainer(newTestLogger(t),
 					parentCtx,
 					testContainer,
-					"",
+					nil,
 					client,
 					params,
 				)
@@ -775,7 +776,7 @@ func TestDetachedContext(t *testing.T) {
 			_, renamed, err := restartStaleContainer(newTestLogger(t),
 				parentCtx,
 				testContainer,
-				"",
+				nil,
 				client,
 				params,
 			)
@@ -831,7 +832,7 @@ func TestDetachedContext(t *testing.T) {
 			newID, renamed, err := restartStaleContainer(newTestLogger(t),
 				t.Context(),
 				testContainer,
-				"",
+				nil,
 				client,
 				params,
 			)
@@ -1332,11 +1333,10 @@ func TestRestartContainersInSortedOrderCancelRecovery(t *testing.T) {
 			false,
 		)
 
-		// Pretend the stop phase already removed all three.
-		stopped := map[container.ContainerID]container.ContainerID{
-			containers[0].ID(): "",
-			containers[1].ID(): "",
-			containers[2].ID(): "",
+		// Pretend the stop phase already put all three aside.
+		stepped := map[container.ContainerID]*containerReplacement{}
+		for _, c := range containers {
+			stepped[c.ID()] = &containerReplacement{source: c, aside: selfupdate.ResumeRename(c, c.Name())}
 		}
 
 		ctx, cancel := context.WithCancel(t.Context())
@@ -1351,7 +1351,7 @@ func TestRestartContainersInSortedOrderCancelRecovery(t *testing.T) {
 			containers,
 			client,
 			updateParams.Params{Timeout: 0},
-			stopped,
+			stepped,
 			&cleanup,
 			&progress,
 		)
@@ -2137,35 +2137,45 @@ func TestRun(t *testing.T) {
 func TestClientErrorsNamedOnce(t *testing.T) {
 	t.Parallel()
 
-	t.Run("stop and remove", func(t *testing.T) {
+	t.Run("stop and rename aside", func(t *testing.T) {
 		t.Parallel()
 
-		for _, text := range []string{
-			"failed to stop container: daemon unavailable",
-			"failed to remove container: daemon unavailable",
-		} {
-			t.Run(text, func(t *testing.T) {
+		for _, step := range []string{"stop", "rename"} {
+			t.Run(step, func(t *testing.T) {
 				t.Parallel()
 
+				text := "failed to " + step + " container: daemon unavailable"
 				clientErr := errors.New(text)
 				source := staleMockContainer()
+				unstarted := mockUpdate.CreateMockContainer("new-app", "/app-replacement", "app:latest", time.Now())
+
 				client := mockRestart.NewMockClient(t)
 				client.EXPECT().SnapshotCopyFiles(mock.Anything, source).Return(nil)
-				client.EXPECT().
-					StopAndRemoveContainer(mock.Anything, source, time.Second).
-					Return(clientErr)
+				expectEarlyCreate(client, source, "new-app")
+
+				if step == "stop" {
+					client.EXPECT().StopContainer(mock.Anything, source, time.Second).Return(clientErr)
+				} else {
+					client.EXPECT().StopContainer(mock.Anything, source, time.Second).Return(nil)
+					client.EXPECT().RenameContainer(mock.Anything, source.ID(), source.ReplacedName()).Return(clientErr)
+				}
+
+				client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-app")).Return(unstarted, nil)
+				client.EXPECT().StopAndRemoveContainer(mock.Anything, unstarted, mock.Anything).Return(nil)
 				client.EXPECT().DiscardCopyFiles(source.ID())
 
-				stopped, err := stopStaleContainer(
+				r, err := stopStaleContainer(
 					newTestLogger(t),
 					t.Context(),
 					source,
+					nil,
 					client,
 					updateParams.Params{Timeout: time.Second},
+					nil,
 				)
 				require.Same(t, clientErr, err)
 				require.EqualError(t, err, text)
-				assert.False(t, stopped)
+				assert.Nil(t, r)
 			})
 		}
 	})
@@ -2175,13 +2185,15 @@ func TestClientErrorsNamedOnce(t *testing.T) {
 
 		text := "failed to create container: daemon unavailable"
 		clientErr := errors.New(text)
-		source := staleMockContainer()
 		client := mockRestart.NewMockClient(t)
+		r := steppedAside(t, client, "")
 		client.EXPECT().
-			CreateContainer(mock.Anything, source).
+			CreateContainer(mock.Anything, r.source, "app").
 			Return("", clientErr)
+		client.EXPECT().RenameContainer(mock.Anything, r.source.ID(), "app").Return(nil).Once()
+		client.EXPECT().StartContainerByID(mock.Anything, r.source.ID()).Return(nil).Once()
 
-		_, _, err := restartStaleContainer(newTestLogger(t), t.Context(), source, "", client, updateParams.Params{})
+		_, _, err := restartStaleContainer(newTestLogger(t), t.Context(), r.source, r, client, updateParams.Params{})
 		require.Same(t, clientErr, err)
 		require.EqualError(t, err, text)
 	})
@@ -2191,20 +2203,24 @@ func TestClientErrorsNamedOnce(t *testing.T) {
 
 		text := "failed to start container abc123: daemon unavailable"
 		clientErr := errors.New(text)
-		source := staleMockContainer()
 		client := mockRestart.NewMockClient(t)
-		client.EXPECT().
-			CreateContainer(mock.Anything, source).
-			Return(container.ContainerID("abc123"), nil)
-		client.EXPECT().
-			StartContainerByID(mock.Anything, container.ContainerID("abc123")).
-			Return(clientErr)
+		r := steppedAside(t, client, "")
+		failedNew := modelfixture.Container(containerfixture.WithID("abc123"))
+
+		mock.InOrder(
+			client.EXPECT().CreateContainer(mock.Anything, r.source, "app").Return(container.ContainerID("abc123"), nil).Once(),
+			client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("abc123")).Return(clientErr).Once(),
+			client.EXPECT().GetContainer(mock.Anything, container.ContainerID("abc123")).Return(failedNew, nil).Once(),
+			client.EXPECT().StopAndRemoveContainer(mock.Anything, failedNew, mock.Anything).Return(nil).Once(),
+			client.EXPECT().RenameContainer(mock.Anything, r.source.ID(), "app").Return(nil).Once(),
+			client.EXPECT().StartContainerByID(mock.Anything, r.source.ID()).Return(nil).Once(),
+		)
 
 		_, _, err := restartStaleContainer(
 			newTestLogger(t),
 			t.Context(),
-			source,
-			"",
+			r.source,
+			r,
 			client,
 			updateParams.Params{ReviveStopped: true},
 		)
@@ -2220,10 +2236,10 @@ func TestClientErrorsNamedOnce(t *testing.T) {
 		source := newWatchtowerContainer()
 		client := mockRestart.NewMockClient(t)
 		client.EXPECT().
-			RenameContainer(mock.Anything, source, source.OldWatchtowerName()).
+			RenameContainer(mock.Anything, source.ID(), source.OldWatchtowerName()).
 			Return(clientErr)
 
-		_, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), source, "", client, updateParams.Params{})
+		_, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), source, nil, client, updateParams.Params{})
 		require.Same(t, clientErr, err)
 		require.EqualError(t, err, text)
 		assert.False(t, renamed)
@@ -2244,7 +2260,7 @@ func TestClientErrorsNamedOnce(t *testing.T) {
 			newTestLogger(t),
 			t.Context(),
 			source,
-			"",
+			nil,
 			client,
 			updateParams.Params{EphemeralSelfUpdate: true},
 		)
@@ -2277,12 +2293,12 @@ func TestRestartStaleContainer_AlreadyRenamedStartFails(t *testing.T) {
 	failed := mockUpdate.CreateMockContainer(string(newID), "/watchtower-old-abc123def456", "watchtower:latest", time.Now())
 
 	client := mockRestart.NewMockClient(t)
-	client.EXPECT().CreateContainer(mock.Anything, source).Return(newID, nil).Once()
+	client.EXPECT().CreateContainer(mock.Anything, source, mock.Anything).Return(newID, nil).Once()
 	client.EXPECT().StartContainerByID(mock.Anything, newID).Return(startErr).Once()
 	client.EXPECT().GetContainer(mock.Anything, newID).Return(failed, nil).Once()
 	client.EXPECT().StopAndRemoveContainer(mock.Anything, failed, time.Duration(0)).Return(nil).Once()
 
-	newContainerID, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), source, "", client, updateParams.Params{})
+	newContainerID, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), source, nil, client, updateParams.Params{})
 	require.Same(t, startErr, err)
 	assert.Empty(t, newContainerID)
 	assert.True(t, renamed, "the source keeps its old name")
@@ -2429,20 +2445,26 @@ func rebound(name, provider string, updates ...containerfixture.Update) *contain
 	return c
 }
 
-// TestStopStaleContainer_rebinding verifies that a rebound container is
-// stopped and removed without its pre-update command, because it is not
-// updated. The strict mock fails on any command execution.
+// TestStopStaleContainer_rebinding verifies that a rebound container stops
+// and steps aside without its pre-update command, because Watchtower does not
+// update it. Its replacement waits for the container it joins. The strict mock
+// fails on any command execution or create.
 func TestStopStaleContainer_rebinding(t *testing.T) {
 	t.Parallel()
+
+	vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"))
+	vpn.SetStale(true)
 
 	c := newRebindingContainer(true)
 	client := mockRestart.NewMockClient(t)
 	client.EXPECT().SnapshotCopyFiles(mock.Anything, c).Return(nil).Once()
-	client.EXPECT().StopAndRemoveContainer(mock.Anything, c, mock.Anything).Return(nil).Once()
+	expectStepAside(client, c)
 
-	stopped, err := stopStaleContainer(newTestLogger(t), t.Context(), c, client, updateParams.Params{LifecycleHooks: true})
+	r, err := stopStaleContainer(newTestLogger(t), t.Context(), c, []*container.Container{vpn, c}, client,
+		updateParams.Params{LifecycleHooks: true}, nil)
 	require.NoError(t, err)
-	assert.True(t, stopped)
+	require.NotNil(t, r)
+	assert.Empty(t, r.newID)
 }
 
 // TestRestartStaleContainer_revive verifies that revive-stopped starts a
@@ -2486,8 +2508,9 @@ func TestRestartStaleContainer_revive(t *testing.T) {
 			t.Parallel()
 
 			c := tt.c()
+			r := &containerReplacement{source: c, aside: selfupdate.ResumeRename(c, c.Name())}
 			client := mockRestart.NewMockClient(t)
-			client.EXPECT().CreateContainer(mock.Anything, c).Return(container.ContainerID("new-id"), nil).Once()
+			client.EXPECT().CreateContainer(mock.Anything, c, c.Name()).Return(container.ContainerID("new-id"), nil).Once()
 
 			if tt.wantStart {
 				client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-id")).Return(nil).Once()
@@ -2498,7 +2521,7 @@ func TestRestartStaleContainer_revive(t *testing.T) {
 					Return(modelfixture.Container(containerfixture.WithID("new-id")), nil).Once()
 			}
 
-			newID, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), c, "", client, params)
+			newID, renamed, err := restartStaleContainer(newTestLogger(t), t.Context(), c, r, client, params)
 			require.NoError(t, err)
 			assert.False(t, renamed)
 			assert.Equal(t, container.ContainerID("new-id"), newID)

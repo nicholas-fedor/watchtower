@@ -118,9 +118,9 @@ func expectHandoffCreate(client *mockSelfupdate.MockHandoffClient, old *containe
 
 	return handoffCalls{
 		stop: client.EXPECT().StopContainer(mock.Anything, old, orchestratorStopTimeout).Return(nil).Once(),
-		rename: client.EXPECT().RenameContainer(mock.Anything, old, old.OldWatchtowerName()).
+		rename: client.EXPECT().RenameContainer(mock.Anything, old.ID(), old.OldWatchtowerName()).
 			Return(nil).Once(),
-		create: client.EXPECT().CreateContainer(mock.Anything, old).Return(newID, createErr).Once(),
+		create: client.EXPECT().CreateContainer(mock.Anything, old, old.Name()).Return(newID, createErr).Once(),
 	}
 }
 
@@ -223,7 +223,7 @@ func Test_orchestrateSelfUpdate(t *testing.T) {
 		client := mockSelfupdate.NewMockHandoffClient(t)
 		createErr := errors.New("failed to create container: simulated create failure")
 		calls := expectHandoffCreate(client, old, createErr)
-		renameBack := client.EXPECT().RenameContainer(mock.Anything, old, "watchtower").Return(nil).Once()
+		renameBack := client.EXPECT().RenameContainer(mock.Anything, old.ID(), "watchtower").Return(nil).Once()
 		restart := client.EXPECT().StartContainerByID(mock.Anything, old.ID()).Return(nil).Once()
 		mock.InOrder(calls.stop, calls.rename, calls.create, renameBack, restart)
 

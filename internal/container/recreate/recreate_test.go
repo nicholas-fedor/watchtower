@@ -45,18 +45,16 @@ func WithCPUSettings(nanoCPUs, cpuShares, cpuQuota, cpuPeriod int64, cpusetCpus,
 	}
 }
 
-// expectCreateAndRename expects the target container to be created as
-// testTargetID and renamed to the source container's name.
+// expectCreate expects a create under the name of the source container that
+// returns testTargetID.
 //
 // Parameters:
 //   - api: Mocked Docker API.
 //   - source: Source container whose name the target takes.
-func expectCreateAndRename(api *mockContainer.MockAPIClient, source *container.Container) {
-	api.EXPECT().ContainerCreate(mock.Anything, mock.Anything).
-		Return(dockerClient.ContainerCreateResult{ID: testTargetID}, nil).Once()
-	api.EXPECT().
-		ContainerRename(mock.Anything, testTargetID, dockerClient.ContainerRenameOptions{NewName: source.Name()}).
-		Return(dockerClient.ContainerRenameResult{}, nil).Once()
+func expectCreate(api *mockContainer.MockAPIClient, source *container.Container) {
+	api.EXPECT().ContainerCreate(mock.Anything, mock.MatchedBy(func(options dockerClient.ContainerCreateOptions) bool {
+		return options.Name == source.Name()
+	})).Return(dockerClient.ContainerCreateResult{ID: testTargetID}, nil).Once()
 }
 
 // TestHandleCPUSettings verifies how each CPU copy mode carries CPU settings
@@ -178,12 +176,9 @@ func TestCreateTargetContainer(t *testing.T) {
 				return dockerClient.ContainerCreateResult{ID: testTargetID}, nil
 			},
 		).Once()
-		api.EXPECT().
-			ContainerRename(mock.Anything, testTargetID, dockerClient.ContainerRenameOptions{NewName: source.Name()}).
-			Return(dockerClient.ContainerRenameResult{}, nil).Once()
 
 		newID, err := CreateTarget(log, t.Context(), api, source, network.FromContainer(log, source, "1.44"),
-			"1.44", true, "auto", false,
+			"1.44", source.Name(), true, "auto", false,
 		)
 		require.NoError(t, err)
 		assert.Equal(t, container.ContainerID(testTargetID), newID)
@@ -197,10 +192,10 @@ func TestCreateTargetContainer(t *testing.T) {
 		log, logOutput := logcapture.New(zerolog.DebugLevel)
 		source := newRunningSource()
 		api := mockContainer.NewMockAPIClient(t)
-		expectCreateAndRename(api, source)
+		expectCreate(api, source)
 
 		newID, err := CreateTarget(log, t.Context(), api, source, network.FromContainer(log, source, "1.44"),
-			"1.44", false, "auto", false,
+			"1.44", source.Name(), false, "auto", false,
 		)
 		require.NoError(t, err)
 		assert.Equal(t, container.ContainerID(testTargetID), newID)
@@ -214,10 +209,10 @@ func TestCreateTargetContainer(t *testing.T) {
 		log, logOutput := logcapture.New(zerolog.DebugLevel)
 		source := newRunningSource()
 		api := mockContainer.NewMockAPIClient(t)
-		expectCreateAndRename(api, source)
+		expectCreate(api, source)
 
 		newID, err := CreateTarget(log, t.Context(), api, source, network.FromContainer(log, source, "1.44"),
-			"1.44", false, "auto", false,
+			"1.44", source.Name(), false, "auto", false,
 		)
 		require.NoError(t, err)
 		assert.Equal(t, container.ContainerID(testTargetID), newID)
@@ -313,12 +308,9 @@ func TestCreateTargetContainer(t *testing.T) {
 						return dockerClient.ContainerCreateResult{ID: testTargetID}, nil
 					},
 				).Once()
-				api.EXPECT().
-					ContainerRename(mock.Anything, testTargetID, dockerClient.ContainerRenameOptions{NewName: source.Name()}).
-					Return(dockerClient.ContainerRenameResult{}, nil).Once()
 
 				_, err := CreateTarget(log, t.Context(), api, source, network.FromContainer(log, source, "1.44"),
-					"1.44", false, "auto", false,
+					"1.44", source.Name(), false, "auto", false,
 				)
 				require.NoError(t, err)
 				require.NotNil(t, created.Config)
@@ -340,7 +332,7 @@ func TestCreateTargetContainer(t *testing.T) {
 			Return(dockerClient.ContainerCreateResult{}, errors.New("create failed")).Once()
 
 		newID, err := CreateTarget(log, t.Context(), api, source, network.FromContainer(log, source, "1.44"),
-			"1.44", false, "auto", false,
+			"1.44", source.Name(), false, "auto", false,
 		)
 		assert.Empty(t, newID)
 		require.ErrorContains(t, err, "create failed")
@@ -352,10 +344,10 @@ func TestCreateTargetContainer(t *testing.T) {
 		log, logOutput := logcapture.New(zerolog.DebugLevel)
 		source := newRunningSource()
 		api := mockContainer.NewMockAPIClient(t)
-		expectCreateAndRename(api, source)
+		expectCreate(api, source)
 
 		newID, err := CreateTarget(log, t.Context(), api, source, network.FromContainer(log, source, "1.44"),
-			"1.44", false, "auto", false,
+			"1.44", source.Name(), false, "auto", false,
 		)
 		require.NoError(t, err)
 		assert.Equal(t, container.ContainerID(testTargetID), newID)
@@ -371,7 +363,7 @@ func TestCreateTargetContainer(t *testing.T) {
 			Return(dockerClient.ContainerCreateResult{}, cerrdefs.ErrConflict).Once()
 
 		newID, err := CreateTarget(log, t.Context(), api, source, network.FromContainer(log, source, "1.44"),
-			"1.44", false, "auto", false,
+			"1.44", source.Name(), false, "auto", false,
 		)
 		assert.Empty(t, newID)
 		require.ErrorContains(t, err, "failed to create container")
@@ -389,7 +381,7 @@ func TestCreateTargetContainer(t *testing.T) {
 			Return(dockerClient.ContainerCreateResult{}, cerrdefs.ErrInvalidArgument).Once()
 
 		newID, err := CreateTarget(log, t.Context(), api, source, network.FromContainer(log, source, "1.44"),
-			"1.44", false, "auto", false,
+			"1.44", source.Name(), false, "auto", false,
 		)
 		assert.Empty(t, newID)
 		require.ErrorContains(t, err, "failed to create container")
@@ -400,13 +392,13 @@ func TestCreateTargetContainer(t *testing.T) {
 		log, logOutput := logcapture.New(zerolog.DebugLevel)
 		source := newMultiNetworkSource()
 		api := mockContainer.NewMockAPIClient(t)
-		expectCreateAndRename(api, source)
+		expectCreate(api, source)
 		api.EXPECT().NetworkConnect(mock.Anything, mock.Anything, mock.MatchedBy(
 			func(options dockerClient.NetworkConnectOptions) bool { return options.Container == testTargetID },
 		)).Return(dockerClient.NetworkConnectResult{}, nil).Once()
 
 		newID, err := CreateTarget(log, t.Context(), api, source, network.FromContainer(log, source, "1.23"),
-			"1.23", false, "auto", false,
+			"1.23", source.Name(), false, "auto", false,
 		)
 		require.NoError(t, err)
 		assert.Equal(t, container.ContainerID(testTargetID), newID)
@@ -420,13 +412,13 @@ func TestCreateTargetContainer(t *testing.T) {
 		log, logOutput := logcapture.New(zerolog.DebugLevel)
 		source := newMultiNetworkSource()
 		api := mockContainer.NewMockAPIClient(t)
-		expectCreateAndRename(api, source)
+		expectCreate(api, source)
 		api.EXPECT().NetworkConnect(mock.Anything, mock.Anything, mock.Anything).
 			Return(dockerClient.NetworkConnectResult{}, errors.New("network connect failed")).Once()
 		expectForceRemove(api)
 
 		newID, err := CreateTarget(log, t.Context(), api, source, network.FromContainer(log, source, "1.23"),
-			"1.23", false, "auto", false,
+			"1.23", source.Name(), false, "auto", false,
 		)
 		assert.Empty(t, newID)
 		require.ErrorContains(t, err, "network connect failed")
@@ -434,28 +426,6 @@ func TestCreateTargetContainer(t *testing.T) {
 	})
 	t.Run("Context Propagation for Cleanup", func(t *testing.T) {
 		t.Parallel()
-
-		t.Run("should perform cleanup with non-canceled context after rename failure", func(t *testing.T) {
-			t.Parallel()
-
-			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
-
-			log, _ := logcapture.New(zerolog.DebugLevel)
-			source := newRunningSource()
-			api := mockContainer.NewMockAPIClient(t)
-			api.EXPECT().ContainerCreate(mock.Anything, mock.Anything).
-				Return(dockerClient.ContainerCreateResult{ID: testTargetID}, nil).Once()
-			api.EXPECT().ContainerRename(mock.Anything, testTargetID, mock.Anything).
-				Return(dockerClient.ContainerRenameResult{}, errors.New("rename failed")).Once()
-			expectForceRemove(api)
-
-			newID, err := CreateTarget(log, ctx, api, source, network.FromContainer(log, source, "1.44"),
-				"1.44", false, "auto", false,
-			)
-			assert.Empty(t, newID)
-			require.ErrorContains(t, err, "rename failed")
-		})
 
 		t.Run("should perform cleanup with non-canceled context after network attachment failure", func(t *testing.T) {
 			t.Parallel()
@@ -466,13 +436,13 @@ func TestCreateTargetContainer(t *testing.T) {
 			log, _ := logcapture.New(zerolog.DebugLevel)
 			source := newMultiNetworkSource()
 			api := mockContainer.NewMockAPIClient(t)
-			expectCreateAndRename(api, source)
+			expectCreate(api, source)
 			api.EXPECT().NetworkConnect(mock.Anything, mock.Anything, mock.Anything).
 				Return(dockerClient.NetworkConnectResult{}, errors.New("network connect failed")).Once()
 			expectForceRemove(api)
 
 			newID, err := CreateTarget(log, ctx, api, source, network.FromContainer(log, source, "1.23"),
-				"1.23", false, "auto", false,
+				"1.23", source.Name(), false, "auto", false,
 			)
 			assert.Empty(t, newID)
 			require.ErrorContains(t, err, "network connect failed")
@@ -590,7 +560,7 @@ func TestSyncComposeImageLabel(t *testing.T) {
 		inspected []string
 	}
 
-	// newLabelAPI returns a labelAPI that creates and renames any target
+	// newLabelAPI returns a labelAPI that creates any target
 	// container and serves the old and new images, with their manifests
 	// when the inspect asks for them. inspectErr, when set, fails every
 	// image inspect instead.
@@ -636,8 +606,6 @@ func TestSyncComposeImageLabel(t *testing.T) {
 				return dockerClient.ContainerCreateResult{ID: testTargetID}, nil
 			},
 		)
-		api.EXPECT().ContainerRename(mock.Anything, testTargetID, mock.Anything).
-			Return(dockerClient.ContainerRenameResult{}, nil)
 
 		return api
 	}
@@ -650,7 +618,7 @@ func TestSyncComposeImageLabel(t *testing.T) {
 		networkConfig := &dockerNetwork.NetworkingConfig{EndpointsConfig: map[string]*dockerNetwork.EndpointSettings{}}
 
 		_, err := CreateTarget(log, t.Context(), api, source, networkConfig,
-			clientVersion, false, "auto", false,
+			clientVersion, source.Name(), false, "auto", false,
 		)
 		require.NoError(t, err)
 		require.NotNil(t, api.created)

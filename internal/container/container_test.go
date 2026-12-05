@@ -3,6 +3,7 @@ package container
 import (
 	"bytes"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -1920,23 +1921,31 @@ func TestContainer_OldName(t *testing.T) {
 }
 
 // TestContainer_NameBeforeReplacement verifies that a container's own name is
-// read back only from its temporary name, which ends in the container's own
-// short ID.
+// read back only from a temporary name that ends in the container's own short
+// ID, and that only the temporary name of a container that was not running
+// records it as stopped.
 func TestContainer_NameBeforeReplacement(t *testing.T) {
 	t.Parallel()
 
 	const id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 	tests := []struct {
-		name      string
-		givenName string
-		wantName  string
-		wantFound bool
+		name        string
+		givenName   string
+		wantName    string
+		wantFound   bool
+		wantStopped bool
 	}{
 		{name: "temporary name", givenName: "/vpn-replaced-0123456789ab", wantName: "vpn", wantFound: true},
 		{name: "name with a hyphen", givenName: "/my-vpn-replaced-0123456789ab", wantName: "my-vpn", wantFound: true},
+		{
+			name: "temporary name of a stopped container", givenName: "/vpn-replaced-stopped-0123456789ab",
+			wantName: "vpn", wantFound: true, wantStopped: true,
+		},
 		{name: "own name", givenName: "/vpn"},
+		{name: "own name that ends like a stopped temporary name", givenName: "/vpn-replaced-stopped"},
 		{name: "another container's short ID", givenName: "/vpn-replaced-ba9876543210"},
+		{name: "another stopped container's short ID", givenName: "/vpn-replaced-stopped-ba9876543210"},
 		{name: "old Watchtower name", givenName: "/watchtower-old-0123456789ab"},
 	}
 
@@ -1948,6 +1957,7 @@ func TestContainer_NameBeforeReplacement(t *testing.T) {
 
 			name, found := c.NameBeforeReplacement()
 			assert.Equal(t, tt.wantFound, found)
+			assert.Equal(t, tt.wantStopped, c.StoppedBeforeReplacement())
 
 			if tt.wantFound {
 				assert.Equal(t, tt.wantName, name)
@@ -1955,15 +1965,93 @@ func TestContainer_NameBeforeReplacement(t *testing.T) {
 		})
 	}
 
+	// The round trip covers a running container and one that was not running.
+	for _, running := range []bool{true, false} {
+		t.Run(fmt.Sprintf("round trip running=%t", running), func(t *testing.T) {
+			t.Parallel()
+
+			source := MockContainer(
+				containerfixture.WithID(id),
+				containerfixture.WithName("/vpn"),
+				containerfixture.WithContainerState(dockerContainer.State{Running: running}),
+			)
+			renamed := MockContainer(containerfixture.WithID(id), containerfixture.WithName("/"+source.ReplacedName()))
+
+			name, found := renamed.NameBeforeReplacement()
+			require.True(t, found)
+			assert.Equal(t, "vpn", name)
+			assert.Equal(t, !running, renamed.StoppedBeforeReplacement())
+		})
+	}
+}
+
+// TestReplacementOf verifies that the name ReplacementName gives a
+// replacement identifies the container it replaces while other names do not,
+// including a container under its own temporary name or an infix not followed
+// by a short ID.
+func TestReplacementOf(t *testing.T) {
+	t.Parallel()
+
+	const id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	tests := []struct {
+		name      string
+		givenName string
+		wantName  string
+		wantID    string
+		wantFound bool
+	}{
+		{name: "replacement name", givenName: "/vpn-replacement-0123456789ab", wantName: "vpn", wantID: "0123456789ab", wantFound: true},
+		{
+			name: "name with the infix in it", givenName: "/a-replacement-b-replacement-0123456789ab",
+			wantName: "a-replacement-b", wantID: "0123456789ab", wantFound: true,
+		},
+		{name: "own name", givenName: "/vpn"},
+		{name: "temporary name of a replaced container", givenName: "/vpn-replaced-0123456789ab"},
+		{name: "infix without a short ID", givenName: "/vpn-replacement-next"},
+		{name: "short ID that is too short", givenName: "/vpn-replacement-0123456789a"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := MockContainer(containerfixture.WithID(id), containerfixture.WithName(tt.givenName))
+
+			name, shortID, found := c.ReplacementOf()
+			assert.Equal(t, tt.wantFound, found)
+			assert.Equal(t, tt.wantName, name)
+			assert.Equal(t, tt.wantID, shortID)
+		})
+	}
+
 	t.Run("round trip", func(t *testing.T) {
 		t.Parallel()
 
 		source := MockContainer(containerfixture.WithID(id), containerfixture.WithName("/vpn"))
-		renamed := MockContainer(containerfixture.WithID(id), containerfixture.WithName("/"+source.ReplacedName()))
+		replacement := MockContainer(containerfixture.WithName("/" + source.ReplacementName()))
 
-		name, found := renamed.NameBeforeReplacement()
+		name, shortID, found := replacement.ReplacementOf()
 		require.True(t, found)
 		assert.Equal(t, "vpn", name)
+		assert.Equal(t, source.ID().ShortID(), shortID)
+	})
+
+	t.Run("pattern matches every temporary name", func(t *testing.T) {
+		t.Parallel()
+
+		source := MockContainer(containerfixture.WithID(id), containerfixture.WithName("/vpn"))
+		running := MockContainer(
+			containerfixture.WithID(id),
+			containerfixture.WithName("/vpn"),
+			containerfixture.WithContainerState(dockerContainer.State{Running: true}),
+		)
+		pattern := regexp.MustCompile(TemporaryNamePattern)
+
+		assert.True(t, pattern.MatchString("/"+source.ReplacedName()))
+		assert.True(t, pattern.MatchString("/"+running.ReplacedName()))
+		assert.True(t, pattern.MatchString("/"+source.ReplacementName()))
+		assert.False(t, pattern.MatchString("/vpn"))
 	})
 }
 

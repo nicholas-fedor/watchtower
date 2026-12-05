@@ -7,10 +7,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
-	"testing/synctest"
-	"time"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -20,9 +17,7 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
-	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
-	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 	"github.com/nicholas-fedor/watchtower/internal/update/cleanup"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
@@ -138,22 +133,20 @@ func TestRollingSpans(t *testing.T) {
 }
 
 // TestStopContainersInReversedOrder_networkGroup verifies that a container
-// others join steps aside and its replacement is created before they are
-// removed. A failed create restores the container and leaves the others
-// running. A failed removal or a joining container that cannot be stopped
-// also removes the replacement. The others already removed are recreated
-// against the restored container. A container gone before it steps aside is
-// skipped. A failed rename aside leaves the group as it was. A container gone
-// after its replacement exists counts as removed. So does one whose removal
-// failed when the daemon removed it anyway or is still removing it or marked
-// it dead. When such a container cannot be
-// inspected, its replacement is kept.
+// others join gets its replacement while it still runs, before they stop. It
+// then stops and steps aside before the replacement takes its name. The
+// cases cover these failures:
+//   - a failed create leaves the container and its joiners as they are
+//   - a joining container that fails to stop drops the replacement and leaves
+//     the container running
+//   - Watchtower skips a container that disappeared before its stop
+//   - a failed rename aside starts the container again
+//   - Watchtower removes a replacement that cannot take the name, and the
+//     container takes its name back and starts again
 func TestStopContainersInReversedOrder_networkGroup(t *testing.T) {
 	t.Parallel()
 
 	createErr := errors.New("create failed")
-	inspectErr := errors.New("inspect failed")
-	removeErr := errors.New("remove failed")
 	renameErr := errors.New("rename failed")
 	stopErr := errors.New("stop failed")
 
@@ -161,15 +154,12 @@ func TestStopContainersInReversedOrder_networkGroup(t *testing.T) {
 		name string
 		// expect sets the client calls, in order.
 		expect func(client *mockRestart.MockClient, vpn, torrent, chain *container.Container)
-		// wantStopped holds each removed container, with the replacement
-		// created before it was removed.
-		wantStopped map[container.ContainerID]container.ContainerID
+		// wantStepped maps each container that stepped aside to the
+		// replacement created before it stopped.
+		wantStepped map[container.ContainerID]container.ContainerID
 		// wantErrs lists the errors the vpn container's error wraps, empty
 		// when the vpn container does not fail.
 		wantErrs []error
-		// wantNotRestored reports whether the error says the vpn container
-		// was not restored.
-		wantNotRestored bool
 		// wantText is text the vpn container's error holds, empty for none.
 		wantText string
 		// wantSkipped reports whether the vpn container's error is a skip.
@@ -179,200 +169,128 @@ func TestStopContainersInReversedOrder_networkGroup(t *testing.T) {
 		wantOutcomes []container.ContainerID
 	}{
 		{
-			name: "replacement created before the others are removed",
+			name: "replacement created before the others stop",
 			expect: func(client *mockRestart.MockClient, vpn, torrent, chain *container.Container) {
-				mock.InOrder(
-					client.EXPECT().SnapshotCopyFiles(mock.Anything, vpn).Return(nil).Once(),
-					client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
-					client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once(),
-					client.EXPECT().SnapshotCopyFiles(mock.Anything, chain).Return(nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, chain, mock.Anything).Return(nil).Once(),
-					client.EXPECT().SnapshotCopyFiles(mock.Anything, torrent).Return(nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, torrent, mock.Anything).Return(nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(nil).Once(),
-				)
+				mock.InOrder(slices.Concat(
+					[]*mock.Call{
+						client.EXPECT().SnapshotCopyFiles(mock.Anything, vpn).Return(nil).Once(),
+						expectEarlyCreate(client, vpn, "new-vpn"),
+						client.EXPECT().SnapshotCopyFiles(mock.Anything, chain).Return(nil).Once(),
+					},
+					expectStepAside(client, chain),
+					[]*mock.Call{client.EXPECT().SnapshotCopyFiles(mock.Anything, torrent).Return(nil).Once()},
+					expectStepAside(client, torrent),
+					expectStepAside(client, vpn),
+					[]*mock.Call{expectPlaced(client, vpn, "new-vpn")},
+				)...)
 			},
-			wantStopped: map[container.ContainerID]container.ContainerID{"chain-id": "", "torrent-id": "", "vpn-id": "new-vpn"},
+			wantStepped: map[container.ContainerID]container.ContainerID{"chain-id": "", "torrent-id": "", "vpn-id": "new-vpn"},
 		},
 		{
-			name: "failed create restores the container and leaves the others",
+			name: "failed create leaves the group as it was",
 			expect: func(client *mockRestart.MockClient, vpn, _, _ *container.Container) {
 				mock.InOrder(
 					client.EXPECT().SnapshotCopyFiles(mock.Anything, vpn).Return(nil).Once(),
-					client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
-					client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID(""), createErr).Once(),
-					client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn").Return(nil).Once(),
-					client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("vpn-id")).Return(nil).Once(),
+					client.EXPECT().CreateContainer(mock.Anything, vpn, vpn.ReplacementName()).Return(container.ContainerID(""), createErr).Once(),
 				)
 			},
-			wantStopped:  map[container.ContainerID]container.ContainerID{},
+			wantStepped:  map[container.ContainerID]container.ContainerID{},
 			wantErrs:     []error{createErr},
 			wantOutcomes: []container.ContainerID{"vpn-id", "torrent-id", "chain-id"},
 		},
 		{
-			name: "failed removal restores the container after the others are removed",
+			name: "joining container that cannot be stopped drops the replacement",
 			expect: func(client *mockRestart.MockClient, vpn, torrent, chain *container.Container) {
-				replacement := modelfixture.Container(containerfixture.WithID("new-vpn"))
+				unstarted := modelfixture.Container(containerfixture.WithID("new-vpn"))
 
 				client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
-				client.EXPECT().DiscardCopyFiles(vpn.ID()).Return().Once()
-				mock.InOrder(
-					client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
-					client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, chain, mock.Anything).Return(nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, torrent, mock.Anything).Return(nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(removeErr).Once(),
-					client.EXPECT().GetContainer(mock.Anything, vpn.ID()).Return(vpn, nil).Once(),
-					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-vpn")).Return(replacement, nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, replacement, mock.Anything).Return(nil).Once(),
-					client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn").Return(nil).Once(),
-					client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("vpn-id")).Return(nil).Once(),
-				)
+				mock.InOrder(slices.Concat(
+					[]*mock.Call{expectEarlyCreate(client, vpn, "new-vpn")},
+					expectStepAside(client, chain),
+					[]*mock.Call{
+						client.EXPECT().StopContainer(mock.Anything, torrent, mock.Anything).Return(stopErr).Once(),
+						client.EXPECT().DiscardCopyFiles(torrent.ID()).Return().Once(),
+						client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-vpn")).Return(unstarted, nil).Once(),
+						client.EXPECT().StopAndRemoveContainer(mock.Anything, unstarted, mock.Anything).Return(nil).Once(),
+						client.EXPECT().StartContainerByID(mock.Anything, torrent.ID()).Return(nil).Once(),
+					},
+				)...)
 			},
-			wantStopped:  map[container.ContainerID]container.ContainerID{"chain-id": "", "torrent-id": ""},
-			wantErrs:     []error{removeErr},
-			wantOutcomes: []container.ContainerID{"vpn-id"},
-		},
-		{
-			name: "joining container that cannot be stopped restores the container",
-			expect: func(client *mockRestart.MockClient, vpn, torrent, chain *container.Container) {
-				replacement := modelfixture.Container(containerfixture.WithID("new-vpn"))
-
-				client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
-				client.EXPECT().DiscardCopyFiles(torrent.ID()).Return().Once()
-				mock.InOrder(
-					client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
-					client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, chain, mock.Anything).Return(nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, torrent, mock.Anything).Return(stopErr).Once(),
-					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-vpn")).Return(replacement, nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, replacement, mock.Anything).Return(nil).Once(),
-					client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn").Return(nil).Once(),
-					client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("vpn-id")).Return(nil).Once(),
-					client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("torrent-id")).Return(nil).Once(),
-				)
-			},
-			wantStopped:  map[container.ContainerID]container.ContainerID{"chain-id": ""},
+			wantStepped:  map[container.ContainerID]container.ContainerID{"chain-id": ""},
 			wantErrs:     []error{errRebindNotStopped},
 			wantText:     "torrent: stop failed",
 			wantOutcomes: []container.ContainerID{"torrent-id", "vpn-id"},
 		},
 		{
-			name: "container gone before it steps aside is skipped",
-			expect: func(client *mockRestart.MockClient, vpn, _, _ *container.Container) {
-				mock.InOrder(
-					client.EXPECT().SnapshotCopyFiles(mock.Anything, vpn).Return(nil).Once(),
-					client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(cerrdefs.ErrNotFound).Once(),
-					client.EXPECT().DiscardCopyFiles(vpn.ID()).Return().Once(),
-				)
-			},
-			wantStopped:  map[container.ContainerID]container.ContainerID{},
-			wantErrs:     []error{errContainerGone, cerrdefs.ErrNotFound},
-			wantSkipped:  true,
-			wantOutcomes: []container.ContainerID{"vpn-id", "torrent-id", "chain-id"},
-		},
-		{
-			name: "failed rename aside leaves the group as it was",
-			expect: func(client *mockRestart.MockClient, vpn, _, _ *container.Container) {
-				mock.InOrder(
-					client.EXPECT().SnapshotCopyFiles(mock.Anything, vpn).Return(nil).Once(),
-					client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(renameErr).Once(),
-					client.EXPECT().DiscardCopyFiles(vpn.ID()).Return().Once(),
-				)
-			},
-			wantStopped:  map[container.ContainerID]container.ContainerID{},
-			wantErrs:     []error{renameErr},
-			wantOutcomes: []container.ContainerID{"vpn-id", "torrent-id", "chain-id"},
-		},
-		{
-			name: "container already gone counts as removed",
+			name: "container gone at its stop is skipped",
 			expect: func(client *mockRestart.MockClient, vpn, torrent, chain *container.Container) {
-				client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
-				client.EXPECT().DiscardCopyFiles(vpn.ID()).Return().Once()
-				mock.InOrder(
-					client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
-					client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, chain, mock.Anything).Return(nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, torrent, mock.Anything).Return(nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(cerrdefs.ErrNotFound).Once(),
-				)
-			},
-			wantStopped: map[container.ContainerID]container.ContainerID{"chain-id": "", "torrent-id": "", "vpn-id": "new-vpn"},
-		},
-		{
-			name: "container removed although its removal failed counts as removed",
-			expect: func(client *mockRestart.MockClient, vpn, torrent, chain *container.Container) {
-				client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
-				client.EXPECT().DiscardCopyFiles(vpn.ID()).Return().Once()
-				mock.InOrder(
-					client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
-					client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, chain, mock.Anything).Return(nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, torrent, mock.Anything).Return(nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(removeErr).Once(),
-					client.EXPECT().GetContainer(mock.Anything, vpn.ID()).Return(nil, cerrdefs.ErrNotFound).Once(),
-				)
-			},
-			wantStopped: map[container.ContainerID]container.ContainerID{"chain-id": "", "torrent-id": "", "vpn-id": "new-vpn"},
-		},
-		{
-			// The daemon cannot start the container again. Its replacement
-			// stays, as it does for a container already gone.
-			name: "container the daemon is still removing after a failed removal counts as removed",
-			expect: func(client *mockRestart.MockClient, vpn, torrent, chain *container.Container) {
-				current := modelfixture.Container(
-					containerfixture.WithID(string(vpn.ID())),
-					containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateRemoving}),
-				)
+				unstarted := modelfixture.Container(containerfixture.WithID("new-vpn"))
 
 				client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
-				client.EXPECT().DiscardCopyFiles(vpn.ID()).Return().Once()
-				mock.InOrder(
-					client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
-					client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, chain, mock.Anything).Return(nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, torrent, mock.Anything).Return(nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(removeErr).Once(),
-					client.EXPECT().GetContainer(mock.Anything, vpn.ID()).Return(current, nil).Once(),
-				)
+				mock.InOrder(slices.Concat(
+					[]*mock.Call{expectEarlyCreate(client, vpn, "new-vpn")},
+					expectStepAside(client, chain),
+					expectStepAside(client, torrent),
+					[]*mock.Call{
+						client.EXPECT().StopContainer(mock.Anything, vpn, mock.Anything).Return(cerrdefs.ErrNotFound).Once(),
+						client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-vpn")).Return(unstarted, nil).Once(),
+						client.EXPECT().StopAndRemoveContainer(mock.Anything, unstarted, mock.Anything).Return(nil).Once(),
+						client.EXPECT().DiscardCopyFiles(vpn.ID()).Return().Once(),
+					},
+				)...)
 			},
-			wantStopped: map[container.ContainerID]container.ContainerID{"chain-id": "", "torrent-id": "", "vpn-id": "new-vpn"},
-		},
-		{
-			// Removing the replacement could leave neither container, so it
-			// stays and vpn fails.
-			name: "container that cannot be inspected after a failed removal keeps its replacement",
-			expect: func(client *mockRestart.MockClient, vpn, torrent, chain *container.Container) {
-				client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
-				client.EXPECT().DiscardCopyFiles(vpn.ID()).Return().Once()
-				mock.InOrder(
-					client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
-					client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, chain, mock.Anything).Return(nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, torrent, mock.Anything).Return(nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(removeErr).Once(),
-					client.EXPECT().GetContainer(mock.Anything, vpn.ID()).Return(nil, inspectErr).Once(),
-				)
-			},
-			wantStopped:  map[container.ContainerID]container.ContainerID{"chain-id": "", "torrent-id": ""},
-			wantErrs:     []error{errReplacementKept, removeErr, inspectErr},
+			wantStepped:  map[container.ContainerID]container.ContainerID{"chain-id": "", "torrent-id": ""},
+			wantErrs:     []error{errContainerGone, cerrdefs.ErrNotFound},
+			wantSkipped:  true,
 			wantOutcomes: []container.ContainerID{"vpn-id"},
 		},
 		{
-			name: "failed restore is reported with the cause",
-			expect: func(client *mockRestart.MockClient, vpn, _, _ *container.Container) {
-				mock.InOrder(
-					client.EXPECT().SnapshotCopyFiles(mock.Anything, vpn).Return(nil).Once(),
-					client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
-					client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID(""), createErr).Once(),
-					client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn").Return(renameErr).Once(),
-					client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("vpn-id")).Return(nil).Once(),
-				)
+			name: "failed rename aside starts the container again",
+			expect: func(client *mockRestart.MockClient, vpn, torrent, chain *container.Container) {
+				unstarted := modelfixture.Container(containerfixture.WithID("new-vpn"))
+
+				client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
+				mock.InOrder(slices.Concat(
+					[]*mock.Call{expectEarlyCreate(client, vpn, "new-vpn")},
+					expectStepAside(client, chain),
+					expectStepAside(client, torrent),
+					[]*mock.Call{
+						client.EXPECT().StopContainer(mock.Anything, vpn, mock.Anything).Return(nil).Once(),
+						client.EXPECT().RenameContainer(mock.Anything, vpn.ID(), vpn.ReplacedName()).Return(renameErr).Once(),
+						client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-vpn")).Return(unstarted, nil).Once(),
+						client.EXPECT().StopAndRemoveContainer(mock.Anything, unstarted, mock.Anything).Return(nil).Once(),
+						client.EXPECT().DiscardCopyFiles(vpn.ID()).Return().Once(),
+						client.EXPECT().StartContainerByID(mock.Anything, vpn.ID()).Return(nil).Once(),
+					},
+				)...)
 			},
-			wantStopped:     map[container.ContainerID]container.ContainerID{},
-			wantErrs:        []error{createErr, renameErr},
-			wantNotRestored: true,
-			wantOutcomes:    []container.ContainerID{"vpn-id", "torrent-id", "chain-id"},
+			wantStepped:  map[container.ContainerID]container.ContainerID{"chain-id": "", "torrent-id": ""},
+			wantErrs:     []error{renameErr},
+			wantOutcomes: []container.ContainerID{"vpn-id"},
+		},
+		{
+			name: "replacement that cannot take the name restores the container",
+			expect: func(client *mockRestart.MockClient, vpn, torrent, chain *container.Container) {
+				unstarted := modelfixture.Container(containerfixture.WithID("new-vpn"))
+
+				client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
+				mock.InOrder(slices.Concat(
+					[]*mock.Call{expectEarlyCreate(client, vpn, "new-vpn")},
+					expectStepAside(client, chain),
+					expectStepAside(client, torrent),
+					expectStepAside(client, vpn),
+					[]*mock.Call{
+						client.EXPECT().RenameContainer(mock.Anything, container.ContainerID("new-vpn"), "vpn").Return(renameErr).Once(),
+						client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-vpn")).Return(unstarted, nil).Once(),
+						client.EXPECT().StopAndRemoveContainer(mock.Anything, unstarted, mock.Anything).Return(nil).Once(),
+						client.EXPECT().RenameContainer(mock.Anything, vpn.ID(), "vpn").Return(nil).Once(),
+						client.EXPECT().StartContainerByID(mock.Anything, vpn.ID()).Return(nil).Once(),
+					},
+				)...)
+			},
+			wantStepped:  map[container.ContainerID]container.ContainerID{"chain-id": "", "torrent-id": ""},
+			wantErrs:     []error{renameErr},
+			wantOutcomes: []container.ContainerID{"vpn-id"},
 		},
 	}
 
@@ -387,10 +305,10 @@ func TestStopContainersInReversedOrder_networkGroup(t *testing.T) {
 			client := mockRestart.NewMockClient(t)
 			tt.expect(client, vpn, torrent, chain)
 
-			failed, stopped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
+			failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
 				group, client, updateParams.Params{})
 
-			assert.Equal(t, tt.wantStopped, stopped)
+			assert.Equal(t, tt.wantStepped, replacementIDs(stepped))
 			assert.ElementsMatch(t, tt.wantOutcomes, slices.Collect(maps.Keys(failed)))
 
 			for _, wantErr := range tt.wantErrs {
@@ -407,149 +325,143 @@ func TestStopContainersInReversedOrder_networkGroup(t *testing.T) {
 				}
 			}
 
-			assert.Equal(t, tt.wantNotRestored, errors.Is(failed[vpn.ID()], errNotRestored))
 			assert.Equal(t, tt.wantSkipped, isSkip(failed[vpn.ID()]))
 		})
 	}
 }
 
-// TestStopContainersInReversedOrder_networkGroupNameNotRestored verifies that
-// the containers already removed join the restored vpn by its ID when vpn
-// could not take its name back, since a recreation that names vpn would find
-// no container under that name. The chain container joins torrent, which is
-// recreated under its own name, so it keeps naming torrent.
-func TestStopContainersInReversedOrder_networkGroupNameNotRestored(t *testing.T) {
+// TestStopContainersInReversedOrder_networkGroupAutoRemove verifies that
+// Watchtower stops and removes a container that others join and that runs
+// with the AutoRemove option instead of letting it step aside, since Docker
+// deletes it when it stops. Before that stop, Watchtower confirms vpn still
+// exists and removes the joiners that stepped aside, the chain container
+// before the torrent container it joins, since they cannot run without vpn
+// and Podman refuses to delete vpn while they exist. The replacement of
+// vpn, created before the joiners stopped, then takes the free name, also
+// when vpn ends after Watchtower removed its joiners. When Docker deleted
+// vpn already, as after a one-off job ended, Watchtower skips it, removes its replacement
+// and keeps the joiners under their temporary names.
+func TestStopContainersInReversedOrder_networkGroupAutoRemove(t *testing.T) {
 	t.Parallel()
 
-	group := newNetworkGroup()
-	vpn, torrent, chain := group[0], group[1], group[2]
-	replacement := modelfixture.Container(containerfixture.WithID("new-vpn"))
-
-	client := mockRestart.NewMockClient(t)
-	client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
-	client.EXPECT().DiscardCopyFiles(vpn.ID()).Return().Once()
-	mock.InOrder(
-		client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
-		client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once(),
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, chain, mock.Anything).Return(nil).Once(),
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, torrent, mock.Anything).Return(nil).Once(),
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(errors.New("remove failed")).Once(),
-		client.EXPECT().GetContainer(mock.Anything, vpn.ID()).Return(vpn, nil).Once(),
-		client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-vpn")).Return(replacement, nil).Once(),
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, replacement, mock.Anything).Return(nil).Once(),
-		client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn").Return(errors.New("rename failed")).Once(),
-		client.EXPECT().StartContainerByID(mock.Anything, vpn.ID()).Return(nil).Once(),
-	)
-
-	failed, stopped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, client, updateParams.Params{})
-
-	require.ErrorIs(t, failed[vpn.ID()], errNotRestored)
-	assert.Equal(t, map[container.ContainerID]container.ContainerID{"chain-id": "", "torrent-id": ""}, stopped)
-	assert.Equal(t, "vpn-id", torrent.NetworkContainer())
-	assert.Equal(t, "torrent", chain.NetworkContainer())
-}
-
-// TestStopContainersInReversedOrder_laterJoinerNameNotRestored verifies that
-// a monitored joiner in a later group joins the restored vpn by its ID when
-// vpn's replacement fails to create and vpn could not take its name back. The
-// joiner stops before vpn's group, and its recreation would otherwise name a
-// container that no longer exists under that name. The rebound observer is
-// left in place, since it is not stopped before the create.
-func TestStopContainersInReversedOrder_laterJoinerNameNotRestored(t *testing.T) {
-	t.Parallel()
-
-	running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
-
-	vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"), running)
-	vpn.SetStale(true)
-
-	observer := rebound("observer", "vpn", running)
-
-	app := modelfixture.Container(containerfixture.WithName("/app"), containerfixture.WithID("app-id"),
-		containerfixture.WithNetworkMode("container:vpn"), running)
-	app.SetLinkedToRestarting(true)
-
-	client := mockRestart.NewMockClient(t)
-	client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
-	client.EXPECT().DiscardCopyFiles(mock.Anything).Return().Maybe()
-	mock.InOrder(
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, app, mock.Anything).Return(nil).Once(),
-		client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
-		client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID(""), errors.New("create failed")).Once(),
-		client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn").Return(errors.New("rename failed")).Once(),
-		client.EXPECT().StartContainerByID(mock.Anything, vpn.ID()).Return(nil).Once(),
-	)
-
-	failed, stopped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
-		[]*container.Container{vpn, observer, app}, client, updateParams.Params{})
-
-	require.ErrorIs(t, failed[vpn.ID()], errNotRestored)
-	assert.True(t, isSkip(failed[observer.ID()]))
-	assert.Equal(t, map[container.ContainerID]container.ContainerID{"app-id": ""}, stopped)
-	assert.Equal(t, "vpn-id", app.NetworkContainer())
-	assert.Equal(t, "vpn-id", observer.NetworkContainer())
-}
-
-// TestStopContainersInReversedOrder_networkGroupStartAfterSlowRenameBack
-// verifies that a container whose removal failed is started again even when
-// its rename back runs out its time.
-//
-// The container may already be stopped, and the containers that join it lose
-// their network until it runs again. The rename back and the start each get
-// the stop timeout plus 30 seconds, so a rename back that uses all of its time
-// leaves the start a live context with its own full bound.
-func TestStopContainersInReversedOrder_networkGroupStartAfterSlowRenameBack(t *testing.T) {
-	t.Parallel()
-
-	synctest.Test(t, func(t *testing.T) {
-		config := updateParams.Params{Timeout: 10 * time.Second}
-
-		// fullBound matches a live context whose deadline is the stop timeout
-		// plus 30 seconds from now. The bubble's clock stands still while code
-		// runs, so the deadline matches exactly.
-		fullBound := mock.MatchedBy(func(ctx context.Context) bool {
-			deadline, hasDeadline := ctx.Deadline()
-
-			return ctx.Err() == nil && hasDeadline && deadline.Equal(time.Now().Add(config.DetachedTimeout()))
-		})
-
+	// newGroup returns the group with an AutoRemove vpn container.
+	newGroup := func() []*container.Container {
 		group := newNetworkGroup()
+		vpn := modelfixture.Container(
+			containerfixture.WithName("/vpn"),
+			containerfixture.WithID("vpn-id"),
+			containerfixture.WithContainerState(dockerContainer.State{Running: true}),
+			containerfixture.WithAutoRemove(true),
+		)
+		vpn.SetStale(true)
+		group[0] = vpn
+
+		return group
+	}
+
+	t.Run("replaced", func(t *testing.T) {
+		t.Parallel()
+
+		group := newGroup()
 		vpn, torrent, chain := group[0], group[1], group[2]
-		replacement := modelfixture.Container(containerfixture.WithID("new-vpn"))
 
 		client := mockRestart.NewMockClient(t)
 		client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
-		client.EXPECT().DiscardCopyFiles(vpn.ID()).Return().Once()
-		mock.InOrder(
-			client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
-			client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once(),
-			client.EXPECT().StopAndRemoveContainer(mock.Anything, chain, mock.Anything).Return(nil).Once(),
-			client.EXPECT().StopAndRemoveContainer(mock.Anything, torrent, mock.Anything).Return(nil).Once(),
-			client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(errors.New("remove failed")).Once(),
-			client.EXPECT().GetContainer(mock.Anything, vpn.ID()).Return(vpn, nil).Once(),
-			client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-vpn")).Return(replacement, nil).Once(),
-			client.EXPECT().StopAndRemoveContainer(mock.Anything, replacement, mock.Anything).Return(nil).Once(),
-			client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn").
-				RunAndReturn(func(ctx context.Context, _ *container.Container, _ string) error {
-					<-ctx.Done()
+		mock.InOrder(slices.Concat(
+			[]*mock.Call{expectEarlyCreate(client, vpn, "new-vpn")},
+			expectStepAside(client, chain),
+			expectStepAside(client, torrent),
+			[]*mock.Call{
+				client.EXPECT().GetContainer(liveContext, vpn.ID()).Return(vpn, nil).Once(),
+				client.EXPECT().RemoveContainer(liveContext, chain).Return(nil).Once(),
+				client.EXPECT().RemoveContainer(liveContext, torrent).Return(nil).Once(),
+				client.EXPECT().StopAndRemoveContainer(liveContext, vpn, mock.Anything).Return(nil).Once(),
+				expectPlaced(client, vpn, "new-vpn"),
+			},
+		)...)
 
-					return ctx.Err()
-				}).Once(),
-			client.EXPECT().StartContainerByID(fullBound, vpn.ID()).Return(nil).Once(),
-		)
+		failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, client, updateParams.Params{})
 
-		failed, _ := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, client, config)
+		assert.Empty(t, failed)
+		assert.Equal(t, map[container.ContainerID]container.ContainerID{
+			"vpn-id": "new-vpn", "torrent-id": "", "chain-id": "",
+		}, replacementIDs(stepped))
 
-		require.ErrorIs(t, failed[vpn.ID()], errNotRestored)
-		require.ErrorIs(t, failed[vpn.ID()], context.DeadlineExceeded)
+		// The joiners' replacements are the last copies of their
+		// configuration, and the removal of the old containers skips them.
+		assert.False(t, stepped[torrent.ID()].aside.HasTemporaryName())
+		assert.False(t, stepped[chain.ID()].aside.HasTemporaryName())
+	})
+
+	// The vpn container ends between its inspect and its stop, after
+	// Watchtower removed its joiners, and its replacement gives them a
+	// container to rejoin.
+	t.Run("gone after its joiners were removed", func(t *testing.T) {
+		t.Parallel()
+
+		group := newGroup()
+		vpn, torrent, chain := group[0], group[1], group[2]
+
+		client := mockRestart.NewMockClient(t)
+		client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
+		mock.InOrder(slices.Concat(
+			[]*mock.Call{expectEarlyCreate(client, vpn, "new-vpn")},
+			expectStepAside(client, chain),
+			expectStepAside(client, torrent),
+			[]*mock.Call{
+				client.EXPECT().GetContainer(liveContext, vpn.ID()).Return(vpn, nil).Once(),
+				client.EXPECT().RemoveContainer(liveContext, chain).Return(nil).Once(),
+				client.EXPECT().RemoveContainer(liveContext, torrent).Return(nil).Once(),
+				client.EXPECT().StopAndRemoveContainer(liveContext, vpn, mock.Anything).Return(cerrdefs.ErrNotFound).Once(),
+				expectPlaced(client, vpn, "new-vpn"),
+			},
+		)...)
+
+		failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, client, updateParams.Params{})
+
+		assert.Empty(t, failed)
+		assert.Equal(t, map[container.ContainerID]container.ContainerID{
+			"vpn-id": "new-vpn", "torrent-id": "", "chain-id": "",
+		}, replacementIDs(stepped))
+	})
+
+	t.Run("gone before the stop", func(t *testing.T) {
+		t.Parallel()
+
+		group := newGroup()
+		vpn, torrent, chain := group[0], group[1], group[2]
+		unstarted := modelfixture.Container(containerfixture.WithID("new-vpn"))
+
+		client := mockRestart.NewMockClient(t)
+		client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
+		mock.InOrder(slices.Concat(
+			[]*mock.Call{expectEarlyCreate(client, vpn, "new-vpn")},
+			expectStepAside(client, chain),
+			expectStepAside(client, torrent),
+			[]*mock.Call{
+				client.EXPECT().GetContainer(liveContext, vpn.ID()).Return(nil, cerrdefs.ErrNotFound).Once(),
+				client.EXPECT().GetContainer(liveContext, unstarted.ID()).Return(unstarted, nil).Once(),
+				client.EXPECT().StopAndRemoveContainer(liveContext, unstarted, mock.Anything).Return(nil).Once(),
+				client.EXPECT().DiscardCopyFiles(vpn.ID()).Return().Once(),
+			},
+		)...)
+
+		failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, client, updateParams.Params{})
+
+		require.ErrorIs(t, failed[vpn.ID()], errContainerGone)
+		assert.True(t, isSkip(failed[vpn.ID()]))
+		assert.NotContains(t, stepped, vpn.ID())
+		assert.True(t, stepped[torrent.ID()].aside.HasTemporaryName())
+		assert.True(t, stepped[chain.ID()].aside.HasTemporaryName())
 	})
 }
 
 // TestStopContainersInReversedOrder_networkGroupAfterDependency verifies that
-// a container others join is not replaced early when it joins the network of
-// a container earlier in the list. A replacement created then would stay
-// bound to that container after it is recreated, so the group stops one by
-// one in reverse order. The strict mock fails on a rename or create.
+// a container others join stops with its group one by one when its host
+// config refers to an earlier container that Watchtower also recreates,
+// because a replacement created before the stop would remain bound to that
+// earlier container. Because the config of the earlier gateway does not refer
+// to another container, Watchtower creates its replacement before it stops.
 func TestStopContainersInReversedOrder_networkGroupAfterDependency(t *testing.T) {
 	t.Parallel()
 
@@ -572,17 +484,21 @@ func TestStopContainersInReversedOrder_networkGroupAfterDependency(t *testing.T)
 
 	client := mockRestart.NewMockClient(t)
 	client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
-	mock.InOrder(
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, torrent, mock.Anything).Return(nil).Once(),
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(nil).Once(),
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, gateway, mock.Anything).Return(nil).Once(),
-	)
+	mock.InOrder(slices.Concat(
+		expectStepAside(client, torrent),
+		expectStepAside(client, vpn),
+		[]*mock.Call{expectEarlyCreate(client, gateway, "new-gateway")},
+		expectStepAside(client, gateway),
+		[]*mock.Call{expectPlaced(client, gateway, "new-gateway")},
+	)...)
 
-	failed, stopped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
+	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
 		[]*container.Container{gateway, vpn, torrent}, client, updateParams.Params{})
 
 	assert.Empty(t, failed)
-	assert.Equal(t, map[container.ContainerID]container.ContainerID{"gateway-id": "", "vpn-id": "", "torrent-id": ""}, stopped)
+	assert.Equal(t, map[container.ContainerID]container.ContainerID{
+		"gateway-id": "new-gateway", "vpn-id": "", "torrent-id": "",
+	}, replacementIDs(stepped))
 }
 
 // TestStopContainersInReversedOrder_networkGroupStopFails verifies that a
@@ -590,9 +506,9 @@ func TestStopContainersInReversedOrder_networkGroupAfterDependency(t *testing.T)
 // cannot be stopped, since that container still holds the head's namespace.
 // The head fails naming the rebound container and its error, and the rebound
 // container is skipped, since it keeps its network. The running rebound
-// container starts again in case its removal failed after it stopped. The
-// gateway whose namespace the head joins stays running too, since removing it
-// would cut the head's network.
+// container starts again in case it stopped before the failure. The gateway
+// whose namespace the head joins also keeps running, since stopping it would
+// cut the head's network.
 func TestStopContainersInReversedOrder_networkGroupStopFails(t *testing.T) {
 	t.Parallel()
 
@@ -619,14 +535,14 @@ func TestStopContainersInReversedOrder_networkGroupStopFails(t *testing.T) {
 	client.EXPECT().SnapshotCopyFiles(mock.Anything, torrent).Return(nil).Once()
 	client.EXPECT().DiscardCopyFiles(torrent.ID()).Return().Once()
 	mock.InOrder(
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, torrent, mock.Anything).Return(stopErr).Once(),
+		client.EXPECT().StopContainer(mock.Anything, torrent, mock.Anything).Return(stopErr).Once(),
 		client.EXPECT().StartContainerByID(mock.Anything, torrent.ID()).Return(nil).Once(),
 	)
 
-	failed, stopped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
+	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
 		[]*container.Container{gateway, vpn, torrent}, client, updateParams.Params{})
 
-	assert.Empty(t, stopped)
+	assert.Empty(t, stepped)
 	require.ErrorIs(t, failed[torrent.ID()], stopErr)
 	assert.True(t, isSkip(failed[torrent.ID()]))
 	require.ErrorIs(t, failed[vpn.ID()], errRebindNotStopped)
@@ -636,13 +552,15 @@ func TestStopContainersInReversedOrder_networkGroupStopFails(t *testing.T) {
 	assert.ErrorContains(t, failed[gateway.ID()], "vpn")
 }
 
-// TestStopContainersInReversedOrder_networkGroupPausedJoiner verifies a paused
-// container joining vpn whose stop fails, which keeps vpn in place. Its state
-// is read again before it is started. Still paused, as when Podman refuses
-// the stop, it is left as it is, since Docker and Podman refuse to start a
-// paused container. Stopped, as when Docker stops it but its removal fails,
-// it starts again. Either way it is skipped, so vpn's failure alone reports
-// the cause. The strict mock fails on any other start.
+// TestStopContainersInReversedOrder_networkGroupPausedJoiner verifies how
+// Watchtower handles a paused container that joins vpn and fails to stop,
+// which keeps vpn in place and drops the replacement for vpn. Watchtower
+// reads the joiner's state again before starting it. When Podman refuses the
+// stop and the joiner remains paused, Watchtower leaves it paused, since
+// Docker and Podman refuse to start a paused container. When the joiner
+// exited although its stop reported an error, it starts again. In both cases
+// Watchtower skips the joiner and lets the failure of vpn alone report the
+// cause. The strict mock fails on any other start.
 func TestStopContainersInReversedOrder_networkGroupPausedJoiner(t *testing.T) {
 	t.Parallel()
 
@@ -654,7 +572,7 @@ func TestStopContainersInReversedOrder_networkGroupPausedJoiner(t *testing.T) {
 		wantStart bool
 	}{
 		{name: "still paused after a refused stop", now: dockerContainer.State{Running: true, Paused: true}},
-		{name: "stopped before its removal failed", now: dockerContainer.State{Status: "exited"}, wantStart: true},
+		{name: "exited although its stop failed", now: dockerContainer.State{Status: "exited"}, wantStart: true},
 	}
 
 	for _, tt := range tests {
@@ -667,24 +585,23 @@ func TestStopContainersInReversedOrder_networkGroupPausedJoiner(t *testing.T) {
 				containerfixture.WithContainerState(dockerContainer.State{Running: true, Paused: true}))
 			group[1] = paused
 			current := rebound("torrent", "vpn", containerfixture.WithContainerState(tt.now))
-			replacement := modelfixture.Container(containerfixture.WithID("new-vpn"))
-			stopErr := errors.New("stop or removal failed")
+			unstarted := modelfixture.Container(containerfixture.WithID("new-vpn"))
+			stopErr := errors.New("stop failed")
 
 			client := mockRestart.NewMockClient(t)
 			client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
 			client.EXPECT().DiscardCopyFiles(paused.ID()).Return().Once()
 
-			calls := []*mock.Call{
-				client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
-				client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once(),
-				client.EXPECT().StopAndRemoveContainer(mock.Anything, chain, mock.Anything).Return(nil).Once(),
-				client.EXPECT().StopAndRemoveContainer(mock.Anything, paused, mock.Anything).Return(stopErr).Once(),
-				client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-vpn")).Return(replacement, nil).Once(),
-				client.EXPECT().StopAndRemoveContainer(mock.Anything, replacement, mock.Anything).Return(nil).Once(),
-				client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn").Return(nil).Once(),
-				client.EXPECT().StartContainerByID(mock.Anything, vpn.ID()).Return(nil).Once(),
-				client.EXPECT().GetContainer(mock.Anything, paused.ID()).Return(current, nil).Once(),
-			}
+			calls := slices.Concat(
+				[]*mock.Call{expectEarlyCreate(client, vpn, "new-vpn")},
+				expectStepAside(client, chain),
+				[]*mock.Call{
+					client.EXPECT().StopContainer(mock.Anything, paused, mock.Anything).Return(stopErr).Once(),
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-vpn")).Return(unstarted, nil).Once(),
+					client.EXPECT().StopAndRemoveContainer(mock.Anything, unstarted, mock.Anything).Return(nil).Once(),
+					client.EXPECT().GetContainer(mock.Anything, paused.ID()).Return(current, nil).Once(),
+				},
+			)
 			if tt.wantStart {
 				calls = append(calls, client.EXPECT().StartContainerByID(mock.Anything, paused.ID()).Return(nil).Once())
 			}
@@ -701,12 +618,14 @@ func TestStopContainersInReversedOrder_networkGroupPausedJoiner(t *testing.T) {
 }
 
 // TestStopContainersInReversedOrder_networkGroupWithWaitingJoiner verifies
-// that a container is still replaced before a rebound container joining it is
-// removed when that rebound container was placed after another container it
-// waits for. The container in between stops first, before the container's
-// own pre-update command, as it would without the replacement. Its failure to
-// stop does not keep the container in place because it does not join the
-// namespace. It starts again at once, since nothing recreates it.
+// that a container still gets its replacement before a rebound container
+// joining it stops when the stop order puts that rebound container after
+// another container it waits for. That other container stops first, ahead
+// of the pre-update command of the joined container as it would without the
+// replacement, while its failure to stop does not keep the joined container
+// in place because it does not join the namespace. Watchtower removes the
+// replacement it created for that other container while it still ran and
+// starts the container again at once, since nothing recreates it.
 func TestStopContainersInReversedOrder_networkGroupWithWaitingJoiner(t *testing.T) {
 	t.Parallel()
 
@@ -725,26 +644,33 @@ func TestStopContainersInReversedOrder_networkGroupWithWaitingJoiner(t *testing.
 	db.SetStale(true)
 
 	proxy := newRebindingContainer(true)
+	unstartedDB := modelfixture.Container(containerfixture.WithID("new-db"))
 	stopErr := errors.New("stop failed")
 
 	client := mockRestart.NewMockClient(t)
 	client.EXPECT().SnapshotCopyFiles(mock.Anything, db).Return(nil).Once()
 	client.EXPECT().SnapshotCopyFiles(mock.Anything, proxy).Return(nil).Once()
-	client.EXPECT().DiscardCopyFiles(db.ID()).Return().Once()
-	mock.InOrder(
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, db, mock.Anything).Return(stopErr).Once(),
-		client.EXPECT().StartContainerByID(mock.Anything, db.ID()).Return(nil).Once(),
-		client.EXPECT().SnapshotCopyFiles(mock.Anything, vpn).Return(nil).Once(),
-		client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
-		client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once(),
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, proxy, mock.Anything).Return(nil).Once(),
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(nil).Once(),
-	)
+	mock.InOrder(slices.Concat(
+		[]*mock.Call{
+			expectEarlyCreate(client, db, "new-db"),
+			client.EXPECT().StopContainer(mock.Anything, db, mock.Anything).Return(stopErr).Once(),
+			client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-db")).Return(unstartedDB, nil).Once(),
+			client.EXPECT().StopAndRemoveContainer(mock.Anything, unstartedDB, mock.Anything).Return(nil).Once(),
+			client.EXPECT().DiscardCopyFiles(db.ID()).Return().Once(),
+			client.EXPECT().StartContainerByID(mock.Anything, db.ID()).Return(nil).Once(),
+			client.EXPECT().SnapshotCopyFiles(mock.Anything, vpn).Return(nil).Once(),
+			expectEarlyCreate(client, vpn, "new-vpn"),
+		},
+		expectStepAside(client, proxy),
+		expectStepAside(client, vpn),
+		[]*mock.Call{expectPlaced(client, vpn, "new-vpn")},
+	)...)
 
-	failed, stopped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
+	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
 		[]*container.Container{vpn, db, proxy}, client, updateParams.Params{})
 
-	assert.Equal(t, map[container.ContainerID]container.ContainerID{"vpn-id": "new-vpn", "torrent-id": ""}, stopped)
+	assert.Equal(t, map[container.ContainerID]container.ContainerID{"vpn-id": "new-vpn", "torrent-id": ""},
+		replacementIDs(stepped))
 	assert.Equal(t, []container.ContainerID{"db-id"}, slices.Collect(maps.Keys(failed)))
 	require.ErrorIs(t, failed[db.ID()], stopErr)
 }
@@ -788,33 +714,36 @@ func TestStopContainersInReversedOrder_mergedGroup(t *testing.T) {
 	require.Len(t, networkGroups(group), 1)
 
 	client := mockRestart.NewMockClient(t)
-	mock.InOrder(
-		client.EXPECT().SnapshotCopyFiles(mock.Anything, r2).Return(nil).Once(),
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, r2, mock.Anything).Return(nil).Once(),
-		client.EXPECT().SnapshotCopyFiles(mock.Anything, k).Return(nil).Once(),
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, k, mock.Anything).Return(nil).Once(),
-		client.EXPECT().SnapshotCopyFiles(mock.Anything, vpn).Return(nil).Once(),
-		client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
-		client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once(),
-		client.EXPECT().SnapshotCopyFiles(mock.Anything, r).Return(nil).Once(),
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, r, mock.Anything).Return(nil).Once(),
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(nil).Once(),
-	)
+	mock.InOrder(slices.Concat(
+		[]*mock.Call{client.EXPECT().SnapshotCopyFiles(mock.Anything, r2).Return(nil).Once()},
+		expectStepAside(client, r2),
+		[]*mock.Call{client.EXPECT().SnapshotCopyFiles(mock.Anything, k).Return(nil).Once()},
+		expectStepAside(client, k),
+		[]*mock.Call{
+			client.EXPECT().SnapshotCopyFiles(mock.Anything, vpn).Return(nil).Once(),
+			expectEarlyCreate(client, vpn, "new-vpn"),
+			client.EXPECT().SnapshotCopyFiles(mock.Anything, r).Return(nil).Once(),
+		},
+		expectStepAside(client, r),
+		expectStepAside(client, vpn),
+		[]*mock.Call{expectPlaced(client, vpn, "new-vpn")},
+	)...)
 
-	failed, stopped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, client, updateParams.Params{})
+	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, client, updateParams.Params{})
 
 	assert.Empty(t, failed)
 	assert.Equal(t, map[container.ContainerID]container.ContainerID{
 		"vpn-id": "new-vpn", "k-id": "", "r-id": "", "r2-id": "",
-	}, stopped)
+	}, replacementIDs(stepped))
 }
 
 // TestStopContainersInReversedOrder_mergedGroupHeld verifies that a container
-// in a group which joins vpn and cannot be stopped keeps vpn in place before
-// vpn steps aside. Nothing is renamed or created. vpn fails naming the
-// container, which keeps its own failure, and the rebound r container, which
-// was not reached, is skipped. The r2 container stopped before is recreated
-// against vpn as it is. The strict mock fails on a rename or create.
+// in a group which joins vpn and fails to stop keeps vpn in place before
+// Watchtower creates a replacement for vpn, and the strict mock fails on any
+// create. The failure of vpn names that container, which fails with its
+// stop error, while Watchtower skips the rebound r container, which it
+// never stopped. The r2 container, which stopped earlier, steps aside
+// without a replacement, for a later recreation against the unchanged vpn.
 func TestStopContainersInReversedOrder_mergedGroupHeld(t *testing.T) {
 	t.Parallel()
 
@@ -825,15 +754,17 @@ func TestStopContainersInReversedOrder_mergedGroupHeld(t *testing.T) {
 	client := mockRestart.NewMockClient(t)
 	client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
 	client.EXPECT().DiscardCopyFiles(k.ID()).Return().Once()
-	mock.InOrder(
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, r2, mock.Anything).Return(nil).Once(),
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, k, mock.Anything).Return(stopErr).Once(),
-		client.EXPECT().StartContainerByID(mock.Anything, k.ID()).Return(nil).Once(),
-	)
+	mock.InOrder(slices.Concat(
+		expectStepAside(client, r2),
+		[]*mock.Call{
+			client.EXPECT().StopContainer(mock.Anything, k, mock.Anything).Return(stopErr).Once(),
+			client.EXPECT().StartContainerByID(mock.Anything, k.ID()).Return(nil).Once(),
+		},
+	)...)
 
-	failed, stopped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, client, updateParams.Params{})
+	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, client, updateParams.Params{})
 
-	assert.Equal(t, map[container.ContainerID]container.ContainerID{"r2-id": ""}, stopped)
+	assert.Equal(t, map[container.ContainerID]container.ContainerID{"r2-id": ""}, replacementIDs(stepped))
 	require.ErrorIs(t, failed["vpn-id"], errRebindNotStopped)
 	require.ErrorContains(t, failed["vpn-id"], "k: stop failed")
 	require.ErrorIs(t, failed[k.ID()], stopErr)
@@ -844,11 +775,11 @@ func TestStopContainersInReversedOrder_mergedGroupHeld(t *testing.T) {
 
 // TestStopContainersInReversedOrder_mergedGroupCanceled verifies that a stop
 // already begun runs to its end when the update is canceled, since Docker
-// finishes it anyway. No further container of the group is stopped, and vpn
-// is not replaced, also when the canceled stop was the last before vpn's own
-// steps. The containers not stopped are skipped, while those removed are
-// recreated as usual. The strict mock fails on any other stop or on a rename
-// of vpn.
+// finishes it anyway, and that the container then steps aside. Watchtower
+// then does not stop another container of the group or create a replacement
+// for vpn, even when the canceled stop came last before the steps of vpn.
+// It skips the containers it did not stop and recreates those that stepped
+// aside as usual. The strict mock fails on any other stop or on a create.
 func TestStopContainersInReversedOrder_mergedGroupCanceled(t *testing.T) {
 	t.Parallel()
 
@@ -884,7 +815,7 @@ func TestStopContainersInReversedOrder_mergedGroupCanceled(t *testing.T) {
 			defer cancel()
 
 			client := mockRestart.NewMockClient(t)
-			wantStopped := map[container.ContainerID]container.ContainerID{}
+			wantStepped := map[container.ContainerID]container.ContainerID{}
 
 			for _, c := range tt.stops(k, r2) {
 				snapshot := client.EXPECT().SnapshotCopyFiles(mock.Anything, c)
@@ -894,15 +825,15 @@ func TestStopContainersInReversedOrder_mergedGroupCanceled(t *testing.T) {
 
 				snapshot.Return(nil).Once()
 
-				client.EXPECT().StopAndRemoveContainer(liveContext, c, mock.Anything).Return(nil).Once()
+				expectStepAside(client, c)
 
-				wantStopped[c.ID()] = ""
+				wantStepped[c.ID()] = ""
 			}
 
-			failed, stopped := stopContainersInReversedOrder(newTestLogger(t), ctx, group, client, updateParams.Params{})
+			failed, stepped := stopContainersInReversedOrder(newTestLogger(t), ctx, group, client, updateParams.Params{})
 
-			assert.Equal(t, wantStopped, stopped)
-			assert.Len(t, failed, len(group)-len(wantStopped))
+			assert.Equal(t, wantStepped, replacementIDs(stepped))
+			assert.Len(t, failed, len(group)-len(wantStepped))
 
 			for id, err := range failed {
 				require.ErrorIs(t, err, context.Canceled, id)
@@ -913,10 +844,10 @@ func TestStopContainersInReversedOrder_mergedGroupCanceled(t *testing.T) {
 }
 
 // TestStopContainersInReversedOrder_networkGroupCanceled verifies that once
-// vpn's replacement exists, the stops of the containers that join it and of
-// vpn itself run to their end when the update is canceled, since Docker
-// finishes a stop it has begun. A stop cut short would leave the joining
-// container stopped behind a restored vpn.
+// the replacement for vpn exists, the stops and renames of vpn and of the
+// containers that join it run to their end when a cancellation interrupts the
+// update, since Docker finishes a stop it has begun. A stop cut short would
+// leave the joining container stopped while vpn keeps running.
 func TestStopContainersInReversedOrder_networkGroupCanceled(t *testing.T) {
 	t.Parallel()
 
@@ -926,26 +857,27 @@ func TestStopContainersInReversedOrder_networkGroupCanceled(t *testing.T) {
 
 	client := mockRestart.NewMockClient(t)
 	client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
-	client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once()
-	client.EXPECT().CreateContainer(mock.Anything, vpn).
-		Run(func(context.Context, *container.Container) { cancel() }).
+	client.EXPECT().CreateContainer(mock.Anything, vpn, vpn.ReplacementName()).
+		Run(func(context.Context, *container.Container, string) { cancel() }).
 		Return(container.ContainerID("new-vpn"), nil).Once()
-	client.EXPECT().StopAndRemoveContainer(liveContext, mock.Anything, mock.Anything).Return(nil).Times(3)
+	client.EXPECT().StopContainer(liveContext, mock.Anything, mock.Anything).Return(nil).Times(3)
+	client.EXPECT().RenameContainer(liveContext, mock.Anything, mock.Anything).Return(nil).Times(4)
 
-	failed, stopped := stopContainersInReversedOrder(newTestLogger(t), ctx, group, client, updateParams.Params{})
+	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), ctx, group, client, updateParams.Params{})
 
 	assert.Empty(t, failed)
 	assert.Equal(t, map[container.ContainerID]container.ContainerID{
 		"vpn-id": "new-vpn", "torrent-id": "", "chain-id": "",
-	}, stopped)
+	}, replacementIDs(stepped))
 }
 
 // TestStopContainersInReversedOrder_heldByJoiner verifies that a container
 // stays running when a container that joins its network namespace could not
 // be stopped. A pre-update command that skips the joining container keeps it
 // running in that namespace, so the container it joins fails instead of
-// being removed. The joining container starts again at once, since the
-// container it joins stays. Containers that join nothing still stop.
+// stopping. The joining container starts again at once, since the container
+// it joins stays. Containers that join nothing still stop, with their
+// replacement created first.
 func TestStopContainersInReversedOrder_heldByJoiner(t *testing.T) {
 	t.Parallel()
 
@@ -977,25 +909,31 @@ func TestStopContainersInReversedOrder_heldByJoiner(t *testing.T) {
 	client := mockRestart.NewMockClient(t)
 	client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
 	client.EXPECT().DiscardCopyFiles(app.ID()).Return().Once()
-	mock.InOrder(
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, app, mock.Anything).Return(stopErr).Once(),
-		client.EXPECT().StartContainerByID(mock.Anything, app.ID()).Return(nil).Once(),
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, db, mock.Anything).Return(nil).Once(),
-	)
+	mock.InOrder(slices.Concat(
+		[]*mock.Call{
+			client.EXPECT().StopContainer(mock.Anything, app, mock.Anything).Return(stopErr).Once(),
+			client.EXPECT().StartContainerByID(mock.Anything, app.ID()).Return(nil).Once(),
+			expectEarlyCreate(client, db, "new-db"),
+		},
+		expectStepAside(client, db),
+		[]*mock.Call{expectPlaced(client, db, "new-db")},
+	)...)
 
-	failed, stopped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
+	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
 		[]*container.Container{vpn, db, app}, client, updateParams.Params{})
 
-	assert.Equal(t, map[container.ContainerID]container.ContainerID{"db-id": ""}, stopped)
+	assert.Equal(t, map[container.ContainerID]container.ContainerID{"db-id": "new-db"}, replacementIDs(stepped))
 	require.ErrorIs(t, failed[app.ID()], stopErr)
 	require.ErrorIs(t, failed[vpn.ID()], errRebindNotStopped)
 	assert.ErrorContains(t, failed[vpn.ID()], "app")
 }
 
 // TestRun_networkGroup verifies that both restart modes start the
-// replacement created before the containers joining it were removed and then
-// recreate those containers. A rolling restart waits for each started
-// replacement to become healthy but not for the stopped chain container's.
+// replacement created before the containers joining it stopped and then
+// recreate those containers. Watchtower removes the old containers last, the
+// joiners before the container they join. A rolling restart waits for the
+// health check of each started replacement but not for that of the stopped
+// chain container.
 func TestRun_networkGroup(t *testing.T) {
 	t.Parallel()
 
@@ -1008,7 +946,8 @@ func TestRun_networkGroup(t *testing.T) {
 
 			client := mockRestart.NewMockClient(t)
 			client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
-			client.EXPECT().StopAndRemoveContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil)
+			client.EXPECT().StopContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil)
+			client.EXPECT().RenameContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil)
 
 			if rolling {
 				client.EXPECT().WaitForContainerHealthy(mock.Anything, container.ContainerID("new-vpn"), mock.Anything).Return(nil).Once()
@@ -1016,17 +955,107 @@ func TestRun_networkGroup(t *testing.T) {
 			}
 
 			mock.InOrder(
-				client.EXPECT().RenameContainer(mock.Anything, vpn, "vpn-replaced-vpn-id").Return(nil).Once(),
-				client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once(),
+				expectEarlyCreate(client, vpn, "new-vpn"),
 				client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-vpn")).Return(nil).Once(),
-				client.EXPECT().CreateContainer(mock.Anything, torrent).Return(container.ContainerID("new-torrent"), nil).Once(),
+				client.EXPECT().CreateContainer(mock.Anything, torrent, "torrent").Return(container.ContainerID("new-torrent"), nil).Once(),
 				client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-torrent")).Return(nil).Once(),
-				client.EXPECT().CreateContainer(mock.Anything, chain).Return(container.ContainerID("new-chain"), nil).Once(),
+				client.EXPECT().CreateContainer(mock.Anything, chain, "chain").Return(container.ContainerID("new-chain"), nil).Once(),
+				client.EXPECT().RemoveContainer(mock.Anything, chain).Return(nil).Once(),
+				client.EXPECT().RemoveContainer(mock.Anything, torrent).Return(nil).Once(),
+				client.EXPECT().RemoveContainer(mock.Anything, vpn).Return(nil).Once(),
 			)
 
 			err := Run(newTestLogger(t), t.Context(), group, client,
 				updateParams.Params{RollingRestart: rolling}, &[]cleanup.RemovedImageInfo{}, &state.Progress{})
 			require.NoError(t, err)
+		})
+	}
+}
+
+// TestRun_restoresFailedReplacement verifies that in both restart modes
+// Watchtower removes a replacement that fails to start and keeps the
+// container it replaces, which takes its name back and starts again. The
+// container that links to it gets a replacement bound to the restored
+// container. Watchtower removes the old linking container and leaves the
+// restored one.
+func TestRun_restoresFailedReplacement(t *testing.T) {
+	t.Parallel()
+
+	for _, rolling := range []bool{true, false} {
+		t.Run(fmt.Sprintf("rolling %t", rolling), func(t *testing.T) {
+			t.Parallel()
+
+			running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
+
+			db := modelfixture.Container(containerfixture.WithName("/db"), containerfixture.WithID("db-id"), running)
+			db.SetStale(true)
+
+			app := modelfixture.Container(containerfixture.WithName("/app"), containerfixture.WithID("app-id"),
+				containerfixture.WithLinks([]string{"/db:/app/db"}), running)
+			app.SetLinkedToRestarting(true)
+
+			replacement := modelfixture.Container(containerfixture.WithID("new-db"))
+			startErr := errors.New("start failed")
+
+			client := mockRestart.NewMockClient(t)
+			client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
+			client.EXPECT().WaitForContainerHealthy(mock.Anything, container.ContainerID("new-app"), mock.Anything).
+				Return(nil).Maybe()
+
+			// Watchtower tries to replace db and restores it before app
+			// restarts.
+			dbCalls := slices.Concat(
+				[]*mock.Call{expectEarlyCreate(client, db, "new-db")},
+				expectStepAside(client, db),
+				[]*mock.Call{
+					expectPlaced(client, db, "new-db"),
+					client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-db")).Return(startErr).Once(),
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-db")).Return(replacement, nil).Once(),
+					client.EXPECT().StopAndRemoveContainer(mock.Anything, replacement, mock.Anything).Return(nil).Once(),
+					client.EXPECT().RenameContainer(mock.Anything, db.ID(), "db").Return(nil).Once(),
+					client.EXPECT().StartContainerByID(mock.Anything, db.ID()).Return(nil).Once(),
+				},
+			)
+			appStarts := []*mock.Call{
+				client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-app")).Return(nil).Once(),
+				client.EXPECT().RemoveContainer(mock.Anything, app).Return(nil).Once(),
+			}
+
+			// Because a legacy link does not join a network namespace, a
+			// rolling restart restores db before it creates the replacement
+			// for app against the restored db and stops app. A restart
+			// that is not rolling stops app first and creates its
+			// replacement after the restore of db.
+			if rolling {
+				mock.InOrder(slices.Concat(
+					dbCalls,
+					[]*mock.Call{expectEarlyCreate(client, app, "new-app")},
+					expectStepAside(client, app),
+					[]*mock.Call{expectPlaced(client, app, "new-app")},
+					appStarts,
+				)...)
+			} else {
+				mock.InOrder(slices.Concat(
+					expectStepAside(client, app),
+					dbCalls,
+					[]*mock.Call{client.EXPECT().CreateContainer(mock.Anything, app, "app").
+						Return(container.ContainerID("new-app"), nil).Once()},
+					appStarts,
+				)...)
+			}
+
+			progress := state.Progress{}
+			progress.AddScanned(newTestLogger(t), db, "new-image", updateParams.Params{})
+			progress.AddScanned(newTestLogger(t), app, "", updateParams.Params{})
+
+			err := Run(newTestLogger(t), t.Context(), []*container.Container{db, app}, client,
+				updateParams.Params{RollingRestart: rolling}, &[]cleanup.RemovedImageInfo{}, &progress)
+			require.NoError(t, err)
+
+			status := progress.StatusOf(db.ID())
+			require.NotNil(t, status)
+			assert.Equal(t, "Failed", status.State())
+			assert.Contains(t, status.Error(), startErr.Error())
 		})
 	}
 }
@@ -1080,24 +1109,28 @@ func TestRun_reboundWatchtower(t *testing.T) {
 
 				if tt.listed {
 					containers = []*container.Container{vpn, watchtower}
-
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(nil).Once()
 				}
 
 				switch {
-				case tt.restarts && tt.noRestart:
-					client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once()
 				case tt.restarts:
-					client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once()
-					client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-vpn")).Return(nil).Once()
+					expectEarlyCreate(client, vpn, "new-vpn")
+					expectStepAside(client, vpn)
+					expectPlaced(client, vpn, "new-vpn")
+					client.EXPECT().RemoveContainer(mock.Anything, vpn).Return(nil).Once()
 
-					if rolling {
-						client.EXPECT().WaitForContainerHealthy(mock.Anything, container.ContainerID("new-vpn"), mock.Anything).
-							Return(nil).Once()
+					if !tt.noRestart {
+						client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-vpn")).Return(nil).Once()
+
+						if rolling {
+							client.EXPECT().WaitForContainerHealthy(mock.Anything, container.ContainerID("new-vpn"), mock.Anything).
+								Return(nil).Once()
+						}
 					}
 				case tt.listed:
-					client.EXPECT().CreateContainer(mock.Anything, vpn).
+					// Starting vpn again does nothing because it never stopped.
+					client.EXPECT().CreateContainer(mock.Anything, vpn, vpn.ReplacementName()).
 						Return(container.ContainerID(""), errors.New("create failed")).Once()
+					client.EXPECT().StartContainerByID(mock.Anything, vpn.ID()).Return(nil).Once()
 				default:
 				}
 
@@ -1123,8 +1156,8 @@ func TestRun_reboundWatchtower(t *testing.T) {
 
 // TestRun_rollingMonitoredJoiner verifies that a rolling restart stops a
 // monitored container that joins a recreated container's network before that
-// container is removed. Both are then recreated in order with a wait for each
-// to become healthy.
+// container stops. Watchtower then recreates both in order and waits for
+// each health check before it removes the old containers, the joiner first.
 func TestRun_rollingMonitoredJoiner(t *testing.T) {
 	t.Parallel()
 
@@ -1145,16 +1178,22 @@ func TestRun_rollingMonitoredJoiner(t *testing.T) {
 
 	client := mockRestart.NewMockClient(t)
 	client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
-	client.EXPECT().WaitForContainerHealthy(mock.Anything, mock.Anything, mock.Anything).Return(nil)
 
-	mock.InOrder(
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, app, mock.Anything).Return(nil).Once(),
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(nil).Once(),
-		client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once(),
-		client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-vpn")).Return(nil).Once(),
-		client.EXPECT().CreateContainer(mock.Anything, app).Return(container.ContainerID("new-app"), nil).Once(),
-		client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-app")).Return(nil).Once(),
-	)
+	mock.InOrder(slices.Concat(
+		expectStepAside(client, app),
+		[]*mock.Call{expectEarlyCreate(client, vpn, "new-vpn")},
+		expectStepAside(client, vpn),
+		[]*mock.Call{
+			expectPlaced(client, vpn, "new-vpn"),
+			client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-vpn")).Return(nil).Once(),
+			client.EXPECT().WaitForContainerHealthy(mock.Anything, container.ContainerID("new-vpn"), mock.Anything).Return(nil).Once(),
+			client.EXPECT().CreateContainer(mock.Anything, app, "app").Return(container.ContainerID("new-app"), nil).Once(),
+			client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-app")).Return(nil).Once(),
+			client.EXPECT().WaitForContainerHealthy(mock.Anything, container.ContainerID("new-app"), mock.Anything).Return(nil).Once(),
+			client.EXPECT().RemoveContainer(mock.Anything, app).Return(nil).Once(),
+			client.EXPECT().RemoveContainer(mock.Anything, vpn).Return(nil).Once(),
+		},
+	)...)
 
 	err := Run(newTestLogger(t), t.Context(), []*container.Container{vpn, app}, client,
 		updateParams.Params{RollingRestart: true}, &[]cleanup.RemovedImageInfo{}, &state.Progress{})
@@ -1163,10 +1202,11 @@ func TestRun_rollingMonitoredJoiner(t *testing.T) {
 
 // TestPerformRollingRestart_spanKeepsGroupReplacement verifies that a group
 // placed between a monitored joiner and the container it joins keeps its own
-// replacement in a rolling restart. The joiner stops first. db's replacement
-// fails to create, so db takes its name back and runs again while observer,
-// which joins db, is left in place. vpn is then replaced, and app is
-// recreated against it.
+// replacement in a rolling restart. The joiner stops first. The replacement
+// for db fails to create while db still runs, which leaves db and
+// observer, the container that joins db, in place. Watchtower then
+// replaces vpn and recreates app against it. It removes the old app and
+// vpn after their replacements start.
 func TestPerformRollingRestart_spanKeepsGroupReplacement(t *testing.T) {
 	t.Parallel()
 
@@ -1189,21 +1229,24 @@ func TestPerformRollingRestart_spanKeepsGroupReplacement(t *testing.T) {
 	// The strict mock fails on a stop of observer or db.
 	client := mockRestart.NewMockClient(t)
 	client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
-	client.EXPECT().DiscardCopyFiles(mock.Anything).Return().Maybe()
 	client.EXPECT().WaitForContainerHealthy(mock.Anything, mock.Anything, mock.Anything).Return(nil)
 
-	mock.InOrder(
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, app, mock.Anything).Return(nil).Once(),
-		client.EXPECT().RenameContainer(mock.Anything, db, "db-replaced-db-id").Return(nil).Once(),
-		client.EXPECT().CreateContainer(mock.Anything, db).Return(container.ContainerID(""), createErr).Once(),
-		client.EXPECT().RenameContainer(mock.Anything, db, "db").Return(nil).Once(),
-		client.EXPECT().StartContainerByID(mock.Anything, db.ID()).Return(nil).Once(),
-		client.EXPECT().StopAndRemoveContainer(mock.Anything, vpn, mock.Anything).Return(nil).Once(),
-		client.EXPECT().CreateContainer(mock.Anything, vpn).Return(container.ContainerID("new-vpn"), nil).Once(),
-		client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-vpn")).Return(nil).Once(),
-		client.EXPECT().CreateContainer(mock.Anything, app).Return(container.ContainerID("new-app"), nil).Once(),
-		client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-app")).Return(nil).Once(),
-	)
+	mock.InOrder(slices.Concat(
+		expectStepAside(client, app),
+		[]*mock.Call{
+			client.EXPECT().CreateContainer(mock.Anything, db, db.ReplacementName()).Return(container.ContainerID(""), createErr).Once(),
+			expectEarlyCreate(client, vpn, "new-vpn"),
+		},
+		expectStepAside(client, vpn),
+		[]*mock.Call{
+			expectPlaced(client, vpn, "new-vpn"),
+			client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-vpn")).Return(nil).Once(),
+			client.EXPECT().CreateContainer(mock.Anything, app, "app").Return(container.ContainerID("new-app"), nil).Once(),
+			client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-app")).Return(nil).Once(),
+			client.EXPECT().RemoveContainer(mock.Anything, app).Return(nil).Once(),
+			client.EXPECT().RemoveContainer(mock.Anything, vpn).Return(nil).Once(),
+		},
+	)...)
 
 	failed, err := performRollingRestart(newTestLogger(t), t.Context(),
 		[]*container.Container{vpn, db, observer, app}, client,
@@ -1216,19 +1259,20 @@ func TestPerformRollingRestart_spanKeepsGroupReplacement(t *testing.T) {
 	assert.NotContains(t, failed, app.ID())
 }
 
-// TestStopOne_failedRemoval verifies that a running container whose stop or
-// removal fails is started again, since nothing recreates it. It covers the
-// containers that are not started:
+// TestStopOne_failedStop verifies that Watchtower starts a running container
+// again when its stop fails, since nothing recreates it, and removes the
+// replacement it created while the container still ran. The cases cover the
+// containers that Watchtower does not start:
 //   - a container that was not running
 //   - a container that no longer exists
 //   - a container that joins another member of its group, which the group
 //     starts itself
 //
 // The strict mock fails on any start the case does not expect.
-func TestStopOne_failedRemoval(t *testing.T) {
+func TestStopOne_failedStop(t *testing.T) {
 	t.Parallel()
 
-	errRemove := errors.New("failed to remove container: device or resource busy")
+	errStop := errors.New("failed to stop container: device or resource busy")
 	errStart := errors.New("failed to start container")
 
 	vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"))
@@ -1246,30 +1290,30 @@ func TestStopOne_failedRemoval(t *testing.T) {
 		{
 			name:     "running container is started again",
 			running:  true,
-			stopErr:  errRemove,
+			stopErr:  errStop,
 			starts:   true,
-			wantErrs: []error{errRemove},
+			wantErrs: []error{errStop},
 		},
 		{
-			name:     "a failed start is reported with the removal",
+			name:     "a failed start is reported with the stop",
 			running:  true,
-			stopErr:  errRemove,
+			stopErr:  errStop,
 			startErr: errStart,
 			starts:   true,
-			wantErrs: []error{errRemove, errStart},
+			wantErrs: []error{errStop, errStart},
 		},
 		{
 			name:     "stopped container stays stopped",
 			running:  false,
-			stopErr:  errRemove,
-			wantErrs: []error{errRemove},
+			stopErr:  errStop,
+			wantErrs: []error{errStop},
 		},
 		{
 			name:     "member joining another member waits for its group",
 			running:  true,
 			joins:    true,
-			stopErr:  errRemove,
-			wantErrs: []error{errRemove},
+			stopErr:  errStop,
+			wantErrs: []error{errStop},
 		},
 		{
 			name:     "missing container is skipped without a start",
@@ -1301,9 +1345,14 @@ func TestStopOne_failedRemoval(t *testing.T) {
 				group = []*container.Container{vpn, c}
 			}
 
+			unstarted := modelfixture.Container(containerfixture.WithID("new-app"))
+
 			client := mockRestart.NewMockClient(t)
 			client.EXPECT().SnapshotCopyFiles(mock.Anything, c).Return(nil).Once()
-			client.EXPECT().StopAndRemoveContainer(mock.Anything, c, mock.Anything).Return(tt.stopErr).Once()
+			expectEarlyCreate(client, c, "new-app")
+			client.EXPECT().StopContainer(mock.Anything, c, mock.Anything).Return(tt.stopErr).Once()
+			client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-app")).Return(unstarted, nil).Once()
+			client.EXPECT().StopAndRemoveContainer(mock.Anything, unstarted, mock.Anything).Return(nil).Once()
 			client.EXPECT().DiscardCopyFiles(c.ID()).Once()
 
 			if tt.starts {
@@ -1311,10 +1360,11 @@ func TestStopOne_failedRemoval(t *testing.T) {
 			}
 
 			failed := map[container.ContainerID]error{}
-			stopped := map[container.ContainerID]container.ContainerID{}
+			stepped := map[container.ContainerID]*containerReplacement{}
 
-			err := stopOne(newTestLogger(t), t.Context(), group, c, client, updateParams.Params{}, failed, stopped)
-			assert.Empty(t, stopped)
+			err := stopOne(newTestLogger(t), t.Context(), group, c, group, client,
+				updateParams.Params{}, failed, stepped)
+			assert.Empty(t, stepped)
 			require.Equal(t, err, failed[c.ID()])
 
 			for _, want := range tt.wantErrs {
@@ -1322,146 +1372,6 @@ func TestStopOne_failedRemoval(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.wantSkip, isSkip(err))
-		})
-	}
-}
-
-// TestRecoverReplaced verifies that a container an interrupted update left
-// under its temporary name takes its name back.
-//
-// The replacement under the container's name, which never started, is removed
-// first. The container stays as it is when a started container has the name
-// or the inspect fails. A container in another scope never reaches the client.
-// Monitor-only does not stop the recovery.
-func TestRecoverReplaced(t *testing.T) {
-	t.Parallel()
-
-	running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
-	renamed := func(updates ...containerfixture.Update) *container.Container {
-		return modelfixture.Container(append([]containerfixture.Update{
-			containerfixture.WithName("/vpn-replaced-vpn-id"),
-			containerfixture.WithID("vpn-id"),
-			running,
-		}, updates...)...)
-	}
-	db := modelfixture.Container(containerfixture.WithName("/db"), containerfixture.WithID("db-id"), running)
-	replacement := modelfixture.Container(
-		containerfixture.WithName("/vpn"),
-		containerfixture.WithID("new-vpn"),
-		containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateCreated}),
-	)
-	started := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("other-vpn"), running)
-	prefixMatch := modelfixture.Container(
-		containerfixture.WithName("/unrelated"),
-		containerfixture.WithID("vpn0123"),
-		running,
-	)
-	notFound := cerrdefs.ErrNotFound.WithMessage("No such container: vpn")
-
-	tests := []struct {
-		name          string
-		source        *container.Container
-		expect        func(client *mockRestart.MockClient, source *container.Container)
-		wantRecovered bool
-		// wantInfo and wantWarn are the messages logged at info and warn.
-		wantInfo []string
-		wantWarn []string
-	}{
-		{
-			name:   "takes the free name back",
-			source: renamed(),
-			expect: func(client *mockRestart.MockClient, source *container.Container) {
-				mock.InOrder(
-					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(nil, notFound).Once(),
-					client.EXPECT().RenameContainer(mock.Anything, source, "vpn").Return(nil).Once(),
-				)
-			},
-			wantRecovered: true,
-			wantInfo:      []string{logging.ReplacedNameRestored},
-		},
-		{
-			name:   "removes the replacement that holds the name",
-			source: renamed(),
-			expect: func(client *mockRestart.MockClient, source *container.Container) {
-				mock.InOrder(
-					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(replacement, nil).Once(),
-					client.EXPECT().GetContainer(mock.Anything, replacement.ID()).Return(replacement, nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, replacement, mock.Anything).Return(nil).Once(),
-					client.EXPECT().RenameContainer(mock.Anything, source, "vpn").Return(nil).Once(),
-				)
-			},
-			wantRecovered: true,
-			wantInfo:      []string{logging.ReplacedNameRestored},
-		},
-		{
-			name:   "takes the name back when the inspect matched an ID prefix",
-			source: renamed(),
-			expect: func(client *mockRestart.MockClient, source *container.Container) {
-				mock.InOrder(
-					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(prefixMatch, nil).Once(),
-					client.EXPECT().RenameContainer(mock.Anything, source, "vpn").Return(nil).Once(),
-				)
-			},
-			wantRecovered: true,
-			wantInfo:      []string{logging.ReplacedNameRestored},
-		},
-		{
-			name:   "leaves the container when a started container holds the name",
-			source: renamed(),
-			expect: func(client *mockRestart.MockClient, _ *container.Container) {
-				client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(started, nil).Once()
-			},
-		},
-		{
-			name:   "leaves the container when the name cannot be inspected",
-			source: renamed(),
-			expect: func(client *mockRestart.MockClient, _ *container.Container) {
-				client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).
-					Return(nil, errors.New("daemon unavailable")).Once()
-			},
-		},
-		{
-			name:   "warns and leaves the container when the rename back fails",
-			source: renamed(),
-			expect: func(client *mockRestart.MockClient, source *container.Container) {
-				client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(nil, notFound).Once()
-				client.EXPECT().RenameContainer(mock.Anything, source, "vpn").Return(errors.New("rename failed")).Once()
-			},
-			wantWarn: []string{logging.ReplacedNameNotRestored},
-		},
-		{
-			name:   "leaves a container of another scope",
-			source: renamed(containerfixture.WithLabels(map[string]string{labels.Scope: "other"})),
-			expect: func(*mockRestart.MockClient, *container.Container) {},
-		},
-		{
-			name:   "recovers a monitor-only container",
-			source: renamed(containerfixture.WithLabels(map[string]string{labels.MonitorOnly: "true"})),
-			expect: func(client *mockRestart.MockClient, source *container.Container) {
-				mock.InOrder(
-					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(nil, notFound).Once(),
-					client.EXPECT().RenameContainer(mock.Anything, source, "vpn").Return(nil).Once(),
-				)
-			},
-			wantRecovered: true,
-			wantInfo:      []string{logging.ReplacedNameRestored},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			client := mockRestart.NewMockClient(t)
-			tt.expect(client, tt.source)
-
-			log, logs := logcapture.NewJSON(zerolog.DebugLevel)
-
-			recovered := RecoverReplaced(log, t.Context(), client, []*container.Container{tt.source, db}, updateParams.Params{})
-
-			assert.Equal(t, tt.wantRecovered, recovered)
-			assert.Equal(t, tt.wantInfo, logcapture.Messages(t, logs.String(), "info"))
-			assert.Equal(t, tt.wantWarn, logcapture.Messages(t, logs.String(), "warn"))
 		})
 	}
 }
