@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Create replacements before removing containers by @nicholas-fedor in [#4180](https://github.com/nicholas-fedor/watchtower/pull/4180)
 - Replace an autoremove watchtower without renaming it by @nicholas-fedor in [#4170](https://github.com/nicholas-fedor/watchtower/pull/4170)
 - Leave stopped dependents stopped with revive-stopped by @nicholas-fedor in [#4160](https://github.com/nicholas-fedor/watchtower/pull/4160)
 - Skip update checks of other watchtower instances by @nicholas-fedor in [#4151](https://github.com/nicholas-fedor/watchtower/pull/4151)
