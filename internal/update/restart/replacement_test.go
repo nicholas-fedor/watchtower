@@ -73,6 +73,24 @@ func expectPlaced(client *mockRestart.MockClient, c *container.Container, newID 
 	return client.EXPECT().RenameContainer(liveContext, newID, c.Name()).Return(nil).Once()
 }
 
+// expectReplacementRemoved expects the removal of a failed replacement, which
+// Watchtower inspects before it stops and removes it.
+//
+// Parameters:
+//   - client: The client mock.
+//   - newID: The replacement's ID.
+//
+// Returns:
+//   - []*mock.Call: The expected inspect and removal, in order.
+func expectReplacementRemoved(client *mockRestart.MockClient, newID container.ContainerID) []*mock.Call {
+	failedNew := modelfixture.Container(containerfixture.WithID(string(newID)))
+
+	return []*mock.Call{
+		client.EXPECT().GetContainer(liveContext, newID).Return(failedNew, nil).Once(),
+		client.EXPECT().StopAndRemoveContainer(liveContext, failedNew, mock.Anything).Return(nil).Once(),
+	}
+}
+
 // replacementIDs returns the replacement ID of each container that stepped
 // aside, with an empty ID for a container whose replacement Watchtower
 // creates later.
@@ -117,10 +135,10 @@ func steppedAside(
 		containerfixture.WithContainerState(dockerContainer.State{Running: true}),
 	}, updates...)...)
 
-	r := newContainerReplacement(source, nil)
+	r := newContainerReplacement(source, nil, nil)
 	expectStepAside(client, source)
 
-	require.NoError(t, r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}, nil))
+	require.NoError(t, r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}))
 
 	r.newID = newID
 
@@ -215,9 +233,9 @@ func TestReplacement_stepAsideAutoRemove(t *testing.T) {
 				client.EXPECT().RenameContainer(liveContext, container.ContainerID("new-app"), "app").Return(placeErr).Once(),
 			)
 
-			r := newContainerReplacement(source, nil)
+			r := newContainerReplacement(source, nil, nil)
 			r.newID = "new-app"
-			err := r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}, nil)
+			err := r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{})
 
 			require.ErrorIs(t, err, placeErr)
 			assert.False(t, r.aside.HasTemporaryName())
@@ -237,10 +255,10 @@ func TestReplacement_stepAsideAutoRemove(t *testing.T) {
 			client.EXPECT().RenameContainer(liveContext, container.ContainerID("new-app"), source.Name()).Return(nil).Once(),
 		)
 
-		r := newContainerReplacement(source, nil)
+		r := newContainerReplacement(source, nil, nil)
 		r.newID = "new-app"
 
-		require.NoError(t, r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}, nil))
+		require.NoError(t, r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}))
 		assert.Equal(t, container.ContainerID("new-app"), r.newID)
 	})
 
@@ -262,10 +280,10 @@ func TestReplacement_stepAsideAutoRemove(t *testing.T) {
 				client.EXPECT().RenameContainer(liveContext, container.ContainerID("new-app"), source.Name()).Return(nil).Once(),
 			)
 
-			r := newContainerReplacement(source, nil)
+			r := newContainerReplacement(source, nil, nil)
 			r.newID = "new-app"
 
-			require.NoError(t, r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}, nil))
+			require.NoError(t, r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}))
 			assert.Equal(t, container.ContainerID("new-app"), r.newID)
 		})
 	})
@@ -286,10 +304,10 @@ func TestReplacement_stepAsideAutoRemove(t *testing.T) {
 			client.EXPECT().DiscardCopyFiles(source.ID()).Return().Once(),
 		)
 
-		r := newContainerReplacement(source, nil)
+		r := newContainerReplacement(source, nil, nil)
 		r.newID = "new-app"
 
-		require.ErrorIs(t, r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}, nil), stopErr)
+		require.ErrorIs(t, r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}), stopErr)
 		assert.Empty(t, r.newID)
 	})
 
@@ -307,10 +325,10 @@ func TestReplacement_stepAsideAutoRemove(t *testing.T) {
 			client.EXPECT().DiscardCopyFiles(source.ID()).Return().Once(),
 		)
 
-		r := newContainerReplacement(source, nil)
+		r := newContainerReplacement(source, nil, nil)
 		r.newID = "new-app"
 
-		err := r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}, nil)
+		err := r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{})
 
 		require.ErrorIs(t, err, errContainerGone)
 		assert.True(t, isSkip(err))
@@ -348,10 +366,10 @@ func TestReplacement_stepAsideAutoRemove(t *testing.T) {
 				client.EXPECT().DiscardCopyFiles(source.ID()).Return().Once(),
 			)
 
-			r := newContainerReplacement(source, nil)
+			r := newContainerReplacement(source, nil, nil)
 			r.newID = "new-app"
 
-			err := r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}, nil)
+			err := r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{})
 
 			require.ErrorIs(t, err, errReplacementKept)
 			require.ErrorIs(t, err, stopErr)
@@ -415,12 +433,8 @@ func TestReplacement_restore(t *testing.T) {
 			r := steppedAside(t, client, "new-app",
 				containerfixture.WithContainerState(dockerContainer.State{Running: !tt.stopped}))
 
-			failedNew := modelfixture.Container(containerfixture.WithID("new-app"))
-			calls := []*mock.Call{
-				client.EXPECT().GetContainer(liveContext, container.ContainerID("new-app")).Return(failedNew, nil).Once(),
-				client.EXPECT().StopAndRemoveContainer(liveContext, failedNew, mock.Anything).Return(nil).Once(),
-				client.EXPECT().RenameContainer(liveContext, r.source.ID(), "app").Return(tt.renameErr).Once(),
-			}
+			calls := append(expectReplacementRemoved(client, "new-app"),
+				client.EXPECT().RenameContainer(liveContext, r.source.ID(), "app").Return(tt.renameErr).Once())
 
 			if !tt.stopped {
 				calls = append(calls, client.EXPECT().StartContainerByID(liveContext, r.source.ID()).Return(tt.startErr).Once())
@@ -465,7 +479,7 @@ func TestReplacement_restore(t *testing.T) {
 	t.Run("container the daemon removed keeps the replacement", func(t *testing.T) {
 		t.Parallel()
 
-		r := newContainerReplacement(newAutoRemoveSource(), nil)
+		r := newContainerReplacement(newAutoRemoveSource(), nil, nil)
 		r.newID = "new-app"
 
 		err := r.restore(newTestLogger(t), t.Context(), mockRestart.NewMockClient(t), updateParams.Params{}, cause)
@@ -488,6 +502,160 @@ func TestReplacement_restore(t *testing.T) {
 		require.ErrorIs(t, err, cause)
 		assert.Equal(t, container.ContainerID("new-app"), r.newID)
 		assert.False(t, r.aside.HasTemporaryName())
+	})
+}
+
+// TestReplacement_restoreJoiner verifies how Watchtower undoes the failed
+// replacement of a container that joins the network of another container.
+// When the other container's replacement took over, the old joiner can rejoin
+// nothing but the old container, which Watchtower removes. Watchtower then removes
+// the failed replacement, stores the joiner's copy files again and recreates
+// it from its running image against the replacement, starting it when it ran.
+// The joiner keeps its temporary name for the restart's removal. When the
+// snapshot, the recreation or its start fails, or Watchtower restored the other
+// container instead, it restores the joiner as it restores any container.
+func TestReplacement_restoreJoiner(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("start failed")
+	createErr := errors.New("create failed")
+
+	// setup returns the replacement of a joiner of the vpn container that
+	// stepped aside, with vpnReplacement as the ID of the replacement that
+	// took over from the vpn container.
+	setup := func(
+		t *testing.T,
+		client *mockRestart.MockClient,
+		running bool,
+		vpnReplacement container.ContainerID,
+	) *containerReplacement {
+		t.Helper()
+
+		r := steppedAside(t, client, "new-app",
+			containerfixture.WithNetworkMode("container:vpn"),
+			containerfixture.WithContainerState(dockerContainer.State{Running: running}))
+
+		vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"))
+		provider := newContainerReplacement(vpn, nil, nil)
+		provider.newID = vpnReplacement
+
+		r.stepped = map[container.ContainerID]*containerReplacement{vpn.ID(): provider, r.source.ID(): r}
+
+		return r
+	}
+
+	for _, running := range []bool{true, false} {
+		t.Run(fmt.Sprintf("rejoins the replacement running=%t", running), func(t *testing.T) {
+			t.Parallel()
+
+			client := mockRestart.NewMockClient(t)
+			r := setup(t, client, running, "new-vpn")
+
+			calls := slices.Concat(expectReplacementRemoved(client, "new-app"), []*mock.Call{
+				client.EXPECT().SnapshotCopyFiles(liveContext, r.source).Return(nil).Once(),
+				client.EXPECT().CreateContainer(liveContext, r.source, "app").Return("rejoined-app", nil).Once(),
+			})
+			if running {
+				calls = append(calls, client.EXPECT().StartContainerByID(liveContext, container.ContainerID("rejoined-app")).Return(nil).Once())
+			}
+
+			mock.InOrder(calls...)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			err := r.restore(newTestLogger(t), ctx, client, updateParams.Params{}, cause)
+
+			require.ErrorIs(t, err, cause)
+			require.ErrorIs(t, err, errRejoined)
+			require.NotErrorIs(t, err, errNotRestored)
+			assert.Equal(t, container.ContainerID("rejoined-app"), r.newID)
+			assert.True(t, r.aside.HasTemporaryName())
+			assert.True(t, r.source.RestartsForAnother())
+		})
+	}
+
+	t.Run("failed snapshot restores the joiner", func(t *testing.T) {
+		t.Parallel()
+
+		client := mockRestart.NewMockClient(t)
+		r := setup(t, client, true, "new-vpn")
+
+		mock.InOrder(slices.Concat(expectReplacementRemoved(client, "new-app"), []*mock.Call{
+			client.EXPECT().SnapshotCopyFiles(liveContext, r.source).Return(errors.New("snapshot failed")).Once(),
+			client.EXPECT().RenameContainer(liveContext, r.source.ID(), "app").Return(nil).Once(),
+			client.EXPECT().StartContainerByID(liveContext, r.source.ID()).Return(nil).Once(),
+		})...)
+
+		err := r.restore(newTestLogger(t), t.Context(), client, updateParams.Params{}, cause)
+
+		require.ErrorIs(t, err, cause)
+		require.NotErrorIs(t, err, errRejoined)
+		assert.Empty(t, r.newID)
+		assert.False(t, r.source.RestartsForAnother())
+	})
+
+	t.Run("failed recreation restores the joiner", func(t *testing.T) {
+		t.Parallel()
+
+		client := mockRestart.NewMockClient(t)
+		r := setup(t, client, true, "new-vpn")
+
+		mock.InOrder(slices.Concat(expectReplacementRemoved(client, "new-app"), []*mock.Call{
+			client.EXPECT().SnapshotCopyFiles(liveContext, r.source).Return(nil).Once(),
+			client.EXPECT().CreateContainer(liveContext, r.source, "app").Return("", createErr).Once(),
+			client.EXPECT().RenameContainer(liveContext, r.source.ID(), "app").Return(nil).Once(),
+			client.EXPECT().StartContainerByID(liveContext, r.source.ID()).Return(nil).Once(),
+		})...)
+
+		err := r.restore(newTestLogger(t), t.Context(), client, updateParams.Params{}, cause)
+
+		require.ErrorIs(t, err, cause)
+		require.NotErrorIs(t, err, errRejoined)
+		assert.Empty(t, r.newID)
+		assert.False(t, r.source.RestartsForAnother())
+	})
+
+	t.Run("failed start restores the joiner", func(t *testing.T) {
+		t.Parallel()
+
+		client := mockRestart.NewMockClient(t)
+		r := setup(t, client, true, "new-vpn")
+
+		calls := slices.Concat(expectReplacementRemoved(client, "new-app"), []*mock.Call{
+			client.EXPECT().SnapshotCopyFiles(liveContext, r.source).Return(nil).Once(),
+			client.EXPECT().CreateContainer(liveContext, r.source, "app").Return("rejoined-app", nil).Once(),
+			client.EXPECT().StartContainerByID(liveContext, container.ContainerID("rejoined-app")).Return(cause).Once(),
+		}, expectReplacementRemoved(client, "rejoined-app"), []*mock.Call{
+			client.EXPECT().RenameContainer(liveContext, r.source.ID(), "app").Return(nil).Once(),
+			client.EXPECT().StartContainerByID(liveContext, r.source.ID()).Return(nil).Once(),
+		})
+		mock.InOrder(calls...)
+
+		err := r.restore(newTestLogger(t), t.Context(), client, updateParams.Params{}, cause)
+
+		require.ErrorIs(t, err, cause)
+		require.NotErrorIs(t, err, errRejoined)
+		assert.Empty(t, r.newID)
+		assert.False(t, r.source.RestartsForAnother())
+	})
+
+	t.Run("joiner of a restored container is restored", func(t *testing.T) {
+		t.Parallel()
+
+		client := mockRestart.NewMockClient(t)
+		r := setup(t, client, true, "")
+
+		mock.InOrder(slices.Concat(expectReplacementRemoved(client, "new-app"), []*mock.Call{
+			client.EXPECT().RenameContainer(liveContext, r.source.ID(), "app").Return(nil).Once(),
+			client.EXPECT().StartContainerByID(liveContext, r.source.ID()).Return(nil).Once(),
+		})...)
+
+		err := r.restore(newTestLogger(t), t.Context(), client, updateParams.Params{}, cause)
+
+		require.ErrorIs(t, err, cause)
+		require.NotErrorIs(t, err, errRejoined)
+		assert.Empty(t, r.newID)
 	})
 }
 
@@ -525,13 +693,10 @@ func TestReplacement_commit(t *testing.T) {
 		client := mockRestart.NewMockClient(t)
 		r := steppedAside(t, client, "new-app")
 
-		failedNew := modelfixture.Container(containerfixture.WithID("new-app"))
-		mock.InOrder(
-			client.EXPECT().GetContainer(liveContext, container.ContainerID("new-app")).Return(failedNew, nil).Once(),
-			client.EXPECT().StopAndRemoveContainer(liveContext, failedNew, mock.Anything).Return(nil).Once(),
+		mock.InOrder(append(expectReplacementRemoved(client, "new-app"),
 			client.EXPECT().RenameContainer(liveContext, r.source.ID(), "app").Return(nil).Once(),
 			client.EXPECT().StartContainerByID(liveContext, r.source.ID()).Return(nil).Once(),
-		)
+		)...)
 
 		cause := errors.New("start failed")
 		require.ErrorIs(t, r.restore(newTestLogger(t), t.Context(), client, updateParams.Params{}, cause), cause)
@@ -549,7 +714,7 @@ func TestReplacement_commit(t *testing.T) {
 		restored := steppedAside(t, client, "")
 		restored.commit(newTestLogger(t), t.Context(), client, updateParams.Params{})
 
-		deleted := newContainerReplacement(newAutoRemoveSource(), nil)
+		deleted := newContainerReplacement(newAutoRemoveSource(), nil, nil)
 		deleted.newID = "new-app"
 		deleted.commit(newTestLogger(t), t.Context(), client, updateParams.Params{})
 	})
@@ -573,8 +738,8 @@ func TestCommitAll(t *testing.T) {
 	for _, c := range []*container.Container{vpn, app} {
 		expectStepAside(client, c)
 
-		r := newContainerReplacement(c, nil)
-		require.NoError(t, r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}, nil))
+		r := newContainerReplacement(c, nil, nil)
+		require.NoError(t, r.stepAside(newTestLogger(t), t.Context(), client, updateParams.Params{}))
 		r.newID = "new-" + c.ID()
 		stepped[c.ID()] = r
 	}
@@ -654,11 +819,7 @@ func TestRestartStaleContainer_replacement(t *testing.T) {
 
 			if wantErr != nil {
 				if tt.startErr != nil {
-					failedNew := modelfixture.Container(containerfixture.WithID("new-app"))
-					calls = append(calls,
-						client.EXPECT().GetContainer(liveContext, container.ContainerID("new-app")).Return(failedNew, nil).Once(),
-						client.EXPECT().StopAndRemoveContainer(liveContext, failedNew, mock.Anything).Return(nil).Once(),
-					)
+					calls = append(calls, expectReplacementRemoved(client, "new-app")...)
 				}
 
 				calls = append(calls,

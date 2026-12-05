@@ -30,7 +30,7 @@ Watchtower doesn't update a container while it has a temporary name.
 
 ### Failed Replacements
 
-When Watchtower can't create or start a replacement, it removes the replacement and gives the old container its name back. An old container that ran before the update then starts again. When the replacement fails before the old container stops, the old container never stops.
+When Watchtower can't create or start a replacement, it removes the replacement and gives the old container its name back. An old container that ran before the update then starts again. When the replacement fails before the old container stops, the old container never stops. When the replacement of a container that joins another container's network fails after that container's replacement has taken over, the old container can't run again. Docker binds it to the old network container, which Watchtower removes. Watchtower instead recreates it from the image it already ran so it joins the new network container. The recreated container keeps its anonymous volumes and its running state, and Watchtower reports the failed update.
 
 ### Containers Removed on Stop
 

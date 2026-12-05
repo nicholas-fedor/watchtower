@@ -2432,6 +2432,44 @@ func TestShouldRecreate(t *testing.T) {
 	}
 }
 
+// TestReplacementRuns verifies that a container recreated against its network
+// container's replacement after its own replacement failed counts as running,
+// as a replacement that started does, while any other failure and a
+// replacement left stopped do not.
+func TestReplacementRuns(t *testing.T) {
+	t.Parallel()
+
+	running := modelfixture.Container(containerfixture.WithName("/app"),
+		containerfixture.WithContainerState(dockerContainer.State{Running: true}))
+	stopped := modelfixture.Container(containerfixture.WithName("/app"),
+		containerfixture.WithContainerState(dockerContainer.State{Status: "exited"}))
+	failure := errors.New("start failed")
+	rejoined := fmt.Errorf("%w, and %w", failure, errRejoined)
+
+	tests := []struct {
+		name   string
+		c      *container.Container
+		config updateParams.Params
+		err    error
+		want   bool
+	}{
+		{name: "started replacement", c: running, want: true},
+		{name: "replacement left stopped by no-restart", c: running, config: updateParams.Params{NoRestart: true}, want: false},
+		{name: "stopped container", c: stopped, want: false},
+		{name: "failed replacement", c: running, err: failure, want: false},
+		{name: "recreated against the network container's replacement", c: running, err: rejoined, want: true},
+		{name: "recreated and left stopped", c: stopped, err: rejoined, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, replacementRuns(tt.c, tt.config, tt.err))
+		})
+	}
+}
+
 // rebound returns a rebound container named name, with the ID name-id, that
 // joins the network namespace of the container named provider.
 func rebound(name, provider string, updates ...containerfixture.Update) *container.Container {

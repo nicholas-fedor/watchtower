@@ -28,6 +28,9 @@ import (
 type containerReplacement struct {
 	// source is the container to replace.
 	source *container.Container
+	// stepped holds the replacement of each container that stepped aside in
+	// the same stop phase as the source.
+	stepped map[container.ContainerID]*containerReplacement
 	// newID is the replacement, empty while none exists.
 	newID container.ContainerID
 	// aside is the source's rename to its temporary name.
@@ -46,6 +49,9 @@ var (
 	// errReplacementKept indicates that Watchtower kept a replacement because Docker may still be removing the
 	// container whose stop failed.
 	errReplacementKept = errors.New("kept the replacement, since Docker may still be removing the container")
+	// errRejoined indicates that Watchtower recreated a container from its running image after its replacement failed,
+	// since another replacement took over the container it joins.
+	errRejoined = errors.New("recreated the container from its running image to join the replacement of its network container")
 	// errNameInOtherScope indicates that the name of a container left under its temporary name belongs to a
 	// container in another scope.
 	errNameInOtherScope = errors.New("the name belongs to a container in another scope")
@@ -125,11 +131,22 @@ func RecoverReplaced(
 //   - source: The container to replace.
 //   - containers: The containers in restart order, which the update may
 //     recreate against the source.
+//   - stepped: The replacement of each container that steps aside in the same
+//     stop phase, which gains the source's own once it steps aside.
 //
 // Returns:
 //   - *containerReplacement: The replacement, with nothing created yet.
-func newContainerReplacement(source *container.Container, containers []*container.Container) *containerReplacement {
-	return &containerReplacement{source: source, aside: selfupdate.NewTemporaryRename(source), joiners: containers}
+func newContainerReplacement(
+	source *container.Container,
+	containers []*container.Container,
+	stepped map[container.ContainerID]*containerReplacement,
+) *containerReplacement {
+	return &containerReplacement{
+		source:  source,
+		aside:   selfupdate.NewTemporaryRename(source),
+		joiners: containers,
+		stepped: stepped,
+	}
 }
 
 // create creates the source's replacement under the name passed in.
@@ -193,8 +210,6 @@ func (r *containerReplacement) create(
 //   - ctx: The update's context.
 //   - client: Container client for Docker operations.
 //   - config: Update options holding the stop timeout.
-//   - stepped: The replacement of each container that stepped aside before
-//     the source.
 //
 // Returns:
 //   - error: Nil on success. A failed step returns the client's error, which
@@ -204,13 +219,12 @@ func (r *containerReplacement) stepAside(
 	ctx context.Context,
 	client Client,
 	config updateParams.Params,
-	stepped map[container.ContainerID]*containerReplacement,
 ) error {
 	gone := r.source.RemovedOnStop()
 
 	var err error
 	if gone {
-		err = r.stopAndRemove(log, ctx, client, config, stepped)
+		err = r.stopAndRemove(log, ctx, client, config)
 	} else {
 		stopCtx, cancelStop := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedStopTimeout(r.source))
 		err = client.StopContainer(stopCtx, r.source, config.Timeout)
@@ -264,13 +278,14 @@ func (r *containerReplacement) stepAside(
 // its running state.
 //
 // Watchtower removes the replacement and the source takes its name back. A
-// source that ran before the update starts again, under its temporary name
-// when the rename back fails. These steps keep the values of the update's
-// context but not its cancellation. The rename and the start each get the
-// stop timeout plus 30 seconds. A source without its temporary name no
-// longer exists, since Docker deleted it when it stopped or Watchtower removed
-// it as a joiner of such a container. Any replacement of it stays as the last
-// copy of its configuration.
+// source that ran before the update starts again, under its temporary name when
+// the rename back fails. When the source joins the network of a container whose
+// replacement took over, Watchtower recreates it against that replacement
+// instead. These steps keep the values of the update's context but not its
+// cancellation. The rename and the start each get the stop timeout plus 30
+// seconds. A source without its temporary name no longer exists, since Docker
+// deleted it when it stopped or Watchtower removed it as a joiner of such a
+// container. Any replacement of it stays as the last copy of its configuration.
 //
 // Parameters:
 //   - log: Logger with fields for the source.
@@ -291,6 +306,15 @@ func (r *containerReplacement) restore(
 ) error {
 	if !r.aside.HasTemporaryName() {
 		return cause
+	}
+
+	if r.joinsReplacement() {
+		err := r.rejoin(log, ctx, client, config)
+		if err == nil {
+			return fmt.Errorf("%w, and %w", cause, errRejoined)
+		}
+
+		log.Debug().Err(err).Msg("Failed to recreate container against the replacement of its network container")
 	}
 
 	restoreErr := errors.Join(
@@ -391,6 +415,85 @@ func (r *containerReplacement) release(
 	r.aside = selfupdate.NewTemporaryRename(r.source)
 }
 
+// joinsReplacement reports whether the source joins the network of a
+// container whose replacement took over in this update.
+//
+// Returns:
+//   - bool: True when that container stepped aside and its replacement has
+//     its name.
+func (r *containerReplacement) joinsReplacement() bool {
+	for _, provider := range r.stepped {
+		if provider.newID != "" && r.source.JoinsNetworkOf(provider.source) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// rejoin replaces a failed replacement with one recreated from the source's
+// running image, which joins the replacement of the source's network
+// container.
+//
+// The source cannot run again, since Docker binds it to the old network
+// container, which the restart removes. The source keeps its temporary name
+// for that removal. The new replacement mounts the source's anonymous volumes
+// and gets its copy files again. It starts when the source was running,
+// without update hooks. The steps keep the values of the update's context but
+// not its cancellation. The snapshot gets the stop timeout plus 30 seconds.
+// The create and the start each get the longer of 5 minutes and that bound.
+//
+// Parameters:
+//   - log: Logger with fields for the source.
+//   - ctx: The update's context.
+//   - client: Container client for Docker operations.
+//   - config: Update options holding the bounds.
+//
+// Returns:
+//   - error: The client's error when a step fails. Any container the failed
+//     start left is the replacement, for the restore to remove.
+func (r *containerReplacement) rejoin(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	config updateParams.Params,
+) error {
+	// The rollback removes the failed replacement and leaves the source under
+	// its temporary name.
+	failed := selfupdate.ResumeRename(r.source, "")
+	_ = failed.Rollback(log, ctx, client, r.newID, config)
+	r.newID = ""
+
+	snapshotCtx, cancelSnapshot := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedTimeout())
+	err := client.SnapshotCopyFiles(snapshotCtx, r.source)
+
+	cancelSnapshot()
+
+	if err != nil {
+		return err //nolint:wrapcheck // The client's error already names the failed snapshot.
+	}
+
+	// The marker keeps the running image and the anonymous volumes for the
+	// create, and keeps those volumes when the restart removes the source.
+	linked := r.source.IsLinkedToRestarting()
+	r.source.SetLinkedToRestarting(true)
+
+	err = r.create(log, ctx, client, config, r.source.Name())
+	if err == nil && replacementStarts(r.source, config) {
+		startCtx, cancelStart := context.WithTimeout(context.WithoutCancel(ctx), config.CreateStartTimeout())
+		err = client.StartContainerByID(startCtx, r.newID)
+
+		cancelStart()
+	}
+
+	// The restore then gives the source back as the scan found it.
+	if err != nil {
+		r.source.SetLinkedToRestarting(linked)
+	}
+
+	return err //nolint:wrapcheck // The client's error already names the failed create or start.
+}
+
 // remove removes the source with force.
 //
 // The removal keeps the values of the update's context but not its
@@ -444,8 +547,6 @@ func (r *containerReplacement) remove(
 //   - ctx: The update's context.
 //   - client: Container client for Docker operations.
 //   - config: Update options holding the stop timeout.
-//   - stepped: The replacement of each container that stepped aside before
-//     the source.
 //
 // Returns:
 //   - error: Nil once Docker deleted the source, also when it disappeared
@@ -459,10 +560,9 @@ func (r *containerReplacement) stopAndRemove(
 	ctx context.Context,
 	client Client,
 	config updateParams.Params,
-	stepped map[container.ContainerID]*containerReplacement,
 ) error {
 	steppedAside := func(member *container.Container) bool {
-		_, ok := stepped[member.ID()]
+		_, ok := r.stepped[member.ID()]
 
 		return ok
 	}
@@ -475,7 +575,7 @@ func (r *containerReplacement) stopAndRemove(
 		}
 
 		for _, joiner := range slices.Backward(joiners) {
-			stepped[joiner.ID()].release(log, ctx, client, config)
+			r.stepped[joiner.ID()].release(log, ctx, client, config)
 		}
 	}
 
