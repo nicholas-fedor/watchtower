@@ -1057,44 +1057,26 @@ func (c *Client) SetRestartPolicy(
 // Returns:
 //   - error: Non-nil if removal fails, nil on success.
 func (c *Client) RemoveContainer(ctx context.Context, target *container.Container) error {
-	clogVal := c.logger().With().
-		Str("container", target.Name()).
-		Str("id", target.ID().ShortID()).
-		Logger()
-	clog := &clogVal
+	return c.removeWith(ctx, target, dockerClient.ContainerRemoveOptions{Force: true})
+}
 
-	clog.Debug().Msg("Removing container")
-
-	removeAnonymous, removeKept := c.volumeRemoval(target)
-
-	_, err := c.api.ContainerRemove(
-		ctx,
-		string(target.ID()),
-		dockerClient.ContainerRemoveOptions{
-			Force:         true,
-			RemoveVolumes: removeAnonymous,
-		},
-	)
-	switch {
-	case cerrdefs.IsNotFound(err):
-		clog.Debug().Msg("Container already removed")
-	case err != nil:
-		clog.Debug().
-			Err(err).
-			Msg("Failed to remove container")
-
-		return fmt.Errorf("%w: %w", errRemoveContainerFailed, err)
-	default:
-		clog.Debug().Msg("Container removed")
-	}
-
-	// Docker leaves the volumes kept by name, also when another process
-	// removed the container.
-	if removeKept {
-		removeKeptVolumes(c.logger(), ctx, c.api, target)
-	}
-
-	return nil
+// RemoveStoppedContainer removes a container from the Docker host unless it
+// runs.
+//
+// The daemon refuses to remove a running, paused, or restarting container
+// without force, so a container that started after the caller last looked at
+// it stays. The remove-volumes configuration option removes the same volumes
+// with it that [Client.RemoveContainer] would. A container already gone counts
+// as removed.
+//
+// Parameters:
+//   - ctx: Context for cancellation and timeout control.
+//   - target: Container to remove.
+//
+// Returns:
+//   - error: Non-nil if removal fails, nil on success.
+func (c *Client) RemoveStoppedContainer(ctx context.Context, target *container.Container) error {
+	return c.removeWith(ctx, target, dockerClient.ContainerRemoveOptions{})
 }
 
 // RenameContainer renames an existing container to a new name.
@@ -1487,6 +1469,55 @@ func (c *Client) logger() *zerolog.Logger {
 //nolint:nonamedreturns // Same-type returns need names.
 func (c *Client) volumeRemoval(target *container.Container) (anonymous, kept bool) {
 	return c.RemoveVolumes && !target.KeepsAnonymousVolumes(), c.RemoveVolumes && !target.RestartsForAnother()
+}
+
+// removeWith removes a container with the removal options passed in.
+//
+// Parameters:
+//   - ctx: Context for cancellation and timeout control.
+//   - target: Container to remove.
+//   - options: Removal options, whose RemoveVolumes field it sets for the
+//     remove-volumes configuration option.
+//
+// Returns:
+//   - error: Non-nil if removal fails, nil on success.
+func (c *Client) removeWith(
+	ctx context.Context,
+	target *container.Container,
+	options dockerClient.ContainerRemoveOptions,
+) error {
+	clogVal := c.logger().With().
+		Str("container", target.Name()).
+		Str("id", target.ID().ShortID()).
+		Logger()
+	clog := &clogVal
+
+	clog.Debug().Msg("Removing container")
+
+	removeAnonymous, removeKept := c.volumeRemoval(target)
+	options.RemoveVolumes = removeAnonymous
+
+	_, err := c.api.ContainerRemove(ctx, string(target.ID()), options)
+	switch {
+	case cerrdefs.IsNotFound(err):
+		clog.Debug().Msg("Container already removed")
+	case err != nil:
+		clog.Debug().
+			Err(err).
+			Msg("Failed to remove container")
+
+		return fmt.Errorf("%w: %w", errRemoveContainerFailed, err)
+	default:
+		clog.Debug().Msg("Container removed")
+	}
+
+	// Docker leaves the volumes kept by name, also when another process
+	// removed the container.
+	if removeKept {
+		removeKeptVolumes(c.logger(), ctx, c.api, target)
+	}
+
+	return nil
 }
 
 // isPodmanRuntime reports whether the container runtime is Podman.

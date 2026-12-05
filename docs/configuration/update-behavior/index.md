@@ -42,20 +42,26 @@ Docker deletes a running container with the `AutoRemove` option (`docker run --r
 
 ### Interrupted Updates
 
-If Watchtower stops during an update, containers can keep a temporary name. The next session finishes or undoes the update, and each later session retries what it leaves.
+If Watchtower stops during an update, containers can keep a temporary name. The next session finishes or undoes the update, and each later session retries what it leaves. The next session never removes a running container. A later session handles a container that starts while the next session works on it.
 
 For an old container under `NAME-replaced-ID` or `NAME-replaced-stopped-ID`, the next session checks which container has `NAME`:
 
-| Container with `NAME`                           | What the next session does                                                                                                                                                                          |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| None                                            | Gives the old container its name back. An old container under `NAME-replaced-ID` starts first and keeps its temporary name when it can't start. One under `NAME-replaced-stopped-ID` stays stopped. |
-| A replacement the update hadn't started yet     | Removes the replacement, then handles the old container as when no container has `NAME`.                                                                                                            |
-| A replacement the update meant to leave stopped | Removes the old container, since the replacement took over.                                                                                                                                         |
-| A started replacement                           | Removes the old container once it's stopped.                                                                                                                                                        |
+| Container with `NAME`                                                   | What the next session does                                                                                                                                                                          |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| None                                                                    | Gives the old container its name back. An old container under `NAME-replaced-ID` starts first and keeps its temporary name when it can't start. One under `NAME-replaced-stopped-ID` stays stopped. |
+| A container that never started, which the update meant to start         | Removes that container, then handles the old container as when no container has `NAME`.                                                                                                             |
+| A container that never started, which the update meant to leave stopped | Removes the old container, since that container took over as its replacement.                                                                                                                       |
+| A container that has started                                            | Removes the old container once it's stopped.                                                                                                                                                        |
+| A container in another Watchtower instance's scope                      | Leaves both containers alone.                                                                                                                                                                       |
 
-The update leaves a replacement stopped with the no-restart configuration option. It also leaves the replacement of an old container under `NAME-replaced-stopped-ID` stopped, unless you set the revive-stopped configuration option. The next session reads both options from its own configuration, not from the interrupted update. If you turn on the no-restart configuration option before that session, the session removes an old container whose replacement never started. That replacement then takes over without starting, as the option asks.
+The update leaves a replacement stopped in these cases:
 
-The next session removes a replacement under `NAME-replacement-ID` that never started while its old container exists. When the old container no longer exists or Docker is removing it, the session keeps the replacement as the last copy of its configuration. To restore the container, rename the replacement to `NAME` and start it.
+- You set the no-restart configuration option.
+- The old container is under `NAME-replaced-stopped-ID`, and you didn't set the revive-stopped configuration option.
+
+The next session reads both options from its own configuration, not from the interrupted update. Turning on the no-restart configuration option before that session makes a replacement that never started take over without starting.
+
+For a replacement under `NAME-replacement-ID` that never started, the next session removes it while its old container exists. When the old container no longer exists or Docker is removing it, the session keeps the replacement as the last copy of its configuration. To restore the container, rename the replacement to `NAME` and start it.
 
 ## Disable Container Restart
 

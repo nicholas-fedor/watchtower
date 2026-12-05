@@ -865,6 +865,8 @@ func TestRestartStaleContainer_replacement(t *testing.T) {
 //     running unless the revive-stopped option is on
 //   - Watchtower leaves a running container, one whose inspect fails and
 //     one whose name a container in another scope has in place
+//   - recovery never forces a removal, so a replacement that started after
+//     the inspect keeps the name and the container keeps its temporary name
 //   - Watchtower removes a replacement that never started while the container
 //     it replaces exists and Docker is not removing it, and keeps it otherwise
 //   - Watchtower leaves a container in another scope alone
@@ -966,9 +968,8 @@ func TestRecoverReplaced(t *testing.T) {
 
 				mock.InOrder(
 					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(replacement, nil).Once(),
+					client.EXPECT().RemoveStoppedContainer(mock.Anything, replacement).Return(nil).Once(),
 					client.EXPECT().StartContainerByID(liveContext, c.ID()).Return(nil).Once(),
-					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("holder-id")).Return(replacement, nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, replacement, mock.Anything).Return(nil).Once(),
 					client.EXPECT().RenameContainer(mock.Anything, c.ID(), "vpn").Return(nil).Once(),
 				)
 			},
@@ -1008,7 +1009,7 @@ func TestRecoverReplaced(t *testing.T) {
 			expect: func(client *mockRestart.MockClient, c *container.Container) {
 				mock.InOrder(
 					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(holder(created), nil).Once(),
-					client.EXPECT().RemoveContainer(mock.Anything, c).Return(nil).Once(),
+					client.EXPECT().RemoveStoppedContainer(mock.Anything, c).Return(nil).Once(),
 				)
 			},
 		},
@@ -1021,13 +1022,28 @@ func TestRecoverReplaced(t *testing.T) {
 
 				mock.InOrder(
 					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(replacement, nil).Once(),
-					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("holder-id")).Return(replacement, nil).Once(),
-					client.EXPECT().StopAndRemoveContainer(mock.Anything, replacement, mock.Anything).Return(nil).Once(),
+					client.EXPECT().RemoveStoppedContainer(mock.Anything, replacement).Return(nil).Once(),
 					client.EXPECT().RenameContainer(mock.Anything, c.ID(), "vpn").Return(nil).Once(),
 				)
 			},
 			want:    true,
 			wantLog: logging.ReplacedNameRestored,
+		},
+		{
+			// The old container doesn't start, so recovery doesn't run a
+			// second copy beside the replacement.
+			name:     "replacement started since the inspect keeps the name",
+			leftover: func() *container.Container { return aside(exited) },
+			expect: func(client *mockRestart.MockClient, _ *container.Container) {
+				replacement := holder(created)
+
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(replacement, nil).Once(),
+					client.EXPECT().RemoveStoppedContainer(mock.Anything, replacement).
+						Return(errors.New("cannot remove container: container is running")).Once(),
+				)
+			},
+			wantLog: logging.ReplacedNameNotRestored,
 		},
 		{
 			name:     "failed start is reported and keeps the temporary name for the next session",
@@ -1038,6 +1054,23 @@ func TestRecoverReplaced(t *testing.T) {
 					client.EXPECT().StartContainerByID(liveContext, c.ID()).Return(errors.New("start failed")).Once(),
 				)
 			},
+			wantLog: logging.RestoredContainerNotStarted,
+		},
+		{
+			// The caller lists the containers again, since its listing may
+			// still show the removed replacement.
+			name:     "failed start after the replacement's removal asks for a new listing",
+			leftover: func() *container.Container { return aside(exited) },
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				replacement := holder(created)
+
+				mock.InOrder(
+					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(replacement, nil).Once(),
+					client.EXPECT().RemoveStoppedContainer(mock.Anything, replacement).Return(nil).Once(),
+					client.EXPECT().StartContainerByID(liveContext, c.ID()).Return(errors.New("start failed")).Once(),
+				)
+			},
+			want:    true,
 			wantLog: logging.RestoredContainerNotStarted,
 		},
 		{
@@ -1058,7 +1091,7 @@ func TestRecoverReplaced(t *testing.T) {
 			expect: func(client *mockRestart.MockClient, c *container.Container) {
 				mock.InOrder(
 					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(holder(running), nil).Once(),
-					client.EXPECT().RemoveContainer(mock.Anything, c).Return(nil).Once(),
+					client.EXPECT().RemoveStoppedContainer(mock.Anything, c).Return(nil).Once(),
 				)
 			},
 		},
@@ -1069,7 +1102,7 @@ func TestRecoverReplaced(t *testing.T) {
 			expect: func(client *mockRestart.MockClient, c *container.Container) {
 				mock.InOrder(
 					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(holder(created), nil).Once(),
-					client.EXPECT().RemoveContainer(mock.Anything, c).Return(nil).Once(),
+					client.EXPECT().RemoveStoppedContainer(mock.Anything, c).Return(nil).Once(),
 				)
 			},
 		},
@@ -1115,7 +1148,7 @@ func TestRecoverReplaced(t *testing.T) {
 
 				mock.InOrder(
 					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("0123456789ab")).Return(source, nil).Once(),
-					client.EXPECT().RemoveContainer(mock.Anything, c).Return(nil).Once(),
+					client.EXPECT().RemoveStoppedContainer(mock.Anything, c).Return(nil).Once(),
 				)
 			},
 		},
@@ -1126,7 +1159,7 @@ func TestRecoverReplaced(t *testing.T) {
 				mock.InOrder(
 					client.EXPECT().GetContainer(mock.Anything, container.ContainerID("0123456789ab")).
 						Return(aside(exited), nil).Once(),
-					client.EXPECT().RemoveContainer(mock.Anything, c).Return(nil).Once(),
+					client.EXPECT().RemoveStoppedContainer(mock.Anything, c).Return(nil).Once(),
 				)
 			},
 		},

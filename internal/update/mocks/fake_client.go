@@ -582,6 +582,12 @@ func (client FakeClient) RemoveContainer(ctx context.Context, _ *container.Conta
 	return nil
 }
 
+// RemoveStoppedContainer simulates a removal without force, recorded as
+// RemoveContainer records it.
+func (client FakeClient) RemoveStoppedContainer(ctx context.Context, target *container.Container) error {
+	return client.RemoveContainer(ctx, target)
+}
+
 // CreateEphemeralOrchestrator simulates creating an ephemeral orchestrator container.
 // It records the container chain parameter for test verification and returns a fake
 // container ID for the orchestrator and nil error to indicate success.

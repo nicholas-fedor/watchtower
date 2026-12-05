@@ -200,8 +200,8 @@ func update(
 	// Recovery waits for the old-instance check, since the current instance
 	// may be replacing the container an old one would recover. The session
 	// lists the containers again after a recovery, since this listing may
-	// show a recovered container's joiners bound to it under its temporary
-	// name.
+	// show a replacement that recovery removed or a recovered container's
+	// joiners bound to it under its temporary name.
 	if restart.RecoverReplaced(log, ctx, client, config) {
 		allContainers, err = client.ListContainers(ctx, filters.NoFilter)
 		if err != nil {
