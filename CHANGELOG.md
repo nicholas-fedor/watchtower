@@ -51,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update golang.org/x/tools digest to 31a69d9 by @renovate[bot] in [#4177](https://github.com/nicholas-fedor/watchtower/pull/4177)
+- Update golang.org/x/exp digest to 32bfc67 by @renovate[bot] in [#4176](https://github.com/nicholas-fedor/watchtower/pull/4176)
 - Update module github.com/docker/secrets-engine/client to v1.1.0 by @renovate[bot] in [#4173](https://github.com/nicholas-fedor/watchtower/pull/4173)
 - Update module github.com/gofiber/contrib/v3/zerolog to v1.1.14 by @renovate[bot] in [#4172](https://github.com/nicholas-fedor/watchtower/pull/4172)
 - Update module github.com/gofiber/contrib/v3/swaggo to v1.0.20 by @renovate[bot] in [#4169](https://github.com/nicholas-fedor/watchtower/pull/4169)
