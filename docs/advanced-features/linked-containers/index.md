@@ -240,7 +240,7 @@ Containers using `network_mode: service:SERVICE`:
 
 ### Watchtower in Another Container's Network
 
-Watchtower can run in the network namespace of another container, such as a VPN client:
+Watchtower can run in the network namespace of another container, such as a VPN client. It can also join an app that uses the network of the VPN client. In this example, it joins the VPN client itself:
 
 === "Docker Compose"
 

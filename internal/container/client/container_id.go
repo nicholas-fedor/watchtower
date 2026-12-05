@@ -127,13 +127,14 @@ var (
 // 2. Cgroup file parsing - cgroup v1 compatible
 // 3. Hostname matching - fallback using Docker API
 //
-// A container that joins another container's network namespace sees that
-// container's hostname, hosts and resolv.conf files, so mountinfo names the
-// network container. When that container is not a Watchtower container and
-// exactly one running Watchtower container joins its network namespace, that
-// Watchtower container is the one returned. When several do and none can be
-// told apart, detection fails, since the cgroup file was already read and they
-// all report the network container's hostname.
+// A container in another container's network namespace sees the network files
+// of the container that created the namespace, also when it joins through
+// other containers. Mountinfo then names that container. When it isn't a
+// Watchtower container and one running Watchtower container is in its network
+// namespace, detection returns that Watchtower container. When more than one
+// is and their start times or names don't tell them apart, detection fails.
+// It doesn't try hostname matching then, because they all report that
+// container's hostname and it already read the cgroup file.
 //
 // The container is returned too when mountinfo detection read it from the
 // daemon, without its image info when mountinfo names it directly, so the
@@ -307,7 +308,12 @@ func joiningWatchtower(
 	var joiners []*container.Container
 
 	for _, c := range watchtowers {
-		if c.JoinsNetworkOf(mounted) {
+		// Docker and Podman write the resolv.conf of every container in a
+		// network namespace into the directory of the container that created
+		// the namespace, also when a container joins through others. A
+		// resolv.conf bind-mounted from the host lies in no container's
+		// directory.
+		if c.JoinsNetworkOf(mounted) || extractContainerIDFromPath(c.ResolvConfPath()) == mounted.ID() {
 			joiners = append(joiners, c)
 		}
 	}

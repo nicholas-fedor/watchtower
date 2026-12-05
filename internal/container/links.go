@@ -76,6 +76,21 @@ func (c *Container) NetworkContainer() string {
 	return NormalizeContainerName(info.HostConfig.NetworkMode.ConnectedContainer())
 }
 
+// ResolvConfPath returns the host path of the resolv.conf that the container
+// mounts.
+//
+// Returns:
+//   - string: The host path, or an empty string when the inspect data has
+//     none.
+func (c *Container) ResolvConfPath() string {
+	info := c.ContainerInfo()
+	if info == nil {
+		return ""
+	}
+
+	return info.ResolvConfPath
+}
+
 // SetNetworkContainer sets the container whose network namespace the
 // replacement of c joins.
 //

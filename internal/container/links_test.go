@@ -160,6 +160,17 @@ func TestContainer_JoinsNetworkOf(t *testing.T) {
 	}
 }
 
+// TestContainer_ResolvConfPath verifies that a container reports the host
+// path of its resolv.conf, and an empty path when the inspect data has none.
+func TestContainer_ResolvConfPath(t *testing.T) {
+	t.Parallel()
+
+	const path = "/var/lib/docker/containers/vpn-id/resolv.conf"
+
+	assert.Equal(t, path, MockContainer(containerfixture.WithResolvConfPath(path)).ResolvConfPath())
+	assert.Empty(t, MockContainer().ResolvConfPath())
+}
+
 // TestContainer_CreateConfigTargets verifies that the network container,
 // legacy links and volumes-from each name another container by name or ID,
 // and that a label dependency does not. A legacy link of a Compose container
