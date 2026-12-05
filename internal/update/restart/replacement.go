@@ -448,7 +448,8 @@ func (r *containerReplacement) remove(
 //     the source.
 //
 // Returns:
-//   - error: Nil once Docker deleted the source. A source gone before the stop
+//   - error: Nil once Docker deleted the source, also when it disappeared
+//     after Watchtower removed its joiners. A source gone before the stop
 //     returns the client's not-found error. A failed stop of a source that can
 //     start again returns the client's error. When Docker may still be
 //     removing the source, the error wraps errReplacementKept and the
@@ -482,7 +483,15 @@ func (r *containerReplacement) stopAndRemove(
 	defer cancelStop()
 
 	err := client.StopAndRemoveContainer(stopCtx, r.source, config.Timeout)
-	if err == nil || cerrdefs.IsNotFound(err) {
+
+	// A source that disappeared after Watchtower removed its joiners still
+	// leaves its replacement to take over, which gives them a container to
+	// rejoin.
+	if err == nil || (cerrdefs.IsNotFound(err) && len(joiners) > 0) {
+		return nil
+	}
+
+	if cerrdefs.IsNotFound(err) {
 		return err //nolint:wrapcheck // The client's error already names the missing container.
 	}
 

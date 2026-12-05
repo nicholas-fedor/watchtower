@@ -337,9 +337,10 @@ func TestStopContainersInReversedOrder_networkGroup(t *testing.T) {
 // exists and removes the joiners that stepped aside, the chain container
 // before the torrent container it joins, since they cannot run without `vpn`
 // and Podman refuses to delete `vpn` while they exist. The replacement of
-// `vpn`, created before the joiners stopped, then takes the free name. When
-// `vpn` is gone already, as after a one-off job ended, Watchtower skips it,
-// removes its replacement and keeps the joiners under their temporary names.
+// `vpn`, created before the joiners stopped, then takes the free name, also
+// when `vpn` ends after Watchtower removed its joiners. When Docker deleted
+// `vpn` already, as after a one-off job ended, Watchtower skips it, removes its replacement
+// and keeps the joiners under their temporary names.
 func TestStopContainersInReversedOrder_networkGroupAutoRemove(t *testing.T) {
 	t.Parallel()
 
@@ -390,6 +391,38 @@ func TestStopContainersInReversedOrder_networkGroupAutoRemove(t *testing.T) {
 		// configuration, and the removal of the old containers skips them.
 		assert.False(t, stepped[torrent.ID()].aside.HasTemporaryName())
 		assert.False(t, stepped[chain.ID()].aside.HasTemporaryName())
+	})
+
+	// The vpn container ends between its inspect and its stop, after
+	// Watchtower removed its joiners, and its replacement gives them a
+	// container to rejoin.
+	t.Run("gone after its joiners were removed", func(t *testing.T) {
+		t.Parallel()
+
+		group := newGroup()
+		vpn, torrent, chain := group[0], group[1], group[2]
+
+		client := mockRestart.NewMockClient(t)
+		client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil)
+		mock.InOrder(slices.Concat(
+			[]*mock.Call{expectEarlyCreate(client, vpn, "new-vpn")},
+			expectStepAside(client, chain),
+			expectStepAside(client, torrent),
+			[]*mock.Call{
+				client.EXPECT().GetContainer(liveContext, vpn.ID()).Return(vpn, nil).Once(),
+				client.EXPECT().RemoveContainer(liveContext, chain).Return(nil).Once(),
+				client.EXPECT().RemoveContainer(liveContext, torrent).Return(nil).Once(),
+				client.EXPECT().StopAndRemoveContainer(liveContext, vpn, mock.Anything).Return(cerrdefs.ErrNotFound).Once(),
+				expectPlaced(client, vpn, "new-vpn"),
+			},
+		)...)
+
+		failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, client, updateParams.Params{})
+
+		assert.Empty(t, failed)
+		assert.Equal(t, map[container.ContainerID]container.ContainerID{
+			"vpn-id": "new-vpn", "torrent-id": "", "chain-id": "",
+		}, replacementIDs(stepped))
 	})
 
 	t.Run("gone before the stop", func(t *testing.T) {

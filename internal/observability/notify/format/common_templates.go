@@ -27,7 +27,7 @@ var commonTemplates = map[string]string{
 	// "Could not restore container name after an interrupted update"
 	// (a container an interrupted update left renamed took its name back, or could not),
 	// "Could not start container after an interrupted update"
-	// (a container an interrupted update stopped took its name back but did not start),
+	// (a container an interrupted update stopped could not start and keeps its temporary name),
 	// "Ignoring depends-on entry that names no container" (depends-on label entry matched nothing),
 	// "Skipping container update (self-dependency)" (container depends on itself),
 	// "Skipping container update (circular dependency)" (container is in a dependency cycle),
