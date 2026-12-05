@@ -3202,7 +3202,7 @@ See <a href="../../advanced-features/git-monitoring/#interaction_with_other_upda
 <li>Watchtower removes the stopped containers that join such a container before it stops. They can't run without it, and Podman refuses to delete it while they exist. Their replacements come from the configuration Watchtower read when the update began. If Watchtower stops before it creates them, recreate those containers yourself.</li>
 </ul>
 <h3 id="interrupted_updates">Interrupted Updates<a class="headerlink" href="#interrupted_updates" title="Permanent link">&para;</a></h3>
-<p>If Watchtower stops during an update, containers can keep a temporary name. The next session finishes or undoes the update, and each later session retries what it leaves.</p>
+<p>If Watchtower stops during an update, containers can keep a temporary name. The next session finishes or undoes the update, and each later session retries what it leaves. The next session never removes a running container. A later session handles a container that starts while the next session works on it.</p>
 <p>For an old container under <code>NAME-replaced-ID</code> or <code>NAME-replaced-stopped-ID</code>, the next session checks which container has <code>NAME</code>:</p>
 <table>
 <thead>
@@ -3217,21 +3217,30 @@ See <a href="../../advanced-features/git-monitoring/#interaction_with_other_upda
 <td>Gives the old container its name back. An old container under <code>NAME-replaced-ID</code> starts first and keeps its temporary name when it can't start. One under <code>NAME-replaced-stopped-ID</code> stays stopped.</td>
 </tr>
 <tr>
-<td>A replacement the update hadn't started yet</td>
-<td>Removes the replacement, then handles the old container as when no container has <code>NAME</code>.</td>
+<td>A container that never started, which the update meant to start</td>
+<td>Removes that container, then handles the old container as when no container has <code>NAME</code>.</td>
 </tr>
 <tr>
-<td>A replacement the update meant to leave stopped</td>
-<td>Removes the old container, since the replacement took over.</td>
+<td>A container that never started, which the update meant to leave stopped</td>
+<td>Removes the old container, since that container took over as its replacement.</td>
 </tr>
 <tr>
-<td>A started replacement</td>
+<td>A container that has started</td>
 <td>Removes the old container once it's stopped.</td>
+</tr>
+<tr>
+<td>A container in another Watchtower instance's scope</td>
+<td>Leaves both containers alone.</td>
 </tr>
 </tbody>
 </table>
-<p>The update leaves a replacement stopped with the no-restart configuration option. It also leaves the replacement of an old container under <code>NAME-replaced-stopped-ID</code> stopped, unless you set the revive-stopped configuration option. The next session reads both options from its own configuration, not from the interrupted update. If you turn on the no-restart configuration option before that session, the session removes an old container whose replacement never started. That replacement then takes over without starting, as the option asks.</p>
-<p>The next session removes a replacement under <code>NAME-replacement-ID</code> that never started while its old container exists. When the old container no longer exists or Docker is removing it, the session keeps the replacement as the last copy of its configuration. To restore the container, rename the replacement to <code>NAME</code> and start it.</p>
+<p>The update leaves a replacement stopped in these cases:</p>
+<ul>
+<li>You set the no-restart configuration option.</li>
+<li>The old container is under <code>NAME-replaced-stopped-ID</code>, and you didn't set the revive-stopped configuration option.</li>
+</ul>
+<p>The next session reads both options from its own configuration, not from the interrupted update. Turning on the no-restart configuration option before that session makes a replacement that never started take over without starting.</p>
+<p>For a replacement under <code>NAME-replacement-ID</code> that never started, the next session removes it while its old container exists. When the old container no longer exists or Docker is removing it, the session keeps the replacement as the last copy of its configuration. To restore the container, rename the replacement to <code>NAME</code> and start it.</p>
 <h2 id="disable_container_restart">Disable Container Restart<a class="headerlink" href="#disable_container_restart" title="Permanent link">&para;</a></h2>
 <p>Stops and removes the old containers and creates new ones with the updated image, but does not start the new containers.
 This is useful when an external system (e.g., systemd) manages the container lifecycle.</p>
@@ -3438,7 +3447,7 @@ See <a href="../../advanced-features/ephemeral-self-updates/">Advanced Features 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 5, 2026 19:58:15 UTC"><span class="timeago" datetime="2026-12-05T19:58:15+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 5, 2026 19:58:15 UTC">2026-12-05</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 5, 2026 23:53:49 UTC"><span class="timeago" datetime="2026-12-05T23:53:49+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 5, 2026 23:53:49 UTC">2026-12-05</span>
   </span>
 
     
