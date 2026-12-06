@@ -42,8 +42,9 @@ type Client interface {
 	// and gives it the name passed in, without starting it. It returns the
 	// new container's ID.
 	CreateContainer(ctx context.Context, target *container.Container, name string) (container.ContainerID, error)
-	// ListContainersNamed returns the containers in any state whose name
-	// matches the pattern.
+	// ListContainersNamed returns the containers whose name matches the
+	// pattern, in any state except one the daemon is removing or failed to
+	// remove.
 	ListContainersNamed(ctx context.Context, pattern string) ([]*container.Container, error)
 	// StartContainerByID starts an existing container.
 	StartContainerByID(ctx context.Context, containerID container.ContainerID) error

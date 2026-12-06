@@ -3211,8 +3211,9 @@ func TestClient_RemoveContainer_volumes(t *testing.T) {
 }
 
 // TestClient_ListContainersNamed verifies that ListContainersNamed queries
-// the daemon for containers in every state whose name matches the pattern and
-// returns the error of a failed listing.
+// the daemon for containers in every state whose name matches the pattern.
+// It leaves out containers listed or inspected in a removal state. A failed
+// listing returns its error.
 func TestClient_ListContainersNamed(t *testing.T) {
 	t.Parallel()
 
@@ -3226,6 +3227,44 @@ func TestClient_ListContainersNamed(t *testing.T) {
 
 		api := newDockerAPI(t)
 		api.EXPECT().ContainerList(mock.Anything, wantOptions).Return(dockerClient.ContainerListResult{}, nil).Once()
+
+		containers, err := (&Client{log: newTestLogger(t), api: api}).
+			ListContainersNamed(t.Context(), container.TemporaryNamePattern)
+		require.NoError(t, err)
+		assert.Empty(t, containers)
+	})
+
+	// The strict mock fails on an inspect of a container in a removal state.
+	t.Run("leaves out containers the daemon is removing or left dead", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		api.EXPECT().ContainerList(mock.Anything, wantOptions).
+			Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
+				{ID: string(fixtureStopped.id), State: dockerContainer.StateExited},
+				{ID: "removing", State: dockerContainer.StateRemoving},
+				{ID: "dead", State: dockerContainer.StateDead},
+			}}, nil).Once()
+		expectContainerFixtures(t, api, fixtureStopped)
+
+		containers, err := (&Client{log: newTestLogger(t), api: api}).
+			ListContainersNamed(t.Context(), container.TemporaryNamePattern)
+		require.NoError(t, err)
+		require.Len(t, containers, 1)
+		assert.Equal(t, fixtureStopped.id, containers[0].ID())
+	})
+
+	t.Run("leaves out a container the daemon began removing after the list", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		api.EXPECT().ContainerList(mock.Anything, wantOptions).
+			Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
+				{ID: mockContainerID, State: dockerContainer.StateExited},
+			}}, nil).Once()
+		expectInspect(api, mockContainerID, inspectedIn(dockerContainer.StateRemoving), nil)
+		api.EXPECT().ImageInspect(mock.Anything, "").
+			Return(dockerClient.ImageInspectResult{}, notFoundError("no such image")).Once()
 
 		containers, err := (&Client{log: newTestLogger(t), api: api}).
 			ListContainersNamed(t.Context(), container.TemporaryNamePattern)
