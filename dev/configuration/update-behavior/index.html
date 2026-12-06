@@ -3217,6 +3217,14 @@ See <a href="../../advanced-features/git-monitoring/#interaction_with_other_upda
 <td>Gives the old container its name back. An old container under <code>NAME-replaced-ID</code> starts first and keeps its temporary name when it can't start. One under <code>NAME-replaced-stopped-ID</code> stays stopped.</td>
 </tr>
 <tr>
+<td>A container Docker is removing</td>
+<td>Handles the old container as when no container has <code>NAME</code>. When Docker hasn't finished the removal, the old container keeps its temporary name until a later session.</td>
+</tr>
+<tr>
+<td>A container Docker failed to remove</td>
+<td>Handles the old container as when no container has <code>NAME</code>, but it keeps its temporary name. Docker doesn't retry the removal. Until you remove that container, each session warns that it couldn't start the old container when the start fails. Otherwise it warns that it couldn't restore the name.</td>
+</tr>
+<tr>
 <td>A container that never started, which the update meant to start</td>
 <td>Removes that container, then handles the old container as when no container has <code>NAME</code>.</td>
 </tr>
@@ -3447,7 +3455,7 @@ See <a href="../../advanced-features/ephemeral-self-updates/">Advanced Features 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 5, 2026 23:53:49 UTC"><span class="timeago" datetime="2026-12-05T23:53:49+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 5, 2026 23:53:49 UTC">2026-12-05</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 6, 2026 07:05:48 UTC"><span class="timeago" datetime="2026-12-06T07:05:48+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 6, 2026 07:05:48 UTC">2026-12-06</span>
   </span>
 
     
