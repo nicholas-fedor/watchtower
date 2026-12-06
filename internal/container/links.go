@@ -128,6 +128,23 @@ func (c *Container) JoinsNetworkOf(other *Container) bool {
 	return networkContainer != "" && other.isNamed(networkContainer)
 }
 
+// NeedsRunning reports whether the container can't start without the other
+// container running.
+//
+// Each time the container starts, Docker looks up the container whose network
+// it joins and the containers its legacy links name. A rename of the other
+// container doesn't break either binding.
+//
+// Parameters:
+//   - other: The container this one may need.
+//
+// Returns:
+//   - bool: True when the container joins the other container's network
+//     namespace or has a legacy link to it.
+func (c *Container) NeedsRunning(other *Container) bool {
+	return slices.ContainsFunc(startReferences(c), other.isNamed)
+}
+
 // CreateConfigTargets returns the containers of others that c's host config
 // names.
 //
@@ -143,10 +160,7 @@ func (c *Container) JoinsNetworkOf(other *Container) bool {
 //   - []*Container: The containers of others the host config names by name
 //     or ID, in the order of others.
 func (c *Container) CreateConfigTargets(others []*Container) []*Container {
-	named := slices.Concat(legacyLinkNames(c), volumesFromLinks(c))
-	if networkContainer := c.NetworkContainer(); networkContainer != "" {
-		named = append(named, networkContainer)
-	}
+	named := slices.Concat(startReferences(c), volumesFromLinks(c))
 
 	var targets []*Container
 
@@ -404,6 +418,24 @@ func getLinksFromHostConfig(c *Container) []string {
 	}
 
 	return normalizedLinks
+}
+
+// startReferences returns the containers Docker looks up each time a
+// container starts: the one whose network it joins and the ones its legacy
+// links name.
+//
+// Parameters:
+//   - c: Container instance.
+//
+// Returns:
+//   - []string: The names or IDs the host config gives for those containers.
+func startReferences(c *Container) []string {
+	names := legacyLinkNames(c)
+	if networkContainer := c.NetworkContainer(); networkContainer != "" {
+		names = append(names, networkContainer)
+	}
+
+	return names
 }
 
 // legacyLinkNames returns the names of the containers HostConfig.Links

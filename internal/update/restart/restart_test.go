@@ -2457,7 +2457,7 @@ func TestReplacementRuns(t *testing.T) {
 		{name: "replacement left stopped by no-restart", c: running, config: updateParams.Params{NoRestart: true}, want: false},
 		{name: "stopped container", c: stopped, want: false},
 		{name: "failed replacement", c: running, err: failure, want: false},
-		{name: "recreated against the network container's replacement", c: running, err: rejoined, want: true},
+		{name: "recreated against the replacement of a container it needs", c: running, err: rejoined, want: true},
 		{name: "recreated and left stopped", c: stopped, err: rejoined, want: false},
 	}
 

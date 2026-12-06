@@ -269,8 +269,8 @@ func performRollingRestart(
 // then waits for it to become healthy.
 //
 // When its replacement fails and Watchtower recreates it against the
-// replacement of the container whose network it joins, the rolling restart
-// waits for the recreated container in the same way.
+// replacement of a container it needs, the rolling restart waits for the
+// recreated container in the same way.
 //
 // Parameters:
 //   - log: Process logger.
@@ -284,8 +284,8 @@ func performRollingRestart(
 //
 // Returns:
 //   - error: Non-nil when the container's update failed, also when
-//     Watchtower recreated the container against the replacement of the
-//     container whose network it joins.
+//     Watchtower recreated the container against the replacement of a
+//     container it needs.
 func replaceContainer(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -1041,9 +1041,9 @@ func shouldRecreate(c *container.Container, wasStopped bool, containers, restart
 // replacementRuns reports whether a container the restart phase recreated
 // still runs afterward.
 //
-// When the replacement of a container fails after the replacement of the
-// container whose network it joins took over, Watchtower recreates it against
-// that replacement. The recreated container runs although the update failed,
+// When the replacement of a container fails after the replacement of a
+// container it needs took over, Watchtower recreates it against that
+// replacement. The recreated container runs although the update failed,
 // so the containers that join it follow it as they follow a replacement that
 // started.
 //

@@ -160,6 +160,37 @@ func TestContainer_JoinsNetworkOf(t *testing.T) {
 	}
 }
 
+// TestContainer_NeedsRunning verifies that a container needs the container
+// whose network it joins and each container a legacy link names, by name or
+// ID, but not a volumes-from source or the target of a depends-on label.
+func TestContainer_NeedsRunning(t *testing.T) {
+	t.Parallel()
+
+	db := MockContainer(containerfixture.WithName("/db"), containerfixture.WithID("db-id"))
+
+	tests := []struct {
+		name string
+		c    *Container
+		want bool
+	}{
+		{name: "network container", c: MockContainer(containerfixture.WithNetworkMode("container:db")), want: true},
+		{name: "legacy link by name", c: MockContainer(containerfixture.WithLinks([]string{"/db:/app/db"})), want: true},
+		{name: "legacy link by ID", c: MockContainer(containerfixture.WithLinks([]string{"/db-id:/app/db"})), want: true},
+		{name: "legacy link to another container", c: MockContainer(containerfixture.WithLinks([]string{"/cache:/app/cache"})), want: false},
+		{name: "volumes-from source", c: MockContainer(containerfixture.WithVolumesFrom([]string{"db"})), want: false},
+		{name: "depends-on label", c: MockContainer(containerfixture.WithLabels(map[string]string{labels.DependsOn: "db"})), want: false},
+		{name: "no dependency", c: MockContainer(), want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, tt.c.NeedsRunning(db))
+		})
+	}
+}
+
 // TestContainer_ResolvConfPath verifies that a container reports the host
 // path of its resolv.conf, and an empty path when the inspect data has none.
 func TestContainer_ResolvConfPath(t *testing.T) {

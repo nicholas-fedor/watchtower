@@ -50,8 +50,8 @@ var (
 	// container whose stop failed.
 	errReplacementKept = errors.New("kept the replacement, since Docker may still be removing the container")
 	// errRejoined indicates that Watchtower recreated a container from its running image after its replacement failed,
-	// since another replacement took over the container it joins.
-	errRejoined = errors.New("recreated the container from its running image to join the replacement of its network container")
+	// since another replacement took over a container it needs to run.
+	errRejoined = errors.New("recreated the container from its running image against the replacement of a container it needs")
 	// errNameInOtherScope indicates that the name of a container left under its temporary name belongs to a
 	// container in another scope.
 	errNameInOtherScope = errors.New("the name belongs to a container in another scope")
@@ -284,7 +284,7 @@ func (r *containerReplacement) stepAside(
 //
 // Watchtower removes the replacement and the source takes its name back. A
 // source that ran before the update starts again, under its temporary name when
-// the rename back fails. When the source joins the network of a container whose
+// the rename back fails. When the source can't start without a container whose
 // replacement took over, Watchtower recreates it against that replacement
 // instead. These steps keep the values of the update's context but not its
 // cancellation. The rename and the start each get the stop timeout plus 30
@@ -313,13 +313,13 @@ func (r *containerReplacement) restore(
 		return cause
 	}
 
-	if r.joinsReplacement() {
+	if r.needsReplacement() {
 		err := r.rejoin(log, ctx, client, config)
 		if err == nil {
 			return fmt.Errorf("%w, and %w", cause, errRejoined)
 		}
 
-		log.Debug().Err(err).Msg("Failed to recreate container against the replacement of its network container")
+		log.Debug().Err(err).Msg("Failed to recreate container against the replacement of a container it needs")
 	}
 
 	restoreErr := errors.Join(
@@ -420,15 +420,15 @@ func (r *containerReplacement) release(
 	r.aside = selfupdate.NewTemporaryRename(r.source)
 }
 
-// joinsReplacement reports whether the source joins the network of a
+// needsReplacement reports whether the source can't start without a
 // container whose replacement took over in this update.
 //
 // Returns:
-//   - bool: True when that container stepped aside and its replacement has
-//     its name.
-func (r *containerReplacement) joinsReplacement() bool {
+//   - bool: True when the source joins the network of such a container or
+//     has a legacy link to it.
+func (r *containerReplacement) needsReplacement() bool {
 	for _, provider := range r.stepped {
-		if provider.newID != "" && r.source.JoinsNetworkOf(provider.source) {
+		if provider.newID != "" && r.source.NeedsRunning(provider.source) {
 			return true
 		}
 	}
@@ -437,16 +437,16 @@ func (r *containerReplacement) joinsReplacement() bool {
 }
 
 // rejoin replaces a failed replacement with one recreated from the source's
-// running image, which joins the replacement of the source's network
-// container.
+// running image against the replacements of the containers the source needs.
 //
-// The source cannot run again, since Docker binds it to the old network
-// container, which the restart removes. The source keeps its temporary name
-// for that removal. The new replacement mounts the source's anonymous volumes
-// and gets its copy files again. It starts when the source was running,
-// without update hooks. The steps keep the values of the update's context but
-// not its cancellation. The snapshot gets the stop timeout plus 30 seconds.
-// The create and the start each get the longer of 5 minutes and that bound.
+// The source cannot run again, since Docker binds its network container and
+// legacy links to the old containers, which the restart removes. The source
+// keeps its temporary name for that removal. The new replacement mounts the
+// source's anonymous volumes and gets its copy files again. It starts when the
+// source was running, without update hooks. The steps keep the values of the
+// update's context but not its cancellation. The snapshot gets the stop
+// timeout plus 30 seconds. The create and the start each get the longer of 5
+// minutes and that bound.
 //
 // Parameters:
 //   - log: Logger with fields for the source.

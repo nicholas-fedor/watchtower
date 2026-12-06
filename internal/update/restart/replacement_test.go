@@ -505,34 +505,45 @@ func TestReplacement_restore(t *testing.T) {
 	})
 }
 
-// TestReplacement_restoreJoiner verifies how Watchtower undoes the failed
-// replacement of a container that joins the network of another container.
-// When the other container's replacement took over, the old joiner can rejoin
-// nothing but the old container, which Watchtower removes. Watchtower then removes
-// the failed replacement, stores the joiner's copy files again and recreates
-// it from its running image against the replacement, starting it when it ran.
-// The joiner keeps its temporary name for the restart's removal. When the
-// snapshot, the recreation or its start fails, or Watchtower restored the other
-// container instead, it restores the joiner as it restores any container.
-func TestReplacement_restoreJoiner(t *testing.T) {
+// TestReplacement_restoreDependent verifies how Watchtower undoes the failed
+// replacement of a container that joins the network of another container or
+// has a legacy link to it. When the other container's replacement took over,
+// Docker keeps the old dependent bound to the other container's old copy,
+// which Watchtower removes. Watchtower then removes the failed replacement,
+// stores the dependent's copy files again and recreates it from its running
+// image against the replacement, starting it when it ran. The dependent keeps
+// its temporary name for the restart's removal. When the snapshot, the
+// recreation or its start fails, or Watchtower restored the other container
+// instead, it restores the dependent as it restores any container. Docker
+// copies the mounts of a volumes-from source when it creates a container, so
+// Watchtower restores a container that takes nothing but volumes from the
+// other one.
+func TestReplacement_restoreDependent(t *testing.T) {
 	t.Parallel()
 
 	cause := errors.New("start failed")
 	createErr := errors.New("create failed")
 
-	// setup returns the replacement of a joiner that stepped aside, with
-	// joinedReplacement as the ID of the replacement that took over from the
-	// container it joins.
+	// A container depends on the provider by joining its network or through a
+	// legacy link.
+	joinsVPN := containerfixture.WithNetworkMode("container:vpn")
+	linksVPN := containerfixture.WithLinks([]string{"/vpn:/app/vpn"})
+
+	// setup returns the replacement of a container that stepped aside and
+	// depends on the provider through the dependency passed in. The ID passed
+	// in names the provider's replacement, and an empty ID means Watchtower
+	// restored the provider.
 	setup := func(
 		t *testing.T,
 		client *mockRestart.MockClient,
+		dependency containerfixture.Update,
 		running bool,
 		joinedReplacement container.ContainerID,
 	) *containerReplacement {
 		t.Helper()
 
 		r := steppedAside(t, client, "new-app",
-			containerfixture.WithNetworkMode("container:vpn"),
+			dependency,
 			containerfixture.WithContainerState(dockerContainer.State{Running: running}))
 
 		vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"))
@@ -544,18 +555,29 @@ func TestReplacement_restoreJoiner(t *testing.T) {
 		return r
 	}
 
-	for _, running := range []bool{true, false} {
-		t.Run(fmt.Sprintf("rejoins the replacement running=%t", running), func(t *testing.T) {
+	rejoins := []struct {
+		name       string
+		dependency containerfixture.Update
+		running    bool
+	}{
+		{name: "network joiner running", dependency: joinsVPN, running: true},
+		{name: "network joiner stopped", dependency: joinsVPN},
+		{name: "legacy link running", dependency: linksVPN, running: true},
+		{name: "legacy link stopped", dependency: linksVPN},
+	}
+
+	for _, tt := range rejoins {
+		t.Run("rejoins the replacement "+tt.name, func(t *testing.T) {
 			t.Parallel()
 
 			client := mockRestart.NewMockClient(t)
-			r := setup(t, client, running, "new-vpn")
+			r := setup(t, client, tt.dependency, tt.running, "new-vpn")
 
 			calls := slices.Concat(expectReplacementRemoved(client, "new-app"), []*mock.Call{
 				client.EXPECT().SnapshotCopyFiles(liveContext, r.source).Return(nil).Once(),
 				client.EXPECT().CreateContainer(liveContext, r.source, "app").Return("rejoined-app", nil).Once(),
 			})
-			if running {
+			if tt.running {
 				calls = append(calls, client.EXPECT().StartContainerByID(liveContext, container.ContainerID("rejoined-app")).Return(nil).Once())
 			}
 
@@ -579,7 +601,7 @@ func TestReplacement_restoreJoiner(t *testing.T) {
 		t.Parallel()
 
 		client := mockRestart.NewMockClient(t)
-		r := setup(t, client, true, "new-vpn")
+		r := setup(t, client, joinsVPN, true, "new-vpn")
 
 		mock.InOrder(slices.Concat(expectReplacementRemoved(client, "new-app"), []*mock.Call{
 			client.EXPECT().SnapshotCopyFiles(liveContext, r.source).Return(errors.New("snapshot failed")).Once(),
@@ -599,7 +621,7 @@ func TestReplacement_restoreJoiner(t *testing.T) {
 		t.Parallel()
 
 		client := mockRestart.NewMockClient(t)
-		r := setup(t, client, true, "new-vpn")
+		r := setup(t, client, joinsVPN, true, "new-vpn")
 
 		mock.InOrder(slices.Concat(expectReplacementRemoved(client, "new-app"), []*mock.Call{
 			client.EXPECT().SnapshotCopyFiles(liveContext, r.source).Return(nil).Once(),
@@ -620,7 +642,7 @@ func TestReplacement_restoreJoiner(t *testing.T) {
 		t.Parallel()
 
 		client := mockRestart.NewMockClient(t)
-		r := setup(t, client, true, "new-vpn")
+		r := setup(t, client, joinsVPN, true, "new-vpn")
 
 		calls := slices.Concat(expectReplacementRemoved(client, "new-app"), []*mock.Call{
 			client.EXPECT().SnapshotCopyFiles(liveContext, r.source).Return(nil).Once(),
@@ -640,23 +662,34 @@ func TestReplacement_restoreJoiner(t *testing.T) {
 		assert.False(t, r.source.RestartsForAnother())
 	})
 
-	t.Run("joiner of a restored container is restored", func(t *testing.T) {
-		t.Parallel()
+	restored := []struct {
+		name              string
+		dependency        containerfixture.Update
+		joinedReplacement container.ContainerID
+	}{
+		{name: "volumes-from dependent is restored", dependency: containerfixture.WithVolumesFrom([]string{"vpn"}), joinedReplacement: "new-vpn"},
+		{name: "joiner of a restored container is restored", dependency: joinsVPN},
+	}
 
-		client := mockRestart.NewMockClient(t)
-		r := setup(t, client, true, "")
+	for _, tt := range restored {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		mock.InOrder(slices.Concat(expectReplacementRemoved(client, "new-app"), []*mock.Call{
-			client.EXPECT().RenameContainer(liveContext, r.source.ID(), "app").Return(nil).Once(),
-			client.EXPECT().StartContainerByID(liveContext, r.source.ID()).Return(nil).Once(),
-		})...)
+			client := mockRestart.NewMockClient(t)
+			r := setup(t, client, tt.dependency, true, tt.joinedReplacement)
 
-		err := r.restore(newTestLogger(t), t.Context(), client, updateParams.Params{}, cause)
+			mock.InOrder(slices.Concat(expectReplacementRemoved(client, "new-app"), []*mock.Call{
+				client.EXPECT().RenameContainer(liveContext, r.source.ID(), "app").Return(nil).Once(),
+				client.EXPECT().StartContainerByID(liveContext, r.source.ID()).Return(nil).Once(),
+			})...)
 
-		require.ErrorIs(t, err, cause)
-		require.NotErrorIs(t, err, errRejoined)
-		assert.Empty(t, r.newID)
-	})
+			err := r.restore(newTestLogger(t), t.Context(), client, updateParams.Params{}, cause)
+
+			require.ErrorIs(t, err, cause)
+			require.NotErrorIs(t, err, errRejoined)
+			assert.Empty(t, r.newID)
+		})
+	}
 }
 
 // TestReplacement_commit verifies that Watchtower removes a container whose
