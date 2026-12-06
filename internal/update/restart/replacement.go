@@ -692,7 +692,7 @@ func commitAll(
 //
 // Parameters:
 //   - log: Session logger.
-//   - ctx: Context for the inspects.
+//   - ctx: Context for the lookups.
 //   - client: Container client for Docker operations.
 //   - c: The container under its temporary name.
 //   - name: The container's own name.
@@ -745,7 +745,7 @@ func recoverSource(
 		return false
 	}
 
-	// A replacement started since the inspect keeps the name. Recovery then
+	// A replacement started since the lookup keeps the name. Recovery then
 	// leaves the container alone rather than start a second copy of it.
 	if holder != nil {
 		err = client.RemoveStoppedContainer(ctx, holder)
@@ -848,10 +848,13 @@ func removeUnplacedReplacement(
 //
 // Any container in the created state that has the name counts as the
 // replacement. A container in another scope that has the name belongs to
-// another Watchtower instance, so recovery leaves both containers alone.
+// another Watchtower instance, so recovery leaves both containers alone. A
+// container Docker is removing or failed to remove does not count. The old
+// container takes the name back in the first session after Docker deletes
+// that container.
 //
 // Parameters:
-//   - ctx: Context for the inspect.
+//   - ctx: Context for the listing.
 //   - client: Container client for Docker operations.
 //   - c: The container under its temporary name.
 //   - name: The container's own name.
@@ -861,22 +864,32 @@ func removeUnplacedReplacement(
 //     no container has the name.
 //   - error: errNameTaken when a container in another state has the name and
 //     errNameInOtherScope when a container in another scope has it. A failed
-//     inspect returns its own error.
+//     listing returns its own error.
 func leftReplacement(
 	ctx context.Context,
 	client Client,
 	c *container.Container,
 	name string,
 ) (*container.Container, error) {
-	holder, err := client.GetContainer(ctx, container.ContainerID(name))
+	// An inspect by name falls back to an ID prefix, which fails for a free
+	// name of hex characters that more than one ID starts with.
+	holders, err := client.ListContainersNamed(ctx, container.NamePattern(name))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // The client's error already names the failed listing.
+	}
+
+	// Container names are unique. A container renamed between the list and
+	// its inspect has another name.
+	found := slices.IndexFunc(holders, func(holder *container.Container) bool {
+		return holder.Name() == name
+	})
+	if found < 0 {
+		return nil, nil //nolint:nilnil // No container has the name.
+	}
+
+	holder := holders[found]
 
 	switch {
-	case cerrdefs.IsNotFound(err) || (err == nil && holder.Name() != name):
-		// The daemon resolves a name before an ID prefix, so a match by
-		// prefix means no container has the name.
-		return nil, nil //nolint:nilnil // No container has the name.
-	case err != nil:
-		return nil, err //nolint:wrapcheck // The client's error already names the failed inspect.
 	case holder.NormalizedScope() != c.NormalizedScope():
 		return nil, errNameInOtherScope
 	case !holder.IsCreated():

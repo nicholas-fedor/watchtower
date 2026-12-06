@@ -140,6 +140,23 @@ func NewContainer(
 	return c
 }
 
+// NamePattern returns the regular expression that matches the whole container
+// name passed in, in the syntax of the daemon's name filter.
+//
+// Parameters:
+//   - name: The container's name, without a leading slash.
+//
+// Returns:
+//   - string: The pattern, with any regular expression characters in the name
+//     quoted.
+func NamePattern(name string) string {
+	// Docker matches the filter against the name with and without its leading
+	// slash, and Podman before version 4.4 matches it against the name without
+	// the slash. The pattern leaves out the slash, and its anchors keep it from
+	// matching longer names.
+	return "^" + regexp.QuoteMeta(name) + "$"
+}
+
 // IsLinkedToRestarting returns whether the container is linked to a restarting container.
 //
 // Returns:

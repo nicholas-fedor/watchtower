@@ -180,8 +180,9 @@ func inspectListedContainers(log *zerolog.Logger,
 // inspectSummaries inspects each listed container that the daemon is neither
 // removing nor failed to remove.
 //
-// A container removed between the list and its inspect is left out. A
-// container whose image inspect fails is kept without image info.
+// The listing leaves out a container the daemon removes or begins removing
+// between the list and its inspect. It keeps a container whose image inspect
+// fails, without image info.
 //
 // Parameters:
 //   - log: Logger for inspect diagnostics.
@@ -233,6 +234,11 @@ func inspectSummaries(log *zerolog.Logger,
 
 			// The inspect is part of the listing, so the listing names the failure.
 			return nil, fmt.Errorf("%w: %w", errListContainersFailed, err)
+		}
+
+		// The daemon can begin a removal after the list.
+		if c.IsBeingRemoved() {
+			continue
 		}
 
 		if filter == nil || filter(c) {

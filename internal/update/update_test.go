@@ -162,8 +162,7 @@ func TestUpdate_RecoversContainersLeftRenamed(t *testing.T) {
 		client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{renamed}, nil).Once(),
 		client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).
 			Return([]*container.Container{renamed}, nil).Once(),
-		client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).
-			Return(nil, cerrdefs.ErrNotFound.WithMessage("No such container: vpn")).Once(),
+		client.EXPECT().ListContainersNamed(mock.Anything, container.NamePattern("vpn")).Return(nil, nil).Once(),
 		client.EXPECT().RenameContainer(mock.Anything, renamed.ID(), "vpn").Return(nil).Once(),
 		client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{restored}, nil).Once(),
 		client.EXPECT().IsContainerStale(mock.Anything, restored, mock.Anything).
@@ -207,7 +206,7 @@ func TestUpdate_LeavesContainersUnderTemporaryName(t *testing.T) {
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{renamed}, nil).Once()
 	client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).
 		Return([]*container.Container{renamed}, nil).Once()
-	client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(holder, nil).Once()
+	client.EXPECT().ListContainersNamed(mock.Anything, container.NamePattern("vpn")).Return([]*container.Container{holder}, nil).Once()
 
 	log := newTestLogger(t)
 	filter, _, err := filters.BuildFilter(log, nil, nil, nil, nil, nil, nil, false, "")

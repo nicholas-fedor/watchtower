@@ -2055,6 +2055,36 @@ func TestReplacementOf(t *testing.T) {
 	})
 }
 
+// TestNamePattern verifies that the pattern for a container name anchors the
+// whole name without its leading slash and quotes regular expression
+// characters. It matches that name and no longer name.
+func TestNamePattern(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		want string
+	}{
+		{name: "vpn", want: `^vpn$`},
+		{name: "db.v2", want: `^db\.v2$`},
+		{name: "a+b", want: `^a\+b$`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			pattern := NamePattern(tt.name)
+			assert.Equal(t, tt.want, pattern)
+
+			matcher := regexp.MustCompile(pattern)
+			assert.True(t, matcher.MatchString(tt.name))
+			assert.False(t, matcher.MatchString("x"+tt.name))
+			assert.False(t, matcher.MatchString(tt.name+"x"))
+		})
+	}
+}
+
 // TestNormalizeContainerName_WithLeadingSlash verifies that NormalizeContainerName removes leading slash.
 func TestNormalizeContainerName_WithLeadingSlash(t *testing.T) {
 	t.Parallel()
