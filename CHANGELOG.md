@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Look up a replaced container's name exactly by @nicholas-fedor in [#4192](https://github.com/nicholas-fedor/watchtower/pull/4192)
 - Never force a removal during interrupted-update recovery by @nicholas-fedor in [#4190](https://github.com/nicholas-fedor/watchtower/pull/4190)
 - Identify Watchtower in a nested network namespace by @nicholas-fedor in [#4188](https://github.com/nicholas-fedor/watchtower/pull/4188)
 - Recreate a failed joiner against its network container's replacement by @nicholas-fedor in [#4183](https://github.com/nicholas-fedor/watchtower/pull/4183)
