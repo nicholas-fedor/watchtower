@@ -71,7 +71,7 @@ func (ds dependencySorter) Sort(log *zerolog.Logger, containers []*container.Con
 		Msg("Separated containers by Watchtower status")
 
 	// Sort non-Watchtower containers by dependencies using internal sorter
-	sortedNonWatchtower, err := sortByDependencies(log, nonWatchtowerContainers, useComposeDependsOn)
+	sortedNonWatchtower, err := sortByDependencies(log, containers, useComposeDependsOn)
 	if err != nil {
 		log.Debug().
 			Err(err).
@@ -124,20 +124,30 @@ func (ds dependencySorter) Sort(log *zerolog.Logger, containers []*container.Con
 //   - Missing dependency targets: ignored (only considers existing containers)
 //
 // Parameters:
-//   - containers: List to sort. Should not be nil.
+//   - containers: List to sort. Should not be nil. The result leaves out its
+//     Watchtower containers, though a host config reference can refer to one.
 //
 // Returns:
-//   - []*container.Container: Sorted list in dependency order (dependencies first).
+//   - []*container.Container: The other containers in dependency order
+//     (dependencies first).
 //   - error: Non-nil if circular reference detected, nil on success.
 //     Error includes container name and cycle path for debugging.
 func sortByDependencies(log *zerolog.Logger, containers []*container.Container, useComposeDependsOn bool) ([]*container.Container, error) {
-	// Phase 1: Build the dependency graph data structures
-	containerMap, indegree, adjacency, normalizedMap, err := buildDependencyGraph(log, containers, useComposeDependsOn)
+	// Watchtower containers stay out of the sort. A host config reference can
+	// still refer to one, as in the scan's graph.
+	members, watchtowers := splitWatchtowers(containers)
+
+	graph, err := newDependencyGraph(log, members, watchtowers, nil, useComposeDependsOn, false)
 	if err != nil {
 		return nil, err
 	}
 
-	return kahnSort(log, containers, containerMap, indegree, adjacency, normalizedMap)
+	containerMap, indegree, adjacency, normalizedMap, err := graph.subgraph(members)
+	if err != nil {
+		return nil, err
+	}
+
+	return kahnSort(log, members, containerMap, indegree, adjacency, normalizedMap)
 }
 
 // kahnSort orders the containers of a dependency graph with Kahn's algorithm,

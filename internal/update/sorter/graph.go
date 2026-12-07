@@ -47,6 +47,15 @@ type DependencyGraph struct {
 	// dependents lists, for each container, the containers whose links name
 	// it: members in the order given, then Watchtower containers.
 	dependents map[*container.Container][]*container.Container
+	// inventory lists every container given to the graph, with the monitored
+	// ones before the unmonitored ones.
+	inventory []*container.Container
+	// monitored maps each container of inventory to true for a member or
+	// Watchtower container and to false for an unmonitored one.
+	monitored map[*container.Container]bool
+	// hostConfigTargets lists, for each member and Watchtower container, the
+	// containers of inventory that its host config names.
+	hostConfigTargets map[*container.Container][]*container.Container
 	// unresolved lists the depends-on label entries that name no container.
 	unresolved []UnresolvedLink
 	// selfDependent lists the containers with a link that names the container
@@ -152,14 +161,22 @@ func newDependencyGraph(
 		watchtowerAliases: watchtowerAliases(watchtowers, watchtowerExact),
 	}
 
+	monitored := slices.Concat(members, watchtowers)
+	inventory := slices.Concat(monitored, unmonitored)
+
 	graph := &DependencyGraph{
-		containers:   members,
-		identifiers:  identifiers,
-		dependencies: make(map[*container.Container][]string, len(members)),
-		dependents:   make(map[*container.Container][]*container.Container, len(members)),
+		containers:        members,
+		identifiers:       identifiers,
+		dependencies:      make(map[*container.Container][]string, len(members)),
+		dependents:        make(map[*container.Container][]*container.Container, len(members)),
+		inventory:         inventory,
+		monitored:         make(map[*container.Container]bool, len(inventory)),
+		hostConfigTargets: make(map[*container.Container][]*container.Container, len(monitored)),
 	}
 
-	monitored := slices.Concat(members, watchtowers)
+	for i, c := range inventory {
+		graph.monitored[c] = i < len(monitored)
+	}
 
 	for _, c := range monitored {
 		self, isMember := identifiers[c]
@@ -170,9 +187,13 @@ func newDependencyGraph(
 		links, namesItself := c.LabelLinks(useComposeDependsOn)
 
 		// Docker stores the containers of the host config by name or ID, so
-		// they match by full name or ID. A container that isn't monitored
-		// doesn't add an edge.
-		targets := c.CreateConfigTargets(monitored)
+		// they match by full name or ID. Unmonitored containers take part in
+		// the match because one of them can have the full ID that a reference
+		// gives. Of the matched containers, the monitored ones become edges.
+		graph.hostConfigTargets[c] = c.CreateConfigTargets(inventory)
+		targets := slices.DeleteFunc(slices.Clone(graph.hostConfigTargets[c]), func(target *container.Container) bool {
+			return !graph.monitored[target]
+		})
 
 		if logDependencies && len(links)+len(targets) > 0 {
 			if event := log.Debug(); event.Enabled() {
@@ -293,8 +314,25 @@ func (g *DependencyGraph) Dependents(c *container.Container) []*container.Contai
 // Returns:
 //   - bool: True when the first container depends on the second.
 func (g *DependencyGraph) DependsOn(c, target *container.Container) bool {
-	return slices.Contains(g.Dependents(target), c) ||
-		len(c.CreateConfigTargets([]*container.Container{target})) > 0
+	if slices.Contains(g.Dependents(target), c) {
+		return true
+	}
+
+	_, given := g.monitored[target]
+
+	if targets, resolved := g.hostConfigTargets[c]; resolved && given {
+		return slices.Contains(targets, target)
+	}
+
+	// The graph's containers take part in the match, which lets a full ID
+	// match the container that has it. The target joins them when the graph
+	// was not given it.
+	candidates := g.inventory
+	if !given {
+		candidates = append(slices.Clip(candidates), target)
+	}
+
+	return slices.Contains(c.CreateConfigTargets(candidates), target)
 }
 
 // UnresolvedDependsOn returns the Watchtower depends-on label entries that name

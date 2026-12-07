@@ -201,6 +201,20 @@ func Test_dependencySorter(t *testing.T) {
 			assert.Equal(t, []string{"gluetun", "qbittorrent", providerID}, containerNames(containers))
 		})
 
+		t.Run("should resolve container ID network_mode to a Watchtower container that owns the ID", func(t *testing.T) {
+			t.Parallel()
+
+			const providerID = "25e75393800b5c450a6841212a3b92ed28fa35414a586dec9f2c8a520d4910c2"
+
+			gluetun := deployed{name: "gluetun", id: providerID, watchtower: true}.container()
+			decoy := deployed{name: providerID, dependsOn: "qbittorrent"}.container()
+			qbittorrent := deployed{name: "qbittorrent", networkMode: "container:" + providerID}.container()
+
+			containers := []*container.Container{decoy, gluetun, qbittorrent}
+			require.NoError(t, dependencySorter{}.Sort(newTestLogger(t), containers, false))
+			assert.Equal(t, []string{"qbittorrent", providerID, "gluetun"}, containerNames(containers))
+		})
+
 		t.Run("should sort containers with no dependencies", func(t *testing.T) {
 			t.Parallel()
 

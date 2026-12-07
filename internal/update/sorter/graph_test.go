@@ -949,20 +949,28 @@ func TestDependencyGraph_Dependents(t *testing.T) {
 
 // TestDependencyGraph_DependsOn verifies that graph links and host config
 // references count as dependencies, and that host config references also count
-// for containers outside the graph.
+// for containers outside the graph and for a target the graph was not given. A
+// full ID matches the container that has it, even an unmonitored one, and not a
+// container named like it.
 func TestDependencyGraph_DependsOn(t *testing.T) {
 	t.Parallel()
+
+	const ownerID = "25e75393800b5c450a6841212a3b92ed28fa35414a586dec9f2c8a520d4910c2"
 
 	monitored := deploy(
 		deployed{name: "app", dependsOn: "db"},
 		deployed{name: "db"},
 		deployed{name: "vpn"},
+		deployed{name: "joiner", networkMode: "container:" + ownerID},
+		deployed{name: ownerID},
 	)
 	unmonitored := deploy(
 		deployed{name: "proxy", networkMode: "container:vpn"},
 		deployed{name: "web", links: []string{"/db:/web/db"}},
 		deployed{name: "backup", volumesFrom: []string{"db:ro"}},
 		deployed{name: "other"},
+		deployed{name: "owner", id: ownerID},
+		deployed{name: "worker", links: []string{"/cache:/worker/cache"}},
 	)
 
 	graph, err := NewDependencyGraph(newTestLogger(t), monitored, unmonitored, false)
@@ -982,6 +990,8 @@ func TestDependencyGraph_DependsOn(t *testing.T) {
 		{name: "legacy link outside the graph", c: "web", target: "db", want: true},
 		{name: "volumes-from outside the graph", c: "backup", target: "db", want: true},
 		{name: "no dependency", c: "other", target: "db", want: false},
+		{name: "full ID owned by an unmonitored container", c: "joiner", target: "owner", want: true},
+		{name: "container named like a full ID another container owns", c: "joiner", target: ownerID, want: false},
 	}
 
 	for _, tt := range tests {
@@ -997,6 +1007,13 @@ func TestDependencyGraph_DependsOn(t *testing.T) {
 			assert.Equal(t, tt.want, graph.DependsOn(c[0], target[0]))
 		})
 	}
+
+	impostor := pick(all, ownerID)
+	require.Len(t, impostor, 1)
+	assert.Empty(t, graph.Dependents(impostor[0]), "the graph adds no edge to a container named like a full ID")
+
+	cache := deployed{name: "cache"}.container()
+	assert.True(t, graph.DependsOn(pick(all, "worker")[0], cache), "a target the graph was not given")
 }
 
 // TestDependencyGraph_UnresolvedDependsOn verifies that a Watchtower
