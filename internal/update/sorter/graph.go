@@ -12,12 +12,15 @@ import (
 // DependencyGraph is the dependency graph of a set of containers, with every
 // container's links resolved once when the graph is built.
 //
-// Links are matched to containers as SortByDependencies matches them,
+// The graph matches label links as SortByDependencies matches them,
 // including Compose service names, replica names, container-name aliases, and
 // Docker IDs. Sorting a subset of the containers keeps only the dependencies
 // between the containers in the subset, so a link always names the same
 // container whichever subset is sorted, and a subset of containers outside
 // every cycle always sorts.
+//
+// A host config's network mode, legacy links and volumes-from match a
+// container by its full name or ID.
 //
 // Watchtower containers are not part of the graph and are always sorted last,
 // but the graph still records which containers depend on them, and which
@@ -37,8 +40,9 @@ type DependencyGraph struct {
 	containers []*container.Container
 	// identifiers maps each container to its normalized dependency identifier.
 	identifiers map[*container.Container]string
-	// dependencies lists, for each container, the identifiers its links
-	// resolve to, in link order. A link to the container itself is left out.
+	// dependencies lists, for each container, the identifiers its label links
+	// resolve to in label order, then its host config targets in the order of
+	// the graph's containers. It leaves out a link to the container itself.
 	dependencies map[*container.Container][]string
 	// dependents lists, for each container, the containers whose links name
 	// it: members in the order given, then Watchtower containers.
@@ -130,9 +134,9 @@ func newDependencyGraph(
 	}
 
 	// Lookup identifiers for link resolution: canonical keys plus unique bare names.
-	// Docs specify Watchtower depends-on and network_mode targets use container names,
-	// while Compose depends_on uses service names. Aliases bridge those forms to the
-	// canonical project-service graph keys without inventing extra Kahn nodes.
+	// The Watchtower depends-on label refers to containers, while Compose
+	// depends_on refers to services. Aliases bridge those forms to the canonical
+	// project-service graph keys without inventing extra Kahn nodes.
 	matchIDSet, aliasToCanonical := buildLinkMatchIndexes(log, containerMap)
 
 	watchtowerExact := exactNames(watchtowers)
@@ -155,26 +159,44 @@ func newDependencyGraph(
 		dependents:   make(map[*container.Container][]*container.Container, len(members)),
 	}
 
-	for _, c := range slices.Concat(members, watchtowers) {
+	monitored := slices.Concat(members, watchtowers)
+
+	for _, c := range monitored {
 		self, isMember := identifiers[c]
 
-		// Links leaves out an entry naming the container by its own name and
-		// reports it. An entry naming it by another form resolves to the
-		// container itself below.
-		links, namesItself := c.Links(useComposeDependsOn)
-		if logDependencies && len(links) > 0 {
-			log.Debug().
-				Str("container", c.Name()).
-				Strs("links", links).
-				Msg("Found container dependencies")
+		// LabelLinks leaves out an entry that matches the container's own name
+		// and reports it. An entry that refers to it in another form resolves
+		// to the container itself below.
+		links, namesItself := c.LabelLinks(useComposeDependsOn)
+
+		// Docker stores the containers of the host config by name or ID, so
+		// they match by full name or ID. A container that isn't monitored
+		// doesn't add an edge.
+		targets := c.CreateConfigTargets(monitored)
+
+		if logDependencies && len(links)+len(targets) > 0 {
+			if event := log.Debug(); event.Enabled() {
+				hostConfig := make([]string, 0, len(targets))
+				for _, target := range targets {
+					hostConfig = append(hostConfig, target.Name())
+				}
+
+				event.
+					Str("container", c.Name()).
+					Strs("links", links).
+					Strs("host_config", hostConfig).
+					Msg("Found container dependencies")
+			}
 		}
+
+		var dependencies []*container.Container
 
 		for _, normalizedLink := range links {
 			keys, watchtower, _ := resolver.resolve(c, normalizedLink)
 			if watchtower == c {
 				namesItself = true
 			} else if watchtower != nil {
-				graph.addDependent(watchtower, c)
+				dependencies = append(dependencies, watchtower)
 			}
 
 			for _, key := range keys {
@@ -185,14 +207,18 @@ func newDependencyGraph(
 					continue
 				}
 
-				// Several links can name the same container, such as a Compose
-				// depends_on entry and the network mode of the same service.
-				if isMember && !slices.Contains(graph.dependencies[c], key) {
-					graph.dependencies[c] = append(graph.dependencies[c], key)
-				}
-
-				graph.addDependent(containerMap[key], c)
+				dependencies = append(dependencies, containerMap[key])
 			}
+		}
+
+		for _, dependency := range append(dependencies, targets...) {
+			// The network mode and a Compose depends_on entry can refer to
+			// the same container. That container counts as one dependency.
+			if key, ok := identifiers[dependency]; ok && isMember && !slices.Contains(graph.dependencies[c], key) {
+				graph.dependencies[c] = append(graph.dependencies[c], key)
+			}
+
+			graph.addDependent(dependency, c)
 		}
 
 		graph.unresolved = append(graph.unresolved, resolver.unresolvedDependsOn(c, self)...)

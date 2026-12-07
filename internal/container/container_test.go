@@ -17,7 +17,6 @@ import (
 
 	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
-	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
 )
@@ -48,7 +47,7 @@ func MockContainer(updates ...containerfixture.Update) *Container {
 // TestContainerModel verifies the container model: configuration validation,
 // the create and host configuration rebuilt from inspect data, label and
 // metadata reads, the identifier used for dependencies, no-pull settings, and
-// the links taken from labels, volumes-from, network_mode, and legacy links.
+// the links taken from depends-on labels.
 func TestContainerModel(t *testing.T) {
 	t.Parallel()
 
@@ -632,7 +631,7 @@ func TestContainerModel(t *testing.T) {
 					container := MockContainer(containerfixture.WithLabels(map[string]string{
 						"com.docker.compose.depends_on": "postgres",
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Contains(t, links, "postgres")
 					require.Len(t, links, 1)
 				})
@@ -643,7 +642,7 @@ func TestContainerModel(t *testing.T) {
 					container := MockContainer(containerfixture.WithLabels(map[string]string{
 						"com.docker.compose.depends_on": "postgres,redis",
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Contains(t, links, "postgres")
 					assert.Contains(t, links, "redis")
 					require.Len(t, links, 2)
@@ -655,7 +654,7 @@ func TestContainerModel(t *testing.T) {
 					container := MockContainer(containerfixture.WithLabels(map[string]string{
 						"com.docker.compose.depends_on": " postgres , redis ",
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Contains(t, links, "postgres")
 					assert.Contains(t, links, "redis")
 					require.Len(t, links, 2)
@@ -667,7 +666,7 @@ func TestContainerModel(t *testing.T) {
 					container := MockContainer(containerfixture.WithLabels(map[string]string{
 						composeLabels.ComposeDependsOnLabel: "/postgres,/redis",
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Contains(t, links, "postgres")
 					assert.Contains(t, links, "redis")
 				})
@@ -679,7 +678,7 @@ func TestContainerModel(t *testing.T) {
 						"com.docker.compose.depends_on":             "postgres",
 						"com.centurylinklabs.watchtower.depends-on": "redis",
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Contains(t, links, "redis")
 					assert.NotContains(t, links, "postgres")
 					require.Len(t, links, 1)
@@ -691,7 +690,7 @@ func TestContainerModel(t *testing.T) {
 					container := MockContainer(containerfixture.WithLabels(map[string]string{
 						"com.docker.compose.depends_on": "",
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Empty(t, links)
 				})
 
@@ -701,7 +700,7 @@ func TestContainerModel(t *testing.T) {
 					container := MockContainer(containerfixture.WithLabels(map[string]string{
 						"com.docker.compose.depends_on": "postgres:service_started:required,redis:service_healthy",
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Contains(t, links, "postgres")
 					assert.Contains(t, links, "redis")
 					require.Len(t, links, 2)
@@ -717,7 +716,7 @@ func TestContainerModel(t *testing.T) {
 					container := MockContainer(containerfixture.WithLabels(map[string]string{
 						"com.centurylinklabs.watchtower.depends-on": "postgres",
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Contains(t, links, "postgres")
 					require.Len(t, links, 1)
 				})
@@ -728,7 +727,7 @@ func TestContainerModel(t *testing.T) {
 					container := MockContainer(containerfixture.WithLabels(map[string]string{
 						"com.centurylinklabs.watchtower.depends-on": "postgres,redis",
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Contains(t, links, "postgres")
 					assert.Contains(t, links, "redis")
 					require.Len(t, links, 2)
@@ -740,7 +739,7 @@ func TestContainerModel(t *testing.T) {
 					container := MockContainer(containerfixture.WithLabels(map[string]string{
 						"com.centurylinklabs.watchtower.depends-on": "/postgres,/redis",
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Contains(t, links, "postgres")
 					assert.Contains(t, links, "redis")
 				})
@@ -751,7 +750,7 @@ func TestContainerModel(t *testing.T) {
 					container := MockContainer(containerfixture.WithLabels(map[string]string{
 						"com.centurylinklabs.watchtower.depends-on": "",
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Empty(t, links)
 				})
 
@@ -762,7 +761,7 @@ func TestContainerModel(t *testing.T) {
 						"com.docker.compose.project":                "myproject",
 						"com.centurylinklabs.watchtower.depends-on": "otherproject-db,external-service",
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Contains(t, links, "otherproject-db")
 					assert.Contains(t, links, "external-service")
 					require.Len(t, links, 2)
@@ -777,7 +776,7 @@ func TestContainerModel(t *testing.T) {
 						"com.docker.compose.project":                "webapp",
 						"com.centurylinklabs.watchtower.depends-on": "database",
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Contains(t, links, "database")
 					require.Len(t, links, 1)
 					assert.NotContains(t, links, "webapp-database")
@@ -789,7 +788,7 @@ func TestContainerModel(t *testing.T) {
 					container := MockContainer(containerfixture.WithLabels(map[string]string{
 						"com.centurylinklabs.watchtower.depends-on": "standalone-db,external-api",
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Contains(t, links, "standalone-db")
 					assert.Contains(t, links, "external-api")
 					require.Len(t, links, 2)
@@ -801,7 +800,7 @@ func TestContainerModel(t *testing.T) {
 					container := MockContainer(containerfixture.WithLabels(map[string]string{
 						"com.centurylinklabs.watchtower.depends-on": "postgres,test-watchtower,redis",
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Contains(t, links, "postgres")
 					assert.Contains(t, links, "redis")
 					assert.NotContains(t, links, "test-watchtower")
@@ -817,7 +816,7 @@ func TestContainerModel(t *testing.T) {
 					container.containerInfo.Name = testContainerName
 					container.normalizedName = testContainerName
 
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Empty(t, links, "Container with name matching dependency should not include self in links")
 				})
 
@@ -830,7 +829,7 @@ func TestContainerModel(t *testing.T) {
 					container.containerInfo.Name = testContainerName
 					container.normalizedName = testContainerName
 
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Empty(t, links, "Compose depends-on with self-reference should be filtered out")
 				})
 
@@ -857,7 +856,7 @@ func TestContainerModel(t *testing.T) {
 							container := MockContainer(containerfixture.WithLabels(map[string]string{
 								"com.centurylinklabs.watchtower.depends-on": label,
 							}))
-							links, _ := container.Links(true)
+							links, _ := container.LabelLinks(true)
 							assert.Equal(t, expected, links)
 						})
 					}
@@ -869,7 +868,7 @@ func TestContainerModel(t *testing.T) {
 					container := MockContainer(containerfixture.WithLabels(map[string]string{
 						"com.centurylinklabs.watchtower.depends-on": "postgres db, redis",
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					assert.Equal(t, []string{"postgres db", "redis"}, links)
 				})
 
@@ -885,7 +884,7 @@ func TestContainerModel(t *testing.T) {
 					container := MockContainer(containerfixture.WithLabels(map[string]string{
 						"com.centurylinklabs.watchtower.depends-on": label,
 					}))
-					links, _ := container.Links(true)
+					links, _ := container.LabelLinks(true)
 					require.Len(t, links, 100)
 					assert.Contains(t, links, "dep1")
 					assert.Contains(t, links, "dep50")
@@ -902,7 +901,7 @@ func TestContainerModel(t *testing.T) {
 					container := MockContainer(containerfixture.WithLabels(map[string]string{
 						"com.docker.compose.depends_on": "postgres,redis",
 					}))
-					links, _ := container.Links(false)
+					links, _ := container.LabelLinks(false)
 					assert.Empty(t, links, "Compose depends-on should be ignored when disabled")
 				})
 
@@ -913,269 +912,10 @@ func TestContainerModel(t *testing.T) {
 						"com.docker.compose.depends_on":             "postgres",
 						"com.centurylinklabs.watchtower.depends-on": "redis",
 					}))
-					links, _ := container.Links(false)
+					links, _ := container.LabelLinks(false)
 					assert.Contains(t, links, "redis")
 					assert.NotContains(t, links, "postgres")
 					require.Len(t, links, 1)
-				})
-
-				t.Run("returns links from host config when compose is disabled", func(t *testing.T) {
-					t.Parallel()
-
-					container := MockContainer(containerfixture.WithLabels(map[string]string{
-						"com.docker.compose.depends_on": "postgres",
-					}), containerfixture.WithLinks([]string{
-						"redis:test-watchtower",
-					}))
-					links, _ := container.Links(false)
-					assert.Contains(t, links, "redis")
-					assert.NotContains(t, links, "postgres")
-					require.Len(t, links, 1)
-				})
-			})
-
-			t.Run("returns links from host config when depends-on labels are absent", func(t *testing.T) {
-				t.Parallel()
-
-				container := MockContainer(containerfixture.WithLinks([]string{
-					"redis:test-watchtower",
-					"postgres:test-watchtower",
-				}))
-				links, _ := container.Links(true)
-				assert.Contains(t, links, "redis")
-				assert.Contains(t, links, "postgres")
-				require.Len(t, links, 2)
-			})
-
-			t.Run("warns and skips invalid link format without colon", func(t *testing.T) {
-				t.Parallel()
-
-				logOutput := &bytes.Buffer{}
-				w := logging.LogfmtWriter(logOutput)
-				l := zerolog.New(w).Level(zerolog.DebugLevel).With().Timestamp().Logger()
-				container := MockContainer(containerfixture.WithLinks([]string{"invalidlink"}))
-				container.log = &l
-				links, _ := container.Links(true)
-				assert.Empty(t, links)
-				assert.Contains(t, logOutput.String(), "Invalid link format in host config, expected 'name:alias'")
-			})
-
-			t.Run("warns and skips link with empty container name", func(t *testing.T) {
-				t.Parallel()
-
-				logOutput := &bytes.Buffer{}
-				w := logging.LogfmtWriter(logOutput)
-				l := zerolog.New(w).Level(zerolog.DebugLevel).With().Timestamp().Logger()
-				container := MockContainer(containerfixture.WithLinks([]string{":alias"}))
-				container.log = &l
-				links, _ := container.Links(true)
-				assert.Empty(t, links)
-				assert.Contains(t, logOutput.String(), "Invalid link format in host config, missing container name")
-			})
-
-			t.Run("normalizes container names with leading slashes", func(t *testing.T) {
-				t.Parallel()
-
-				container := MockContainer(containerfixture.WithLinks([]string{"/redis:test-watchtower"}))
-				links, _ := container.Links(true)
-				assert.Contains(t, links, "redis")
-			})
-
-			t.Run("keeps the stored name of a link from a Compose project", func(t *testing.T) {
-				t.Parallel()
-
-				container := MockContainer(
-					containerfixture.WithLinks([]string{"/redis:/myproject-app-1/redis", "/myproject-db-1:/myproject-app-1/db"}),
-					containerfixture.WithLabels(map[string]string{"com.docker.compose.project": "myproject"}),
-				)
-				links, _ := container.Links(true)
-				assert.Equal(t, []string{"redis", "myproject-db-1"}, links)
-			})
-
-			t.Run("network mode", func(t *testing.T) {
-				t.Parallel()
-
-				t.Run("includes network mode dependencies", func(t *testing.T) {
-					t.Parallel()
-
-					container := MockContainer(
-						containerfixture.WithNetworkMode("container:other"),
-						containerfixture.WithLabels(map[string]string{"com.docker.compose.project": "myproject"}),
-					)
-					links, _ := container.Links(true)
-					assert.Contains(t, links, "other")
-					assert.NotContains(t, links, "myproject-other")
-				})
-
-				t.Run("includes the bare network mode container name", func(t *testing.T) {
-					t.Parallel()
-
-					// The network mode holds a real container name, including when
-					// that container belongs to another Compose project.
-					container := MockContainer(
-						containerfixture.WithNetworkMode("container:gluetun"),
-						containerfixture.WithLabels(map[string]string{"com.docker.compose.project": "qbittorrent"}),
-					)
-					links, _ := container.Links(true)
-					assert.ElementsMatch(t, []string{"gluetun"}, links)
-				})
-
-				t.Run("strips a leading slash from the network mode container name", func(t *testing.T) {
-					t.Parallel()
-
-					// Inspect rewrite stores container: plus the Docker name, which
-					// includes a leading slash.
-					container := MockContainer(
-						containerfixture.WithNetworkMode("container:/gluetun"),
-						containerfixture.WithLabels(map[string]string{"com.docker.compose.project": "qbittorrent"}),
-					)
-					links, _ := container.Links(true)
-					assert.ElementsMatch(t, []string{"gluetun"}, links)
-				})
-
-				t.Run("does not double-prefix an already project-qualified network mode name", func(t *testing.T) {
-					t.Parallel()
-
-					container := MockContainer(
-						containerfixture.WithNetworkMode("container:gluetun-vpn-1"),
-						containerfixture.WithLabels(map[string]string{"com.docker.compose.project": "gluetun"}),
-					)
-					links, _ := container.Links(true)
-					assert.ElementsMatch(t, []string{"gluetun-vpn-1"}, links)
-				})
-
-				t.Run("does not prefix a network mode container ID", func(t *testing.T) {
-					t.Parallel()
-
-					// Moby inspect stores container:<id> after create. Prefixing
-					// that ID with the dependent's project would never match.
-					const providerID = "25e75393800b5c450a6841212a3b92ed28fa35414a586dec9f2c8a520d4910c2"
-
-					container := MockContainer(
-						containerfixture.WithNetworkMode("container:"+providerID),
-						containerfixture.WithLabels(map[string]string{"com.docker.compose.project": "qbittorrent"}),
-					)
-					links, _ := container.Links(true)
-					assert.ElementsMatch(t, []string{providerID}, links)
-				})
-			})
-
-			t.Run("volumes-from", func(t *testing.T) {
-				t.Parallel()
-
-				t.Run("includes volumes-from container names without a project prefix", func(t *testing.T) {
-					t.Parallel()
-
-					container := MockContainer(
-						containerfixture.WithVolumesFrom([]string{"app:rw"}),
-						containerfixture.WithLabels(map[string]string{"com.docker.compose.project": "nextcloud"}),
-					)
-					links, _ := container.Links(true)
-					assert.ElementsMatch(t, []string{"app"}, links)
-				})
-
-				t.Run("includes volumes-from container IDs without a project prefix", func(t *testing.T) {
-					t.Parallel()
-
-					const appID = "9b738d6a78250d731816cc5020d8cfaf55e605cd510f4d4662688bd9a6c4e0c7"
-
-					container := MockContainer(
-						containerfixture.WithVolumesFrom([]string{appID}),
-						containerfixture.WithLabels(map[string]string{"com.docker.compose.project": "nextcloud"}),
-					)
-					links, _ := container.Links(true)
-					assert.ElementsMatch(t, []string{appID}, links)
-				})
-
-				t.Run("strips a leading slash from a volumes-from container name", func(t *testing.T) {
-					t.Parallel()
-
-					container := MockContainer(
-						containerfixture.WithVolumesFrom([]string{"/nextcloud-app:ro"}),
-					)
-					links, _ := container.Links(true)
-					assert.ElementsMatch(t, []string{"nextcloud-app"}, links)
-				})
-
-				t.Run("includes multiple volumes-from identities", func(t *testing.T) {
-					t.Parallel()
-
-					container := MockContainer(
-						containerfixture.WithVolumesFrom([]string{"app:rw", "db:ro"}),
-					)
-					links, _ := container.Links(true)
-					assert.ElementsMatch(t, []string{"app", "db"}, links)
-				})
-
-				t.Run("skips empty volumes-from specs", func(t *testing.T) {
-					t.Parallel()
-
-					container := MockContainer(
-						containerfixture.WithVolumesFrom([]string{"", "app:rw"}),
-					)
-					links, _ := container.Links(true)
-					assert.ElementsMatch(t, []string{"app"}, links)
-				})
-
-				t.Run("does not treat a non-mode colon suffix as a volumes-from mode", func(t *testing.T) {
-					t.Parallel()
-
-					container := MockContainer(
-						containerfixture.WithVolumesFrom([]string{"app:latest"}),
-					)
-					links, _ := container.Links(true)
-					assert.ElementsMatch(t, []string{"app:latest"}, links)
-				})
-
-				t.Run("includes volumes-from along with a watchtower depends-on label", func(t *testing.T) {
-					t.Parallel()
-
-					container := MockContainer(
-						containerfixture.WithLabels(map[string]string{
-							"com.centurylinklabs.watchtower.depends-on": "redis",
-						}),
-						containerfixture.WithVolumesFrom([]string{"app:rw"}),
-					)
-					links, _ := container.Links(true)
-					assert.Equal(t, []string{"redis", "app"}, links)
-				})
-
-				t.Run("includes volumes-from along with a compose depends_on label", func(t *testing.T) {
-					t.Parallel()
-
-					container := MockContainer(
-						containerfixture.WithLabels(map[string]string{
-							"com.docker.compose.depends_on": "postgres",
-						}),
-						containerfixture.WithVolumesFrom([]string{"app:rw"}),
-					)
-					links, _ := container.Links(true)
-					assert.Equal(t, []string{"postgres", "app"}, links)
-				})
-
-				t.Run("does not duplicate a volumes-from identity already listed by depends-on", func(t *testing.T) {
-					t.Parallel()
-
-					container := MockContainer(
-						containerfixture.WithLabels(map[string]string{
-							"com.centurylinklabs.watchtower.depends-on": "app",
-						}),
-						containerfixture.WithVolumesFrom([]string{"app:rw"}),
-					)
-					links, _ := container.Links(true)
-					assert.Equal(t, []string{"app"}, links)
-				})
-
-				t.Run("includes network mode and volumes-from identities together", func(t *testing.T) {
-					t.Parallel()
-
-					container := MockContainer(
-						containerfixture.WithNetworkMode("container:gluetun"),
-						containerfixture.WithVolumesFrom([]string{"app:rw"}),
-						containerfixture.WithLabels(map[string]string{"com.docker.compose.project": "qbittorrent"}),
-					)
-					links, _ := container.Links(true)
-					assert.ElementsMatch(t, []string{"gluetun", "app"}, links)
 				})
 			})
 		})
@@ -1740,16 +1480,15 @@ func TestContainerModel(t *testing.T) {
 	})
 }
 
-// TestContainer_Links_DoesNotLog verifies that reading a container's
-// dependencies writes no log entries, even at debug level. The dependency
-// graph logs each container's dependencies once per scan instead.
-func TestContainer_Links_DoesNotLog(t *testing.T) {
+// TestContainer_LabelLinks_DoesNotLog verifies that reading a container's
+// label dependencies doesn't write log entries, even at debug level. The
+// dependency graph logs each container's dependencies once per scan instead.
+func TestContainer_LabelLinks_DoesNotLog(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name                string
 		labels              map[string]string
-		networkMode         dockerContainer.NetworkMode
 		useComposeDependsOn bool
 		want                []string
 	}{
@@ -1767,12 +1506,6 @@ func TestContainer_Links_DoesNotLog(t *testing.T) {
 			useComposeDependsOn: true,
 			want:                []string{"shop-db"},
 		},
-		{
-			name:                "network mode",
-			networkMode:         "container:vpn",
-			useComposeDependsOn: true,
-			want:                []string{"vpn"},
-		},
 	}
 
 	for _, tt := range tests {
@@ -1783,91 +1516,16 @@ func TestContainer_Links_DoesNotLog(t *testing.T) {
 
 			log := zerolog.New(&out).Level(zerolog.DebugLevel)
 			c := NewContainer(&log, &dockerContainer.InspectResponse{
-				Name:       "/app",
-				Config:     &dockerContainer.Config{Labels: tt.labels},
-				HostConfig: &dockerContainer.HostConfig{NetworkMode: tt.networkMode},
-			}, nil)
-
-			// Measure only the Links call, not the container's creation.
-			out.Reset()
-
-			links, _ := c.Links(tt.useComposeDependsOn)
-			assert.Equal(t, tt.want, links)
-			assert.Empty(t, out.String())
-		})
-	}
-}
-
-// TestContainer_Links_HostConfigAlwaysCounts verifies that network mode and
-// legacy link targets are dependencies even when a depends-on label or a
-// Compose depends_on label names other dependencies, as volumes-from targets
-// are. Label dependencies come first and duplicates are dropped.
-func TestContainer_Links_HostConfigAlwaysCounts(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name                string
-		labels              map[string]string
-		networkMode         dockerContainer.NetworkMode
-		links               []string
-		volumesFrom         []string
-		useComposeDependsOn bool
-		want                []string
-	}{
-		{
-			name:        "depends-on label and network mode",
-			labels:      map[string]string{labels.DependsOn: "db"},
-			networkMode: "container:vpn",
-			want:        []string{"db", "vpn"},
-		},
-		{
-			name:   "depends-on label and legacy link",
-			labels: map[string]string{labels.DependsOn: "db"},
-			links:  []string{"/cache:/app/cache"},
-			want:   []string{"db", "cache"},
-		},
-		{
-			name:        "depends-on label, network mode, legacy link, and volumes-from",
-			labels:      map[string]string{labels.DependsOn: "db"},
-			networkMode: "container:vpn",
-			links:       []string{"/cache:/app/cache"},
-			volumesFrom: []string{"data:ro"},
-			want:        []string{"db", "cache", "vpn", "data"},
-		},
-		{
-			name: "compose depends_on label and network mode",
-			labels: map[string]string{
-				composeLabels.ComposeDependsOnLabel: "db:service_started:false",
-				composeLabels.ComposeProjectLabel:   "shop",
-			},
-			networkMode:         "container:vpn",
-			useComposeDependsOn: true,
-			want:                []string{"shop-db", "vpn"},
-		},
-		{
-			name:        "network mode naming a label dependency",
-			labels:      map[string]string{labels.DependsOn: "vpn"},
-			networkMode: "container:vpn",
-			want:        []string{"vpn"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			c := NewContainer(nil, &dockerContainer.InspectResponse{
 				Name:   "/app",
 				Config: &dockerContainer.Config{Labels: tt.labels},
-				HostConfig: &dockerContainer.HostConfig{
-					NetworkMode: tt.networkMode,
-					Links:       tt.links,
-					VolumesFrom: tt.volumesFrom,
-				},
 			}, nil)
 
-			links, _ := c.Links(tt.useComposeDependsOn)
+			// Measure the LabelLinks call, not the container's creation.
+			out.Reset()
+
+			links, _ := c.LabelLinks(tt.useComposeDependsOn)
 			assert.Equal(t, tt.want, links)
+			assert.Empty(t, out.String())
 		})
 	}
 }

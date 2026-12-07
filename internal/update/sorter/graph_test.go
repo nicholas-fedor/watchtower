@@ -212,8 +212,8 @@ func TestDependencyGraph_CycleMembersLinkSources(t *testing.T) {
 		{
 			name: "legacy links in a Compose project",
 			containers: deploy(
-				deployed{name: "stack-app-1", project: "stack", service: "app", number: "1", links: []string{"db:db"}},
-				deployed{name: "stack-db-1", project: "stack", service: "db", number: "1", links: []string{"app:app"}},
+				deployed{name: "stack-app-1", project: "stack", service: "app", number: "1", links: []string{"stack-db-1:db"}},
+				deployed{name: "stack-db-1", project: "stack", service: "db", number: "1", links: []string{"stack-app-1:app"}},
 			),
 			want: []string{"stack-app-1", "stack-db-1"},
 		},
@@ -348,17 +348,6 @@ func TestDependencyGraph_Subgraph(t *testing.T) {
 			alone:  []string{"app->vpn"},
 		},
 		{
-			name: "volumes-from by name outside the subset",
-			all: deploy(
-				deployed{name: "app", volumesFrom: []string{"data:ro"}},
-				deployed{name: "data"},
-				deployed{name: "data-1"},
-			),
-			subset: []string{"app", "data-1"},
-			want:   []string{},
-			alone:  []string{"app->data-1"},
-		},
-		{
 			name: "volumes-from by Docker ID outside the subset",
 			all: deploy(
 				deployed{name: "app", volumesFrom: []string{dockerID("data") + ":ro"}},
@@ -380,17 +369,6 @@ func TestDependencyGraph_Subgraph(t *testing.T) {
 			useComposeDependsOn: true,
 			want:                []string{"stack-web-1->stack-api-2"},
 			alone:               []string{"stack-web-1->stack-api-2"},
-		},
-		{
-			name: "legacy link outside the subset in a Compose project",
-			all: deploy(
-				deployed{name: "stack-app-1", project: "stack", service: "app", number: "1", links: []string{"stack-db:db"}},
-				deployed{name: "stack-db", project: "stack", service: "db"},
-				deployed{name: "stack-db-1", project: "stack", service: "db", number: "1"},
-			),
-			subset: []string{"stack-app-1", "stack-db-1"},
-			want:   []string{},
-			alone:  []string{"stack-app-1->stack-db-1"},
 		},
 	}
 
@@ -1249,6 +1227,59 @@ func TestDependencyGraph_HostConfigBesideLabels(t *testing.T) {
 			t.Parallel()
 
 			assert.ElementsMatch(t, tt.want, graphEdges(t, tt.containers, nil, tt.useComposeDependsOn))
+		})
+	}
+}
+
+// TestDependencyGraph_HostConfigNamesExactly verifies that a network mode,
+// legacy link or volumes-from that refers to a container that isn't listed
+// doesn't add an edge, even when a listed container has a replica or Compose
+// service of that name. Docker stores these as the full name or ID of the
+// container they use.
+func TestDependencyGraph_HostConfigNamesExactly(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		containers []*container.Container
+	}{
+		{
+			name: "legacy link beside a service of another project",
+			containers: deploy(
+				deployed{name: "app", links: []string{"/db:/app/db"}},
+				deployed{name: "other-db-1", project: "other", service: "db", number: "1"},
+			),
+		},
+		{
+			name: "legacy link from a Compose container beside a service of its own project",
+			containers: deploy(
+				deployed{name: "stack-app-1", project: "stack", service: "app", number: "1", links: []string{"/db:/stack-app-1/db"}},
+				deployed{name: "stack-db-1", project: "stack", service: "db", number: "1"},
+			),
+		},
+		{
+			name: "network mode beside a service of another project",
+			containers: deploy(
+				deployed{name: "app", networkMode: "container:vpn"},
+				deployed{name: "other-vpn-1", project: "other", service: "vpn", number: "1"},
+			),
+		},
+		{
+			name: "volumes-from beside a replica",
+			containers: deploy(
+				deployed{name: "app", volumesFrom: []string{"data:ro"}},
+				deployed{name: "data-1"},
+			),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			for _, useComposeDependsOn := range []bool{true, false} {
+				assert.Empty(t, graphEdges(t, tt.containers, nil, useComposeDependsOn))
+			}
 		})
 	}
 }

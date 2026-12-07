@@ -46,7 +46,7 @@ type linkResolver struct {
 //
 // Parameters:
 //   - c: The container whose link this is.
-//   - link: A normalized link from Container.Links.
+//   - link: A normalized entry of a depends-on label.
 //
 // Returns:
 //   - []string: Identifiers of the members the link names.
@@ -93,7 +93,7 @@ func (r *linkResolver) resolve(c *container.Container, link string) ([]string, *
 //
 // Parameters:
 //   - c: The container whose link this is.
-//   - link: A normalized link from Container.Links.
+//   - link: A normalized entry of a depends-on label.
 //   - keys: Identifiers of the members the link matches by replica or service
 //     name.
 //
