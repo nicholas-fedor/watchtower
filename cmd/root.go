@@ -696,8 +696,8 @@ func (p *process) runMain(processCtx context.Context, runCfg settings.RunConfig)
 		})
 	}
 
-	// If rolling restarts are enabled, validate that the containers being monitored for
-	// updates do not have linked dependencies.
+	// With rolling restarts, check that no monitored container has a
+	// dependency that rolling restarts can't handle.
 	if p.cfg.Update.RollingRestart {
 		err := update.ValidateRollingRestartDependencies(
 			p.log,

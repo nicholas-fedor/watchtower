@@ -19,10 +19,8 @@ import (
 	mockUpdate "github.com/nicholas-fedor/watchtower/internal/update/mocks"
 )
 
-// TestValidateRollingRestartDependencies verifies that rolling restarts are
-// rejected for a monitored container that depends on another container,
-// except the container whose network namespace it joins. It also checks that
-// the validation returns a failed listing's error.
+// TestValidateRollingRestartDependencies verifies which dependencies block
+// rolling restarts and that the validation returns a failed listing's error.
 func TestValidateRollingRestartDependencies(t *testing.T) {
 	t.Parallel()
 
@@ -50,6 +48,18 @@ func TestValidateRollingRestartDependencies(t *testing.T) {
 		composeLabels.ComposeServiceLabel:   "app",
 		composeLabels.ComposeDependsOnLabel: "vpn:service_started:false",
 	}, containerfixture.WithNetworkMode("container:proj-vpn-1"))
+
+	// The Compose services `db` and `web`, where `web` has a legacy link to
+	// `db`. Compose adds `db` to the depends_on of `web` for its link.
+	composeDB := dependencyContainer("proj-db-1", map[string]string{
+		composeLabels.ComposeProjectLabel: "proj",
+		composeLabels.ComposeServiceLabel: "db",
+	})
+	composeWeb := dependencyContainer("proj-web-1", map[string]string{
+		composeLabels.ComposeProjectLabel:   "proj",
+		composeLabels.ComposeServiceLabel:   "web",
+		composeLabels.ComposeDependsOnLabel: "db:service_started:false",
+	}, containerfixture.WithLinks([]string{"/proj-db-1:/proj-web-1/db"}))
 
 	// A container whose network mode names the container it joins by its
 	// full ID, as Docker stores it.
@@ -147,6 +157,19 @@ func TestValidateRollingRestartDependencies(t *testing.T) {
 			useComposeDependsOn: true,
 		},
 		{
+			name: "legacy link",
+			containers: []*container.Container{
+				dependencyContainer("db", nil),
+				dependencyContainer("app", nil, containerfixture.WithLinks([]string{"/db:/app/db"})),
+			},
+			useComposeDependsOn: true,
+		},
+		{
+			name:                "Compose legacy link",
+			containers:          []*container.Container{composeDB, composeWeb},
+			useComposeDependsOn: true,
+		},
+		{
 			name: "network mode and another dependency",
 			containers: []*container.Container{
 				dependencyContainer("vpn", nil),
@@ -180,8 +203,16 @@ func TestValidateRollingRestartDependencies(t *testing.T) {
 				dependencyContainer("db", nil),
 				dependencyContainer("app", nil, containerfixture.WithLinks([]string{"/db:/app/db"})),
 			},
+			filter: func(c filters.FilterableContainer) bool { return c.Name() == "app" },
+		},
+		{
+			name: "volumes-from source the filter leaves out",
+			containers: []*container.Container{
+				dependencyContainer("data", nil),
+				dependencyContainer("app", nil, containerfixture.WithVolumesFrom([]string{"data"})),
+			},
 			filter:  func(c filters.FilterableContainer) bool { return c.Name() == "app" },
-			wantErr: `"app" depends on [db]`,
+			wantErr: `"app" depends on [data]`,
 		},
 		{
 			name: "dependency of a container the filter leaves out",
