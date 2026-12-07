@@ -70,7 +70,7 @@ An unscoped instance:
 - Removes only other unscoped instances
 
 !!! Tip
-    Unscoped and scoped instances can run on the same host, since each leaves the other's containers alone apart from the containers that join the network of one it recreates.
+    Unscoped and scoped instances can run on the same host, since each leaves the other's containers alone apart from the containers that join the network of one it recreates or have a legacy link to one.
 
 ### Example: Unscoped Instance
 

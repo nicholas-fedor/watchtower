@@ -16,7 +16,7 @@ Watchtower addresses this by:
 - Restarting the dependents of an updated container with the images and anonymous volumes they already have
 - Recreating the containers that join a recreated container's network, and those with a legacy link to it, against the new container
 - Replacing its own container through a self-update when that container shares a recreated container's network and Watchtower connects to Docker through a local socket, as [Watchtower in Another Container's Network](#watchtower-in-another-containers-network) describes
-- Leaving a container in place while a job run, a no-restart build, or a Watchtower container that is not recreated shares its network or links to it
+- Leaving a container in place while a running job run, no-restart build, or Watchtower container that is not recreated shares its network or links to it
 - Ignoring dependencies on unmonitored containers
 
 ## Configuration
