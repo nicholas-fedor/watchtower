@@ -57,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update golang.org/x/exp digest to 7640f1e by @renovate[bot] in [#4196](https://github.com/nicholas-fedor/watchtower/pull/4196)
 - Update opentelemetry-go-contrib monorepo to v0.73.0 by @renovate[bot] in [#4186](https://github.com/nicholas-fedor/watchtower/pull/4186)
 - Update golang.org/x/tools digest to 6342a7e by @renovate[bot] in [#4185](https://github.com/nicholas-fedor/watchtower/pull/4185)
 - Update module golang.org/x/crypto to v0.60.0 by @renovate[bot] in [#4179](https://github.com/nicholas-fedor/watchtower/pull/4179)
