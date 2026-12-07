@@ -42,9 +42,10 @@ type Container struct {
 	// LinkedToRestarting reports whether the container restarts because a
 	// container it depends on restarts.
 	LinkedToRestarting bool
-	// Rebinding reports whether the container is recreated only to join the
-	// network namespace of a container that is recreated. A rebound container
-	// keeps its image and its running state and runs no lifecycle hooks.
+	// Rebinding reports whether Watchtower recreates the container without an
+	// update, to bind it to a recreated container whose network it joins or
+	// that it has a legacy link to. A rebound container keeps its image and
+	// its running state and doesn't run lifecycle hooks.
 	Rebinding bool
 	// Stale reports whether the container's image is out of date and the
 	// container is to be updated.
@@ -179,8 +180,9 @@ func (c *Container) SetLinkedToRestarting(value bool) {
 	c.LinkedToRestarting = value
 }
 
-// IsRebinding reports whether the container is recreated only to join the
-// network namespace of a container that is recreated.
+// IsRebinding reports whether Watchtower recreates the container without an
+// update, to bind it to a recreated container whose network it joins or that
+// it has a legacy link to.
 //
 // Returns:
 //   - bool: True when the container is to be rebound.
@@ -191,8 +193,9 @@ func (c *Container) IsRebinding() bool {
 	return c.Rebinding
 }
 
-// SetRebinding sets whether the container is recreated only to join the
-// network namespace of a container that is recreated.
+// SetRebinding sets whether Watchtower recreates the container without an
+// update, to bind it to a recreated container whose network it joins or that
+// it has a legacy link to.
 //
 // Parameters:
 //   - value: New state value.

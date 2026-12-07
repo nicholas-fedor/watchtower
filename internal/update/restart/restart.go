@@ -169,13 +169,13 @@ func Run(
 //
 // It processes containers sequentially in forward order, stopping and restarting each as needed,
 // collecting cleaned image info for stale containers only to ensure proper cleanup.
-// A container is stopped and recreated with the rest of its span, the later
-// containers that join its network namespace and the containers placed
-// between them. A span stops as a restart that is not rolling does, which
-// stops each joiner before the container it joins. Watchtower removes the old
-// containers of a span after every replacement in the span has started and
-// finished its health wait. A canceled update leaves each member of a span
-// either replaced or untouched.
+// Watchtower stops and recreates each container together with the rest of
+// its span. A span also takes in the later containers that need one of its
+// containers, with the containers placed between them. It stops the way a
+// restart that isn't rolling does, each container before the containers it
+// needs. Watchtower removes the old containers of a span after every
+// replacement in the span has started and finished its health wait. A
+// canceled update leaves each member of a span either replaced or untouched.
 // The function checks for context cancellation at the start of each iteration to enable
 // prompt exit when the context is canceled.
 //
@@ -389,9 +389,9 @@ func recordReplacement(
 // network namespace gets its replacement before they stop, which leaves them
 // in place when that replacement fails. A container whose host config refers
 // to a container earlier in the list stops after its rebound containers
-// instead. When a container that Watchtower could not stop still joins a
-// group, Watchtower leaves the group untouched. Its first container fails and
-// Watchtower skips the rest.
+// instead. When a container that Watchtower could not stop still needs a
+// member of a group, Watchtower leaves the group untouched. Its first
+// container fails and Watchtower skips the rest.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeouts.
@@ -431,10 +431,10 @@ func stopContainersInReversedOrder(
 			return failed, stepped
 		}
 
-		// A container after the group that could not be stopped still joins
-		// a member, so stopping that member would cut its network. The group
-		// stays as it is, and its head then holds the namespace it joins in
-		// turn.
+		// A container after the group that Watchtower could not stop still
+		// needs a member. Replacing that member would leave it bound to the
+		// removed copy. Watchtower leaves the group unchanged, and its head
+		// keeps the containers it needs in place too.
 		later := containers[start+len(group):]
 
 		held := slices.IndexFunc(later, func(c *container.Container) bool {
@@ -459,9 +459,8 @@ func stopContainersInReversedOrder(
 // failed when a later phase skips it. Each failure is logged once at error
 // level with the container, its image and the error. That line is the
 // failure's only report to notifications. It is "Could not update container"
-// for a container the update recreates. A rebound container, which may be one
-// the session does not monitor, gets "Could not reconnect container to the
-// network of a recreated container".
+// for a container the update recreates. A rebound container, monitored or
+// not, logs "Could not reconnect container to a recreated container" instead.
 //
 // Parameters:
 //   - log: Process logger.
@@ -1005,9 +1004,9 @@ func replaceWatchtower(
 //
 // A container that stepped aside in the stop phase needs recreating. So does
 // Watchtower's own container, which the stop phase leaves running for its
-// self-update to replace. A rebound Watchtower container whose network
-// container is in the restart list should wait until that container's
-// replacement runs. One that joins a container Compose already recreated
+// self-update to replace. A rebound Watchtower container that needs a
+// container in the restart list should wait until that container's
+// replacement runs. One that needs a container Compose already recreated
 // should not.
 //
 // Parameters:
@@ -1033,9 +1032,9 @@ func shouldRecreate(c *container.Container, wasStopped bool, containers, restart
 	}
 
 	// The self-update of a rebound Watchtower container whose network
-	// container did not restart would rejoin the same namespace or fail to
-	// find that container.
-	return slices.ContainsFunc(restarted, c.JoinsNetworkOf) || !slices.ContainsFunc(containers, c.JoinsNetworkOf)
+	// container or link target did not restart would bind to the old
+	// container or fail to find it.
+	return slices.ContainsFunc(restarted, c.NeedsRunning) || !slices.ContainsFunc(containers, c.NeedsRunning)
 }
 
 // replacementRuns reports whether a container the restart phase recreated
@@ -1061,9 +1060,9 @@ func replacementRuns(c *container.Container, config updateParams.Params, err err
 // runsUpdateHooks reports whether a container's pre- and post-update hooks
 // run.
 //
-// A rebound container rejoins a recreated network namespace without changing
-// itself, so its hooks do not run. A container linked to a restarting one runs
-// them, since a container it depends on changed.
+// Watchtower recreates a rebound container against a container it needs
+// without changing it, so its hooks do not run. A container linked to a
+// restarting one runs them, since a container it depends on changed.
 //
 // Parameters:
 //   - c: The container being restarted.

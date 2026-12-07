@@ -123,18 +123,20 @@ func Reconcile(
 	return restart
 }
 
-// Rebind marks the containers that join the network namespace of a container
-// in plan as rebinding and returns plan with them placed in it. A container of
-// plan that joins another's namespace moves behind that container too.
+// Rebind marks the containers that can't start without a container of the
+// plan as rebinding and returns the plan with them placed in it. Such a
+// container joins the other's network namespace or has a legacy link to it. A
+// container of the plan that joins another's namespace moves behind that
+// container too.
 //
 // A container is rebound whether it is running or stopped, including one that
-// is monitor-only or not monitored. So is a container that joins a rebound
+// is monitor-only or not monitored. So is a container that needs a rebound
 // container. Runs of Docker Engine jobs, excluded containers, and containers
 // already in plan are never rebound. The only Watchtower container rebound is
 // the one the session's self-update replaces, when the session connects to the
-// Docker daemon through a local socket. A container that joins a
-// Watchtower container is never rebound, since the self-update replaces that
-// container after this process hands over. [sorter.DependencyGraph.PlaceRebound]
+// Docker daemon through a local socket. A container that needs a Watchtower
+// container is never rebound, since the self-update replaces that container
+// after this process hands over. [sorter.DependencyGraph.PlaceRebound]
 // describes where the containers go.
 //
 // Parameters:
@@ -155,19 +157,19 @@ func Rebind(
 	params updateParams.Params,
 	excluded map[container.ContainerID]struct{},
 ) []*container.Container {
-	joiners, rebound := markRebound(log, plan, candidates, params, excluded)
+	rebound := markRebound(log, plan, candidates, params, excluded)
 
-	return graph.PlaceRebound(plan, rebound, joiners)
+	return graph.PlaceRebound(plan, rebound)
 }
 
 // ExcludeHeld separates the held containers from the restart plan and returns
 // both.
 //
 // A container is held while a running container outside the plan joins its
-// network namespace. A paused or restarting joiner counts as running. A
-// container that leaves the plan counts as outside it and also holds the
-// containers it depends on, since it would keep using their removed
-// instances.
+// network namespace or has a legacy link to it. A paused or restarting
+// dependent counts as running. A container that leaves the plan counts as
+// outside it and also holds the containers it depends on, since it would keep
+// using their removed instances.
 //
 // Parameters:
 //   - graph: The scan's dependency graph.
@@ -189,12 +191,12 @@ func ExcludeHeld(
 		inPlan[c.ID()] = true
 	}
 
-	// The queue holds the running joiners outside the plan, then each
-	// container that leaves the plan.
+	// The queue starts with the running containers outside the plan, and
+	// each container that leaves the plan joins it.
 	var queue []*container.Container
 
 	for _, c := range candidates {
-		if !inPlan[c.ID()] && c.NetworkContainer() != "" && (c.IsRunning() || c.IsRestarting()) {
+		if !inPlan[c.ID()] && c.NeedsOthersRunning() && (c.IsRunning() || c.IsRestarting()) {
 			queue = append(queue, c)
 		}
 	}
@@ -214,13 +216,13 @@ func ExcludeHeld(
 			}
 
 			switch {
-			case holds && out.JoinsNetworkOf(c),
+			case holds && out.NeedsRunning(c),
 				left && graph.DependsOn(out, c):
 				if !c.IsRebinding() {
 					held = append(held, Held{Container: c, Dependent: out})
 				}
-			case left && c.IsRebinding() && c.JoinsNetworkOf(out):
-				// A rebinding container leaves with the container it joins,
+			case left && c.IsRebinding() && c.NeedsRunning(out):
+				// A rebinding container leaves with the container it needs,
 				// since it rebinds only to that container.
 			default:
 				continue
@@ -253,7 +255,7 @@ func ExcludeHeld(
 //   - excluded: Container IDs that must not restart, such as cycle members.
 //   - notRecreated: Container IDs that are neither recreated nor rebound,
 //     such as the session's no-restart builds.
-//   - candidates: Containers that may join one that restarts, including
+//   - candidates: Containers that may need one that restarts, including
 //     those that restart.
 //
 // Returns:
@@ -272,8 +274,8 @@ func Hold(
 	var held []Held
 
 	// Each pass plans the restarts and rebinds without the containers held so
-	// far, then holds any that a joiner outside the plan keeps in place. The
-	// loop ends when a pass holds nothing new.
+	// far, then adds the containers that a dependent outside the plan keeps in
+	// place. The loop ends when a pass adds none.
 	for {
 		// Held containers and those not recreated are neither restarted nor
 		// rebound. Cycle members are rebound but do not restart.
@@ -318,15 +320,15 @@ func Hold(
 	}
 }
 
-// markRebound marks the candidates that join the network namespace of a
-// container in plan, directly or through other marked candidates, as
-// rebinding.
+// markRebound marks the candidates that can't start without a container in
+// plan, directly or through other marked candidates, as rebinding.
 //
 // Every container of plan and every marked candidate that joins one of these
 // containers names it by name in its network mode afterwards.
 //
-// Each marked candidate's network mode is set to name the container it joins,
-// so that its replacement joins that container's replacement.
+// Each marked candidate that joins a container's namespace has its network
+// mode set to name that container, so that its replacement joins that
+// container's replacement. Docker stores a legacy link by name already.
 //
 // Parameters:
 //   - log: Process logger.
@@ -336,22 +338,18 @@ func Hold(
 //   - excluded: Container IDs that must not be rebound.
 //
 // Returns:
-//   - map[container.ContainerID][]*container.Container: For each container,
-//     the marked candidates that join its namespace, in candidate order.
 //   - []*container.Container: The marked candidates.
 func markRebound(
 	log *zerolog.Logger,
 	plan, candidates []*container.Container,
 	params updateParams.Params,
 	excluded map[container.ContainerID]struct{},
-) (map[container.ContainerID][]*container.Container, []*container.Container) {
+) []*container.Container {
 	// The plan's containers are never marked.
 	seen := make(map[container.ContainerID]bool, len(plan))
 	for _, c := range plan {
 		seen[c.ID()] = true
 	}
-
-	joiners := make(map[container.ContainerID][]*container.Container)
 
 	// Docker stores a network mode that names another container by that
 	// container's ID. A container that joins a recreated container's
@@ -375,39 +373,38 @@ func markRebound(
 			continue
 		}
 
-		// A container of plan that joins the provider is recreated after it
-		// too, so its network mode must name the provider rather than the
-		// ID the replacement makes stale.
-		for _, c := range plan {
-			if c.JoinsNetworkOf(provider) {
-				c.SetNetworkContainer(provider.Name())
-			}
-		}
-
 		// The session never recreates another Watchtower instance. It
 		// rebinds its own container only through the self-update, which
 		// replaces that container after the others.
 		for _, c := range candidates {
 			_, skip := excluded[c.ID()]
 			if skip || seen[c.ID()] || (c.IsWatchtower() && (!rebindsOwn || !params.SelfUpdates(c))) || c.IsJobRun() ||
-				!c.JoinsNetworkOf(provider) {
+				!c.NeedsRunning(provider) {
 				continue
 			}
 
 			seen[c.ID()] = true
 			c.SetRebinding(true)
 
-			c.SetNetworkContainer(provider.Name())
-
 			log.Debug().
 				Str("container", c.Name()).
-				Str("network_container", provider.Name()).
-				Msg("Marked container for rebinding to a recreated network container")
+				Str("needs", provider.Name()).
+				Msg("Marked container for rebinding to a recreated container")
 
-			joiners[provider.ID()] = append(joiners[provider.ID()], c)
 			providers = append(providers, c)
+		}
+
+		// Watchtower recreates a container of the plan or a marked candidate
+		// that joins the provider after the provider. Its network mode then
+		// refers to the provider by name, because the replacement makes the
+		// provider's ID stale. A candidate marked earlier through a legacy
+		// link can join the provider too.
+		for _, c := range providers {
+			if c.JoinsNetworkOf(provider) {
+				c.SetNetworkContainer(provider.Name())
+			}
 		}
 	}
 
-	return joiners, providers[len(plan):]
+	return providers[len(plan):]
 }

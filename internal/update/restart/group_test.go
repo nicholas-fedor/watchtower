@@ -85,9 +85,10 @@ func TestNetworkGroups(t *testing.T) {
 }
 
 // TestRollingSpans verifies the spans a rolling restart replaces together. A
-// later group with a container that joins one in the span extends the span
-// through itself, taking in the groups between them, while each group stays
-// whole. A Watchtower container never extends a span, since it restarts last.
+// later group with a container that joins the network of one in the span or
+// has a legacy link to it extends the span through itself, taking in the
+// groups between them, without splitting a group. A Watchtower container never
+// extends a span, since it restarts last.
 func TestRollingSpans(t *testing.T) {
 	t.Parallel()
 
@@ -97,6 +98,8 @@ func TestRollingSpans(t *testing.T) {
 	app := modelfixture.Container(containerfixture.WithName("/app"), containerfixture.WithID("app-id"),
 		containerfixture.WithNetworkMode("container:vpn"))
 	other := modelfixture.Container(containerfixture.WithName("/other"), containerfixture.WithID("other-id"))
+	reader := modelfixture.Container(containerfixture.WithName("/reader"), containerfixture.WithID("reader-id"),
+		containerfixture.WithLinks([]string{"/vpn:/reader/vpn"}))
 	watchtower := modelfixture.Container(containerfixture.WithName("/watchtower"), containerfixture.WithID("watchtower-id"),
 		containerfixture.WithNetworkMode("container:vpn"),
 		containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"}))
@@ -115,6 +118,11 @@ func TestRollingSpans(t *testing.T) {
 			name:       "a joiner placed after another group",
 			containers: []*container.Container{vpn, db, observer, app, other},
 			want:       [][]*container.Container{{vpn, db, observer, app}, {other}},
+		},
+		{
+			name:       "a legacy-link dependent placed after another group",
+			containers: []*container.Container{vpn, other, reader},
+			want:       [][]*container.Container{{vpn, other, reader}},
 		},
 		{
 			name:       "a Watchtower container that joins",
@@ -773,6 +781,40 @@ func TestStopContainersInReversedOrder_mergedGroupHeld(t *testing.T) {
 	assert.True(t, isSkip(failed[r.ID()]))
 }
 
+// TestStopContainersInReversedOrder_linkDependentHeld verifies that a rebound
+// container with a legacy link to db, which forms a group of its own and
+// fails to stop, keeps db in place. Replacing db would leave it linked to the
+// removed copy. The strict mock fails on any call for db.
+func TestStopContainersInReversedOrder_linkDependentHeld(t *testing.T) {
+	t.Parallel()
+
+	running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
+	db := modelfixture.Container(containerfixture.WithName("/db"), containerfixture.WithID("db-id"), running)
+	db.SetStale(true)
+
+	reader := modelfixture.Container(containerfixture.WithName("/reader"), containerfixture.WithID("reader-id"),
+		containerfixture.WithLinks([]string{"/db:/reader/db"}), running)
+	reader.SetRebinding(true)
+
+	stopErr := errors.New("stop failed")
+
+	client := mockRestart.NewMockClient(t)
+	client.EXPECT().SnapshotCopyFiles(mock.Anything, reader).Return(nil).Maybe()
+	client.EXPECT().DiscardCopyFiles(reader.ID()).Return().Maybe()
+	mock.InOrder(
+		client.EXPECT().StopContainer(mock.Anything, reader, mock.Anything).Return(stopErr).Once(),
+		client.EXPECT().StartContainerByID(mock.Anything, reader.ID()).Return(nil).Once(),
+	)
+
+	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
+		[]*container.Container{db, reader}, client, updateParams.Params{})
+
+	assert.Empty(t, stepped)
+	require.ErrorIs(t, failed[db.ID()], errRebindNotStopped)
+	require.ErrorContains(t, failed[db.ID()], "reader: stop failed")
+	require.ErrorIs(t, failed[reader.ID()], errGroupKept)
+}
+
 // TestStopContainersInReversedOrder_mergedGroupCanceled verifies that a stop
 // already begun runs to its end when the update is canceled, since Docker
 // finishes it anyway, and that the container then steps aside. Watchtower
@@ -1021,28 +1063,16 @@ func TestRun_restoresFailedReplacement(t *testing.T) {
 				client.EXPECT().RemoveContainer(mock.Anything, app).Return(nil).Once(),
 			}
 
-			// Because a legacy link does not join a network namespace, a
-			// rolling restart restores db before it creates the replacement
-			// for app against the restored db and stops app. A restart
-			// that is not rolling stops app first and creates its
-			// replacement after the restore of db.
-			if rolling {
-				mock.InOrder(slices.Concat(
-					dbCalls,
-					[]*mock.Call{expectEarlyCreate(client, app, "new-app")},
-					expectStepAside(client, app),
-					[]*mock.Call{expectPlaced(client, app, "new-app")},
-					appStarts,
-				)...)
-			} else {
-				mock.InOrder(slices.Concat(
-					expectStepAside(client, app),
-					dbCalls,
-					[]*mock.Call{client.EXPECT().CreateContainer(mock.Anything, app, "app").
-						Return(container.ContainerID("new-app"), nil).Once()},
-					appStarts,
-				)...)
-			}
+			// The legacy link keeps app in the span of db. Both restart
+			// modes stop app first and create its replacement after the
+			// restore of db.
+			mock.InOrder(slices.Concat(
+				expectStepAside(client, app),
+				dbCalls,
+				[]*mock.Call{client.EXPECT().CreateContainer(mock.Anything, app, "app").
+					Return(container.ContainerID("new-app"), nil).Once()},
+				appStarts,
+			)...)
 
 			progress := state.Progress{}
 			progress.AddScanned(newTestLogger(t), db, "new-image", updateParams.Params{})

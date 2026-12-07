@@ -69,10 +69,10 @@ const (
 	// ContainerUpdateFailed is logged when a container's stop, recreation or
 	// pre-update command fails while it is being updated.
 	ContainerUpdateFailed = "Could not update container"
-	// ContainerRebindFailed is logged when a container that joins the network
-	// namespace of a recreated container cannot be recreated to join the new
-	// one.
-	ContainerRebindFailed = "Could not reconnect container to the network of a recreated container"
+	// ContainerRebindFailed reports a container that Watchtower can't recreate
+	// against a recreated container whose network it joins or that it has a
+	// legacy link to.
+	ContainerRebindFailed = "Could not reconnect container to a recreated container"
 	// ComposeContainerUninspected is logged when a container that a Compose
 	// apply created cannot be inspected to check whether it joins the network
 	// namespace of a container that is recreated.

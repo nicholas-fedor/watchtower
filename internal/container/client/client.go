@@ -594,13 +594,13 @@ func (c *Client) ListContainersNamed(ctx context.Context, pattern string) ([]*co
 	return inspectListedContainers(c.logger(), ctx, c.api, listOptions, nil)
 }
 
-// ListNetworkDependents returns the containers that join another container's
-// network namespace, apart from those the caller listed.
+// ListDependents returns the containers that join another container's
+// network namespace or have a legacy link to another container, apart from
+// those the caller listed.
 //
-// It leaves out a container the daemon is removing or failed to remove. Only
-// the containers in another container's namespace are inspected, along with
-// those the list reports without a network mode, as Podman before version 6
-// lists every container.
+// It leaves out a container the daemon is removing or failed to remove. It
+// inspects those dependents and the containers the list reports without a
+// network mode, as Podman before version 6 lists every container.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -610,7 +610,7 @@ func (c *Client) ListContainersNamed(ctx context.Context, pattern string) ([]*co
 //   - []*container.Container: The dependents, in list order.
 //   - error: Non-nil if listing or an inspect fails for a reason other than
 //     the container being gone.
-func (c *Client) ListNetworkDependents(
+func (c *Client) ListDependents(
 	ctx context.Context,
 	listed []*container.Container,
 ) ([]*container.Container, error) {
@@ -627,10 +627,33 @@ func (c *Client) ListNetworkDependents(
 		return nil, fmt.Errorf("%w: %w", errListContainersFailed, err)
 	}
 
+	// The list leaves out legacy links, but Docker names a link's target
+	// /PARENT/ALIAS for each container that links to it, as the Engine API
+	// documents for the names of a listed container.
+	linkParents := make(map[string]bool)
+
+	for _, summary := range all.Items {
+		for _, name := range summary.Names {
+			parent, alias, found := strings.Cut(container.NormalizeContainerName(name), "/")
+			if found && !strings.Contains(alias, "/") {
+				linkParents[parent] = true
+			}
+		}
+	}
+
 	candidates := make([]dockerContainer.Summary, 0, len(all.Items))
 
 	for _, summary := range all.Items {
 		if listedIDs[container.ContainerID(summary.ID)] || container.IsRemovalState(summary.State) {
+			continue
+		}
+
+		linksTo := slices.ContainsFunc(summary.Names, func(name string) bool {
+			return linkParents[container.NormalizeContainerName(name)]
+		})
+		if linksTo {
+			candidates = append(candidates, summary)
+
 			continue
 		}
 
@@ -665,7 +688,7 @@ func (c *Client) ListNetworkDependents(
 	}
 
 	return slices.DeleteFunc(dependents, func(dependent *container.Container) bool {
-		return dependent.NetworkContainer() == ""
+		return !dependent.NeedsOthersRunning()
 	}), nil
 }
 

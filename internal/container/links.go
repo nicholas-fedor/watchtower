@@ -145,6 +145,16 @@ func (c *Container) NeedsRunning(other *Container) bool {
 	return slices.ContainsFunc(startReferences(c), other.isNamed)
 }
 
+// NeedsOthersRunning reports whether the container can't start without some
+// other container running.
+//
+// Returns:
+//   - bool: True when the container joins another container's network
+//     namespace or has a legacy link.
+func (c *Container) NeedsOthersRunning() bool {
+	return len(startReferences(c)) > 0
+}
+
 // CreateConfigTargets returns the containers of others that c's host config
 // names.
 //

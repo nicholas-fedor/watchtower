@@ -844,11 +844,11 @@ func TestUpdate_StopDuringRestartPlanKeepsTheChecks(t *testing.T) {
 	client.EXPECT().IsContainerStale(mock.Anything, app, mock.Anything).
 		Return(true, container.ImageID("sha256:new"), "", nil).Once()
 	client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Once()
-	client.EXPECT().ListNetworkDependents(mock.Anything, mock.Anything).RunAndReturn(
+	client.EXPECT().ListDependents(mock.Anything, mock.Anything).RunAndReturn(
 		func(ctx context.Context, _ []*container.Container) ([]*container.Container, error) {
 			cancel(errStop)
 
-			return nil, fmt.Errorf("list network dependents: %w", context.Cause(ctx))
+			return nil, fmt.Errorf("list dependents: %w", context.Cause(ctx))
 		},
 	).Once()
 

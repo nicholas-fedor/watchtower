@@ -1863,9 +1863,10 @@ func TestListLabeledContainers(t *testing.T) {
 	assert.Equal(t, fixtureStopped.id, labeled[1].ID())
 }
 
-// TestListNetworkDependents verifies which containers the listing returns as
-// network dependents.
-func TestListNetworkDependents(t *testing.T) {
+// TestListDependents verifies which containers the listing returns as
+// dependents: those that join another container's network namespace and
+// those with a legacy link to another container.
+func TestListDependents(t *testing.T) {
 	t.Parallel()
 
 	joinsSupplier := "container:" + string(fixtureNetSupplier.id)
@@ -1903,7 +1904,7 @@ func TestListNetworkDependents(t *testing.T) {
 
 				client := &Client{log: newTestLogger(t), api: api}
 
-				got, err := client.ListNetworkDependents(t.Context(), listed)
+				got, err := client.ListDependents(t.Context(), listed)
 				require.NoError(t, err)
 				require.Len(t, got, 1)
 				assert.Equal(t, fixtureNetConsumer.id, got[0].ID())
@@ -1927,7 +1928,7 @@ func TestListNetworkDependents(t *testing.T) {
 
 		client := &Client{log: newTestLogger(t), api: api}
 
-		got, err := client.ListNetworkDependents(t.Context(), nil)
+		got, err := client.ListDependents(t.Context(), nil)
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
@@ -1949,10 +1950,49 @@ func TestListNetworkDependents(t *testing.T) {
 
 		client := &Client{log: newTestLogger(t), api: api}
 
-		got, err := client.ListNetworkDependents(t.Context(), nil)
+		got, err := client.ListDependents(t.Context(), nil)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Equal(t, fixtureNetConsumer.id, got[0].ID())
+	})
+
+	// Docker names a link's target /PARENT/ALIAS for each container that
+	// links to it. A deeper name repeats a link the target also lists under
+	// the parent's own name, and the listing doesn't read a parent from it.
+	// The strict mock fails on an inspect of any container but the
+	// dependent.
+	t.Run("finds a legacy-link dependent through its target's names", func(t *testing.T) {
+		t.Parallel()
+
+		target := networkSummary("db-id", "default", dockerContainer.StateRunning)
+		target.Names = []string{"/db", "/reader/database", "/web/frontend/db"}
+
+		dependent := networkSummary("reader-id", "default", dockerContainer.StateExited)
+		dependent.Names = []string{"/reader"}
+
+		web := networkSummary("web-id", "default", dockerContainer.StateExited)
+		web.Names = []string{"/web"}
+
+		api := newDockerAPI(t)
+		api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).
+			Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{target, dependent, web}}, nil).Once()
+		expectInspect(api, "reader-id", dockerContainer.InspectResponse{
+			ID:         "reader-id",
+			Name:       "/reader",
+			State:      &dockerContainer.State{Status: dockerContainer.StateExited},
+			HostConfig: &dockerContainer.HostConfig{NetworkMode: "default", Links: []string{"/db:/reader/database"}},
+		}, nil)
+		api.EXPECT().ImageInspect(mock.Anything, "").
+			Return(dockerClient.ImageInspectResult{}, notFoundError("no such image")).Once()
+
+		client := &Client{log: newTestLogger(t), api: api}
+
+		got, err := client.ListDependents(t.Context(), []*container.Container{
+			modelfixture.Container(containerfixture.WithID("db-id")),
+		})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, container.ContainerID("reader-id"), got[0].ID())
 	})
 
 	t.Run("failed listing", func(t *testing.T) {
@@ -1964,7 +2004,7 @@ func TestListNetworkDependents(t *testing.T) {
 
 		client := &Client{log: newTestLogger(t), api: api}
 
-		_, err := client.ListNetworkDependents(t.Context(), nil)
+		_, err := client.ListDependents(t.Context(), nil)
 		require.ErrorIs(t, err, errListContainersFailed)
 	})
 
@@ -1988,7 +2028,7 @@ func TestListNetworkDependents(t *testing.T) {
 
 		client := &Client{log: newTestLogger(t), api: api}
 
-		_, err := client.ListNetworkDependents(t.Context(), nil)
+		_, err := client.ListDependents(t.Context(), nil)
 		require.ErrorIs(t, err, errListContainersFailed)
 		require.ErrorIs(t, err, inspectErr)
 	})

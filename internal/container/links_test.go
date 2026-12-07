@@ -191,6 +191,18 @@ func TestContainer_NeedsRunning(t *testing.T) {
 	}
 }
 
+// TestContainer_NeedsOthersRunning verifies that a container needs another
+// one running when it joins another's network or has a legacy link, but not
+// for a volumes-from source or its own network.
+func TestContainer_NeedsOthersRunning(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, MockContainer(containerfixture.WithNetworkMode("container:db")).NeedsOthersRunning())
+	assert.True(t, MockContainer(containerfixture.WithLinks([]string{"/db:/app/db"})).NeedsOthersRunning())
+	assert.False(t, MockContainer(containerfixture.WithVolumesFrom([]string{"db"})).NeedsOthersRunning())
+	assert.False(t, MockContainer(containerfixture.WithNetworkMode("bridge")).NeedsOthersRunning())
+}
+
 // TestContainer_ResolvConfPath verifies that a container reports the host
 // path of its resolv.conf, and an empty path when the inspect data has none.
 func TestContainer_ResolvConfPath(t *testing.T) {

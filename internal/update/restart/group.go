@@ -16,11 +16,11 @@ import (
 
 // Errors for replacing a container that others join.
 var (
-	// errRebindNotStopped indicates that a container joining another's network namespace could not be stopped.
-	errRebindNotStopped = errors.New("could not stop a container that joins its network")
-	// errGroupKept indicates that a container was left as it was because the container whose network its group
-	// joins was not replaced.
-	errGroupKept = errors.New("left in place with the container whose network its group joins")
+	// errRebindNotStopped indicates that Watchtower could not stop a container that needs another container to start.
+	errRebindNotStopped = errors.New("could not stop a container that needs it")
+	// errGroupKept indicates that Watchtower left a rebound container in place because a container it needs stays in
+	// place.
+	errGroupKept = errors.New("left in place with the container it needs")
 )
 
 // networkGroups splits containers in restart order into groups.
@@ -78,11 +78,12 @@ func networkGroups(containers []*container.Container) [][]*container.Container {
 // restart replaces together.
 //
 // Each span starts with a network group and runs through the last later
-// group with a container that joins the network namespace of a container in
-// the span, together with the groups in between. So a monitored container
-// stops before the container it joins is removed, while each group keeps its
-// own replacement. Watchtower's own containers never extend a span, since
-// they restart last.
+// group with a container that can't start without a container in the span,
+// together with the groups between them. Such a container joins that
+// container's network namespace or has a legacy link to it. It then stops
+// before Watchtower removes the container it needs, while each group still
+// gets a replacement of its own. Watchtower's own containers never extend a
+// span, since they restart last.
 //
 // Parameters:
 //   - containers: Containers in restart order.
@@ -98,14 +99,14 @@ func rollingSpans(containers []*container.Container) [][]*container.Container {
 		next := first + 1
 
 		// A later group extends the span through itself when one of its
-		// containers joins a container already in the span.
+		// containers needs a container already in the span.
 		for i, groupEnd := next, end; i < len(groups); i++ {
 			groupEnd += len(groups[i])
 
-			joins := slices.ContainsFunc(groups[i], func(c *container.Container) bool {
-				return !c.IsWatchtower() && slices.ContainsFunc(containers[start:end], c.JoinsNetworkOf)
+			needs := slices.ContainsFunc(groups[i], func(c *container.Container) bool {
+				return !c.IsWatchtower() && slices.ContainsFunc(containers[start:end], c.NeedsRunning)
 			})
-			if joins {
+			if needs {
 				end, next = groupEnd, i+1
 			}
 		}
@@ -438,11 +439,12 @@ func stopOne(
 	return nil
 }
 
-// holdsMember reports whether a container still holds the network namespace
-// of a member of group after its stop returned err.
+// holdsMember reports whether a container still keeps a member of group in
+// place after its stop returned err.
 //
-// A container that could not be stopped keeps running in the namespace it
-// joins. One already gone holds none.
+// A container Watchtower could not stop keeps running against the containers
+// whose network it joins or that it has a legacy link to. One already gone
+// keeps none in place.
 //
 // Parameters:
 //   - group: The members whose namespaces count.
@@ -450,18 +452,19 @@ func stopOne(
 //   - err: The stop's error, nil when it succeeded.
 //
 // Returns:
-//   - bool: True when c was not stopped and joins a member of group.
+//   - bool: True when the container was not stopped and needs a member of
+//     the group.
 func holdsMember(group []*container.Container, c *container.Container, err error) bool {
-	return err != nil && !errors.Is(err, errContainerGone) && slices.ContainsFunc(group, c.JoinsNetworkOf)
+	return err != nil && !errors.Is(err, errContainerGone) && slices.ContainsFunc(group, c.NeedsRunning)
 }
 
 // heldBy records that a member which could not be stopped keeps the rest of
 // its group in place.
 //
-// The member keeps running in the namespace it joins. The group's first
-// container fails with the member's error. A rebound member is skipped, since
-// it keeps its network and that failure reports its error. The members not
-// stopped yet are skipped.
+// The member keeps running against the group's containers. The group's
+// first container fails with the member's error. Watchtower skips a rebound
+// member, since it keeps running unchanged and that failure reports its
+// error. It also skips the members it hasn't stopped yet.
 //
 // Parameters:
 //   - group: The container, followed by the rest of its group.
