@@ -641,7 +641,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 
 			// This covers the case where a container has no com.docker.compose.depends_on
 			// label and no watchtower depends-on label, so the link must come from
-			// getLinksFromHostConfig (network_mode: container:xxx).
+			// the host config (network_mode: container:xxx).
 			base := mockUpdate.CreateMockContainerWithConfig(
 				"base",
 				"/base",

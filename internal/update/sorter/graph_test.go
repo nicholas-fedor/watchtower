@@ -384,7 +384,7 @@ func TestDependencyGraph_Subgraph(t *testing.T) {
 		{
 			name: "legacy link outside the subset in a Compose project",
 			all: deploy(
-				deployed{name: "stack-app-1", project: "stack", service: "app", number: "1", links: []string{"db:db"}},
+				deployed{name: "stack-app-1", project: "stack", service: "app", number: "1", links: []string{"stack-db:db"}},
 				deployed{name: "stack-db", project: "stack", service: "db"},
 				deployed{name: "stack-db-1", project: "stack", service: "db", number: "1"},
 			),
