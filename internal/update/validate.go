@@ -29,10 +29,11 @@ var (
 // ValidateRollingRestartDependencies validates the environment for rolling restart updates.
 //
 // It returns an error when a monitored container depends on another
-// container, except the container whose network namespace it joins. It
-// resolves links as the update session does. A depends-on entry that doesn't
-// resolve to a monitored container doesn't block rolling restarts, while a
-// legacy link or volumes-from target counts even when the filter leaves it out.
+// container, except one whose network namespace it joins or that it has a
+// legacy link to. It resolves links as the update session does. A depends-on
+// entry that doesn't resolve to a monitored container doesn't block rolling
+// restarts, while a volumes-from source counts even when the filter leaves it
+// out.
 //
 // Parameters:
 //   - log: Process logger. Required and must be non-nil. A nil logger panics on the first log call.
@@ -79,12 +80,15 @@ func ValidateRollingRestartDependencies(
 	}
 
 	// A rolling restart stops and recreates a container together with the
-	// containers that join its network namespace, so that dependency is safe.
+	// containers that join its network namespace or link to it, so those
+	// dependencies are safe. A volumes-from source counts even when the
+	// filter leaves it out, since the session can rebind that source without
+	// its volumes-from dependent.
 	for _, c := range monitored {
 		var dependencies []string
 
 		for _, target := range containers {
-			if target != c && !c.JoinsNetworkOf(target) && graph.DependsOn(c, target) {
+			if target != c && graph.DependsOn(c, target) && !c.NeedsRunning(target) {
 				dependencies = append(dependencies, target.Name())
 			}
 		}
