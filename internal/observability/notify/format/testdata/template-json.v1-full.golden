@@ -552,7 +552,7 @@
         "network_container": "vpn"
       },
       "level": "error",
-      "message": "Could not reconnect container to the network of a recreated container",
+      "message": "Could not reconnect container to a recreated container",
       "time": "2026-10-07T12:00:58Z"
     },
     {

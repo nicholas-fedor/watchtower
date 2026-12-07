@@ -1027,6 +1027,74 @@ func (_c *MockDockerClient_ListContainersNamed_Call) RunAndReturn(run func(ctx c
 	return _c
 }
 
+// ListDependents provides a mock function for the type MockDockerClient
+func (_mock *MockDockerClient) ListDependents(ctx context.Context, listed []*container.Container) ([]*container.Container, error) {
+	ret := _mock.Called(ctx, listed)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListDependents")
+	}
+
+	var r0 []*container.Container
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []*container.Container) ([]*container.Container, error)); ok {
+		return returnFunc(ctx, listed)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []*container.Container) []*container.Container); ok {
+		r0 = returnFunc(ctx, listed)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*container.Container)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, []*container.Container) error); ok {
+		r1 = returnFunc(ctx, listed)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockDockerClient_ListDependents_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListDependents'
+type MockDockerClient_ListDependents_Call struct {
+	*mock.Call
+}
+
+// ListDependents is a helper method to define mock.On call
+//   - ctx context.Context
+//   - listed []*container.Container
+func (_e *MockDockerClient_Expecter) ListDependents(ctx any, listed any) *MockDockerClient_ListDependents_Call {
+	return &MockDockerClient_ListDependents_Call{Call: _e.mock.On("ListDependents", ctx, listed)}
+}
+
+func (_c *MockDockerClient_ListDependents_Call) Run(run func(ctx context.Context, listed []*container.Container)) *MockDockerClient_ListDependents_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 []*container.Container
+		if args[1] != nil {
+			arg1 = args[1].([]*container.Container)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockDockerClient_ListDependents_Call) Return(containers []*container.Container, err error) *MockDockerClient_ListDependents_Call {
+	_c.Call.Return(containers, err)
+	return _c
+}
+
+func (_c *MockDockerClient_ListDependents_Call) RunAndReturn(run func(ctx context.Context, listed []*container.Container) ([]*container.Container, error)) *MockDockerClient_ListDependents_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListLabeledContainers provides a mock function for the type MockDockerClient
 func (_mock *MockDockerClient) ListLabeledContainers(ctx context.Context, label string) ([]*container.Container, error) {
 	ret := _mock.Called(ctx, label)
@@ -1091,74 +1159,6 @@ func (_c *MockDockerClient_ListLabeledContainers_Call) Return(containers []*cont
 }
 
 func (_c *MockDockerClient_ListLabeledContainers_Call) RunAndReturn(run func(ctx context.Context, label string) ([]*container.Container, error)) *MockDockerClient_ListLabeledContainers_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ListNetworkDependents provides a mock function for the type MockDockerClient
-func (_mock *MockDockerClient) ListNetworkDependents(ctx context.Context, listed []*container.Container) ([]*container.Container, error) {
-	ret := _mock.Called(ctx, listed)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListNetworkDependents")
-	}
-
-	var r0 []*container.Container
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, []*container.Container) ([]*container.Container, error)); ok {
-		return returnFunc(ctx, listed)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, []*container.Container) []*container.Container); ok {
-		r0 = returnFunc(ctx, listed)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]*container.Container)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, []*container.Container) error); ok {
-		r1 = returnFunc(ctx, listed)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockDockerClient_ListNetworkDependents_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListNetworkDependents'
-type MockDockerClient_ListNetworkDependents_Call struct {
-	*mock.Call
-}
-
-// ListNetworkDependents is a helper method to define mock.On call
-//   - ctx context.Context
-//   - listed []*container.Container
-func (_e *MockDockerClient_Expecter) ListNetworkDependents(ctx any, listed any) *MockDockerClient_ListNetworkDependents_Call {
-	return &MockDockerClient_ListNetworkDependents_Call{Call: _e.mock.On("ListNetworkDependents", ctx, listed)}
-}
-
-func (_c *MockDockerClient_ListNetworkDependents_Call) Run(run func(ctx context.Context, listed []*container.Container)) *MockDockerClient_ListNetworkDependents_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 []*container.Container
-		if args[1] != nil {
-			arg1 = args[1].([]*container.Container)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockDockerClient_ListNetworkDependents_Call) Return(containers []*container.Container, err error) *MockDockerClient_ListNetworkDependents_Call {
-	_c.Call.Return(containers, err)
-	return _c
-}
-
-func (_c *MockDockerClient_ListNetworkDependents_Call) RunAndReturn(run func(ctx context.Context, listed []*container.Container) ([]*container.Container, error)) *MockDockerClient_ListNetworkDependents_Call {
 	_c.Call.Return(run)
 	return _c
 }

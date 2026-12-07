@@ -32,36 +32,36 @@ type FakeClient struct {
 // It defines container states, staleness, and fake operation results.
 // Counter fields use atomic.Int32 for thread-safe concurrent access.
 type TestData struct {
-	IsContainerStaleError      error                                          // Error to return from IsContainerStale (for testing).
-	ListContainersError        error                                          // Error to return from ListContainers (for testing).
-	StopContainerError         error                                          // Error to return from StopContainer (for testing).
-	StartContainerByIDError    error                                          // Error to return from StartContainerByID (for testing).
-	CreateContainerError       error                                          // Error to return from CreateContainer (for testing).
-	RemoveImageError           error                                          // Error to return from RemoveImageByID (for testing).
-	SetRestartPolicyCtx        context.Context                                // Last context passed to SetRestartPolicy.
-	CreateContainerCtx         context.Context                                // Last context passed to CreateContainer.
-	RenameContainerCtx         context.Context                                // Last context passed to RenameContainer.
-	StartContainerByIDCtx      context.Context                                // Last context passed to StartContainerByID.
-	GetContainerCtx            context.Context                                // Last context passed to GetContainer.
-	StopAndRemoveContainerCtx  context.Context                                // Last context passed to StopAndRemoveContainer.
-	GetImageDiskUsageError     error                                          // Error to return from GetImageDiskUsage.
-	ListNetworkDependentsError error                                          // Error to return from ListNetworkDependents.
-	ContainersByID             map[container.ContainerID]*container.Container // Map of containers by ID.
-	Staleness                  map[string]bool                                // Map of container names to staleness status.
-	ImageAnnotations           map[string]oci.Annotations                     // OCI annotations returned per image reference.
-	LastStopAndRemoveID        container.ContainerID                          // ID of the last container passed to StopAndRemoveContainer.
-	LastCreatedContainerID     container.ContainerID                          // ID returned by the last successful CreateContainer call.
-	LastRenameTarget           string                                         // Last new name passed to RenameContainer.
-	NameOfContainerToKeep      string                                         // Name of the container to avoid stopping.
-	LastContainerChain         string                                         // Last container chain passed to CreateEphemeralOrchestrator.
-	SetRestartPolicyID         container.ContainerID                          // Last container ID passed to SetRestartPolicy.
-	RenameTargets              []string                                       // Ordered list of rename targets.
-	Containers                 []*container.Container                         // List of mock containers.
-	NetworkDependents          []*container.Container                         // Containers returned by ListNetworkDependents.
-	FailedImageIDs             []container.ImageID                            // List of image IDs that should fail removal.
-	StopOrder                  []string                                       // Order in which containers were stopped.
-	CreateOrder                []string                                       // Order in which containers were created.
-	StartOrder                 []string                                       // Names of the containers started by ID, in start order.
+	IsContainerStaleError     error                                          // Error to return from IsContainerStale (for testing).
+	ListContainersError       error                                          // Error to return from ListContainers (for testing).
+	StopContainerError        error                                          // Error to return from StopContainer (for testing).
+	StartContainerByIDError   error                                          // Error to return from StartContainerByID (for testing).
+	CreateContainerError      error                                          // Error to return from CreateContainer (for testing).
+	RemoveImageError          error                                          // Error to return from RemoveImageByID (for testing).
+	SetRestartPolicyCtx       context.Context                                // Last context passed to SetRestartPolicy.
+	CreateContainerCtx        context.Context                                // Last context passed to CreateContainer.
+	RenameContainerCtx        context.Context                                // Last context passed to RenameContainer.
+	StartContainerByIDCtx     context.Context                                // Last context passed to StartContainerByID.
+	GetContainerCtx           context.Context                                // Last context passed to GetContainer.
+	StopAndRemoveContainerCtx context.Context                                // Last context passed to StopAndRemoveContainer.
+	GetImageDiskUsageError    error                                          // Error to return from GetImageDiskUsage.
+	ListDependentsError       error                                          // Error to return from ListDependents.
+	ContainersByID            map[container.ContainerID]*container.Container // Map of containers by ID.
+	Staleness                 map[string]bool                                // Map of container names to staleness status.
+	ImageAnnotations          map[string]oci.Annotations                     // OCI annotations returned per image reference.
+	LastStopAndRemoveID       container.ContainerID                          // ID of the last container passed to StopAndRemoveContainer.
+	LastCreatedContainerID    container.ContainerID                          // ID returned by the last successful CreateContainer call.
+	LastRenameTarget          string                                         // Last new name passed to RenameContainer.
+	NameOfContainerToKeep     string                                         // Name of the container to avoid stopping.
+	LastContainerChain        string                                         // Last container chain passed to CreateEphemeralOrchestrator.
+	SetRestartPolicyID        container.ContainerID                          // Last container ID passed to SetRestartPolicy.
+	RenameTargets             []string                                       // Ordered list of rename targets.
+	Containers                []*container.Container                         // List of mock containers.
+	Dependents                []*container.Container                         // Containers returned by ListDependents.
+	FailedImageIDs            []container.ImageID                            // List of image IDs that should fail removal.
+	StopOrder                 []string                                       // Order in which containers were stopped.
+	CreateOrder               []string                                       // Order in which containers were created.
+	StartOrder                []string                                       // Names of the containers started by ID, in start order.
 	// OperationOrder records client method names in call order for handoff sequencing assertions.
 	OperationOrder               []string
 	LastRestartPolicy            dockerContainer.RestartPolicy  // Last policy passed to SetRestartPolicy.
@@ -83,7 +83,7 @@ type TestData struct {
 	ListContainersCount          atomic.Int32                   // Number of times ListContainers was called.
 	RemoveContainerCount         atomic.Int32                   // Number of times RemoveContainer was called.
 	GetImageDiskUsageCount       atomic.Int32                   // Number of times GetImageDiskUsage was called.
-	ListNetworkDependentsCount   atomic.Int32                   // Number of times ListNetworkDependents was called.
+	ListDependentsCount          atomic.Int32                   // Number of times ListDependents was called.
 	LastCleanup                  bool                           // Last cleanup flag passed to CreateEphemeralOrchestrator.
 }
 
@@ -234,23 +234,23 @@ func (client FakeClient) ListContainersNamed(ctx context.Context, _ string) ([]*
 	return nil, nil
 }
 
-// ListNetworkDependents returns the NetworkDependents in
-// TestData, or ListNetworkDependentsError.
-func (client FakeClient) ListNetworkDependents(
+// ListDependents returns the Dependents in
+// TestData, or ListDependentsError.
+func (client FakeClient) ListDependents(
 	ctx context.Context,
 	_ []*container.Container,
 ) ([]*container.Container, error) {
-	client.TestData.ListNetworkDependentsCount.Add(1)
+	client.TestData.ListDependentsCount.Add(1)
 
 	if err := client.checkContextCancellation(ctx); err != nil {
 		return nil, err
 	}
 
-	if client.TestData.ListNetworkDependentsError != nil {
-		return nil, client.TestData.ListNetworkDependentsError
+	if client.TestData.ListDependentsError != nil {
+		return nil, client.TestData.ListDependentsError
 	}
 
-	return client.TestData.NetworkDependents, nil
+	return client.TestData.Dependents, nil
 }
 
 // StopContainer simulates stopping a container by marking it in the Stopped map.

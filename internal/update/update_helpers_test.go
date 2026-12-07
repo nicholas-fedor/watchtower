@@ -65,7 +65,7 @@ func (b *sessionBatch) record(report *state.Report) {
 }
 
 // newMockClient returns a client mock whose copy file calls succeed without
-// storing anything and whose listings of network dependents outside the
+// storing anything and whose listings of dependents outside the
 // session and of containers an interrupted update left under a temporary name
 // return nothing. The update tests leave those calls unchecked because copy
 // files and that recovery have their own tests in the restart package, while
@@ -82,7 +82,7 @@ func newMockClient(t *testing.T) *mockUpdate.MockClient {
 	client := mockUpdate.NewMockClient(t)
 	client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil).Maybe()
 	client.EXPECT().DiscardCopyFiles(mock.Anything).Maybe()
-	client.EXPECT().ListNetworkDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
 	client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil).Maybe()
 
 	return client

@@ -342,16 +342,11 @@ func (g *DependencyGraph) Sort(log *zerolog.Logger, containers []*container.Cont
 // Parameters:
 //   - plan: Containers to restart, in the order [DependencyGraph.Sort] gives.
 //   - rebound: The rebound containers.
-//   - joiners: For each container, the rebound containers that join its
-//     namespace.
 //
 // Returns:
 //   - []*container.Container: The containers of plan and rebound, in restart
 //     order.
-func (g *DependencyGraph) PlaceRebound(
-	plan, rebound []*container.Container,
-	joiners map[container.ContainerID][]*container.Container,
-) []*container.Container {
+func (g *DependencyGraph) PlaceRebound(plan, rebound []*container.Container) []*container.Container {
 	// Watchtower's own containers stay last, so nothing is placed after
 	// them.
 	ordered, watchtowers := splitWatchtowers(plan)
@@ -360,11 +355,11 @@ func (g *DependencyGraph) PlaceRebound(
 
 	members := slices.Concat(ordered, rebound)
 
-	// A container of plan that joins another's namespace comes before the
-	// rebound containers that join it too.
-	joining := make(map[container.ContainerID][]*container.Container, len(joiners))
+	// The containers that join each member's namespace, with those of plan
+	// before the rebound ones.
+	joining := make(map[container.ContainerID][]*container.Container)
 
-	for _, c := range ordered {
+	for _, c := range members {
 		provider := slices.IndexFunc(members, c.JoinsNetworkOf)
 		if provider >= 0 {
 			id := members[provider].ID()
@@ -374,14 +369,6 @@ func (g *DependencyGraph) PlaceRebound(
 
 	if len(rebound) == 0 && len(joining) == 0 {
 		return slices.Concat(plan, reboundWatchtowers)
-	}
-
-	for id, reboundJoiners := range joiners {
-		for _, c := range reboundJoiners {
-			if !c.IsWatchtower() {
-				joining[id] = append(joining[id], c)
-			}
-		}
 	}
 
 	pending, dependents := g.reboundEdges(members, rebound)

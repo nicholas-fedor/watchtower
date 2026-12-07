@@ -2377,8 +2377,9 @@ func newRebindingContainer(running bool) *container.Container {
 
 // TestShouldRecreate verifies which containers the restart phase should
 // recreate. A rebound Watchtower container should wait until the container
-// whose network it joins has restarted, unless that container is not in the
-// restart list, as after Compose recreated it.
+// whose network it joins or that it has a legacy link to has restarted,
+// unless that container is not in the restart list, as after Compose
+// recreated it.
 func TestShouldRecreate(t *testing.T) {
 	t.Parallel()
 
@@ -2388,6 +2389,9 @@ func TestShouldRecreate(t *testing.T) {
 	watchtower := modelfixture.Container(containerfixture.WithName("/watchtower"),
 		containerfixture.WithID("watchtower-id"), isWatchtower)
 	reboundWatchtower := rebound("watchtower", "vpn", isWatchtower)
+	linkedWatchtower := modelfixture.Container(containerfixture.WithName("/watchtower"),
+		containerfixture.WithID("watchtower-id"), containerfixture.WithLinks([]string{"/vpn:/watchtower/vpn"}), isWatchtower)
+	linkedWatchtower.SetRebinding(true)
 
 	tests := []struct {
 		name       string
@@ -2413,6 +2417,20 @@ func TestShouldRecreate(t *testing.T) {
 			containers: []*container.Container{app, vpn, reboundWatchtower},
 			restarted:  []*container.Container{app},
 			want:       false,
+		},
+		{
+			name:       "a rebound Watchtower container whose link target did not restart",
+			c:          linkedWatchtower,
+			containers: []*container.Container{app, vpn, linkedWatchtower},
+			restarted:  []*container.Container{app},
+			want:       false,
+		},
+		{
+			name:       "a rebound Watchtower container after its link target",
+			c:          linkedWatchtower,
+			containers: []*container.Container{app, vpn, linkedWatchtower},
+			restarted:  []*container.Container{app, vpn},
+			want:       true,
 		},
 		{
 			name:       "a rebound Watchtower container whose network container is not in the list",

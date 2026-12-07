@@ -5,7 +5,7 @@ By default, Watchtower stops and removes the other Watchtower instances it finds
 - Manages only the containers in its scope
 - Removes only the other instances in its scope
 
-A container outside an instance's scope is still recreated when it joins the network of a container that instance recreates (see [Linked Containers](../linked-containers/index.md)).
+A container outside an instance's scope is still recreated when it joins the network of a container that instance recreates or has a legacy link to it (see [Linked Containers](../linked-containers/index.md)).
 
 !!! Note
     Two instances can't share a scope. When an instance starts, it removes the other instances in its scope.
@@ -70,7 +70,7 @@ An unscoped instance:
 - Removes only other unscoped instances
 
 !!! Tip
-    Unscoped and scoped instances can run on the same host, since each leaves the other's containers alone apart from the containers that join the network of one it recreates.
+    Unscoped and scoped instances can run on the same host, since each leaves the other's containers alone apart from the containers that join the network of one it recreates or have a legacy link to one.
 
 ### Example: Unscoped Instance
 

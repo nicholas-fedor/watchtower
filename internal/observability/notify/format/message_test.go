@@ -571,7 +571,9 @@ func TestDefaultLegacyGitMessages(t *testing.T) {
 }
 
 // TestDefaultLegacyGitSkipAndComposeMessages verifies how the default legacy
-// template renders Git skip and Compose messages.
+// template renders Git skip and Compose messages, and the dependency
+// messages a session logs. A rebind failure mentions the network container
+// when the container joins one.
 func TestDefaultLegacyGitSkipAndComposeMessages(t *testing.T) {
 	t.Parallel()
 
@@ -630,6 +632,18 @@ func TestDefaultLegacyGitSkipAndComposeMessages(t *testing.T) {
 			message: "Skipping container update (self-dependency)",
 			data:    map[string]any{"container": "app", "id": "abcdef123456"},
 			want:    "Skipped app: depends on itself",
+		},
+		{
+			name:    "rebind failure of a network joiner",
+			message: "Could not reconnect container to a recreated container",
+			data:    map[string]any{"container": "torrent", "network_container": "vpn", "error": "create failed"},
+			want:    "Could not reconnect torrent to the network of vpn: create failed",
+		},
+		{
+			name:    "rebind failure of a legacy-link dependent",
+			message: "Could not reconnect container to a recreated container",
+			data:    map[string]any{"container": "reader", "network_container": "", "error": "create failed"},
+			want:    "Could not reconnect reader to a recreated container: create failed",
 		},
 		{
 			name:    "circular dependency",

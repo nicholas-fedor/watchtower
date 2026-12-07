@@ -157,7 +157,7 @@ func TestUpdate_RecoversContainersLeftRenamed(t *testing.T) {
 	restored := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"), running)
 
 	client := mockUpdate.NewMockClient(t)
-	client.EXPECT().ListNetworkDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
 	mock.InOrder(
 		client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{renamed}, nil).Once(),
 		client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).
@@ -202,7 +202,7 @@ func TestUpdate_LeavesContainersUnderTemporaryName(t *testing.T) {
 	holder := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("other-vpn"), running)
 
 	client := mockUpdate.NewMockClient(t)
-	client.EXPECT().ListNetworkDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{renamed}, nil).Once()
 	client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).
 		Return([]*container.Container{renamed}, nil).Once()
@@ -523,7 +523,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		require.NoError(t, err)
 
 		client := mockUpdate.NewMockClient(t)
-		client.EXPECT().ListNetworkDependents(mock.Anything, all).
+		client.EXPECT().ListDependents(mock.Anything, all).
 			Return([]*container.Container{stopped}, nil).Once()
 
 		restarts, err := planRestarts(log, t.Context(), client, updateParams.Params{},
@@ -553,7 +553,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		require.NoError(t, err)
 
 		client := mockUpdate.NewMockClient(t)
-		client.EXPECT().ListNetworkDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
+		client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
 
 		// The session passes a cycle member in skipped. It keeps the image
 		// it runs, so it is still rebound rather than left on a removed
@@ -577,7 +577,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		graph, err := sorter.NewDependencyGraph(log, monitored, nil, false)
 		require.NoError(t, err)
 
-		// The strict mock fails on a call to ListNetworkDependents.
+		// The strict mock fails on a call to ListDependents.
 		restarts, err := planRestarts(log, t.Context(), mockUpdate.NewMockClient(t), updateParams.Params{},
 			rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), &state.Progress{}, graph, monitored, monitored, nil)
 		require.NoError(t, err)
@@ -598,7 +598,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		require.NoError(t, err)
 
 		client := mockUpdate.NewMockClient(t)
-		client.EXPECT().ListNetworkDependents(mock.Anything, mock.Anything).Return(nil, listErr).Once()
+		client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, listErr).Once()
 
 		_, err = planRestarts(log, t.Context(), client, updateParams.Params{},
 			rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), &state.Progress{}, graph, monitored, monitored, nil)
@@ -608,7 +608,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 
 // TestPlanRestarts_protectsRunningJoiners verifies that the plan treats a
 // running joiner of a stale container alike whether the session's listing or
-// the later listing of network dependents returns it. Podman's running filter
+// the later listing of dependents returns it. Podman's running filter
 // leaves out a stopping container, which the later listing then returns from
 // outside the dependency graph. The plan rebinds an ordinary joiner after the
 // container it joins and keeps that container in place for a job run.
@@ -661,7 +661,7 @@ func TestPlanRestarts_protectsRunningJoiners(t *testing.T) {
 				require.NoError(t, err)
 
 				client := mockUpdate.NewMockClient(t)
-				client.EXPECT().ListNetworkDependents(mock.Anything, all).Return(dependents, nil).Once()
+				client.EXPECT().ListDependents(mock.Anything, all).Return(dependents, nil).Once()
 
 				restarts, err := planRestarts(log, t.Context(), client, config,
 					rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), progress,
@@ -724,7 +724,7 @@ func TestPlanRestarts_keepsHeldContainers(t *testing.T) {
 			require.NoError(t, err)
 
 			client := mockUpdate.NewMockClient(t)
-			client.EXPECT().ListNetworkDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
+			client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
 
 			restarts, err := planRestarts(log, t.Context(), client, config,
 				rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), progress,
@@ -760,7 +760,7 @@ func TestPlanRestarts_holdsComposeServices(t *testing.T) {
 	require.NoError(t, err)
 
 	client := mockUpdate.NewMockClient(t)
-	client.EXPECT().ListNetworkDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
+	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
 
 	restarts, err := planRestarts(log, t.Context(), client, config, session, progress,
 		graph, all, members, nil)

@@ -519,8 +519,9 @@ func TestReconcileImplicitRestarts(t *testing.T) {
 	})
 }
 
-// TestRebind verifies which containers are rebound to a recreated network
-// namespace and where they are placed in the restart order.
+// TestRebind verifies which containers Watchtower rebinds to a recreated
+// container whose network namespace they join or that they have a legacy
+// link to, and where it places them in the restart order.
 func TestRebind(t *testing.T) {
 	t.Parallel()
 
@@ -543,6 +544,47 @@ func TestRebind(t *testing.T) {
 		assert.False(t, db.IsRebinding())
 		assert.Equal(t, "vpn", stopped.NetworkContainer(),
 			"the removed container's ID is replaced by the name its replacement takes")
+	})
+
+	// Docker binds a legacy link to the container it names, so Watchtower
+	// recreates a container that links to a recreated container after it,
+	// with its network mode unchanged.
+	t.Run("rebinds a legacy-link dependent and the containers that need it", func(t *testing.T) {
+		t.Parallel()
+
+		db := namedContainer("db", "bridge")
+		reader := namedContainer("reader", "bridge", containerfixture.WithLinks([]string{"/db:/reader/db"}))
+		agent := namedContainer("agent", "container:reader")
+		other := namedContainer("other", "bridge", containerfixture.WithVolumesFrom([]string{"db"}))
+		plan := []*container.Container{db}
+		candidates := []*container.Container{agent, reader, other}
+
+		got := Rebind(newTestLogger(t), testGraph(t, plan, candidates), plan, candidates, updateParams.Params{}, nil)
+
+		assert.Equal(t, []string{"db", "reader", "agent"}, containerNames(got))
+		assert.True(t, reader.IsRebinding())
+		assert.True(t, agent.IsRebinding())
+		assert.False(t, other.IsRebinding(), "a volumes-from dependent starts without its source")
+		assert.Equal(t, "bridge", string(reader.ContainerInfo().HostConfig.NetworkMode))
+	})
+
+	// A container marked through its link to a recreated container joins the
+	// network of another recreated container by ID. Replacing that container
+	// makes the ID stale. Afterwards the network mode refers to it by name.
+	t.Run("names the network container of a container marked through a link", func(t *testing.T) {
+		t.Parallel()
+
+		db := namedContainer("db", "bridge")
+		vpn := namedContainer("vpn", "bridge")
+		app := namedContainer("app", "container:vpn-id", containerfixture.WithLinks([]string{"/db:/app/db"}))
+		plan := []*container.Container{db, vpn}
+
+		got := Rebind(newTestLogger(t), testGraph(t, plan, []*container.Container{app}),
+			plan, []*container.Container{app}, updateParams.Params{}, nil)
+
+		assert.Equal(t, []string{"db", "vpn", "app"}, containerNames(got))
+		assert.True(t, app.IsRebinding())
+		assert.Equal(t, "vpn", app.NetworkContainer())
 	})
 
 	t.Run("rebinds a chain of namespaces", func(t *testing.T) {
@@ -776,8 +818,9 @@ func TestRebind(t *testing.T) {
 	})
 }
 
-// TestExcludeHeld verifies which plan containers a joiner outside the plan
-// holds and which rebinding containers leave the plan with them.
+// TestExcludeHeld verifies which plan containers a running container outside
+// the plan holds by joining its network or by a legacy link, and which
+// rebinding containers leave the plan with them.
 func TestExcludeHeld(t *testing.T) {
 	t.Parallel()
 
@@ -807,6 +850,24 @@ func TestExcludeHeld(t *testing.T) {
 		assert.Equal(t, []string{"db"}, containerNames(kept))
 		assert.Equal(t, []string{"vpn by job"}, held(got))
 		assert.Equal(t, []string{"vpn", "db"}, containerNames(plan), "the plan passed in is unchanged")
+	})
+
+	t.Run("keeps a container that a running container outside the plan links to", func(t *testing.T) {
+		t.Parallel()
+
+		db := namedContainer("db", "bridge")
+		reader := namedContainer("reader", "bridge", containerfixture.WithLinks([]string{"/db:/reader/db"}))
+		reader.SetRebinding(true)
+
+		job := namedContainer("job", "bridge", containerfixture.WithLinks([]string{"/db:/job/db"}))
+		plan := []*container.Container{db, reader}
+
+		kept, got := ExcludeHeld(testGraph(t, []*container.Container{db}, []*container.Container{reader, job}),
+			plan, []*container.Container{db, reader, job})
+
+		assert.Empty(t, kept, "the rebinding container that links to db leaves the plan with it")
+		assert.Equal(t, []string{"db by job"}, held(got))
+		assert.False(t, reader.IsRebinding())
 	})
 
 	t.Run("counts a restarting joiner as running", func(t *testing.T) {

@@ -552,7 +552,7 @@ flowchart TD
 | **Post-update** | Individual containers successfully updated | Immediately after starting new container | Command defined + hooks enabled + update successful                  | New container running              |
 | **Post-check**  | Per filtered container                     | End of update cycle                      | Command defined + hooks enabled                                      | Ignored                            |
 
-A container recreated only because it joins the network of a container Watchtower recreates runs no pre-update or post-update command. Its check commands still run when Watchtower monitors it. A pre-update command that skips a container in that network can keep the container it joins from being updated, since removing that container would cut the skipped one's network (see [Linked Containers](../linked-containers/index.md)).
+A container that Watchtower monitors restarts with a container it depends on and runs its hooks as usual. Watchtower recreates a monitor-only or unmonitored container that joins the network of a recreated container or has a legacy link to one without running its pre-update or post-update command. Its check commands still run when Watchtower monitors it. A pre-update command that skips a container that joins another container's network or links to it can keep Watchtower from updating that other container, since recreating it would leave the skipped container bound to the removed copy (see [Linked Containers](../linked-containers/index.md)).
 
 ### Exit Code Handling
 

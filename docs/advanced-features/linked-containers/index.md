@@ -14,9 +14,9 @@ Watchtower addresses this by:
 - Stopping dependents before the containers they depend on, such as a web app before its database
 - Starting dependencies before their dependents, such as a database before its web app
 - Restarting the dependents of an updated container with the images and anonymous volumes they already have
-- Recreating the containers that join a recreated container's network against the new container
+- Recreating the containers that join a recreated container's network, and those with a legacy link to it, against the new container
 - Replacing its own container through a self-update when that container shares a recreated container's network and Watchtower connects to Docker through a local socket, as [Watchtower in Another Container's Network](#watchtower-in-another-containers-network) describes
-- Leaving a container in place while a job run, a no-restart build, or a Watchtower container that is not recreated shares its network
+- Leaving a container in place while a running job run, no-restart build, or Watchtower container that is not recreated shares its network or links to it
 - Ignoring dependencies on unmonitored containers
 
 ## Configuration
@@ -214,7 +214,7 @@ For applications using traditional Docker linking:
 
 === "Watchtower Behavior"
 
-    Watchtower automatically detects the link and ensures `webapp` is stopped before `mysql` updates, and `mysql` restarts before `webapp`.
+    Watchtower detects the link and stops `webapp` before `mysql` updates. Since Docker binds a link to the container it names, Watchtower recreates `webapp` against the new `mysql` after it starts, even when `webapp` is monitor-only or not monitored.
 
 ### Network Mode Dependencies
 

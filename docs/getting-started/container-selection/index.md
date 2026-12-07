@@ -25,7 +25,7 @@ A container is monitored only if it passes every filter in the chain. The filter
 !!! Note
     - If an image name pattern is configured, then Watchtower will exclusively manage only the respective container(s).
     - If a container name is provided as an argument, then Watchtower will exclusively manage only the specified container(s).
-    - A container these filters exclude is still recreated when it joins the network of a container Watchtower recreates, with the exceptions listed in [Linked Containers](../../advanced-features/linked-containers/index.md).
+    - A container these filters exclude is still recreated when it joins the network of a container Watchtower recreates or has a legacy link to it, with the exceptions listed in [Linked Containers](../../advanced-features/linked-containers/index.md).
 
 !!! Note "All criteria must be satisfied"
     A container must pass **every** filter in the chain to be monitored. If any single filter rejects it, the container is excluded.
@@ -117,7 +117,7 @@ To exclude a container, set the label to `false`:
 
 ## Monitor-Only Mode
 
-Individual containers can be set to [monitor-only mode](../../configuration/update-behavior/index.md#monitor_only), where Watchtower checks for updates and sends notifications but does not recreate the container. The exception is a container that joins the network of a container Watchtower recreates, which is recreated with its own image (see [Linked Containers](../../advanced-features/linked-containers/index.md)).
+You can set individual containers to [monitor-only mode](../../configuration/update-behavior/index.md#monitor_only), where Watchtower checks for updates and sends notifications but does not recreate the container. The exception is a container that joins the network of a container Watchtower recreates or has a legacy link to one. Watchtower recreates it with its own image (see [Linked Containers](../../advanced-features/linked-containers/index.md)).
 
 Set the `com.centurylinklabs.watchtower.monitor-only` label to `true` on the container:
 
@@ -349,7 +349,7 @@ Use the [skip image names](../../configuration/container-selection/index.md#skip
 ## Monitoring Scopes
 
 Scopes allow multiple Watchtower instances to run on the same Docker host without interfering with each other.
-Each instance manages only the containers within its scope, apart from a container that joins the network of a container it recreates (see [Linked Containers](../../advanced-features/linked-containers/index.md)).
+Each instance manages the containers within its scope. It also recreates a container outside its scope that joins the network of a container it recreates or has a legacy link to one (see [Linked Containers](../../advanced-features/linked-containers/index.md)).
 
 1. Use the [scope filter](../../configuration/container-selection/index.md#scope_filter) option to define a scope.
 2. Then, use the `com.centurylinklabs.watchtower.scope` label on containers to assign them to that scope.

@@ -60,9 +60,10 @@ type Client interface {
 	GetImageAnnotations(ctx context.Context, imageRef string) oci.Annotations
 	// GetImageDiskUsage returns the daemon's image storage usage.
 	GetImageDiskUsage(ctx context.Context) (containerClient.ImageDiskUsage, error)
-	// ListNetworkDependents returns the containers that join another
-	// container's network namespace, apart from those the caller listed.
-	ListNetworkDependents(ctx context.Context, listed []*container.Container) ([]*container.Container, error)
+	// ListDependents returns the containers that join another container's
+	// network namespace or have a legacy link to another container, apart
+	// from those the caller listed.
+	ListDependents(ctx context.Context, listed []*container.Container) ([]*container.Container, error)
 }
 
 // stalenessCheck is the outcome of one container's staleness check, before
@@ -916,17 +917,18 @@ func skipFailedUpdateCheck(
 // it. The list leaves out the containers that Compose already recreated and
 // the no-restart Git builds. The containers the dependency phase skipped are
 // kept out of the sorts and the implicit restarts. They are placed after the
-// other monitored containers. A container that joins the network namespace of
-// a container on the list is rebound and placed after it, whether or not it
-// is monitored or running. That includes a container that Compose created in
-// the rebuilds.
+// other monitored containers. Watchtower rebinds each container that joins
+// the network namespace of a container on the list or has a legacy link to it
+// and places it after that container, whatever the container's state and
+// selection. That includes a container that Compose created in the
+// rebuilds.
 //
 // Parameters:
 //   - log: Process logger.
 //   - ctx: Context for cancellation and timeouts.
 //   - client: Container client for the Git image builds, the listing of
-//     network dependents outside the session's listing, and the inspection of
-//     the containers Compose created.
+//     dependents outside the session's listing, and the inspection of the
+//     containers Compose created.
 //   - config: Update parameters.
 //   - gitSession: The session's Git monitor.
 //   - progress: Session progress that receives the rebuild results.
@@ -1006,7 +1008,7 @@ func planRestarts(
 	var unlistedDependents []*container.Container
 
 	if len(allContainersToRestart) > 0 {
-		unlistedDependents, err = client.ListNetworkDependents(ctx, allContainers)
+		unlistedDependents, err = client.ListDependents(ctx, allContainers)
 		if err != nil {
 			return nil, err //nolint:wrapcheck // The client's error already names the failed listing.
 		}
@@ -1085,10 +1087,10 @@ func planRestarts(
 		return nil, sortFailed(log, "Failed to sort all containers to restart by dependencies", err)
 	}
 
-	// The containers that join the namespace of a container Compose applied
-	// are rebound too, so this comes before the applied ones are left out.
-	// A container the dependency phase skipped is still rebound, since it
-	// keeps the image it runs and would lose its network otherwise. A
+	// The containers that need a container Compose applied are rebound too,
+	// which happens before the plan drops the applied ones. A container the
+	// dependency phase skipped is still rebound, since it keeps the image it
+	// runs and would otherwise stay bound to the removed container. A
 	// no-restart build and a held container keep running as they are.
 	allContainersToRestart = implicitrestart.Rebind(log,
 		graph,

@@ -501,23 +501,19 @@ func TestDependencyGraph_Sort(t *testing.T) {
 func TestDependencyGraph_PlaceRebound(t *testing.T) {
 	t.Parallel()
 
-	// rebound marks containers as rebound to the network namespace of
-	// provider and returns them with the joiners map PlaceRebound takes.
-	rebound := func(provider *container.Container, containers ...*container.Container) (
-		[]*container.Container, map[container.ContainerID][]*container.Container,
-	) {
+	// rebound marks containers as rebound and returns them.
+	rebound := func(containers ...*container.Container) []*container.Container {
 		for _, c := range containers {
 			c.SetRebinding(true)
 		}
 
-		return containers, map[container.ContainerID][]*container.Container{provider.ID(): containers}
+		return containers
 	}
 
 	tests := []struct {
 		name string
-		// deployment lists every container. The first ones named by plan
-		// restart, and the containers named by joining are rebound to the
-		// first container of plan.
+		// deployment lists every container. The ones named by plan restart,
+		// and the ones named by joining are rebound.
 		deployment []deployed
 		plan       []string
 		joining    []string
@@ -635,9 +631,7 @@ func TestDependencyGraph_PlaceRebound(t *testing.T) {
 			graph, err := NewDependencyGraph(newTestLogger(t), monitored, unmonitored, false)
 			require.NoError(t, err)
 
-			joiners, byProvider := rebound(plan[0], pick(containers, tt.joining...)...)
-
-			assert.Equal(t, tt.want, containerNames(graph.PlaceRebound(plan, joiners, byProvider)))
+			assert.Equal(t, tt.want, containerNames(graph.PlaceRebound(plan, rebound(pick(containers, tt.joining...)...))))
 		})
 	}
 
@@ -649,7 +643,7 @@ func TestDependencyGraph_PlaceRebound(t *testing.T) {
 		graph, err := NewDependencyGraph(newTestLogger(t), plan, nil, false)
 		require.NoError(t, err)
 
-		assert.Equal(t, plan, graph.PlaceRebound(plan, nil, nil))
+		assert.Equal(t, plan, graph.PlaceRebound(plan, nil))
 	})
 }
 
