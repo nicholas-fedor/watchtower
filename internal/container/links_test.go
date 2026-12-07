@@ -216,9 +216,7 @@ func TestContainer_ResolvConfPath(t *testing.T) {
 
 // TestContainer_CreateConfigTargets verifies that the network container,
 // legacy links and volumes-from each name another container by name or ID,
-// and that a label dependency does not. A legacy link of a Compose container
-// names the container Docker links, without the project prefix that
-// dependency ordering adds.
+// and that a label dependency does not.
 func TestContainer_CreateConfigTargets(t *testing.T) {
 	t.Parallel()
 
@@ -233,14 +231,6 @@ func TestContainer_CreateConfigTargets(t *testing.T) {
 		{name: "network container by name", c: MockContainer(containerfixture.WithNetworkMode("container:db")), want: []*Container{db}},
 		{name: "network container by ID", c: MockContainer(containerfixture.WithNetworkMode("container:db-id")), want: []*Container{db}},
 		{name: "legacy link", c: MockContainer(containerfixture.WithLinks([]string{"/db:/app/db"})), want: []*Container{db}},
-		{
-			name: "legacy link of a Compose container",
-			c: MockContainer(
-				containerfixture.WithLinks([]string{"/db:/app/db"}),
-				containerfixture.WithLabels(map[string]string{"com.docker.compose.project": "stack"}),
-			),
-			want: []*Container{db},
-		},
 		{name: "volumes-from", c: MockContainer(containerfixture.WithVolumesFrom([]string{"db:ro"})), want: []*Container{db}},
 		{
 			name: "label dependency",

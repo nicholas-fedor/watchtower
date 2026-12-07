@@ -48,11 +48,12 @@ func (c *Container) Links(useComposeDependsOn bool) ([]string, bool) {
 		}
 	}
 
-	// Always append the host config dependencies. A label must not hide the
-	// container whose network or volumes this container uses, or the target
-	// can be recreated while this container still uses it.
-	links = appendUniqueLinks(links, getLinksFromHostConfig(c))
-	links = appendUniqueLinks(links, volumesFromLinks(c))
+	// Always append the host config dependencies, since a label must not hide
+	// a container this one needs to run. Watchtower could otherwise recreate
+	// that container while this one still uses it. Docker stores these as
+	// container names or IDs, so unlike Compose service names they never take
+	// the Compose project as a prefix.
+	links = appendUniqueLinks(links, hostConfigReferences(c))
 
 	return filterSelfReferences(links, c.Name())
 }
@@ -170,7 +171,7 @@ func (c *Container) NeedsOthersRunning() bool {
 //   - []*Container: The containers of others the host config names by name
 //     or ID, in the order of others.
 func (c *Container) CreateConfigTargets(others []*Container) []*Container {
-	named := slices.Concat(startReferences(c), volumesFromLinks(c))
+	named := hostConfigReferences(c)
 
 	var targets []*Container
 
@@ -376,58 +377,17 @@ func getLinksFromComposeLabel(c *Container) []string {
 	return normalizedLinks
 }
 
-// getLinksFromHostConfig extracts dependency links from Docker HostConfig.
-//
-// It returns the legacy links and the network container. If the container
-// has a project label, legacy link names are qualified with the project name
-// if they are not already qualified. Network mode is a Docker identity rather
-// than a Compose service name and is not project-prefixed. VolumesFrom is merged in
-// Links, not here.
+// hostConfigReferences returns the containers that the container's host
+// config names, which are its volumes-from sources and the containers Docker
+// looks up each time it starts.
 //
 // Parameters:
-//   - c: Container instance
+//   - c: Container instance.
 //
 // Returns:
-//   - []string: List of linked container names
-func getLinksFromHostConfig(c *Container) []string {
-	info := c.ContainerInfo()
-
-	if info == nil || info.HostConfig == nil {
-		return nil
-	}
-
-	var labels map[string]string
-	if info.Config != nil {
-		labels = info.Config.Labels
-	}
-
-	projectName := composeLabels.GetProjectName(labels)
-
-	legacyLinks := legacyLinkNames(c)
-	networkContainer := c.NetworkContainer()
-
-	// Pre-allocate for links plus a potential network mode dependency.
-	normalizedLinks := make([]string, 0, len(legacyLinks)+1)
-
-	for _, name := range legacyLinks {
-		if projectName != "" && !strings.HasPrefix(name, projectName+"-") {
-			name = projectName + "-" + name
-		}
-
-		normalizedLinks = append(normalizedLinks, name)
-	}
-
-	// Add network dependency.
-	//
-	// Unlike a Compose service reference, network mode is a Docker identity.
-	// The daemon stores container:<id> after create. List inspect rewrites
-	// that to container:<name>. Do not prefix either form with this
-	// container's Compose project.
-	if networkContainer != "" {
-		normalizedLinks = append(normalizedLinks, networkContainer)
-	}
-
-	return normalizedLinks
+//   - []string: The names or IDs the host config gives for those containers.
+func hostConfigReferences(c *Container) []string {
+	return slices.Concat(startReferences(c), volumesFromLinks(c))
 }
 
 // startReferences returns the containers Docker looks up each time a
@@ -495,10 +455,8 @@ func legacyLinkNames(c *Container) []string {
 	return names
 }
 
-// volumesFromLinks returns normalized HostConfig.VolumesFrom identities.
-//
-// VolumesFrom is a Docker identity (name or ID, optional :ro/:rw). Do not
-// prefix with this container's Compose project.
+// volumesFromLinks returns the names or IDs of the containers whose volumes
+// the container uses, without a mode such as :ro.
 //
 // Parameters:
 //   - c: Container instance.

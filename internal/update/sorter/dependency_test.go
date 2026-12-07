@@ -1655,6 +1655,14 @@ func TestDependencyLinkFormPermutations(t *testing.T) {
 				useCompose: true,
 			},
 			{
+				name:       "legacy Docker link from a Compose project to a container outside it",
+				dependency: deployed{name: "db"},
+				dependent: deployed{
+					name: "stack-app-1", project: "stack", service: "app", number: "1", links: []string{"/db:/stack-app-1/db"},
+				},
+				useCompose: true,
+			},
+			{
 				name:       "cross-project depends-on by container name",
 				dependency: deployed{name: "app1-database", project: "app1", service: "database"},
 				dependent:  deployed{name: "app2-web", project: "app2", service: "web", dependsOn: "app1-database"},

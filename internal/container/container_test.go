@@ -981,23 +981,15 @@ func TestContainerModel(t *testing.T) {
 				assert.Contains(t, links, "redis")
 			})
 
-			t.Run("does not prefix already prefixed container names", func(t *testing.T) {
+			t.Run("keeps the stored name of a link from a Compose project", func(t *testing.T) {
 				t.Parallel()
 
 				container := MockContainer(
-					containerfixture.WithLinks([]string{"myproject-redis:test-watchtower"}),
+					containerfixture.WithLinks([]string{"/redis:/myproject-app-1/redis", "/myproject-db-1:/myproject-app-1/db"}),
 					containerfixture.WithLabels(map[string]string{"com.docker.compose.project": "myproject"}),
 				)
 				links, _ := container.Links(true)
-				assert.Contains(t, links, "myproject-redis")
-			})
-
-			t.Run("does not prefix when project name is empty", func(t *testing.T) {
-				t.Parallel()
-
-				container := MockContainer(containerfixture.WithLinks([]string{"redis:test-watchtower"}))
-				links, _ := container.Links(true)
-				assert.Contains(t, links, "redis")
+				assert.Equal(t, []string{"redis", "myproject-db-1"}, links)
 			})
 
 			t.Run("network mode", func(t *testing.T) {
