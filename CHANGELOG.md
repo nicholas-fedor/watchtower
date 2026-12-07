@@ -57,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update golang.org/x/tools digest to 7ff1400 by @renovate[bot] in [#4206](https://github.com/nicholas-fedor/watchtower/pull/4206)
 - Update module github.com/go-openapi/jsonpointer to v1.0.4 by @renovate[bot] in [#4204](https://github.com/nicholas-fedor/watchtower/pull/4204)
 - Update golang.org/x/tools digest to 48b3d13 by @renovate[bot] in [#4203](https://github.com/nicholas-fedor/watchtower/pull/4203)
 - Update module github.com/jedib0t/go-pretty/v6 to v6.9.5 by @renovate[bot] in [#4199](https://github.com/nicholas-fedor/watchtower/pull/4199)
