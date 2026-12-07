@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Allow rolling restarts with legacy-link dependents by @nicholas-fedor in [#4214](https://github.com/nicholas-fedor/watchtower/pull/4214)
 - Allow rolling restarts with containers that join another container's network by @nicholas-fedor in [#4156](https://github.com/nicholas-fedor/watchtower/pull/4156)
 - Skip report notifications for unchanged sessions by @nicholas-fedor in [#4135](https://github.com/nicholas-fedor/watchtower/pull/4135)
 
