@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=golang:alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+ARG BASE_IMAGE=golang:alpine3.24@sha256:b0372d0bc45ed8bbcce6c0a6c61ebb3c443b9d33f157d2055a3f1ae70ed03613
 
 # Builder Stage
 FROM ${BASE_IMAGE} AS builder
