@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/gofiber/schema to v1.11.2 by @renovate[bot] in [#4252](https://github.com/nicholas-fedor/watchtower/pull/4252)
 - Update module golang.org/x/net to v0.64.0 by @renovate[bot] in [#4253](https://github.com/nicholas-fedor/watchtower/pull/4253)
 - Update golang.org/x/tools digest to d481a7d by @renovate[bot] in [#4250](https://github.com/nicholas-fedor/watchtower/pull/4250)
 - Update golang:alpine3.24 docker digest to f1ef89a by @renovate[bot] in [#4249](https://github.com/nicholas-fedor/watchtower/pull/4249)
