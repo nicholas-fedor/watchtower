@@ -334,8 +334,19 @@ func pingUntilServing(
 		})
 	}
 
-	noticeTimer := time.AfterFunc(daemonWaitNotice, func() { notice(nil) })
-	defer noticeTimer.Stop()
+	noticeDone := make(chan struct{})
+	noticeTimer := time.AfterFunc(daemonWaitNotice, func() {
+		notice(nil)
+		close(noticeDone)
+	})
+
+	// A notice that already started finishes before the wait returns, so it
+	// never logs after the caller has moved on.
+	defer func() {
+		if !noticeTimer.Stop() {
+			<-noticeDone
+		}
+	}()
 
 	policy := backoff.NewExponentialBackOff()
 	// Wait 1 second before the first retry.
