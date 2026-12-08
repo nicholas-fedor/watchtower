@@ -67,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update golang.org/x/tools digest to 418a2c6 by @renovate[bot] in [#4234](https://github.com/nicholas-fedor/watchtower/pull/4234)
 - Update module github.com/huandu/xstrings to v1.6.8 by @renovate[bot] in [#4230](https://github.com/nicholas-fedor/watchtower/pull/4230)
 - Update module github.com/valyala/fasthttp to v1.82.0 by @renovate[bot] in [#4224](https://github.com/nicholas-fedor/watchtower/pull/4224)
 - Update module github.com/nicholas-fedor/shoutrrr to v0.26.0 by @renovate[bot] in [#4210](https://github.com/nicholas-fedor/watchtower/pull/4210)
