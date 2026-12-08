@@ -541,6 +541,23 @@ func WithEnv(env []string) Update {
 	}
 }
 
+// WithWorkingDir sets the working directory on the mock container's Config.
+//
+// Parameters:
+//   - workingDir: Absolute path the container's process starts in.
+//
+// Returns:
+//   - Update: Function to set the working directory in container Config.
+func WithWorkingDir(workingDir string) Update {
+	return func(c *dockerContainer.InspectResponse, _ *dockerImage.InspectResponse) {
+		if c.Config == nil {
+			c.Config = &dockerContainer.Config{}
+		}
+
+		c.Config.WorkingDir = workingDir
+	}
+}
+
 // WithBinds sets bind mounts on the mock container's HostConfig.
 //
 // Parameters:

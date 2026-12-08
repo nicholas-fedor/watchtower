@@ -133,6 +133,7 @@ func CreateOrchestrator(
 
 	clog.Debug().Msg("Creating ephemeral orchestrator for self-update")
 
+	settings.Docker = resolveCertPath(settings.Docker, sourceContainer)
 	binds, mounts := connectionMounts(settings.Docker, sourceContainer)
 
 	// A volume's driver options in a mount specification can include
@@ -496,7 +497,8 @@ func mountFor(mounts []sourceMount, containerPath string) (sourceMount, bool) {
 // ca.pem, cert.pem and key.pem there, since its client then loads them.
 //
 // Parameters:
-//   - docker: The old instance's Docker connection settings.
+//   - docker: The old instance's Docker connection settings, with an absolute
+//     certificate path.
 //   - sourceContainer: The source Watchtower container whose mounts the
 //     orchestrator reuses.
 //
@@ -507,17 +509,9 @@ func connectionMounts(
 	docker dockerConfig.Docker,
 	sourceContainer *container.Container,
 ) ([]string, []dockerMount.Mount) {
-	var (
-		sourceHostConfig *dockerContainer.HostConfig
-		workingDir       string
-	)
-
+	var sourceHostConfig *dockerContainer.HostConfig
 	if containerInfo := sourceContainer.ContainerInfo(); containerInfo != nil {
 		sourceHostConfig = containerInfo.HostConfig
-
-		if containerInfo.Config != nil {
-			workingDir = containerInfo.Config.WorkingDir
-		}
 	}
 
 	available := sourceMounts(sourceHostConfig)
@@ -534,17 +528,10 @@ func connectionMounts(
 	}
 
 	if docker.CertPath != "" {
-		// The client resolves a relative certificate path against the
-		// container's working directory.
-		certPath := docker.CertPath
-		if !path.IsAbs(certPath) {
-			certPath = path.Join("/", workingDir, certPath)
-		}
-
 		for _, file := range []string{"ca.pem", "cert.pem", "key.pem"} {
 			// One mount can provide more than one file and the socket too, and
 			// Docker rejects a container that mounts the same path twice.
-			certificate, found := mountFor(available, path.Join(certPath, file))
+			certificate, found := mountFor(available, path.Join(docker.CertPath, file))
 			if found && !slices.Contains(needed, certificate) {
 				needed = append(needed, certificate)
 			}
@@ -565,4 +552,34 @@ func connectionMounts(
 	}
 
 	return binds, mounts
+}
+
+// resolveCertPath returns the Docker settings with a relative certificate path
+// resolved against the source container's working directory, where the old
+// instance's client opens it.
+//
+// The orchestrator gets the absolute path, since its own working directory
+// comes from the new image rather than from the source container.
+//
+// Parameters:
+//   - docker: The old instance's Docker connection settings.
+//   - sourceContainer: The source Watchtower container.
+//
+// Returns:
+//   - dockerConfig.Docker: The settings with an absolute or empty certificate
+//     path.
+func resolveCertPath(docker dockerConfig.Docker, sourceContainer *container.Container) dockerConfig.Docker {
+	if docker.CertPath == "" || path.IsAbs(docker.CertPath) {
+		return docker
+	}
+
+	var workingDir string
+	if containerInfo := sourceContainer.ContainerInfo(); containerInfo != nil && containerInfo.Config != nil {
+		workingDir = containerInfo.Config.WorkingDir
+	}
+
+	// An empty working directory means the container's root.
+	docker.CertPath = path.Join("/", workingDir, docker.CertPath)
+
+	return docker
 }

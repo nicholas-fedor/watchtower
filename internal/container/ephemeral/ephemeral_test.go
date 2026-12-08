@@ -544,9 +544,10 @@ func TestCreateOrchestrator_forwardsDockerSettings(t *testing.T) {
 	tests := []struct {
 		name   string
 		docker dockerConfig.Docker
-		// env and binds describe the source container.
-		env   []string
-		binds []string
+		// The source container's environment, working directory, and binds.
+		env        []string
+		workingDir string
+		binds      []string
 		// wantEnv lists every Docker connection variable the orchestrator gets.
 		wantEnv   []string
 		wantBinds []string
@@ -563,6 +564,24 @@ func TestCreateOrchestrator_forwardsDockerSettings(t *testing.T) {
 			name:      "TLS verification off is left out",
 			docker:    dockerConfig.Docker{Host: "tcp://docker.example.com:2376", CertPath: "/certs"},
 			env:       []string{"DOCKER_TLS_VERIFY=1"},
+			binds:     []string{"/srv/certs:/certs"},
+			wantEnv:   []string{"DOCKER_HOST=tcp://docker.example.com:2376", "DOCKER_TLS=1", "DOCKER_CERT_PATH=/certs"},
+			wantBinds: []string{"/srv/certs:/certs"},
+		},
+		{
+			name:       "a relative certificate path is resolved against the working directory",
+			docker:     dockerConfig.Docker{Host: "tcp://docker.example.com:2376", CertPath: "certs", TLSVerify: true},
+			workingDir: "/watchtower",
+			binds:      []string{"/srv/certs:/watchtower/certs", "/srv/other:/certs"},
+			wantEnv: []string{
+				"DOCKER_HOST=tcp://docker.example.com:2376", "DOCKER_TLS=1", "DOCKER_TLS_VERIFY=1",
+				"DOCKER_CERT_PATH=/watchtower/certs",
+			},
+			wantBinds: []string{"/srv/certs:/watchtower/certs"},
+		},
+		{
+			name:      "a relative certificate path without a working directory starts at the root",
+			docker:    dockerConfig.Docker{Host: "tcp://docker.example.com:2376", CertPath: "certs"},
 			binds:     []string{"/srv/certs:/certs"},
 			wantEnv:   []string{"DOCKER_HOST=tcp://docker.example.com:2376", "DOCKER_TLS=1", "DOCKER_CERT_PATH=/certs"},
 			wantBinds: []string{"/srv/certs:/certs"},
@@ -587,6 +606,7 @@ func TestCreateOrchestrator_forwardsDockerSettings(t *testing.T) {
 				containerfixture.WithName("watchtower-source"),
 				containerfixture.WithImageName("watchtower:latest"),
 				containerfixture.WithEnv(tt.env),
+				containerfixture.WithWorkingDir(tt.workingDir),
 				containerfixture.WithBinds(tt.binds),
 			)
 
@@ -631,10 +651,8 @@ func TestConnectionMounts(t *testing.T) {
 	tests := []struct {
 		name   string
 		docker dockerConfig.Docker
-		// workingDir is the source container's working directory.
-		workingDir string
-		binds      []string
-		mounts     []dockerMount.Mount
+		binds  []string
+		mounts []dockerMount.Mount
 		// want lists the orchestrator's bind strings, and wantMounts its
 		// mount specifications.
 		want       []string
@@ -802,13 +820,6 @@ func TestConnectionMounts(t *testing.T) {
 			binds:  []string{"/vault/key.pem:/certs/key.pem", "/srv/certs:/certs"},
 			want:   []string{"/srv/certs:/certs", "/vault/key.pem:/certs/key.pem"},
 		},
-		{
-			name:       "a relative certificate path is resolved against the working directory",
-			docker:     dockerConfig.Docker{Host: "tcp://docker.example.com:2376", CertPath: "certs", TLSVerify: true},
-			workingDir: "/watchtower",
-			binds:      []string{"/srv/certs:/watchtower/certs", "/srv/other:/certs"},
-			want:       []string{"/srv/certs:/watchtower/certs"},
-		},
 	}
 
 	for _, tt := range tests {
@@ -821,8 +832,6 @@ func TestConnectionMounts(t *testing.T) {
 				containerfixture.WithBinds(tt.binds),
 				containerfixture.WithMounts(tt.mounts),
 			)
-			source.ContainerInfo().Config.WorkingDir = tt.workingDir
-
 			binds, mounts := connectionMounts(tt.docker, source)
 			assert.Equal(t, tt.want, binds)
 			assert.Equal(t, tt.wantMounts, mounts)
