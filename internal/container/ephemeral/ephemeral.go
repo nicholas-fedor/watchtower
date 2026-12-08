@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"path"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
 
 	cerrdefs "github.com/containerd/errdefs"
 	dockerContainer "github.com/moby/moby/api/types/container"
+	dockerMount "github.com/moby/moby/api/types/mount"
 	dockerNetwork "github.com/moby/moby/api/types/network"
 	dockerClient "github.com/moby/moby/client"
 
@@ -83,6 +83,17 @@ type ClientSettings struct {
 	DisableMemorySwappiness bool
 }
 
+// sourceMount is a mount of the source container, given either as a bind
+// string or as a mount specification.
+type sourceMount struct {
+	// mount is the mount specification, or nil for a bind string.
+	mount *dockerMount.Mount
+	// bind is the bind string, or empty for a mount specification.
+	bind string
+	// destination is the mount's cleaned path inside the container.
+	destination string
+}
+
 // CreateOrchestrator creates and starts the ephemeral orchestrator for
 // a self-update, and removes it again when it cannot be started.
 //
@@ -122,20 +133,29 @@ func CreateOrchestrator(
 
 	clog.Debug().Msg("Creating ephemeral orchestrator for self-update")
 
-	binds := connectionBinds(settings.Docker, sourceContainer)
+	binds, mounts := connectionMounts(settings.Docker, sourceContainer)
+
+	// A volume's driver options in a mount specification can include
+	// credentials, which the log leaves out by listing each mount's source
+	// and target alone.
+	mountPaths := make([]string, 0, len(mounts))
+	for _, m := range mounts {
+		mountPaths = append(mountPaths, m.Source+":"+m.Target)
+	}
 
 	clog.Debug().
 		Str("docker_host", settings.Docker.Host).
 		Bool("tls_verify", settings.Docker.TLSVerify).
 		Str("api_version", settings.Docker.APIVersion).
 		Strs("binds", binds).
+		Strs("mounts", mountPaths).
 		Msg("Passing the Docker connection to the orchestrator")
 
 	config := buildOrchestratorConfig(sourceContainer, newImage, containerChain, cleanup, settings)
 
 	// The orchestrator inherits the source container's network mode, so it
 	// reaches a socket proxy or remote daemon the same way.
-	hostConfig := buildOrchestratorHostConfig(binds, sourceContainer)
+	hostConfig := buildOrchestratorHostConfig(binds, mounts, sourceContainer)
 
 	// Generate a deterministic container name based on the full source container ID.
 	// Using the full ID instead of ShortID() guarantees uniqueness and avoids
@@ -367,18 +387,21 @@ func (s ClientSettings) environment() []string {
 // The configuration ensures:
 //   - AutoRemove for automatic cleanup on exit
 //   - NetworkMode inherited from the source container for network parity
-//   - The bind mounts that reach the Docker daemon
+//   - The source container's mounts of the Docker socket and certificates, in
+//     the form the source container declares them
 //   - No port bindings to avoid conflicts
 //   - No restart policy (one-shot container)
 //
 // Parameters:
-//   - binds: Bind mounts of the Docker socket or TLS certificates.
+//   - binds: Bind strings of the Docker socket or TLS certificates.
+//   - mounts: Mount specifications of the Docker socket or TLS certificates.
 //   - sourceContainer: Source container whose NetworkMode is inherited.
 //
 // Returns:
 //   - *dockerContainer.HostConfig: The host configuration.
 func buildOrchestratorHostConfig(
 	binds []string,
+	mounts []dockerMount.Mount,
 	sourceContainer *container.Container,
 ) *dockerContainer.HostConfig {
 	// Inherit the source container's NetworkMode to ensure the orchestrator
@@ -395,61 +418,82 @@ func buildOrchestratorHostConfig(
 	return &dockerContainer.HostConfig{
 		AutoRemove:  true,
 		Binds:       binds,
+		Mounts:      mounts,
 		NetworkMode: networkMode,
 		// No port bindings — avoids conflicts with the new Watchtower container
 		// No restart policy — one-shot container that exits after orchestration
 	}
 }
 
-// socketBindForPath returns the source container's bind mount that provides
-// socketPath in the container, either the socket itself or a directory that
-// holds it, keeping the mount unchanged. When several mounts provide it, the
-// most specific one wins. Without such a mount, it binds socketPath to itself.
+// sourceMounts returns the source container's bind strings and its bind and
+// named volume mount specifications. Other mount types cannot provide a
+// socket or files from outside the container.
 //
 // Parameters:
-//   - sourceHostConfig: The source container's host configuration containing bind mounts.
-//   - socketPath: The socket path the Docker host setting names.
+//   - sourceHostConfig: The source container's host configuration.
 //
 // Returns:
-//   - string: The socket bind mount string.
-func socketBindForPath(sourceHostConfig *dockerContainer.HostConfig, socketPath string) string {
-	best, bestLen := "", -1
+//   - []sourceMount: The mounts, bind strings first.
+func sourceMounts(sourceHostConfig *dockerContainer.HostConfig) []sourceMount {
+	if sourceHostConfig == nil {
+		return nil
+	}
 
-	// Compare cleaned paths so redundant separators and dot elements do not
-	// hide a match. Container paths use Linux semantics, hence path, not filepath.
-	cleanSocket := path.Clean(socketPath)
+	var mounts []sourceMount
 
-	if sourceHostConfig != nil {
-		for _, bind := range sourceHostConfig.Binds {
-			parsed, ok := container.ParseBind(bind)
-			if !ok {
-				continue
-			}
-
-			containerPath := path.Clean(parsed.Destination)
-
-			provides := containerPath == cleanSocket ||
-				strings.HasPrefix(cleanSocket, strings.TrimSuffix(containerPath, "/")+"/")
-			if provides && len(containerPath) > bestLen {
-				best, bestLen = bind, len(containerPath)
-			}
+	for _, bind := range sourceHostConfig.Binds {
+		if parsed, ok := container.ParseBind(bind); ok {
+			mounts = append(mounts, sourceMount{bind: bind, destination: path.Clean(parsed.Destination)})
 		}
 	}
 
-	if best != "" {
-		return best
+	for i := range sourceHostConfig.Mounts {
+		spec := &sourceHostConfig.Mounts[i]
+
+		// Each container gets a fresh anonymous volume, which can't contain
+		// the source container's socket or certificates.
+		if spec.Type != dockerMount.TypeBind && spec.Type != dockerMount.TypeVolume ||
+			spec.Source == "" || spec.Target == "" {
+			continue
+		}
+
+		mounts = append(mounts, sourceMount{mount: spec, destination: path.Clean(spec.Target)})
 	}
 
-	return socketPath + ":" + socketPath
+	return mounts
 }
 
-// connectionBinds returns the bind mounts the orchestrator needs to connect to
-// the Docker daemon that the old instance's settings name.
+// mountFor returns the source container's mount that provides the container
+// path, picking the one with the longest destination when more than one does.
+//
+// Parameters:
+//   - mounts: The source container's mounts.
+//   - containerPath: An absolute path inside the container.
+//
+// Returns:
+//   - sourceMount: The providing mount.
+//   - bool: False when no mount provides the path.
+func mountFor(mounts []sourceMount, containerPath string) (sourceMount, bool) {
+	var best sourceMount
+
+	for _, candidate := range mounts {
+		if container.IsUnderMount(containerPath, candidate.destination) &&
+			len(candidate.destination) > len(best.destination) {
+			best = candidate
+		}
+	}
+
+	return best, best.destination != ""
+}
+
+// connectionMounts returns the mounts the orchestrator needs to connect to
+// the Docker daemon that the old instance's settings name, in the form the
+// source container declares them.
 //
 // The orchestrator reuses the source container's mount of a local socket, or
-// mounts the same host path when the source container has none. It also gets
-// the source container's mounts of the TLS certificates when the settings
-// include a certificate path, since its client then loads them.
+// mounts the same host path when the source container has none. When the
+// settings include a certificate path, it also gets the mounts that provide
+// ca.pem, cert.pem and key.pem there, since its client then loads them.
 //
 // Parameters:
 //   - docker: The old instance's Docker connection settings.
@@ -457,85 +501,68 @@ func socketBindForPath(sourceHostConfig *dockerContainer.HostConfig, socketPath 
 //     orchestrator reuses.
 //
 // Returns:
-//   - []string: The bind mounts, or none for a remote daemon without TLS
-//     certificates.
-func connectionBinds(docker dockerConfig.Docker, sourceContainer *container.Container) []string {
-	var sourceHostConfig *dockerContainer.HostConfig
+//   - []string: The bind strings.
+//   - []dockerMount.Mount: The mount specifications.
+func connectionMounts(
+	docker dockerConfig.Docker,
+	sourceContainer *container.Container,
+) ([]string, []dockerMount.Mount) {
+	var (
+		sourceHostConfig *dockerContainer.HostConfig
+		workingDir       string
+	)
+
 	if containerInfo := sourceContainer.ContainerInfo(); containerInfo != nil {
 		sourceHostConfig = containerInfo.HostConfig
+
+		if containerInfo.Config != nil {
+			workingDir = containerInfo.Config.WorkingDir
+		}
 	}
 
-	var binds []string
+	available := sourceMounts(sourceHostConfig)
+
+	var needed []sourceMount
+
 	if socketPath, ok := docker.SocketPath(); ok {
-		binds = append(binds, socketBindForPath(sourceHostConfig, socketPath))
-	}
-
-	// A mount can provide both the socket and the certificates, and Docker
-	// rejects a container that mounts the same path twice.
-	for _, bind := range prepareTLSCertBinds(docker.CertPath, sourceHostConfig) {
-		if !slices.Contains(binds, bind) {
-			binds = append(binds, bind)
-		}
-	}
-
-	return binds
-}
-
-// prepareTLSCertBinds returns the source container's bind mounts that provide
-// the TLS certificates.
-//
-// A mount qualifies when either of its paths contains a certificate filename,
-// when it holds the certificate path, or when it lies inside that path.
-//
-// Parameters:
-//   - certPath: The certificate path setting.
-//   - sourceHostConfig: The source container's host configuration containing bind mounts.
-//
-// Returns:
-//   - []string: List of bind mount strings for TLS certificates, or none
-//     without a certificate path.
-func prepareTLSCertBinds(
-	certPath string,
-	sourceHostConfig *dockerContainer.HostConfig,
-) []string {
-	if certPath == "" || sourceHostConfig == nil {
-		return nil
-	}
-
-	var certBinds []string
-
-	cleanCertPath := path.Clean(certPath)
-
-	// Look for bind mounts that contain TLS certificate files.
-	tlsFiles := []string{"ca.pem", "cert.pem", "key.pem"}
-
-	for _, bind := range sourceHostConfig.Binds {
-		parsed, ok := container.ParseBind(bind)
-		if !ok {
-			continue
+		socket, found := mountFor(available, socketPath)
+		if !found {
+			socket = sourceMount{bind: socketPath + ":" + socketPath}
 		}
 
-		for _, tlsFile := range tlsFiles {
-			if strings.Contains(parsed.Destination, tlsFile) ||
-				strings.Contains(parsed.Source, tlsFile) {
-				certBinds = append(certBinds, bind)
+		needed = append(needed, socket)
+	}
 
-				break
-			}
+	if docker.CertPath != "" {
+		// The client resolves a relative certificate path against the
+		// container's working directory.
+		certPath := docker.CertPath
+		if !path.IsAbs(certPath) {
+			certPath = path.Join("/", workingDir, certPath)
 		}
 
-		// Cleaned paths keep redundant separators and dot elements from hiding
-		// a match.
-		destination := path.Clean(parsed.Destination)
-		if destination == cleanCertPath ||
-			strings.HasPrefix(destination, cleanCertPath+"/") ||
-			strings.HasPrefix(cleanCertPath, strings.TrimSuffix(destination, "/")+"/") {
-			// Avoid duplicates.
-			if !slices.Contains(certBinds, bind) {
-				certBinds = append(certBinds, bind)
+		for _, file := range []string{"ca.pem", "cert.pem", "key.pem"} {
+			// One mount can provide more than one file and the socket too, and
+			// Docker rejects a container that mounts the same path twice.
+			certificate, found := mountFor(available, path.Join(certPath, file))
+			if found && !slices.Contains(needed, certificate) {
+				needed = append(needed, certificate)
 			}
 		}
 	}
 
-	return certBinds
+	var (
+		binds  []string
+		mounts []dockerMount.Mount
+	)
+
+	for _, m := range needed {
+		if m.mount != nil {
+			mounts = append(mounts, *m.mount)
+		} else {
+			binds = append(binds, m.bind)
+		}
+	}
+
+	return binds, mounts
 }

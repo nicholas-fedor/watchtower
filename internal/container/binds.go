@@ -1,6 +1,7 @@
 package container
 
 import (
+	"path"
 	"slices"
 	"strings"
 )
@@ -66,4 +67,28 @@ func ParseBind(bind string) (Bind, bool) {
 //   - bool: True when the options include ro.
 func (b Bind) ReadOnly() bool {
 	return slices.Contains(strings.Split(b.Options, ","), "ro")
+}
+
+// IsUnderMount reports whether a container path is under the mount at the
+// destination. The destination itself counts, since a bind can mount one
+// file.
+//
+// Parameters:
+//   - containerPath: An absolute path inside the container.
+//   - destination: The mount's path inside the container.
+//
+// Returns:
+//   - bool: True when the path is the destination or lies inside it, false
+//     for an empty destination.
+func IsUnderMount(containerPath, destination string) bool {
+	// Container paths use Linux separators on every platform.
+	destination = path.Clean(destination)
+	if destination == "." {
+		return false
+	}
+
+	containerPath = path.Clean(containerPath)
+
+	return containerPath == destination ||
+		strings.HasPrefix(containerPath, strings.TrimSuffix(destination, "/")+"/")
 }

@@ -1161,14 +1161,6 @@ func TestPendingByteCount(t *testing.T) {
 	})
 }
 
-func TestPathIsUnderMount(t *testing.T) {
-	t.Parallel()
-
-	assert.False(t, pathIsUnderMount("/app/config.yaml", ""))
-	assert.False(t, pathIsUnderMount("/app/config.yaml", "."))
-	assert.True(t, pathIsUnderMount("/app/config.yaml", "/app/config.yaml"))
-}
-
 func TestPathHasMount(t *testing.T) {
 	t.Parallel()
 

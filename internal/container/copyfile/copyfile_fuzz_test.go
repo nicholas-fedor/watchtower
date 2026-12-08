@@ -197,40 +197,6 @@ func FuzzCopyFileTarNameOK(f *testing.F) {
 	})
 }
 
-// FuzzPathIsUnderMount verifies mount prefix checks never panic and that a true
-// result means the cleaned file path is the mount or a descendant.
-func FuzzPathIsUnderMount(f *testing.F) {
-	f.Add("/app/config.yaml", "/app")
-	f.Add("/app/config.yaml", "/app/config.yaml")
-	f.Add("/app/config.yaml", "/data")
-	f.Add("/app/config.yaml", "")
-	f.Add("/app/config.yaml", ".")
-	f.Add("/app-other/file", "/app")
-	f.Add("/", "/")
-	f.Add("/app/config.yaml", "/")
-
-	f.Fuzz(func(t *testing.T, filePath, mountDest string) {
-		if !pathIsUnderMount(filePath, mountDest) {
-			return
-		}
-
-		cleanedFile := path.Clean(filePath)
-		cleanedMount := path.Clean(mountDest)
-
-		if cleanedMount == "" || cleanedMount == "." {
-			t.Fatalf("matched empty mount %q for %q", mountDest, filePath)
-		}
-
-		if cleanedFile == cleanedMount {
-			return
-		}
-
-		if !strings.HasPrefix(cleanedFile, cleanedMount+"/") {
-			t.Fatalf("matched %q under %q without prefix", filePath, mountDest)
-		}
-	})
-}
-
 // FuzzPathHasMount verifies mount equality checks never panic and that a true
 // result means the cleaned file path and mount destination are identical.
 func FuzzPathHasMount(f *testing.F) {

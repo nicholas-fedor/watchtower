@@ -14,6 +14,7 @@ import (
 
 	cerrdefs "github.com/containerd/errdefs"
 	dockerContainer "github.com/moby/moby/api/types/container"
+	dockerMount "github.com/moby/moby/api/types/mount"
 	dockerClient "github.com/moby/moby/client"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
@@ -215,23 +216,25 @@ func TestEphemeralOrchestrator(t *testing.T) {
 	t.Run("buildOrchestratorHostConfig", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("should return a host config with AutoRemove and the given binds", func(t *testing.T) {
+		t.Run("should return a host config with AutoRemove and the given mounts", func(t *testing.T) {
 			t.Parallel()
 
 			binds := []string{"/var/run/docker.sock:/var/run/docker.sock"}
+			mounts := []dockerMount.Mount{{Type: dockerMount.TypeBind, Source: "/srv/certs", Target: "/certs"}}
 			source := modelfixture.Container()
-			hostConfig := buildOrchestratorHostConfig(binds, source)
+			hostConfig := buildOrchestratorHostConfig(binds, mounts, source)
 
 			require.NotNil(t, hostConfig)
 			assert.True(t, hostConfig.AutoRemove)
 			assert.Equal(t, binds, hostConfig.Binds)
+			assert.Equal(t, mounts, hostConfig.Mounts)
 		})
 
 		t.Run("should not set port bindings", func(t *testing.T) {
 			t.Parallel()
 
 			source := modelfixture.Container()
-			hostConfig := buildOrchestratorHostConfig(nil, source)
+			hostConfig := buildOrchestratorHostConfig(nil, nil, source)
 
 			assert.Nil(t, hostConfig.PortBindings)
 		})
@@ -240,7 +243,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 			t.Parallel()
 
 			source := modelfixture.Container()
-			hostConfig := buildOrchestratorHostConfig(nil, source)
+			hostConfig := buildOrchestratorHostConfig(nil, nil, source)
 
 			assert.Empty(t, hostConfig.RestartPolicy.Name)
 		})
@@ -252,7 +255,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 				t.Parallel()
 
 				source := modelfixture.Container(containerfixture.WithNetworkMode("host"))
-				hostConfig := buildOrchestratorHostConfig(nil, source)
+				hostConfig := buildOrchestratorHostConfig(nil, nil, source)
 
 				assert.Equal(t, dockerContainer.NetworkMode("host"), hostConfig.NetworkMode)
 			})
@@ -610,11 +613,15 @@ func TestCreateOrchestrator_forwardsDockerSettings(t *testing.T) {
 	}
 }
 
-// TestConnectionBinds verifies the mounts the orchestrator needs to connect to
+// TestConnectionMounts verifies the mounts the orchestrator needs to connect to
 // the daemon that the Docker settings name. The orchestrator must mount a local
 // socket at the path the forwarded host names, and it mounts the source
-// container's certificates whenever the settings include a certificate path.
-func TestConnectionBinds(t *testing.T) {
+// container's mounts of ca.pem, cert.pem and key.pem whenever the settings
+// include a certificate path.
+// The source container's bind strings and its bind and named volume mount
+// specifications both count. The orchestrator gets each in the form the source
+// container declares it.
+func TestConnectionMounts(t *testing.T) {
 	t.Parallel()
 
 	// defaultSocket is the socket an empty host connects through on this
@@ -624,8 +631,14 @@ func TestConnectionBinds(t *testing.T) {
 	tests := []struct {
 		name   string
 		docker dockerConfig.Docker
-		binds  []string
-		want   []string
+		// workingDir is the source container's working directory.
+		workingDir string
+		binds      []string
+		mounts     []dockerMount.Mount
+		// want lists the orchestrator's bind strings, and wantMounts its
+		// mount specifications.
+		want       []string
+		wantMounts []dockerMount.Mount
 	}{
 		{
 			name:   "default socket mounted from another host path",
@@ -738,6 +751,64 @@ func TestConnectionBinds(t *testing.T) {
 			binds:  []string{"/srv/docker:/run/docker"},
 			want:   []string{"/srv/docker:/run/docker"},
 		},
+		{
+			name:       "socket mounted through a bind mount specification",
+			docker:     dockerConfig.Docker{Host: "unix:///var/run/docker.sock"},
+			mounts:     []dockerMount.Mount{{Type: dockerMount.TypeBind, Source: "/run/custom.sock", Target: "/var/run/docker.sock"}},
+			want:       nil,
+			wantMounts: []dockerMount.Mount{{Type: dockerMount.TypeBind, Source: "/run/custom.sock", Target: "/var/run/docker.sock"}},
+		},
+		{
+			name:       "socket proxy shared through a named volume",
+			docker:     dockerConfig.Docker{Host: "unix:///run/proxy/proxy.sock"},
+			mounts:     []dockerMount.Mount{{Type: dockerMount.TypeVolume, Source: "proxyvol", Target: "/run/proxy", ReadOnly: true}},
+			want:       nil,
+			wantMounts: []dockerMount.Mount{{Type: dockerMount.TypeVolume, Source: "proxyvol", Target: "/run/proxy", ReadOnly: true}},
+		},
+		{
+			name:       "a mount specification more specific than a bind string wins",
+			docker:     dockerConfig.Docker{Host: "unix:///run/proxy/proxy.sock"},
+			binds:      []string{"/srv:/run"},
+			mounts:     []dockerMount.Mount{{Type: dockerMount.TypeBind, Source: "/srv/proxy/proxy.sock", Target: "/run/proxy/proxy.sock"}},
+			want:       nil,
+			wantMounts: []dockerMount.Mount{{Type: dockerMount.TypeBind, Source: "/srv/proxy/proxy.sock", Target: "/run/proxy/proxy.sock"}},
+		},
+		{
+			name:   "anonymous volumes and tmpfs mounts provide nothing",
+			docker: dockerConfig.Docker{Host: "unix:///run/proxy/proxy.sock"},
+			mounts: []dockerMount.Mount{
+				{Type: dockerMount.TypeVolume, Source: "", Target: "/run/proxy"},
+				{Type: dockerMount.TypeTmpfs, Target: "/run"},
+			},
+			want:       []string{"/run/proxy/proxy.sock:/run/proxy/proxy.sock"},
+			wantMounts: nil,
+		},
+		{
+			name:       "certificates mounted through a bind mount specification",
+			docker:     dockerConfig.Docker{Host: "tcp://docker.example.com:2376", CertPath: "/certs", TLSVerify: true},
+			mounts:     []dockerMount.Mount{{Type: dockerMount.TypeBind, Source: "/srv/certs", Target: "/certs", ReadOnly: true}},
+			want:       nil,
+			wantMounts: []dockerMount.Mount{{Type: dockerMount.TypeBind, Source: "/srv/certs", Target: "/certs", ReadOnly: true}},
+		},
+		{
+			name:   "unrelated certificate files and subdirectories are left out",
+			docker: dockerConfig.Docker{Host: "tcp://docker.example.com:2376", CertPath: "/certs", TLSVerify: true},
+			binds:  []string{"/srv/certs:/certs", "/etc/ssl/ca.pem:/etc/ssl/ca.pem", "/srv/extra:/certs/extra"},
+			want:   []string{"/srv/certs:/certs"},
+		},
+		{
+			name:   "a file mount inside the certificate directory is added to the directory",
+			docker: dockerConfig.Docker{Host: "tcp://docker.example.com:2376", CertPath: "/certs", TLSVerify: true},
+			binds:  []string{"/vault/key.pem:/certs/key.pem", "/srv/certs:/certs"},
+			want:   []string{"/srv/certs:/certs", "/vault/key.pem:/certs/key.pem"},
+		},
+		{
+			name:       "a relative certificate path is resolved against the working directory",
+			docker:     dockerConfig.Docker{Host: "tcp://docker.example.com:2376", CertPath: "certs", TLSVerify: true},
+			workingDir: "/watchtower",
+			binds:      []string{"/srv/certs:/watchtower/certs", "/srv/other:/certs"},
+			want:       []string{"/srv/certs:/watchtower/certs"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -748,9 +819,13 @@ func TestConnectionBinds(t *testing.T) {
 				containerfixture.WithID("source"),
 				containerfixture.WithName("watchtower"),
 				containerfixture.WithBinds(tt.binds),
+				containerfixture.WithMounts(tt.mounts),
 			)
+			source.ContainerInfo().Config.WorkingDir = tt.workingDir
 
-			assert.Equal(t, tt.want, connectionBinds(tt.docker, source))
+			binds, mounts := connectionMounts(tt.docker, source)
+			assert.Equal(t, tt.want, binds)
+			assert.Equal(t, tt.wantMounts, mounts)
 		})
 	}
 }
