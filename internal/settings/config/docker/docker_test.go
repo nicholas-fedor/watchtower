@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -38,6 +40,82 @@ func TestDocker_LocalSocket(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, tt.want, Docker{Host: tt.host}.LocalSocket())
+		})
+	}
+}
+
+// TestDocker_SocketPath checks the socket or pipe path each Docker host names,
+// with the Docker SDK's default socket for an empty host.
+func TestDocker_SocketPath(t *testing.T) {
+	t.Parallel()
+
+	defaultPath := strings.TrimPrefix(strings.TrimPrefix(dockerClient.DefaultDockerHost, "unix://"), "npipe://")
+
+	tests := []struct {
+		host     string
+		wantPath string
+		wantOK   bool
+	}{
+		{host: "", wantPath: defaultPath, wantOK: true},
+		{host: "unix:///run/podman/podman.sock", wantPath: "/run/podman/podman.sock", wantOK: true},
+		{host: "npipe:////./pipe/docker_engine", wantPath: "//./pipe/docker_engine", wantOK: true},
+		{host: "tcp://socket-proxy:2375", wantPath: "", wantOK: false},
+		{host: "ssh://user@docker.example.com", wantPath: "", wantOK: false},
+		// The Docker SDK cannot connect through either of these.
+		{host: "UNIX:///run/docker.sock", wantPath: "", wantOK: false},
+		{host: "/run/docker.sock", wantPath: "", wantOK: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.host, func(t *testing.T) {
+			t.Parallel()
+
+			path, ok := Docker{Host: tt.host}.SocketPath()
+			assert.Equal(t, tt.wantOK, ok)
+			assert.Equal(t, tt.wantPath, path)
+		})
+	}
+}
+
+// TestDocker_Environment checks the DOCKER_* variables for TLS settings and
+// for empty settings, which list every variable with an empty value.
+func TestDocker_Environment(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		settings Docker
+		want     map[string]string
+	}{
+		{
+			name:     "TLS with verification",
+			settings: Docker{Host: "tcp://docker.example.com:2376", APIVersion: "1.47", CertPath: "/certs", TLSVerify: true},
+			want: map[string]string{
+				"DOCKER_HOST":        "tcp://docker.example.com:2376",
+				"DOCKER_TLS":         "1",
+				"DOCKER_TLS_VERIFY":  "1",
+				"DOCKER_API_VERSION": "1.47",
+				"DOCKER_CERT_PATH":   "/certs",
+			},
+		},
+		{
+			name:     "empty settings",
+			settings: Docker{},
+			want: map[string]string{
+				"DOCKER_HOST":        "",
+				"DOCKER_TLS":         "",
+				"DOCKER_TLS_VERIFY":  "",
+				"DOCKER_API_VERSION": "",
+				"DOCKER_CERT_PATH":   "",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, maps.Collect(tt.settings.Environment()))
 		})
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -20,6 +19,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
+	dockerConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
 )
 
 // Environment variable keys the old Watchtower passes to its orchestrator.
@@ -47,18 +47,6 @@ const (
 // orchestratorCleanupTimeout is the timeout for cleanup operations on failed orchestrator creation.
 const orchestratorCleanupTimeout = 5 * time.Second
 
-// Docker connection environment variable keys.
-const (
-	// dockerHostEnv is the environment variable key for the Docker daemon host.
-	dockerHostEnv = "DOCKER_HOST"
-	// dockerTLSEnv is the environment variable key for TLS verification.
-	dockerTLSEnv = "DOCKER_TLS_VERIFY"
-	// dockerCertPathEnv is the environment variable key for TLS certificate path.
-	dockerCertPathEnv = "DOCKER_CERT_PATH"
-	// dockerAPIVersionEnv is the environment variable key for the Docker API version.
-	dockerAPIVersionEnv = "DOCKER_API_VERSION"
-)
-
 // Environment variable keys of the configuration options in ClientSettings,
 // which the orchestrator's own settings read.
 const (
@@ -73,26 +61,6 @@ const (
 	memorySwappinessEnv = "WATCHTOWER_DISABLE_MEMORY_SWAPPINESS"
 )
 
-// Default Docker socket paths for different platforms and runtimes.
-const (
-	// defaultUnixSocketPath is the standard Docker socket path on Unix systems.
-	defaultUnixSocketPath = "/var/run/docker.sock"
-	// defaultWindowsPipePath is the standard Docker named pipe path on Windows.
-	defaultWindowsPipePath = "//./pipe/docker_engine"
-)
-
-// envPartsCount is the expected number of parts when splitting "KEY=VALUE" strings.
-const envPartsCount = 2
-
-// Remote Docker connection schemes that do not use a local socket.
-// These require environment variable passthrough rather than socket mounting.
-var remoteDockerSchemes = []string{
-	"tcp://",
-	"http://",
-	"https://",
-	"ssh://",
-}
-
 // Errors for ephemeral orchestrator operations.
 var (
 	// errEphemeralCreateFailed indicates a failure to create the ephemeral orchestrator container.
@@ -106,38 +74,13 @@ var (
 type ClientSettings struct {
 	// CPUCopyMode is the cpu-copy-mode configuration option.
 	CPUCopyMode string
+	// Docker is the old instance's connection to the Docker daemon.
+	Docker dockerConfig.Docker
 	// RemoveVolumes is the remove-volumes configuration option.
 	RemoveVolumes bool
 	// DisableMemorySwappiness is the configuration option that clears memory
 	// swappiness in a recreated container.
 	DisableMemorySwappiness bool
-}
-
-// dockerConnectionConfig holds the Docker connection configuration extracted from
-// a source container's environment variables and bind mounts. This enables the
-// ephemeral orchestrator to maintain the same Docker connection as the source
-// container, supporting local sockets, Windows named pipes, remote TCP/TLS hosts,
-// and socket proxies.
-type dockerConnectionConfig struct {
-	// Host is the DOCKER_HOST value (e.g., "unix:///var/run/docker.sock", "tcp://host:2375").
-	Host string
-	// TLSVerify is the source container's DOCKER_TLS_VERIFY value.
-	//
-	// A non-empty value is forwarded unchanged for the orchestrator's settings
-	// to read. An empty or unset value is not forwarded.
-	TLSVerify string
-	// CertPath is the path to TLS certificates for remote connections.
-	CertPath string
-	// APIVersion is the pinned Docker API version (empty for autonegotiation).
-	APIVersion string
-	// SocketBind is the socket bind mount string for local connections (e.g., "/var/run/docker.sock:/var/run/docker.sock").
-	// Empty for remote connections.
-	SocketBind string
-	// CertBinds are additional bind mounts for TLS certificate directories.
-	// Only populated for remote TLS connections where certificates need to be mounted.
-	CertBinds []string
-	// IsLocal indicates whether the connection is to a local socket or named pipe.
-	IsLocal bool
 }
 
 // CreateOrchestrator creates and starts the ephemeral orchestrator for
@@ -179,25 +122,20 @@ func CreateOrchestrator(
 
 	clog.Debug().Msg("Creating ephemeral orchestrator for self-update")
 
-	// Extract the Docker connection configuration from the source container.
-	// This ensures the orchestrator uses the same connection method as the source,
-	// supporting local sockets, named pipes, remote TCP/TLS, and socket proxies.
-	connConfig := extractDockerConnectionConfig(sourceContainer, clog)
+	binds := connectionBinds(settings.Docker, sourceContainer)
 
 	clog.Debug().
-		Str("docker_host", connConfig.Host).
-		Bool("is_local", connConfig.IsLocal).
-		Str("tls_verify", connConfig.TLSVerify).
-		Str("api_version", connConfig.APIVersion).
-		Msg("Extracted Docker connection configuration")
+		Str("docker_host", settings.Docker.Host).
+		Bool("tls_verify", settings.Docker.TLSVerify).
+		Str("api_version", settings.Docker.APIVersion).
+		Strs("binds", binds).
+		Msg("Passing the Docker connection to the orchestrator")
 
-	// Build the orchestrator container configuration with Docker env vars.
-	config := buildOrchestratorConfig(sourceContainer, newImage, containerChain, connConfig, cleanup, settings)
+	config := buildOrchestratorConfig(sourceContainer, newImage, containerChain, cleanup, settings)
 
-	// Build the host configuration with appropriate socket/TLS mounts.
-	// The orchestrator inherits the source container's NetworkMode to ensure
-	// network connectivity parity (e.g., host network for local Docker access).
-	hostConfig := buildOrchestratorHostConfig(connConfig, sourceContainer)
+	// The orchestrator inherits the source container's network mode, so it
+	// reaches a socket proxy or remote daemon the same way.
+	hostConfig := buildOrchestratorHostConfig(binds, sourceContainer)
 
 	// Generate a deterministic container name based on the full source container ID.
 	// Using the full ID instead of ShortID() guarantees uniqueness and avoids
@@ -355,9 +293,8 @@ func removeLeftoverOrchestrator(
 //   - Uses the same Watchtower image (no separate image pull needed)
 //   - Runs with --self-update-orchestrator flag
 //   - Passes old container ID, new image, original name, and container chain via environment
-//   - Forwards Docker connection environment variables (DOCKER_HOST, DOCKER_TLS_VERIFY,
-//     DOCKER_CERT_PATH, DOCKER_API_VERSION) to maintain connection parity with the source
-//   - Passes the old instance's settings for the orchestrator's client
+//   - Passes the old instance's settings for the orchestrator's client, including
+//     its Docker connection
 //   - Sets the orchestrator label for identification
 //   - Sets no scope label. The Watchtower label still comes from the image, so
 //     the orchestrator label is what tells it apart from Watchtower instances
@@ -366,7 +303,6 @@ func removeLeftoverOrchestrator(
 //   - sourceContainer: Current Watchtower container.
 //   - newImage: Image reference for the new container.
 //   - containerChain: Container chain label for lineage tracking.
-//   - connConfig: Docker connection configuration extracted from the source container.
 //   - cleanup: When true, the orchestrator removes the old image after handoff.
 //   - settings: The old instance's settings for the orchestrator's client.
 //
@@ -376,28 +312,17 @@ func buildOrchestratorConfig(
 	sourceContainer *container.Container,
 	newImage string,
 	containerChain string,
-	connConfig *dockerConnectionConfig,
 	cleanup bool,
 	settings ClientSettings,
 ) *dockerContainer.Config {
-	// Build the environment variables with orchestrator-specific values.
-	env := []string{
+	env := slices.Concat([]string{
 		fmt.Sprintf("%s=%s", OrchestratorOldIDEnv, sourceContainer.ID()),
 		fmt.Sprintf("%s=%s", OrchestratorNewImageEnv, newImage),
 		fmt.Sprintf("%s=%s", OrchestratorOriginalNameEnv, sourceContainer.Name()),
 		fmt.Sprintf("%s=%s", OrchestratorContainerChainEnv, containerChain),
 		fmt.Sprintf("%s=%t", OrchestratorCleanupEnv, cleanup),
 		fmt.Sprintf("%s=%s", OrchestratorNetworkContainerEnv, sourceContainer.NetworkContainer()),
-	}
-
-	env = append(env, settings.environment()...)
-
-	// Forward Docker connection environment variables to maintain parity with the source.
-	// This ensures the ephemeral orchestrator can connect to the same Docker daemon,
-	// whether via local socket, remote TCP/TLS, or socket proxy.
-	if connConfig != nil {
-		env = appendDockerEnvVars(env, connConfig)
-	}
+	}, settings.environment())
 
 	return &dockerContainer.Config{
 		Image: newImage,
@@ -411,12 +336,12 @@ func buildOrchestratorConfig(
 	}
 }
 
-// environment returns the settings as the environment variables that the
-// orchestrator's own settings read.
+// environment returns the settings as environment variables for the
+// orchestrator.
 //
 // Returns:
-//   - []string: The variables in KEY=value form. They leave out an empty CPU
-//     copy mode, which lets the orchestrator fall back to its default.
+//   - []string: The variables in KEY=value form. They leave out empty values,
+//     which the orchestrator's defaults cover.
 func (s ClientSettings) environment() []string {
 	env := []string{
 		fmt.Sprintf("%s=%t", removeVolumesEnv, s.RemoveVolumes),
@@ -425,6 +350,12 @@ func (s ClientSettings) environment() []string {
 
 	if s.CPUCopyMode != "" {
 		env = append(env, fmt.Sprintf("%s=%s", cpuCopyModeEnv, s.CPUCopyMode))
+	}
+
+	for name, value := range s.Docker.Environment() {
+		if value != "" {
+			env = append(env, name+"="+value)
+		}
 	}
 
 	return env
@@ -436,37 +367,20 @@ func (s ClientSettings) environment() []string {
 // The configuration ensures:
 //   - AutoRemove for automatic cleanup on exit
 //   - NetworkMode inherited from the source container for network parity
-//   - For local connections: Docker socket mount for container management
-//   - For remote connections: No socket mount. Relies on environment variables
-//   - For TLS connections: Certificate directory mounts when certificates are on the host
+//   - The bind mounts that reach the Docker daemon
 //   - No port bindings to avoid conflicts
 //   - No restart policy (one-shot container)
 //
 // Parameters:
-//   - connConfig: Docker connection configuration indicating connection type and mounts.
+//   - binds: Bind mounts of the Docker socket or TLS certificates.
 //   - sourceContainer: Source container whose NetworkMode is inherited.
 //
 // Returns:
 //   - *dockerContainer.HostConfig: The host configuration.
 func buildOrchestratorHostConfig(
-	connConfig *dockerConnectionConfig,
+	binds []string,
 	sourceContainer *container.Container,
 ) *dockerContainer.HostConfig {
-	var binds []string
-
-	if connConfig != nil && connConfig.IsLocal {
-		// Local connection: mount the Docker socket or named pipe.
-		// This is the most common case for standard Docker installations.
-		binds = append(binds, connConfig.SocketBind)
-	}
-
-	// Add TLS certificate bind mounts if present.
-	// These are needed when the source container has TLS certificates
-	// that must be accessible to the ephemeral orchestrator.
-	if connConfig != nil && len(connConfig.CertBinds) > 0 {
-		binds = append(binds, connConfig.CertBinds...)
-	}
-
 	// Inherit the source container's NetworkMode to ensure the orchestrator
 	// has the same network access as the source (e.g., host network for
 	// local Docker daemon communication, custom networks for proxy access).
@@ -487,40 +401,6 @@ func buildOrchestratorHostConfig(
 	}
 }
 
-// resolveDockerSocketBind derives the Docker socket bind mount from the source
-// container's host configuration. It searches for a bind mount that references
-// the Docker socket and returns the bind string.
-//
-// If no socket bind is found in the source config, it returns the platform-appropriate
-// default socket path:
-//   - Unix: "/var/run/docker.sock:/var/run/docker.sock"
-//   - Windows: "//./pipe/docker_engine://./pipe/docker_engine" (named pipe)
-//
-// Parameters:
-//   - sourceHostConfig: The source container's host configuration containing bind mounts.
-//
-// Returns:
-//   - string: The Docker socket bind mount string.
-func resolveDockerSocketBind(sourceHostConfig *dockerContainer.HostConfig) string {
-	// Try to extract the socket bind from the source container's binds.
-	if sourceHostConfig != nil {
-		for _, bind := range sourceHostConfig.Binds {
-			// Check if this bind mount references the Docker socket.
-			// Supports both Unix socket paths and Windows named pipes.
-			if isDockerSocketBind(bind) {
-				return bind
-			}
-		}
-	}
-
-	// Fall back to platform-appropriate default.
-	if isWindows() {
-		return defaultWindowsPipePath + ":" + defaultWindowsPipePath
-	}
-
-	return defaultUnixSocketPath + ":" + defaultUnixSocketPath
-}
-
 // socketBindForPath returns the source container's bind mount that provides
 // socketPath in the container, either the socket itself or a directory that
 // holds it, keeping the mount unchanged. When several mounts provide it, the
@@ -528,7 +408,7 @@ func resolveDockerSocketBind(sourceHostConfig *dockerContainer.HostConfig) strin
 //
 // Parameters:
 //   - sourceHostConfig: The source container's host configuration containing bind mounts.
-//   - socketPath: The socket path the source container's DOCKER_HOST names.
+//   - socketPath: The socket path the Docker host setting names.
 //
 // Returns:
 //   - string: The socket bind mount string.
@@ -563,303 +443,68 @@ func socketBindForPath(sourceHostConfig *dockerContainer.HostConfig, socketPath 
 	return socketPath + ":" + socketPath
 }
 
-// isDockerSocketBind checks if a bind mount string references the Docker socket.
-// It matches common patterns for both Unix sockets and Windows named pipes.
+// connectionBinds returns the bind mounts the orchestrator needs to connect to
+// the Docker daemon that the old instance's settings name.
 //
-// This supports:
-//   - Standard Unix socket: /var/run/docker.sock
-//   - Alternative Unix socket: /run/docker.sock
-//   - Rootless Docker: /run/user/<UID>/docker.sock
-//   - Docker Desktop macOS: $HOME/.docker/run/docker.sock
-//   - Windows named pipe: //./pipe/docker_engine
-//   - Podman socket: /var/run/podman/podman.sock
-//   - balenaOS socket: /var/run/balena-engine.sock
+// The orchestrator reuses the source container's mount of a local socket, or
+// mounts the same host path when the source container has none. It also gets
+// the source container's mounts of the TLS certificates when the settings
+// include a certificate path, since its client then loads them.
 //
 // Parameters:
-//   - bind: The bind mount string to check (e.g., "/var/run/docker.sock:/var/run/docker.sock").
+//   - docker: The old instance's Docker connection settings.
+//   - sourceContainer: The source Watchtower container whose mounts the
+//     orchestrator reuses.
 //
 // Returns:
-//   - bool: True if the bind mount references a Docker-compatible socket.
-func isDockerSocketBind(bind string) bool {
-	// Check for known Docker socket patterns.
-	// The bind string format is "host_path:container_path[:options]".
-	// We check the entire string to catch both host and container paths.
-	socketPatterns := []string{
-		"docker.sock",
-		"docker_engine",
-		"podman.sock",
-		"balena-engine.sock",
-	}
-
-	for _, pattern := range socketPatterns {
-		if strings.Contains(bind, pattern) {
-			return true
-		}
-	}
-
-	return false
-}
-
-// isWindows returns true if the current platform is Windows.
-//
-// Returns:
-//   - bool: True on Windows platforms.
-func isWindows() bool {
-	return runtime.GOOS == "windows"
-}
-
-// extractDockerConnectionConfig extracts the Docker connection configuration from
-// a source container's environment variables and bind mounts.
-//
-// This function:
-//   - Parses DOCKER_HOST, DOCKER_TLS_VERIFY, DOCKER_CERT_PATH, and DOCKER_API_VERSION
-//     from the source container's environment
-//   - Detects whether the connection is local (socket/pipe) or remote (TCP/TLS/SSH)
-//   - For local connections: mounts the socket DOCKER_HOST names, keeping the source
-//     container's host path when it mounts that socket. Without a socket in DOCKER_HOST,
-//     it uses the source container's socket mount or the platform-appropriate default
-//   - For remote connections: prepares environment variables for passthrough
-//   - For TLS connections: prepares certificate directory bind mounts if needed
-//
-// Parameters:
-//   - sourceContainer: The source Watchtower container to extract configuration from.
-//   - log: Logger for isLocalDockerHost diagnostics.
-//
-// Returns:
-//   - *dockerConnectionConfig: The extracted connection configuration.
-func extractDockerConnectionConfig(sourceContainer *container.Container, log *zerolog.Logger) *dockerConnectionConfig {
-	config := &dockerConnectionConfig{
-		// Default to local connection with platform-appropriate socket.
-		IsLocal:    true,
-		SocketBind: defaultSocketBind(),
-	}
-
-	// Extract environment variables from the source container.
-	var containerEnv []string
-
-	containerInfo := sourceContainer.ContainerInfo()
-	if containerInfo != nil && containerInfo.Config != nil {
-		containerEnv = containerInfo.Config.Env
-	}
-
-	// Parse Docker connection environment variables.
-	for _, envVar := range containerEnv {
-		key, value, found := parseEnvVar(envVar)
-		if !found {
-			continue
-		}
-
-		switch key {
-		case dockerHostEnv:
-			config.Host = value
-		case dockerTLSEnv:
-			config.TLSVerify = value
-		case dockerCertPathEnv:
-			config.CertPath = value
-		case dockerAPIVersionEnv:
-			config.APIVersion = value
-		}
-	}
-
+//   - []string: The bind mounts, or none for a remote daemon without TLS
+//     certificates.
+func connectionBinds(docker dockerConfig.Docker, sourceContainer *container.Container) []string {
 	var sourceHostConfig *dockerContainer.HostConfig
-	if containerInfo != nil {
+	if containerInfo := sourceContainer.ContainerInfo(); containerInfo != nil {
 		sourceHostConfig = containerInfo.HostConfig
 	}
 
-	// Determine connection type based on DOCKER_HOST.
-	if config.Host != "" {
-		config.IsLocal = isLocalDockerHost(log, config.Host)
+	var binds []string
+	if socketPath, ok := docker.SocketPath(); ok {
+		binds = append(binds, socketBindForPath(sourceHostConfig, socketPath))
 	}
 
-	switch socketPath := extractSocketPath(config.Host); {
-	case !config.IsLocal:
-		// Remote connection: no local mount is needed.
-		config.SocketBind = ""
-	case socketPath != "":
-		// DOCKER_HOST names the socket, so the orchestrator mounts that
-		// socket where the forwarded DOCKER_HOST expects it.
-		config.SocketBind = socketBindForPath(sourceHostConfig, socketPath)
-	default:
-		// Without a socket path, find the source container's socket mount.
-		config.SocketBind = resolveDockerSocketBind(sourceHostConfig)
-	}
-
-	// Prepare TLS certificate bind mounts for remote TLS connections.
-	if !config.IsLocal && config.CertPath != "" {
-		config.CertBinds = prepareTLSCertBinds(config.CertPath, sourceContainer)
-	}
-
-	return config
-}
-
-// appendDockerEnvVars appends Docker connection environment variables to the
-// environment slice for the ephemeral orchestrator container.
-//
-// This ensures the orchestrator can connect to the same Docker daemon as the
-// source container, regardless of connection type (local socket, remote TCP/TLS,
-// or socket proxy).
-//
-// Parameters:
-//   - env: The environment variable slice to append to.
-//   - connConfig: The Docker connection configuration.
-//
-// Returns:
-//   - []string: The updated environment variable slice.
-func appendDockerEnvVars(env []string, connConfig *dockerConnectionConfig) []string {
-	// Always forward DOCKER_HOST if set, as it determines the connection endpoint.
-	if connConfig.Host != "" {
-		env = append(env, fmt.Sprintf("%s=%s", dockerHostEnv, connConfig.Host))
-	}
-
-	// Forward TLS verification setting for remote connections.
-	if connConfig.TLSVerify != "" {
-		env = append(env, fmt.Sprintf("%s=%s", dockerTLSEnv, connConfig.TLSVerify))
-	}
-
-	// Forward TLS certificate path for remote TLS connections.
-	if connConfig.CertPath != "" {
-		env = append(env, fmt.Sprintf("%s=%s", dockerCertPathEnv, connConfig.CertPath))
-	}
-
-	// Forward API version if pinned.
-	if connConfig.APIVersion != "" {
-		env = append(env, fmt.Sprintf("%s=%s", dockerAPIVersionEnv, connConfig.APIVersion))
-	}
-
-	return env
-}
-
-// defaultSocketBind returns the platform-appropriate default Docker socket bind mount.
-//
-// Returns:
-//   - string: The default socket bind mount string.
-func defaultSocketBind() string {
-	if isWindows() {
-		return defaultWindowsPipePath + ":" + defaultWindowsPipePath
-	}
-
-	return defaultUnixSocketPath + ":" + defaultUnixSocketPath
-}
-
-// isLocalDockerHost determines whether a DOCKER_HOST value refers to a local
-// connection (Unix socket or Windows named pipe) or a remote connection (TCP/TLS/SSH).
-//
-// Local connections include:
-//   - unix:///path/to/socket (Unix domain socket)
-//   - npipe:////./pipe/docker_engine (Windows named pipe)
-//
-// Remote connections include:
-//   - tcp://host:port (TCP, possibly with TLS)
-//   - http://host:port (HTTP)
-//   - https://host:port (HTTPS with TLS)
-//   - ssh://user@host (SSH tunnel)
-//
-// Parameters:
-//   - host: The DOCKER_HOST value to check.
-//
-// Returns:
-//   - bool: True if the connection is local, false if remote.
-func isLocalDockerHost(log *zerolog.Logger, host string) bool {
-	// URL schemes are case-insensitive.
-	lowerHost := strings.ToLower(host)
-
-	// Check for remote connection schemes.
-	for _, scheme := range remoteDockerSchemes {
-		if strings.HasPrefix(lowerHost, scheme) {
-			return false
+	// A mount can provide both the socket and the certificates, and Docker
+	// rejects a container that mounts the same path twice.
+	for _, bind := range prepareTLSCertBinds(docker.CertPath, sourceHostConfig) {
+		if !slices.Contains(binds, bind) {
+			binds = append(binds, bind)
 		}
 	}
 
-	// Unix sockets and Windows named pipes are local.
-	// Also handle scheme-less paths that start with / (Unix) or // (Windows pipe).
-	if strings.HasPrefix(lowerHost, "unix://") ||
-		strings.HasPrefix(lowerHost, "npipe://") ||
-		strings.HasPrefix(host, "/") ||
-		strings.HasPrefix(host, "//") {
-		return true
-	}
-
-	// Default to local for unrecognized schemes (conservative approach).
-	log.Warn().Msgf("unrecognized host scheme for %q, treating as local", host)
-
-	return true
+	return binds
 }
 
-// extractSocketPath extracts the socket file path from a DOCKER_HOST value.
+// prepareTLSCertBinds returns the source container's bind mounts that provide
+// the TLS certificates.
 //
-// For Unix sockets, it strips the "unix://" prefix.
-// For Windows named pipes, it strips the "npipe://" prefix.
-//
-// Parameters:
-//   - host: The DOCKER_HOST value.
-//
-// Returns:
-//   - string: The socket file path, or empty string if extraction fails.
-func extractSocketPath(host string) string {
-	// Handle the unix:// and npipe:// (Windows named pipe) schemes, whose
-	// names are case-insensitive. The path keeps its case.
-	for _, scheme := range []string{"unix://", "npipe://"} {
-		if strings.HasPrefix(strings.ToLower(host), scheme) {
-			return host[len(scheme):]
-		}
-	}
-
-	// Handle scheme-less paths.
-	if strings.HasPrefix(host, "/") || strings.HasPrefix(host, "//") {
-		return host
-	}
-
-	return ""
-}
-
-// parseEnvVar parses an environment variable string in "KEY=VALUE" format.
+// A mount qualifies when either of its paths contains a certificate filename,
+// when it holds the certificate path, or when it lies inside that path.
 //
 // Parameters:
-//   - envVar: The environment variable string to parse.
+//   - certPath: The certificate path setting.
+//   - sourceHostConfig: The source container's host configuration containing bind mounts.
 //
 // Returns:
-//   - string: The environment variable key.
-//   - string: The environment variable value.
-//   - bool: True if the string was successfully parsed.
-func parseEnvVar(envVar string) (string, string, bool) {
-	parts := strings.SplitN(envVar, "=", envPartsCount)
-	if len(parts) != envPartsCount {
-		return "", "", false
-	}
-
-	return parts[0], parts[1], true
-}
-
-// prepareTLSCertBinds prepares bind mounts for TLS certificate directories.
-//
-// When using a remote Docker host with TLS, the ephemeral orchestrator needs
-// access to the TLS certificates (ca.pem, cert.pem, key.pem). This function
-// examines the source container's bind mounts to find certificate-related mounts
-// and prepares corresponding bind strings for the orchestrator.
-//
-// Parameters:
-//   - certPath: The DOCKER_CERT_PATH value from the source container.
-//   - sourceContainer: The source container to extract bind mounts from.
-//
-// Returns:
-//   - []string: List of bind mount strings for TLS certificates.
+//   - []string: List of bind mount strings for TLS certificates, or none
+//     without a certificate path.
 func prepareTLSCertBinds(
 	certPath string,
-	sourceContainer *container.Container,
+	sourceHostConfig *dockerContainer.HostConfig,
 ) []string {
+	if certPath == "" || sourceHostConfig == nil {
+		return nil
+	}
+
 	var certBinds []string
 
-	// Get the source container's host config for bind mounts.
-	var sourceHostConfig *dockerContainer.HostConfig
-
-	containerInfo := sourceContainer.ContainerInfo()
-	if containerInfo != nil {
-		sourceHostConfig = containerInfo.HostConfig
-	}
-
-	if sourceHostConfig == nil {
-		return certBinds
-	}
+	cleanCertPath := path.Clean(certPath)
 
 	// Look for bind mounts that contain TLS certificate files.
 	tlsFiles := []string{"ca.pem", "cert.pem", "key.pem"}
@@ -870,8 +515,6 @@ func prepareTLSCertBinds(
 			continue
 		}
 
-		// Check if this bind mount is for TLS certificates.
-		// We check if the container path matches or is a parent of the cert path.
 		for _, tlsFile := range tlsFiles {
 			if strings.Contains(parsed.Destination, tlsFile) ||
 				strings.Contains(parsed.Source, tlsFile) {
@@ -881,27 +524,18 @@ func prepareTLSCertBinds(
 			}
 		}
 
-		// Also check if the entire cert directory is mounted.
-		if certPath != "" && (parsed.Destination == certPath ||
-			strings.HasPrefix(parsed.Destination, certPath+"/")) {
+		// Cleaned paths keep redundant separators and dot elements from hiding
+		// a match.
+		destination := path.Clean(parsed.Destination)
+		if destination == cleanCertPath ||
+			strings.HasPrefix(destination, cleanCertPath+"/") ||
+			strings.HasPrefix(cleanCertPath, strings.TrimSuffix(destination, "/")+"/") {
 			// Avoid duplicates.
-			if !containsBind(certBinds, bind) {
+			if !slices.Contains(certBinds, bind) {
 				certBinds = append(certBinds, bind)
 			}
 		}
 	}
 
 	return certBinds
-}
-
-// containsBind checks if a bind mount string is already present in the slice.
-//
-// Parameters:
-//   - binds: The slice of bind mount strings.
-//   - bind: The bind mount string to check.
-//
-// Returns:
-//   - bool: True if the bind mount is already in the slice.
-func containsBind(binds []string, bind string) bool {
-	return slices.Contains(binds, bind)
 }
