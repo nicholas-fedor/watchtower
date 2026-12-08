@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Parse legacy links in one place by @nicholas-fedor in [#4247](https://github.com/nicholas-fedor/watchtower/pull/4247)
 
+### Chores
+
+- Update golang.org/x/tools digest to d481a7d by @renovate[bot] in [#4250](https://github.com/nicholas-fedor/watchtower/pull/4250)
+- Update golang:alpine3.24 docker digest to f1ef89a by @renovate[bot] in [#4249](https://github.com/nicholas-fedor/watchtower/pull/4249)
+
 ## [1.25.0] - 2026-12-08
 
 ### Added
