@@ -54,8 +54,6 @@ type Container struct {
 
 // Constants for container operations.
 const (
-	linkPartsCount = 2 // Number of parts expected in a link (name:alias)
-
 	// watchtowerOldPrefix starts the name a self-update gives the Watchtower
 	// container it replaces.
 	watchtowerOldPrefix = "watchtower-old-"

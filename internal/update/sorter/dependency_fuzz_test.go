@@ -391,6 +391,7 @@ func generateLinkNormalizationContainers(data []byte) []*container.Container {
 		return deploy(deployed{name: "container1", dependsOn: " ,dependency1, ,"}, deployed{name: "dependency1"})
 
 	case bytes.Contains(data, []byte("malformed-host-links")):
+		// Every link but the first lacks a container name or an alias.
 		return deploy(
 			deployed{
 				name:  "container1",
@@ -617,7 +618,7 @@ func TestGenerateLinkNormalizationContainers(t *testing.T) {
 		{
 			seed:         "malformed-host-links",
 			links:        []string{},
-			dependencies: []string{"dependency1", "dependency2"},
+			dependencies: []string{"dependency1"},
 		},
 	}
 

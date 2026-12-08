@@ -353,18 +353,18 @@ func TestContainer_CreateConfigTargets(t *testing.T) {
 }
 
 // TestContainer_CreateConfigTargets_MalformedLinks verifies that
-// CreateConfigTargets skips a legacy link without a colon or without a
-// container name and logs a warning for it. Docker never stores either form.
+// CreateConfigTargets skips a legacy link that lacks a container name or an
+// alias and logs a warning for it. Docker never stores such a link.
 func TestContainer_CreateConfigTargets_MalformedLinks(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name    string
-		link    string
-		message string
+		name string
+		link string
 	}{
-		{name: "no colon", link: "redis", message: "Invalid link format in host config, expected 'name:alias'"},
-		{name: "no container name", link: ":alias", message: "Invalid link format in host config, missing container name"},
+		{name: "no colon", link: "redis"},
+		{name: "no container name", link: ":alias"},
+		{name: "no alias", link: "redis:"},
 	}
 
 	for _, tt := range tests {
@@ -376,7 +376,10 @@ func TestContainer_CreateConfigTargets_MalformedLinks(t *testing.T) {
 			c.log = log
 
 			assert.Empty(t, c.CreateConfigTargets([]*Container{MockContainer(containerfixture.WithName("/redis"))}))
-			assert.Equal(t, []string{tt.message}, logcapture.Messages(t, logs.String(), "warn"))
+			assert.Equal(t,
+				[]string{"Invalid link format in host config, expected 'name:alias'"},
+				logcapture.Messages(t, logs.String(), "warn"),
+			)
 		})
 	}
 }

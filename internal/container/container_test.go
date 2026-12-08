@@ -1362,7 +1362,7 @@ func TestContainerModel(t *testing.T) {
 			assert.Equal(t, "rw", hostConfig.Devices[1].CgroupPermissions, "explicit CgroupPermissions must be preserved")
 		})
 
-		t.Run("reduces legacy link aliases to their last path segment", func(t *testing.T) {
+		t.Run("reduces legacy link aliases to their last path segment and drops malformed links", func(t *testing.T) {
 			t.Parallel()
 
 			// Inspect reports a legacy link as /name:/container/alias. Sending the
@@ -1378,6 +1378,8 @@ func TestContainerModel(t *testing.T) {
 				{name: "alias path without a leading slash on the name", link: "cache:/app/db", want: []string{"cache:db"}},
 				{name: "plain name and alias", link: "redis:db", want: []string{"redis:db"}},
 				{name: "missing colon", link: "redis", want: []string{}},
+				{name: "missing container name", link: ":alias", want: []string{}},
+				{name: "missing alias", link: "redis:", want: []string{}},
 			}
 
 			for _, tt := range tests {

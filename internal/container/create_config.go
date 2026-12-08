@@ -2,11 +2,8 @@ package container
 
 import (
 	"errors"
-	"fmt"
 	"maps"
-	"path"
 	"slices"
-	"strings"
 
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerNetwork "github.com/moby/moby/api/types/network"
@@ -172,25 +169,24 @@ func (c *Container) GetCreateConfig() *dockerContainer.Config {
 // Returns:
 //   - *dockerContainer.HostConfig: Host configuration for container creation.
 func (c *Container) GetCreateHostConfig() *dockerContainer.HostConfig {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+	info := c.ContainerInfo()
 
 	clogVal := c.Logger().With().
 		Str("container", c.Name()).
 		Logger()
 	clog := &clogVal
 
-	if c.containerInfo == nil || c.containerInfo.HostConfig == nil {
+	if info == nil || info.HostConfig == nil {
 		clog.Warn().Msg("No container host config available")
 
 		return &dockerContainer.HostConfig{}
 	}
 
-	hostConfigCopy := *c.containerInfo.HostConfig
+	hostConfigCopy := *info.HostConfig
 	hostConfig := &hostConfigCopy
 
-	// Deep copy slices that will be mutated to avoid modifying the original
-	// under a read lock.
+	// Copy the devices so that defaulting their permissions leaves the inspect
+	// data unchanged.
 	if len(hostConfig.Devices) > 0 {
 		devicesCopy := make([]dockerContainer.DeviceMapping, len(hostConfig.Devices))
 		copy(devicesCopy, hostConfig.Devices)
@@ -208,39 +204,13 @@ func (c *Container) GetCreateHostConfig() *dockerContainer.HostConfig {
 	hostConfig.Binds = slices.Clone(hostConfig.Binds)
 	hostConfig.Mounts = slices.Clone(hostConfig.Mounts)
 
-	// Adjust link format for each entry (and drop invalid ones).
-	adjusted := make([]string, 0, len(hostConfig.Links))
-	for _, link := range hostConfig.Links {
-		if !strings.Contains(link, ":") {
-			clog.Error().
-				Str("link", link).
-				Msg("Invalid link format, expected 'name:alias'")
+	// Docker reads a legacy link at create as name:alias.
+	links := c.legacyLinks()
 
-			continue
-		}
-
-		parts := strings.SplitN(link, ":", linkPartsCount)
-		if len(parts) != linkPartsCount {
-			clog.Error().
-				Str("link", link).
-				Msg("Invalid link format, expected exactly one colon separator")
-
-			continue
-		}
-
-		normalizedName := NormalizeContainerName(parts[0])
-		// Inspect reports the alias as a path under the linking container, such
-		// as /app/cache. Docker would store that path under the replacement.
-		// Only the last segment is kept, as Docker's own link parsing does.
-		_, alias := path.Split(parts[1])
-		adjustedLink := fmt.Sprintf("%s:%s", normalizedName, alias)
-		adjusted = append(adjusted, adjustedLink)
-		clog.Debug().
-			Str("link", adjustedLink).
-			Msg("Adjusted link for host config")
+	hostConfig.Links = make([]string, 0, len(links))
+	for _, link := range links {
+		hostConfig.Links = append(hostConfig.Links, link.name+":"+link.alias)
 	}
-
-	hostConfig.Links = adjusted
 
 	// Normalize device CgroupPermissions for Podman compatibility.
 	//
