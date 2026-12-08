@@ -2313,20 +2313,27 @@ func TestClientWrappers(t *testing.T) {
 		require.ErrorContains(t, err, "failed to inspect container")
 	})
 
-	t.Run("CreateEphemeralOrchestrator creates and starts the orchestrator", func(t *testing.T) {
+	t.Run("CreateEphemeralOrchestrator creates and starts the orchestrator with the client's settings", func(t *testing.T) {
 		t.Parallel()
 
 		api := newDockerAPI(t)
 		api.EXPECT().ContainerCreate(mock.Anything, mock.MatchedBy(func(options dockerClient.ContainerCreateOptions) bool {
-			return options.Config != nil && options.Config.Image == "watchtower:v2"
+			return options.Config != nil && options.Config.Image == "watchtower:v2" &&
+				slices.Contains(options.Config.Env, "WATCHTOWER_REMOVE_VOLUMES=true") &&
+				slices.Contains(options.Config.Env, "WATCHTOWER_DISABLE_MEMORY_SWAPPINESS=true") &&
+				slices.Contains(options.Config.Env, "WATCHTOWER_CPU_COPY_MODE=none")
 		})).Return(dockerClient.ContainerCreateResult{ID: "orchestrator-id"}, nil).Once()
 		api.EXPECT().ContainerStart(mock.Anything, "orchestrator-id", dockerClient.ContainerStartOptions{}).
 			Return(dockerClient.ContainerStartResult{}, nil).Once()
 
 		source := modelfixture.Container(containerfixture.WithID("source123"), containerfixture.WithName("watchtower-source"), containerfixture.WithImageName("watchtower:latest"))
 
-		id, err := (&Client{log: newTestLogger(t), api: api}).
-			CreateEphemeralOrchestrator(t.Context(), source, "watchtower:v2", "chain1", false)
+		client := &Client{
+			log: newTestLogger(t), api: api,
+			RemoveVolumes: true, DisableMemorySwappiness: true, CPUCopyMode: "none",
+		}
+
+		id, err := client.CreateEphemeralOrchestrator(t.Context(), source, "watchtower:v2", "chain1", false)
 		require.NoError(t, err)
 		assert.Equal(t, container.ContainerID("orchestrator-id"), id)
 	})
