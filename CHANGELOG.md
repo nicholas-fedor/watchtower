@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Resolve host config dependencies by exact name or ID by @nicholas-fedor in [#4216](https://github.com/nicholas-fedor/watchtower/pull/4216)
 - Keep legacy link names as Docker stores them by @nicholas-fedor in [#4212](https://github.com/nicholas-fedor/watchtower/pull/4212)
 - Rebind legacy-link dependents of recreated containers by @nicholas-fedor in [#4205](https://github.com/nicholas-fedor/watchtower/pull/4205)
 - Restore link dependents against a replaced target by @nicholas-fedor in [#4194](https://github.com/nicholas-fedor/watchtower/pull/4194)
