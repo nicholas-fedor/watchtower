@@ -64,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/valyala/fasthttp to v1.82.0 by @renovate[bot] in [#4224](https://github.com/nicholas-fedor/watchtower/pull/4224)
 - Update module github.com/nicholas-fedor/shoutrrr to v0.26.0 by @renovate[bot] in [#4210](https://github.com/nicholas-fedor/watchtower/pull/4210)
 - Update golang.org/x/tools digest to 7ff1400 by @renovate[bot] in [#4206](https://github.com/nicholas-fedor/watchtower/pull/4206)
 - Update module github.com/go-openapi/jsonpointer to v1.0.4 by @renovate[bot] in [#4204](https://github.com/nicholas-fedor/watchtower/pull/4204)
