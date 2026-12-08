@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Forward mounted sockets to the ephemeral orchestrator by @nicholas-fedor in [#4226](https://github.com/nicholas-fedor/watchtower/pull/4226)
 - Pass the Docker connection to the ephemeral orchestrator by @nicholas-fedor in [#4222](https://github.com/nicholas-fedor/watchtower/pull/4222)
 - Pass client options to the ephemeral orchestrator by @nicholas-fedor in [#4220](https://github.com/nicholas-fedor/watchtower/pull/4220)
 - Finish the daemon-wait notice before the wait returns by @nicholas-fedor in [#4218](https://github.com/nicholas-fedor/watchtower/pull/4218)
