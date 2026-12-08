@@ -1,6 +1,7 @@
 package container
 
 import (
+	"path"
 	"strings"
 	"testing"
 
@@ -65,6 +66,39 @@ func FuzzParseBind(f *testing.F) {
 
 		if rebuilt != bind {
 			t.Fatalf("ParseBind(%q) = %+v, which rebuilds %q", bind, got, rebuilt)
+		}
+	})
+}
+
+// FuzzIsUnderMount verifies that IsUnderMount never panics and that a true
+// result means the cleaned container path is the cleaned destination or lies
+// inside it. The seeds cover a parent, the path itself, an unrelated
+// destination, empty and dot destinations, a sibling prefix, and the root.
+func FuzzIsUnderMount(f *testing.F) {
+	f.Add("/app/config.yaml", "/app")
+	f.Add("/app/config.yaml", "/app/config.yaml")
+	f.Add("/app/config.yaml", "/data")
+	f.Add("/app/config.yaml", "")
+	f.Add("/app/config.yaml", ".")
+	f.Add("/app-other/file", "/app")
+	f.Add("/", "/")
+	f.Add("/app/config.yaml", "/")
+
+	f.Fuzz(func(t *testing.T, containerPath, destination string) {
+		if !IsUnderMount(containerPath, destination) {
+			return
+		}
+
+		cleanedDestination := path.Clean(destination)
+		cleanedPath := path.Clean(containerPath)
+
+		if cleanedDestination == "." {
+			t.Fatalf("matched empty destination %q for %q", destination, containerPath)
+		}
+
+		if cleanedPath != cleanedDestination &&
+			!strings.HasPrefix(cleanedPath, strings.TrimSuffix(cleanedDestination, "/")+"/") {
+			t.Fatalf("matched %q under %q without prefix", containerPath, destination)
 		}
 	})
 }

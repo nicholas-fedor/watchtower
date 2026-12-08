@@ -346,7 +346,7 @@ func mostSpecificMount(info *dockerContainer.InspectResponse, filePath string) (
 	)
 
 	consider := func(dest string, readOnly bool) {
-		if !pathIsUnderMount(filePath, dest) {
+		if !container.IsUnderMount(filePath, dest) {
 			return
 		}
 
@@ -429,22 +429,6 @@ func pathHasMount(filePath, mountDest string) bool {
 	}
 
 	return path.Clean(filePath) == mountDest
-}
-
-// pathIsUnderMount reports whether filePath is mountDest or a descendant.
-//
-// Parameters:
-//   - filePath: Absolute in-container file path.
-//   - mountDest: Absolute mount destination.
-//
-// Returns:
-//   - bool: True if filePath is at or under mountDest.
-func pathIsUnderMount(filePath, mountDest string) bool {
-	if pathHasMount(filePath, mountDest) {
-		return true
-	}
-
-	return strings.HasPrefix(path.Clean(filePath), path.Clean(mountDest)+"/")
 }
 
 // Capture reads labeled files from the source container into memory.

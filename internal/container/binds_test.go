@@ -51,3 +51,33 @@ func TestBind_ReadOnly(t *testing.T) {
 	assert.True(t, Bind{Source: "/host", Destination: "/data", Options: "ro"}.ReadOnly())
 	assert.True(t, Bind{Source: "/host", Destination: "/data", Options: "z,ro"}.ReadOnly())
 }
+
+// TestIsUnderMount covers the destination itself, paths inside it, a sibling
+// that shares its prefix, the root, uncleaned paths, and an empty destination.
+func TestIsUnderMount(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		containerPath string
+		destination   string
+		want          bool
+	}{
+		{containerPath: "/app/config.yaml", destination: "/app/config.yaml", want: true},
+		{containerPath: "/app/config.yaml", destination: "/app", want: true},
+		{containerPath: "/app/config.yaml", destination: "/app/", want: true},
+		{containerPath: "/app-other/file", destination: "/app", want: false},
+		{containerPath: "/app/config.yaml", destination: "/data", want: false},
+		{containerPath: "/app/config.yaml", destination: "/", want: true},
+		{containerPath: "/run/proxy/./proxy.sock", destination: "/run//proxy", want: true},
+		{containerPath: "/app/config.yaml", destination: "", want: false},
+		{containerPath: "/app/config.yaml", destination: ".", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.containerPath+" "+tt.destination, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, IsUnderMount(tt.containerPath, tt.destination))
+		})
+	}
+}
