@@ -468,10 +468,24 @@ func buildOrchestratorNetworkingConfig(sourceContainer *container.Container) *do
 	// Docker API versions before 1.44 accept one endpoint at create, for the
 	// network in the network mode. Because Docker and Podman give a default
 	// network other names, a network gets the endpoint when the source
-	// container reports it under the network mode's own name.
-	name := string(containerInfo.HostConfig.NetworkMode)
-	if endpoint := orchestratorEndpoint(sourceContainer.Networks()[name]); endpoint != nil {
-		config.EndpointsConfig = map[string]*dockerNetwork.EndpointSettings{name: endpoint}
+	// container reports it under the network mode's own name. A network given
+	// by ID stays an ID in the network mode, which matches the network's ID.
+	mode := string(containerInfo.HostConfig.NetworkMode)
+	networks := sourceContainer.Networks()
+
+	source, ok := networks[mode]
+	if !ok {
+		for _, endpoint := range networks {
+			if endpoint != nil && endpoint.NetworkID == mode {
+				source = endpoint
+
+				break
+			}
+		}
+	}
+
+	if endpoint := orchestratorEndpoint(source); endpoint != nil {
+		config.EndpointsConfig = map[string]*dockerNetwork.EndpointSettings{mode: endpoint}
 	}
 
 	return config

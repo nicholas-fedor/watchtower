@@ -641,6 +641,23 @@ func TestCreateOrchestrator_connectsNetworks(t *testing.T) {
 			},
 		},
 		{
+			// Docker keeps a network given by ID as the ID in the network mode.
+			name: "keeps the gateway priority of a network mode given by ID",
+			source: []containerfixture.Update{
+				containerfixture.WithNetworkMode("0bc8b0ec1c8f915c2fddce8da9524fbb78948b9a5e0d835f0e647c2d2ceb23e5"),
+				containerfixture.WithNetworkSettings(map[string]*dockerNetwork.EndpointSettings{
+					"frontnet": {NetworkID: "0bc8b0ec1c8f915c2fddce8da9524fbb78948b9a5e0d835f0e647c2d2ceb23e5", GwPriority: 5},
+					"proxynet": {NetworkID: "7d2e41a9f310a6b3c58e0f2d9147b6c3e8a05f9d2c71b4e6a3f8d0c5b29e7a14", GwPriority: 10},
+				}),
+			},
+			createEndpoints: map[string]*dockerNetwork.EndpointSettings{"0bc8b0ec1c8f915c2fddce8da9524fbb78948b9a5e0d835f0e647c2d2ceb23e5": {GwPriority: 5}},
+			joined:          []string{"frontnet"},
+			connects:        []string{"proxynet"},
+			connectEndpoints: map[string]*dockerNetwork.EndpointSettings{
+				"proxynet": {GwPriority: 10},
+			},
+		},
+		{
 			name: "connects nothing when the create joined every network",
 			source: []containerfixture.Update{
 				containerfixture.WithNetworkMode("default"),
