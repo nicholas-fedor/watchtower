@@ -323,8 +323,11 @@ func isRealCycle(containers []*container.Container, circularErr circularReferenc
 			return false
 		}
 
-		links, _ := fromContainer.Links(useComposeDependsOn)
-		found := slices.Contains(links, toName)
+		links, _ := fromContainer.LabelLinks(useComposeDependsOn)
+		found := slices.Contains(links, toName) ||
+			slices.ContainsFunc(fromContainer.CreateConfigTargets(containers), func(target *container.Container) bool {
+				return container.NormalizeContainerName(container.ResolveContainerIdentifier(target)) == toName
+			})
 
 		if !found {
 			// Dependency link not found
@@ -372,7 +375,7 @@ func generateMalformedLabelContainers(data []byte) []*container.Container {
 
 // generateLinkNormalizationContainers creates containers with various link
 // normalization scenarios. Links come from a Watchtower depends-on label or
-// from legacy links in the host config, as Container.Links reads them.
+// from legacy links in the host config, as the dependency graph reads them.
 func generateLinkNormalizationContainers(data []byte) []*container.Container {
 	switch {
 	case bytes.Contains(data, []byte("leading-slash-links")):
@@ -596,7 +599,7 @@ func TestGenerateLinkNormalizationContainers(t *testing.T) {
 
 	tests := []struct {
 		seed string
-		// links are the links container1 reports.
+		// links are the depends-on label entries container1 reports.
 		links []string
 		// dependencies are the containers container1 must depend on.
 		dependencies []string
@@ -613,7 +616,7 @@ func TestGenerateLinkNormalizationContainers(t *testing.T) {
 		},
 		{
 			seed:         "malformed-host-links",
-			links:        []string{"dependency1", "dependency2"},
+			links:        []string{},
 			dependencies: []string{"dependency1", "dependency2"},
 		},
 	}
@@ -627,7 +630,7 @@ func TestGenerateLinkNormalizationContainers(t *testing.T) {
 			require.Len(t, picked, 1)
 
 			for _, useComposeDependsOn := range []bool{true, false} {
-				links, _ := picked[0].Links(useComposeDependsOn)
+				links, _ := picked[0].LabelLinks(useComposeDependsOn)
 				assert.Equal(t, tt.links, links)
 
 				_, indegree, adjacency, _, err := buildDependencyGraph(newTestLogger(t), containers, useComposeDependsOn)

@@ -187,6 +187,34 @@ func Test_dependencySorter(t *testing.T) {
 			assert.NotContains(t, adjacency["other-svc"], "qbittorrent-app")
 		})
 
+		t.Run("should not report a cycle when a peer named like the network mode ID depends on the joiner", func(t *testing.T) {
+			t.Parallel()
+
+			const providerID = "25e75393800b5c450a6841212a3b92ed28fa35414a586dec9f2c8a520d4910c2"
+
+			gluetun := deployed{name: "gluetun", id: providerID, project: "gluetun", service: "vpn"}.container()
+			decoy := deployed{name: providerID, project: "other", service: "svc", dependsOn: "qbittorrent"}.container()
+			qbittorrent := deployed{name: "qbittorrent", project: "qbittorrent", service: "app", networkMode: "container:" + providerID}.container()
+
+			containers := []*container.Container{decoy, qbittorrent, gluetun}
+			require.NoError(t, dependencySorter{}.Sort(newTestLogger(t), containers, false))
+			assert.Equal(t, []string{"gluetun", "qbittorrent", providerID}, containerNames(containers))
+		})
+
+		t.Run("should resolve container ID network_mode to a Watchtower container that owns the ID", func(t *testing.T) {
+			t.Parallel()
+
+			const providerID = "25e75393800b5c450a6841212a3b92ed28fa35414a586dec9f2c8a520d4910c2"
+
+			gluetun := deployed{name: "gluetun", id: providerID, watchtower: true}.container()
+			decoy := deployed{name: providerID, dependsOn: "qbittorrent"}.container()
+			qbittorrent := deployed{name: "qbittorrent", networkMode: "container:" + providerID}.container()
+
+			containers := []*container.Container{decoy, gluetun, qbittorrent}
+			require.NoError(t, dependencySorter{}.Sort(newTestLogger(t), containers, false))
+			assert.Equal(t, []string{"qbittorrent", providerID, "gluetun"}, containerNames(containers))
+		})
+
 		t.Run("should sort containers with no dependencies", func(t *testing.T) {
 			t.Parallel()
 

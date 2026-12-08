@@ -3,38 +3,36 @@ package container
 import (
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 
 	dockerContainer "github.com/moby/moby/api/types/container"
 
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
 )
 
-// TestContainer_Links_NoConfig verifies that a container without inspect
-// config data still reports its host-config dependencies instead of panicking.
-func TestContainer_Links_NoConfig(t *testing.T) {
+// TestContainer_LabelLinks_NoConfig verifies that LabelLinks returns an empty
+// list for a container without inspect config data instead of panicking.
+func TestContainer_LabelLinks_NoConfig(t *testing.T) {
 	t.Parallel()
 
 	c := &Container{
 		normalizedName: "app",
-		containerInfo: &dockerContainer.InspectResponse{
-			Name: "/app",
-			HostConfig: &dockerContainer.HostConfig{
-				NetworkMode: "container:vpn",
-			},
-		},
+		containerInfo:  &dockerContainer.InspectResponse{Name: "/app"},
 	}
 
-	links, namesItself := c.Links(false)
+	links, namesItself := c.LabelLinks(false)
 
-	assert.Equal(t, []string{"vpn"}, links)
+	assert.Empty(t, links)
 	assert.False(t, namesItself)
 }
 
-// TestContainer_Links_NamesItself verifies that Links leaves out a depends-on
-// entry naming the container by its own name and reports that it did.
-func TestContainer_Links_NamesItself(t *testing.T) {
+// TestContainer_LabelLinks_NamesItself verifies that LabelLinks leaves out a
+// depends-on entry that matches the container's own name and reports that it
+// did.
+func TestContainer_LabelLinks_NamesItself(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -60,7 +58,7 @@ func TestContainer_Links_NamesItself(t *testing.T) {
 
 			c := MockContainer(containerfixture.WithName("/app"), containerfixture.WithLabels(containerLabels))
 
-			links, namesItself := c.Links(false)
+			links, namesItself := c.LabelLinks(false)
 
 			assert.Equal(t, tt.wantLinks, links)
 			assert.Equal(t, tt.want, namesItself)
@@ -215,41 +213,132 @@ func TestContainer_ResolvConfPath(t *testing.T) {
 }
 
 // TestContainer_CreateConfigTargets verifies that the network container,
-// legacy links and volumes-from each name another container by name or ID,
-// and that a label dependency does not.
+// legacy links and volumes-from match another container by the name or full
+// ID that Docker stores, in every form Docker stores it. The stored name never
+// takes a Compose project prefix, and a container whose name resembles it
+// doesn't match. A full ID matches its owner before a container named like it.
+// A label dependency doesn't count.
 func TestContainer_CreateConfigTargets(t *testing.T) {
 	t.Parallel()
 
-	db := MockContainer(containerfixture.WithName("/db"), containerfixture.WithID("db-id"))
-	others := []*Container{MockContainer(containerfixture.WithName("/cache")), db}
+	const (
+		vpnID = "25e75393800b5c450a6841212a3b92ed28fa35414a586dec9f2c8a520d4910c2"
+		appID = "9b738d6a78250d731816cc5020d8cfaf55e605cd510f4d4662688bd9a6c4e0c7"
+	)
+
+	redis := MockContainer(containerfixture.WithName("/redis"))
+	projectDB := MockContainer(containerfixture.WithName("/shop-db-1"))
+	vpn := MockContainer(containerfixture.WithName("/vpn-gateway-1"), containerfixture.WithID(vpnID))
+	app := MockContainer(containerfixture.WithName("/app"), containerfixture.WithID(appID))
+	data := MockContainer(containerfixture.WithName("/data"))
+	replica := MockContainer(containerfixture.WithName("/data-1"))
+	// A container named like another container's ID.
+	impostor := MockContainer(containerfixture.WithName("/" + appID))
+	others := []*Container{redis, projectDB, vpn, app, data, replica, impostor}
+
+	compose := containerfixture.WithLabels(map[string]string{"com.docker.compose.project": "shop"})
 
 	tests := []struct {
-		name string
-		c    *Container
-		want []*Container
+		name    string
+		updates []containerfixture.Update
+		want    []*Container
 	}{
-		{name: "network container by name", c: MockContainer(containerfixture.WithNetworkMode("container:db")), want: []*Container{db}},
-		{name: "network container by ID", c: MockContainer(containerfixture.WithNetworkMode("container:db-id")), want: []*Container{db}},
-		{name: "legacy link", c: MockContainer(containerfixture.WithLinks([]string{"/db:/app/db"})), want: []*Container{db}},
-		{name: "volumes-from", c: MockContainer(containerfixture.WithVolumesFrom([]string{"db:ro"})), want: []*Container{db}},
 		{
-			name: "label dependency",
-			c:    MockContainer(containerfixture.WithLabels(map[string]string{labels.DependsOn: "db"})),
-			want: nil,
+			name:    "legacy links with and without a leading slash",
+			updates: []containerfixture.Update{containerfixture.WithLinks([]string{"/redis:/shop-app-1/redis", "data:data"})},
+			want:    []*Container{redis, data},
 		},
-		{name: "another container", c: MockContainer(containerfixture.WithNetworkMode("container:vpn")), want: nil},
+		{
+			name:    "legacy links from a Compose project",
+			updates: []containerfixture.Update{compose, containerfixture.WithLinks([]string{"/redis:/shop-app-1/redis", "/shop-db-1:/shop-app-1/db"})},
+			want:    []*Container{redis, projectDB},
+		},
+		{
+			name:    "network mode by name from a Compose project",
+			updates: []containerfixture.Update{compose, containerfixture.WithNetworkMode("container:vpn-gateway-1")},
+			want:    []*Container{vpn},
+		},
+		{
+			name:    "network mode name with a leading slash",
+			updates: []containerfixture.Update{containerfixture.WithNetworkMode("container:/vpn-gateway-1")},
+			want:    []*Container{vpn},
+		},
+		{
+			name:    "network mode by full ID",
+			updates: []containerfixture.Update{compose, containerfixture.WithNetworkMode("container:" + vpnID)},
+			want:    []*Container{vpn},
+		},
+		{
+			name:    "volumes-from names with modes, a leading slash and an empty spec",
+			updates: []containerfixture.Update{compose, containerfixture.WithVolumesFrom([]string{"", "/app:rw", "redis:ro"})},
+			want:    []*Container{redis, app},
+		},
+		{
+			name:    "volumes-from by full ID names the ID owner, not a container named like it",
+			updates: []containerfixture.Update{containerfixture.WithVolumesFrom([]string{appID})},
+			want:    []*Container{app},
+		},
+		{
+			name:    "volumes-from with a suffix that is not a mode",
+			updates: []containerfixture.Update{containerfixture.WithVolumesFrom([]string{"app:latest"})},
+			want:    nil,
+		},
+		{
+			name:    "a name that is a service or replica of the stored name",
+			updates: []containerfixture.Update{containerfixture.WithLinks([]string{"/db:/shop-app-1/db"}), containerfixture.WithVolumesFrom([]string{"data-2"})},
+			want:    nil,
+		},
+		{
+			name:    "a label dependency",
+			updates: []containerfixture.Update{containerfixture.WithLabels(map[string]string{labels.DependsOn: "redis"})},
+			want:    nil,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, tt.want, tt.c.CreateConfigTargets(others))
+			c := MockContainer(append([]containerfixture.Update{containerfixture.WithName("/shop-app-1")}, tt.updates...)...)
+			assert.Equal(t, tt.want, c.CreateConfigTargets(others))
 		})
 	}
 
-	assert.Empty(t, MockContainer(containerfixture.WithNetworkMode("container:db")).CreateConfigTargets(nil))
+	assert.Empty(t, MockContainer(containerfixture.WithNetworkMode("container:redis")).CreateConfigTargets(nil))
+
+	byName := MockContainer(containerfixture.WithVolumesFrom([]string{appID}))
+	assert.Equal(t, []*Container{impostor}, byName.CreateConfigTargets([]*Container{redis, impostor}),
+		"a name like an ID matches when no container of others has that ID")
 
 	self := MockContainer(containerfixture.WithName("/loop"), containerfixture.WithNetworkMode("container:loop"))
 	assert.Empty(t, self.CreateConfigTargets([]*Container{self}), "a container never targets itself")
+}
+
+// TestContainer_CreateConfigTargets_MalformedLinks verifies that
+// CreateConfigTargets skips a legacy link without a colon or without a
+// container name and logs a warning for it. Docker never stores either form.
+func TestContainer_CreateConfigTargets_MalformedLinks(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		link    string
+		message string
+	}{
+		{name: "no colon", link: "redis", message: "Invalid link format in host config, expected 'name:alias'"},
+		{name: "no container name", link: ":alias", message: "Invalid link format in host config, missing container name"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			log, logs := logcapture.NewJSON(zerolog.DebugLevel)
+			c := MockContainer(containerfixture.WithLinks([]string{tt.link}))
+			c.log = log
+
+			assert.Empty(t, c.CreateConfigTargets([]*Container{MockContainer(containerfixture.WithName("/redis"))}))
+			assert.Equal(t, []string{tt.message}, logcapture.Messages(t, logs.String(), "warn"))
+		})
+	}
 }

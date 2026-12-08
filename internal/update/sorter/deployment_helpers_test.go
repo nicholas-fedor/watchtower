@@ -14,7 +14,7 @@ import (
 )
 
 // deployed describes a container of a test deployment, with every input that
-// Container.Links reads dependencies from.
+// the dependency graph reads dependencies from.
 type deployed struct {
 	// labels are further labels, such as Compose's config hash.
 	labels map[string]string

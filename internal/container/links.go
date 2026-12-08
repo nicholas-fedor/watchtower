@@ -10,50 +10,25 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 )
 
-// Links returns a list of container names this container depends on.
+// LabelLinks returns the dependencies that the container's labels list.
 //
-// Label dependencies come from one label, in priority order:
-//  1. com.centurylinklabs.watchtower.depends-on label (Watchtower's native dependency format)
-//  2. com.docker.compose.depends_on label (Docker Compose dependencies via v5 API)
-//
-// The host config dependencies are always appended after them, because the
-// container cannot run without their targets:
-//  1. HostConfig.Links (legacy Docker links)
-//  2. NetworkMode.ConnectedContainer() (container network mode dependencies)
-//  3. HostConfig.VolumesFrom identities
-//
-// Duplicates are skipped, so a target named by a label and by the host config
-// appears once, in the label's position.
-//
-// An entry that names the container by its own name is left out, and the
-// second result reports that one was. Such an entry is a self-dependency, not
-// a link to another container.
+// The Watchtower depends-on label takes precedence. Without it, Watchtower
+// reads the Compose depends_on label if the caller asks for it, and prefixes
+// its service names with the container's Compose project. LabelLinks
+// leaves out an entry that matches the container's own name and reports it in
+// the second result.
 //
 // Parameters:
-//   - useComposeDependsOn: Whether to include Docker Compose depends_on label in dependency resolution.
+//   - useComposeDependsOn: Whether to read the Compose depends_on label.
 //
 // Returns:
-//   - []string: List of linked container names with self-references removed.
-//   - bool: True when a source named the container by its own name.
-func (c *Container) Links(useComposeDependsOn bool) ([]string, bool) {
-	var links []string
-
-	// Check Watchtower's depends-on label first.
-	if labelLinks := GetLinksFromWatchtowerLabel(c); labelLinks != nil {
-		links = labelLinks
-	} else if useComposeDependsOn {
-		// Use Compose depends_on only when the Watchtower label is absent.
-		if composeLinks := getLinksFromComposeLabel(c); composeLinks != nil {
-			links = composeLinks
-		}
+//   - []string: The label's entries, without the container's own name.
+//   - bool: True when the label listed the container's own name.
+func (c *Container) LabelLinks(useComposeDependsOn bool) ([]string, bool) {
+	links := GetLinksFromWatchtowerLabel(c)
+	if links == nil && useComposeDependsOn {
+		links = getLinksFromComposeLabel(c)
 	}
-
-	// Always append the host config dependencies, since a label must not hide
-	// a container this one needs to run. Watchtower could otherwise recreate
-	// that container while this one still uses it. Docker stores these as
-	// container names or IDs, so unlike Compose service names they never take
-	// the Compose project as a prefix.
-	links = appendUniqueLinks(links, hostConfigReferences(c))
 
 	return filterSelfReferences(links, c.Name())
 }
@@ -164,6 +139,10 @@ func (c *Container) NeedsOthersRunning() bool {
 // before one of these targets is recreated stays bound to the removed
 // container, while creating it when a target is removed fails.
 //
+// Docker looks a reference up by full ID before it tries names, so a
+// reference that is the full ID of a container of others names that container
+// and not one whose name equals the ID.
+//
 // Parameters:
 //   - others: The containers c's host config may name.
 //
@@ -171,12 +150,30 @@ func (c *Container) NeedsOthersRunning() bool {
 //   - []*Container: The containers of others the host config names by name
 //     or ID, in the order of others.
 func (c *Container) CreateConfigTargets(others []*Container) []*Container {
-	named := hostConfigReferences(c)
+	named := slices.Concat(startReferences(c), volumesFromLinks(c))
+	if len(named) == 0 {
+		return nil
+	}
+
+	ownedIDs := make(map[string]bool, len(named))
+
+	for _, other := range others {
+		if id := string(other.ID()); slices.Contains(named, id) {
+			ownedIDs[id] = true
+		}
+	}
 
 	var targets []*Container
 
 	for _, other := range others {
-		if other != c && slices.ContainsFunc(named, other.isNamed) {
+		if other == c {
+			continue
+		}
+
+		// A name that is another container's ID belongs to that container.
+		if slices.ContainsFunc(named, func(reference string) bool {
+			return other.isNamed(reference) && (reference == string(other.ID()) || !ownedIDs[reference])
+		}) {
 			targets = append(targets, other)
 		}
 	}
@@ -377,19 +374,6 @@ func getLinksFromComposeLabel(c *Container) []string {
 	return normalizedLinks
 }
 
-// hostConfigReferences returns the containers that the container's host
-// config names, which are its volumes-from sources and the containers Docker
-// looks up each time it starts.
-//
-// Parameters:
-//   - c: Container instance.
-//
-// Returns:
-//   - []string: The names or IDs the host config gives for those containers.
-func hostConfigReferences(c *Container) []string {
-	return slices.Concat(startReferences(c), volumesFromLinks(c))
-}
-
 // startReferences returns the containers Docker looks up each time a
 // container starts: the one whose network it joins and the ones its legacy
 // links name.
@@ -484,39 +468,6 @@ func volumesFromLinks(c *Container) []string {
 		}
 
 		links = append(links, NormalizeContainerName(name))
-	}
-
-	return links
-}
-
-// appendUniqueLinks appends extra names that are not already in links.
-//
-// Existing order is preserved. New names are appended in extra order.
-//
-// Parameters:
-//   - links: Existing dependency names.
-//   - extra: Additional names to merge.
-//
-// Returns:
-//   - []string: Merged list without duplicates.
-func appendUniqueLinks(links, extra []string) []string {
-	if len(extra) == 0 {
-		return links
-	}
-
-	seen := make(map[string]struct{}, len(links)+len(extra))
-	for _, link := range links {
-		seen[link] = struct{}{}
-	}
-
-	for _, link := range extra {
-		if _, exists := seen[link]; exists {
-			// Keep the earlier occurrence so label order wins.
-			continue
-		}
-
-		seen[link] = struct{}{}
-		links = append(links, link)
 	}
 
 	return links

@@ -181,11 +181,10 @@ func (f *fuzzBytes) next(n int) int {
 // Containers are plain containers (some named like a Compose service, replica,
 // or project-qualified service), Compose v2 replicas, Compose containers with a
 // container_name, Compose v1 names, Compose services without a container
-// number, and Watchtower containers. Each has up to three links, each from one
-// of the sources Container.Links reads: the Watchtower depends-on label, the
-// Compose depends_on label, legacy links, network mode, or volumes-from. A
-// link names its target by container name, by name with a leading slash, by
-// Docker ID, by Compose service, or by project-qualified service.
+// number, and Watchtower containers. Each has up to three links, taken from
+// a depends-on label of either kind, a legacy link, the network mode or
+// volumes-from. Targets appear as container names (with or without a leading
+// slash), Docker IDs, Compose services and project-qualified services.
 func generateDeployment(data []byte) []*container.Container {
 	in := &fuzzBytes{data: data}
 	projects := []string{"a", "b"}

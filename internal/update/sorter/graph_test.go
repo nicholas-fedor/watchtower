@@ -212,8 +212,8 @@ func TestDependencyGraph_CycleMembersLinkSources(t *testing.T) {
 		{
 			name: "legacy links in a Compose project",
 			containers: deploy(
-				deployed{name: "stack-app-1", project: "stack", service: "app", number: "1", links: []string{"db:db"}},
-				deployed{name: "stack-db-1", project: "stack", service: "db", number: "1", links: []string{"app:app"}},
+				deployed{name: "stack-app-1", project: "stack", service: "app", number: "1", links: []string{"stack-db-1:db"}},
+				deployed{name: "stack-db-1", project: "stack", service: "db", number: "1", links: []string{"stack-app-1:app"}},
 			),
 			want: []string{"stack-app-1", "stack-db-1"},
 		},
@@ -348,17 +348,6 @@ func TestDependencyGraph_Subgraph(t *testing.T) {
 			alone:  []string{"app->vpn"},
 		},
 		{
-			name: "volumes-from by name outside the subset",
-			all: deploy(
-				deployed{name: "app", volumesFrom: []string{"data:ro"}},
-				deployed{name: "data"},
-				deployed{name: "data-1"},
-			),
-			subset: []string{"app", "data-1"},
-			want:   []string{},
-			alone:  []string{"app->data-1"},
-		},
-		{
 			name: "volumes-from by Docker ID outside the subset",
 			all: deploy(
 				deployed{name: "app", volumesFrom: []string{dockerID("data") + ":ro"}},
@@ -380,17 +369,6 @@ func TestDependencyGraph_Subgraph(t *testing.T) {
 			useComposeDependsOn: true,
 			want:                []string{"stack-web-1->stack-api-2"},
 			alone:               []string{"stack-web-1->stack-api-2"},
-		},
-		{
-			name: "legacy link outside the subset in a Compose project",
-			all: deploy(
-				deployed{name: "stack-app-1", project: "stack", service: "app", number: "1", links: []string{"stack-db:db"}},
-				deployed{name: "stack-db", project: "stack", service: "db"},
-				deployed{name: "stack-db-1", project: "stack", service: "db", number: "1"},
-			),
-			subset: []string{"stack-app-1", "stack-db-1"},
-			want:   []string{},
-			alone:  []string{"stack-app-1->stack-db-1"},
 		},
 	}
 
@@ -971,20 +949,28 @@ func TestDependencyGraph_Dependents(t *testing.T) {
 
 // TestDependencyGraph_DependsOn verifies that graph links and host config
 // references count as dependencies, and that host config references also count
-// for containers outside the graph.
+// for containers outside the graph and for a target the graph was not given. A
+// full ID matches the container that has it, even an unmonitored one, and not a
+// container named like it.
 func TestDependencyGraph_DependsOn(t *testing.T) {
 	t.Parallel()
+
+	const ownerID = "25e75393800b5c450a6841212a3b92ed28fa35414a586dec9f2c8a520d4910c2"
 
 	monitored := deploy(
 		deployed{name: "app", dependsOn: "db"},
 		deployed{name: "db"},
 		deployed{name: "vpn"},
+		deployed{name: "joiner", networkMode: "container:" + ownerID},
+		deployed{name: ownerID},
 	)
 	unmonitored := deploy(
 		deployed{name: "proxy", networkMode: "container:vpn"},
 		deployed{name: "web", links: []string{"/db:/web/db"}},
 		deployed{name: "backup", volumesFrom: []string{"db:ro"}},
 		deployed{name: "other"},
+		deployed{name: "owner", id: ownerID},
+		deployed{name: "worker", links: []string{"/cache:/worker/cache"}},
 	)
 
 	graph, err := NewDependencyGraph(newTestLogger(t), monitored, unmonitored, false)
@@ -1004,6 +990,8 @@ func TestDependencyGraph_DependsOn(t *testing.T) {
 		{name: "legacy link outside the graph", c: "web", target: "db", want: true},
 		{name: "volumes-from outside the graph", c: "backup", target: "db", want: true},
 		{name: "no dependency", c: "other", target: "db", want: false},
+		{name: "full ID owned by an unmonitored container", c: "joiner", target: "owner", want: true},
+		{name: "container named like a full ID another container owns", c: "joiner", target: ownerID, want: false},
 	}
 
 	for _, tt := range tests {
@@ -1019,6 +1007,13 @@ func TestDependencyGraph_DependsOn(t *testing.T) {
 			assert.Equal(t, tt.want, graph.DependsOn(c[0], target[0]))
 		})
 	}
+
+	impostor := pick(all, ownerID)
+	require.Len(t, impostor, 1)
+	assert.Empty(t, graph.Dependents(impostor[0]), "the graph adds no edge to a container named like a full ID")
+
+	cache := deployed{name: "cache"}.container()
+	assert.True(t, graph.DependsOn(pick(all, "worker")[0], cache), "a target the graph was not given")
 }
 
 // TestDependencyGraph_UnresolvedDependsOn verifies that a Watchtower
@@ -1249,6 +1244,59 @@ func TestDependencyGraph_HostConfigBesideLabels(t *testing.T) {
 			t.Parallel()
 
 			assert.ElementsMatch(t, tt.want, graphEdges(t, tt.containers, nil, tt.useComposeDependsOn))
+		})
+	}
+}
+
+// TestDependencyGraph_HostConfigNamesExactly verifies that a network mode,
+// legacy link or volumes-from that refers to a container that isn't listed
+// doesn't add an edge, even when a listed container has a replica or Compose
+// service of that name. Docker stores these as the full name or ID of the
+// container they use.
+func TestDependencyGraph_HostConfigNamesExactly(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		containers []*container.Container
+	}{
+		{
+			name: "legacy link beside a service of another project",
+			containers: deploy(
+				deployed{name: "app", links: []string{"/db:/app/db"}},
+				deployed{name: "other-db-1", project: "other", service: "db", number: "1"},
+			),
+		},
+		{
+			name: "legacy link from a Compose container beside a service of its own project",
+			containers: deploy(
+				deployed{name: "stack-app-1", project: "stack", service: "app", number: "1", links: []string{"/db:/stack-app-1/db"}},
+				deployed{name: "stack-db-1", project: "stack", service: "db", number: "1"},
+			),
+		},
+		{
+			name: "network mode beside a service of another project",
+			containers: deploy(
+				deployed{name: "app", networkMode: "container:vpn"},
+				deployed{name: "other-vpn-1", project: "other", service: "vpn", number: "1"},
+			),
+		},
+		{
+			name: "volumes-from beside a replica",
+			containers: deploy(
+				deployed{name: "app", volumesFrom: []string{"data:ro"}},
+				deployed{name: "data-1"},
+			),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			for _, useComposeDependsOn := range []bool{true, false} {
+				assert.Empty(t, graphEdges(t, tt.containers, nil, useComposeDependsOn))
+			}
 		})
 	}
 }

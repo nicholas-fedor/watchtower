@@ -142,7 +142,7 @@ func BenchmarkDependencyGraph_Sort(b *testing.B) {
 // tenth stack also has a container routed through a VPN container by network
 // mode and a backup container mounting the db volumes. A Watchtower container
 // runs beside the stacks. Links come from real container labels and host
-// config, as Container.Links reads them.
+// config, as the dependency graph reads them.
 func generateComposeHost(stacks int) []*container.Container {
 	specs := []deployed{{name: "watchtower", watchtower: true}}
 

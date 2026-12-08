@@ -373,7 +373,7 @@ func getComposeMultiHopTestData() *mockUpdate.TestData {
 // depends_on label strings in "service:condition:bool" format.
 func getComposeHyphenatedProjectTestData() *mockUpdate.TestData {
 	// Base service with *explicit container_name* producing a bare runtime name.
-	// Project label present so Links() will emit the project-prefixed form ("download-torrent-base").
+	// The project label makes LabelLinks() emit the project-prefixed form ("download-torrent-base").
 	baseContainer := mockUpdate.CreateMockContainerWithConfig(
 		"base",
 		"/base",

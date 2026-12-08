@@ -71,7 +71,7 @@ func (ds dependencySorter) Sort(log *zerolog.Logger, containers []*container.Con
 		Msg("Separated containers by Watchtower status")
 
 	// Sort non-Watchtower containers by dependencies using internal sorter
-	sortedNonWatchtower, err := sortByDependencies(log, nonWatchtowerContainers, useComposeDependsOn)
+	sortedNonWatchtower, err := sortByDependencies(log, containers, useComposeDependsOn)
 	if err != nil {
 		log.Debug().
 			Err(err).
@@ -124,20 +124,30 @@ func (ds dependencySorter) Sort(log *zerolog.Logger, containers []*container.Con
 //   - Missing dependency targets: ignored (only considers existing containers)
 //
 // Parameters:
-//   - containers: List to sort. Should not be nil.
+//   - containers: List to sort. Should not be nil. The result leaves out its
+//     Watchtower containers, though a host config reference can refer to one.
 //
 // Returns:
-//   - []*container.Container: Sorted list in dependency order (dependencies first).
+//   - []*container.Container: The other containers in dependency order
+//     (dependencies first).
 //   - error: Non-nil if circular reference detected, nil on success.
 //     Error includes container name and cycle path for debugging.
 func sortByDependencies(log *zerolog.Logger, containers []*container.Container, useComposeDependsOn bool) ([]*container.Container, error) {
-	// Phase 1: Build the dependency graph data structures
-	containerMap, indegree, adjacency, normalizedMap, err := buildDependencyGraph(log, containers, useComposeDependsOn)
+	// Watchtower containers stay out of the sort. A host config reference can
+	// still refer to one, as in the scan's graph.
+	members, watchtowers := splitWatchtowers(containers)
+
+	graph, err := newDependencyGraph(log, members, watchtowers, nil, useComposeDependsOn, false)
 	if err != nil {
 		return nil, err
 	}
 
-	return kahnSort(log, containers, containerMap, indegree, adjacency, normalizedMap)
+	containerMap, indegree, adjacency, normalizedMap, err := graph.subgraph(members)
+	if err != nil {
+		return nil, err
+	}
+
+	return kahnSort(log, members, containerMap, indegree, adjacency, normalizedMap)
 }
 
 // kahnSort orders the containers of a dependency graph with Kahn's algorithm,
@@ -216,9 +226,10 @@ func kahnSort(log *zerolog.Logger,
 //   - adjacency: Lists containers that depend on each container (outgoing edges and keys are canonical)
 //
 // Graph nodes are always keyed by ResolveContainerIdentifier (project-service, service, or name).
-// Links from c.Links() may use Watchtower depends-on container names, Compose service names,
-// Docker links, or network_mode targets (including explicit container_name values). Those
-// strings often differ from the canonical graph key when Compose labels are present.
+// Depends-on label entries use Watchtower depends-on container names (including explicit
+// container_name values) or Compose service names. Those strings often differ from the
+// canonical graph key when Compose labels are present. Host config references match a
+// container by its full name or ID instead.
 //
 // Link Matching Strategy:
 // Matching uses a matchSet of the canonical keys plus unique bare
@@ -231,7 +242,7 @@ func kahnSort(log *zerolog.Logger,
 //
 // Parameters:
 //   - containers: List of containers to build graph for.
-//   - useComposeDependsOn: Whether Links() should include Compose depends_on labels.
+//   - useComposeDependsOn: Whether LabelLinks() should include Compose depends_on labels.
 //
 // Returns:
 //   - map[string]*container.Container: Container lookup map (canonical keys only)
@@ -312,7 +323,7 @@ func identifierIndex(log *zerolog.Logger, containers []*container.Container) (ma
 // Parameters:
 //   - log: Process logger. Required and must be non-nil.
 //   - containers: Containers to inspect.
-//   - useComposeDependsOn: Whether Links() should include Compose depends_on labels.
+//   - useComposeDependsOn: Whether LabelLinks() should include Compose depends_on labels.
 //
 // Returns:
 //   - map[container.ContainerID][]container.ContainerID: Dependent ID to dependency IDs.
@@ -375,8 +386,8 @@ func ContainerDependencies(
 // Each canonical ResolveContainerIdentifier is always included and never overwritten.
 // Bare container names are registered as aliases only when they uniquely identify one
 // container and do not collide with another container's canonical key, so ambiguous
-// names do not create non-deterministic edges. Docker IDs are also registered because
-// inspect stores network_mode as container:<id> until Watchtower rewrites it to a name.
+// names do not create non-deterministic edges. Docker IDs are also registered, so a
+// depends-on label entry can give a container's ID.
 //
 // Parameters:
 //   - containerMap: Canonical identifier → container map from graph construction.
@@ -461,7 +472,7 @@ func buildLinkMatchIndexes(log *zerolog.Logger,
 // graph keys using the precomputed identifier set and alias index.
 //
 // Parameters:
-//   - link: Normalized link from Container.Links().
+//   - link: Normalized entry of a depends-on label.
 //   - matchIDSet: Indexed set of matchable identifiers (canonical + unique bare names).
 //   - aliasToCanonical: Maps match hits to canonical graph keys.
 //
