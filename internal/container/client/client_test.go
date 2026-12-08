@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -92,6 +93,15 @@ type startingDaemon struct {
 	status int
 	// requests counts the requests the daemon received.
 	requests int
+}
+
+// heldNoticeWriter discards every log line and holds the write of the
+// daemon-wait notice until the test closes the release channel.
+type heldNoticeWriter struct {
+	// started closes when the notice's write begins.
+	started chan struct{}
+	// release ends the notice's write.
+	release chan struct{}
 }
 
 // expectExec expects the Docker calls of an ExecuteCommand run, stopping after a configured failure.
@@ -2511,6 +2521,18 @@ func (d *startingDaemon) RoundTrip(req *http.Request) (*http.Response, error) {
 	}, nil
 }
 
+// Write discards every line and blocks on the daemon-wait notice until the
+// release channel closes. Watchtower logs the notice once, which keeps the
+// started channel from closing twice.
+func (w *heldNoticeWriter) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("Docker daemon is not answering yet")) {
+		close(w.started)
+		<-w.release
+	}
+
+	return len(p), nil
+}
+
 // newStartingDaemonClient returns a Docker client that sends its requests to
 // daemon.
 func newStartingDaemonClient(t *testing.T, daemon *startingDaemon) *dockerClient.Client {
@@ -2725,6 +2747,45 @@ func TestNegotiateDockerAPI_WaitsForDaemon(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "1.45", result.APIVersion)
 		assert.Equal(t, "1.45", cli.ClientVersion())
+	})
+}
+
+// TestPingUntilServing_NoticeFinishesFirst verifies that the wait doesn't
+// return while a daemon-wait notice that already started is still writing.
+// The fake daemon replies a millisecond after the notice is due, while the
+// test blocks the notice's write.
+func TestPingUntilServing_NoticeFinishesFirst(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		daemon := &startingDaemon{ready: time.Now().Add(daemonWaitNotice + time.Millisecond)}
+		writer := &heldNoticeWriter{started: make(chan struct{}), release: make(chan struct{})}
+		log := zerolog.New(writer)
+		cli := newStartingDaemonClient(t, daemon)
+
+		returned := make(chan struct{})
+
+		go func() {
+			defer close(returned)
+
+			_, err := pingUntilServing(t.Context(), &log, cli)
+			assert.NoError(t, err)
+		}()
+
+		<-writer.started
+
+		// The daemon answers during this sleep, before the test lets the
+		// notice finish.
+		time.Sleep(time.Second)
+
+		select {
+		case <-returned:
+			t.Fatal("the wait returned while the notice was still being written")
+		default:
+		}
+
+		close(writer.release)
+		<-returned
 	})
 }
 
