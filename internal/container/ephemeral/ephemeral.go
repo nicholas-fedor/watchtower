@@ -59,6 +59,20 @@ const (
 	dockerAPIVersionEnv = "DOCKER_API_VERSION"
 )
 
+// Environment variable keys of the configuration options in ClientSettings,
+// which the orchestrator's own settings read.
+const (
+	// removeVolumesEnv is the environment variable of the remove-volumes
+	// configuration option.
+	removeVolumesEnv = "WATCHTOWER_REMOVE_VOLUMES"
+	// cpuCopyModeEnv is the environment variable of the cpu-copy-mode
+	// configuration option.
+	cpuCopyModeEnv = "WATCHTOWER_CPU_COPY_MODE"
+	// memorySwappinessEnv is the environment variable of the option that
+	// clears memory swappiness.
+	memorySwappinessEnv = "WATCHTOWER_DISABLE_MEMORY_SWAPPINESS"
+)
+
 // Default Docker socket paths for different platforms and runtimes.
 const (
 	// defaultUnixSocketPath is the standard Docker socket path on Unix systems.
@@ -86,6 +100,18 @@ var (
 	// errEphemeralStartFailed indicates a failure to start the ephemeral orchestrator container.
 	errEphemeralStartFailed = errors.New("failed to start ephemeral orchestrator container")
 )
+
+// ClientSettings holds the old instance's settings for the orchestrator's own
+// Docker client, which removes the old container and creates its replacement.
+type ClientSettings struct {
+	// CPUCopyMode is the cpu-copy-mode configuration option.
+	CPUCopyMode string
+	// RemoveVolumes is the remove-volumes configuration option.
+	RemoveVolumes bool
+	// DisableMemorySwappiness is the configuration option that clears memory
+	// swappiness in a recreated container.
+	DisableMemorySwappiness bool
+}
 
 // dockerConnectionConfig holds the Docker connection configuration extracted from
 // a source container's environment variables and bind mounts. This enables the
@@ -129,6 +155,7 @@ type dockerConnectionConfig struct {
 //   - newImage: Image reference for the new Watchtower container.
 //   - containerChain: Container chain label for lineage tracking.
 //   - cleanup: When true, the orchestrator removes the old image after handoff.
+//   - settings: The old instance's settings for the orchestrator's client.
 //
 // Returns:
 //   - container.ContainerID: ID of the ephemeral orchestrator container.
@@ -141,6 +168,7 @@ func CreateOrchestrator(
 	newImage string,
 	containerChain string,
 	cleanup bool,
+	settings ClientSettings,
 ) (container.ContainerID, error) {
 	clogVal := log.With().
 		Str("source_container", sourceContainer.Name()).
@@ -164,7 +192,7 @@ func CreateOrchestrator(
 		Msg("Extracted Docker connection configuration")
 
 	// Build the orchestrator container configuration with Docker env vars.
-	config := buildOrchestratorConfig(sourceContainer, newImage, containerChain, connConfig, cleanup)
+	config := buildOrchestratorConfig(sourceContainer, newImage, containerChain, connConfig, cleanup, settings)
 
 	// Build the host configuration with appropriate socket/TLS mounts.
 	// The orchestrator inherits the source container's NetworkMode to ensure
@@ -329,6 +357,7 @@ func removeLeftoverOrchestrator(
 //   - Passes old container ID, new image, original name, and container chain via environment
 //   - Forwards Docker connection environment variables (DOCKER_HOST, DOCKER_TLS_VERIFY,
 //     DOCKER_CERT_PATH, DOCKER_API_VERSION) to maintain connection parity with the source
+//   - Passes the old instance's settings for the orchestrator's client
 //   - Sets the orchestrator label for identification
 //   - Sets no scope label. The Watchtower label still comes from the image, so
 //     the orchestrator label is what tells it apart from Watchtower instances
@@ -339,6 +368,7 @@ func removeLeftoverOrchestrator(
 //   - containerChain: Container chain label for lineage tracking.
 //   - connConfig: Docker connection configuration extracted from the source container.
 //   - cleanup: When true, the orchestrator removes the old image after handoff.
+//   - settings: The old instance's settings for the orchestrator's client.
 //
 // Returns:
 //   - *dockerContainer.Config: The container configuration.
@@ -348,6 +378,7 @@ func buildOrchestratorConfig(
 	containerChain string,
 	connConfig *dockerConnectionConfig,
 	cleanup bool,
+	settings ClientSettings,
 ) *dockerContainer.Config {
 	// Build the environment variables with orchestrator-specific values.
 	env := []string{
@@ -358,6 +389,8 @@ func buildOrchestratorConfig(
 		fmt.Sprintf("%s=%t", OrchestratorCleanupEnv, cleanup),
 		fmt.Sprintf("%s=%s", OrchestratorNetworkContainerEnv, sourceContainer.NetworkContainer()),
 	}
+
+	env = append(env, settings.environment()...)
 
 	// Forward Docker connection environment variables to maintain parity with the source.
 	// This ensures the ephemeral orchestrator can connect to the same Docker daemon,
@@ -376,6 +409,25 @@ func buildOrchestratorConfig(
 			labels.EphemeralOrchestrator: "true",
 		},
 	}
+}
+
+// environment returns the settings as the environment variables that the
+// orchestrator's own settings read.
+//
+// Returns:
+//   - []string: The variables in KEY=value form. They leave out an empty CPU
+//     copy mode, which lets the orchestrator fall back to its default.
+func (s ClientSettings) environment() []string {
+	env := []string{
+		fmt.Sprintf("%s=%t", removeVolumesEnv, s.RemoveVolumes),
+		fmt.Sprintf("%s=%t", memorySwappinessEnv, s.DisableMemorySwappiness),
+	}
+
+	if s.CPUCopyMode != "" {
+		env = append(env, fmt.Sprintf("%s=%s", cpuCopyModeEnv, s.CPUCopyMode))
+	}
+
+	return env
 }
 
 // buildOrchestratorHostConfig builds the Docker host configuration for the

@@ -104,6 +104,10 @@ func (c *Client) DiscardCopyFiles(containerID container.ContainerID) {
 // keeps startup cleanup from removing it as an excess Watchtower instance
 // even when the image gives it the Watchtower label.
 //
+// The orchestrator removes the old container and creates its replacement with
+// this client's settings for volume removal, CPU copying, and memory
+// swappiness.
+//
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
 //   - sourceContainer: Current Watchtower container being replaced.
@@ -122,5 +126,9 @@ func (c *Client) CreateEphemeralOrchestrator(
 	cleanup bool,
 ) (container.ContainerID, error) {
 	//nolint:wrapcheck // The orchestrator's error already names the step that failed.
-	return ephemeral.CreateOrchestrator(c.log, ctx, c.api, sourceContainer, newImage, containerChain, cleanup)
+	return ephemeral.CreateOrchestrator(c.log, ctx, c.api, sourceContainer, newImage, containerChain, cleanup, ephemeral.ClientSettings{
+		CPUCopyMode:             c.CPUCopyMode,
+		RemoveVolumes:           c.RemoveVolumes,
+		DisableMemorySwappiness: c.DisableMemorySwappiness,
+	})
 }
