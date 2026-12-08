@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pass client options to the ephemeral orchestrator by @nicholas-fedor in [#4220](https://github.com/nicholas-fedor/watchtower/pull/4220)
 - Finish the daemon-wait notice before the wait returns by @nicholas-fedor in [#4218](https://github.com/nicholas-fedor/watchtower/pull/4218)
 - Resolve host config dependencies by exact name or ID by @nicholas-fedor in [#4216](https://github.com/nicholas-fedor/watchtower/pull/4216)
 - Keep legacy link names as Docker stores them by @nicholas-fedor in [#4212](https://github.com/nicholas-fedor/watchtower/pull/4212)
