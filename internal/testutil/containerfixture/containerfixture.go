@@ -558,6 +558,23 @@ func WithWorkingDir(workingDir string) Update {
 	}
 }
 
+// WithLogConfig sets the log driver on the mock container's HostConfig.
+//
+// Parameters:
+//   - logConfig: Log driver and its options.
+//
+// Returns:
+//   - Update: Function to set the log driver in container HostConfig.
+func WithLogConfig(logConfig dockerContainer.LogConfig) Update {
+	return func(c *dockerContainer.InspectResponse, _ *dockerImage.InspectResponse) {
+		if c.HostConfig == nil {
+			c.HostConfig = &dockerContainer.HostConfig{}
+		}
+
+		c.HostConfig.LogConfig = logConfig
+	}
+}
+
 // WithBinds sets bind mounts on the mock container's HostConfig.
 //
 // Parameters:

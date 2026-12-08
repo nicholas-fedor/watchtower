@@ -722,8 +722,6 @@ func loadLogging(values *flagValues) logging.Logging {
 	return logging.Logging{
 		Level:   values.String("log-level"),
 		Format:  format,
-		Debug:   values.Bool("debug"),
-		Trace:   values.Bool("trace"),
 		NoColor: values.Bool("no-color"),
 	}
 }
