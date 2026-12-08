@@ -136,8 +136,6 @@ func CreateOrchestrator(
 
 	config := buildOrchestratorConfig(sourceContainer, newImage, containerChain, cleanup, settings)
 
-	// The orchestrator inherits the source container's network mode, so it
-	// reaches a socket proxy or remote daemon the same way.
 	hostConfig := buildOrchestratorHostConfig(binds, mounts, sourceContainer)
 
 	// Generate a deterministic container name based on the full source container ID.
@@ -362,7 +360,9 @@ func (s Settings) environment() []string {
 //
 // The configuration ensures:
 //   - AutoRemove for automatic cleanup on exit
-//   - NetworkMode inherited from the source container for network parity
+//   - The source container's network mode, extra hosts, DNS settings, security
+//     options, and user namespace mode, which decide how the orchestrator
+//     connects to the Docker daemon
 //   - The source container's log driver, which sends the orchestrator's output
 //     where the old instance's output goes. A driver that stores logs outside
 //     the container, such as `journald` or `syslog`, keeps them after
@@ -375,8 +375,8 @@ func (s Settings) environment() []string {
 // Parameters:
 //   - binds: Bind strings of the Docker socket or TLS certificates.
 //   - mounts: Mount specifications of the Docker socket or TLS certificates.
-//   - sourceContainer: Source container whose network mode and log driver the
-//     orchestrator inherits.
+//   - sourceContainer: Source container whose settings the orchestrator
+//     inherits.
 //
 // Returns:
 //   - *dockerContainer.HostConfig: The host configuration.
@@ -393,13 +393,25 @@ func buildOrchestratorHostConfig(
 		Mounts:     mounts,
 	}
 
-	// The orchestrator inherits the source container's network mode, which
-	// gives it the same access to a local daemon or socket proxy, and its log
-	// driver.
-	if containerInfo := sourceContainer.ContainerInfo(); containerInfo != nil && containerInfo.HostConfig != nil {
-		hostConfig.NetworkMode = containerInfo.HostConfig.NetworkMode
-		hostConfig.LogConfig = containerInfo.HostConfig.LogConfig
+	containerInfo := sourceContainer.ContainerInfo()
+	if containerInfo == nil || containerInfo.HostConfig == nil {
+		return hostConfig
 	}
+
+	source := containerInfo.HostConfig
+	hostConfig.LogConfig = source.LogConfig
+
+	// With these settings the orchestrator resolves and connects to the
+	// daemon's host as the source container does. They also let it open a
+	// socket that SELinux labels or a remapped user namespace would otherwise
+	// deny.
+	hostConfig.NetworkMode = source.NetworkMode
+	hostConfig.ExtraHosts = source.ExtraHosts
+	hostConfig.DNS = source.DNS
+	hostConfig.DNSSearch = source.DNSSearch
+	hostConfig.DNSOptions = source.DNSOptions
+	hostConfig.SecurityOpt = source.SecurityOpt
+	hostConfig.UsernsMode = source.UsernsMode
 
 	return hostConfig
 }

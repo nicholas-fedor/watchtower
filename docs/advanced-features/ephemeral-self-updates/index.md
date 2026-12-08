@@ -10,7 +10,7 @@ The ephemeral self-update mechanism is an alternative to the default rename-base
 
 1. Watchtower detects a new version of its own image is available and pulls it.
 2. A short-lived orchestrator container is created from the new Watchtower image with the `--self-update-orchestrator` internal flag.
-3. The orchestrator connects to the Docker daemon with Watchtower's own connection settings, whether you set them as flags or as environment variables. When Watchtower connects through a local socket, such as a socket proxy, the orchestrator mounts that socket the same way Watchtower's container does. It then performs the following sequence:
+3. The orchestrator connects to the Docker daemon with Watchtower's own connection settings, whether you set them as flags or as environment variables. When Watchtower connects through a local socket, such as a socket proxy, the orchestrator mounts that socket the same way Watchtower's container does. It also uses Watchtower's network mode, extra hosts, DNS settings, security options, and user namespace mode. It then performs the following sequence:
     - Stops the old Watchtower container.
     - Creates a new container from the new image with the same configuration.
     - Starts the new Watchtower container.

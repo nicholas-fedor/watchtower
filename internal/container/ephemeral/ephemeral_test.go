@@ -3,6 +3,7 @@ package ephemeral
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	cerrdefs "github.com/containerd/errdefs"
 	dockerContainer "github.com/moby/moby/api/types/container"
+	dockerImage "github.com/moby/moby/api/types/image"
 	dockerMount "github.com/moby/moby/api/types/mount"
 	dockerClient "github.com/moby/moby/client"
 
@@ -253,6 +255,32 @@ func TestEphemeralOrchestrator(t *testing.T) {
 				hostConfig := buildOrchestratorHostConfig(nil, nil, source)
 
 				assert.Equal(t, dockerContainer.NetworkMode("host"), hostConfig.NetworkMode)
+			})
+		})
+
+		t.Run("source container reaches the daemon with custom settings", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("should inherit its host entries, DNS, security and user namespace settings", func(t *testing.T) {
+				t.Parallel()
+
+				dns := []netip.Addr{netip.MustParseAddr("192.0.2.53")}
+				source := modelfixture.Container(func(c *dockerContainer.InspectResponse, _ *dockerImage.InspectResponse) {
+					c.HostConfig.ExtraHosts = []string{"dockerhost:host-gateway"}
+					c.HostConfig.DNS = dns
+					c.HostConfig.DNSSearch = []string{"example.com"}
+					c.HostConfig.DNSOptions = []string{"ndots:2"}
+					c.HostConfig.SecurityOpt = []string{"label=disable"}
+					c.HostConfig.UsernsMode = "host"
+				})
+				hostConfig := buildOrchestratorHostConfig(nil, nil, source)
+
+				assert.Equal(t, []string{"dockerhost:host-gateway"}, hostConfig.ExtraHosts)
+				assert.Equal(t, dns, hostConfig.DNS)
+				assert.Equal(t, []string{"example.com"}, hostConfig.DNSSearch)
+				assert.Equal(t, []string{"ndots:2"}, hostConfig.DNSOptions)
+				assert.Equal(t, []string{"label=disable"}, hostConfig.SecurityOpt)
+				assert.Equal(t, dockerContainer.UsernsMode("host"), hostConfig.UsernsMode)
 			})
 		})
 
