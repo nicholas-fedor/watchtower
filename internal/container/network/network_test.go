@@ -1305,6 +1305,31 @@ func Test_validateMacAddresses(t *testing.T) {
 			require.ErrorIs(t, err, errNoMacInNonHost)
 		})
 
+		t.Run("should skip a container in another container's network", func(t *testing.T) {
+			t.Parallel()
+
+			// Podman reports the other container's networks, which the
+			// replacement does not join.
+			container := modelfixture.Container(
+				containerfixture.WithContainerState(dockerContainer.State{Running: true, Status: "running"}),
+				containerfixture.WithNetworkMode("container:vpn"),
+				containerfixture.WithNetworkSettings(map[string]*dockerNetwork.EndpointSettings{
+					"podman": {NetworkID: "podman_network_id"},
+				}),
+			)
+			config := &dockerNetwork.NetworkingConfig{
+				EndpointsConfig: map[string]*dockerNetwork.EndpointSettings{},
+			}
+
+			err := validateMacAddresses(newTestLogger(t), config,
+				container.ID(),
+				"1.50",
+				false,
+				container,
+			)
+			require.NoError(t, err)
+		})
+
 		t.Run("should handle nil network configuration", func(t *testing.T) {
 			t.Parallel()
 

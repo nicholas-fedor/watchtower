@@ -8,15 +8,27 @@ The ephemeral self-update mechanism is an alternative to the default rename-base
 
 ## How It Works
 
-1. Watchtower detects a new version of its own image is available and pulls it.
-2. A short-lived orchestrator container is created from the new Watchtower image with the `--self-update-orchestrator` internal flag.
-3. The orchestrator connects to the Docker daemon with Watchtower's own connection settings, whether you set them as flags or as environment variables. When Watchtower connects through a local socket, such as a socket proxy, the orchestrator mounts that socket the same way Watchtower's container does. It also uses Watchtower's network mode, extra hosts, DNS settings, security options, and user namespace mode. It then performs the following sequence:
+1. Watchtower finds a new version of its own image and pulls it.
+2. Watchtower creates a short-lived orchestrator container from the new image.
+3. The orchestrator replaces Watchtower:
     - Stops the old Watchtower container.
     - Creates a new container from the new image with the same configuration.
     - Starts the new Watchtower container.
     - Verifies the new container is running.
     - Removes the old container.
-4. The orchestrator exits and is automatically removed. It uses Watchtower's log level, log format setting, and log driver. A driver that stores logs outside the container, such as `journald` or `syslog`, keeps the orchestrator's output after its removal. The orchestrator has no terminal, so with the default `auto` format it writes logfmt even when Watchtower writes pretty output to a terminal.
+4. When the orchestrator exits, Docker removes its container.
+
+### What the Orchestrator Takes from Watchtower
+
+The orchestrator connects to the Docker daemon the same way Watchtower does. It uses these settings of Watchtower's:
+
+- Docker connection settings, whether you set them as flags or as environment variables.
+- The mount of a local Docker socket, such as a socket proxy's.
+- Networks.
+- Extra hosts, DNS settings, security options, and user namespace mode.
+- Log level, log format setting, and log driver.
+
+A log driver that stores logs outside the container, such as `journald` or `syslog`, keeps the orchestrator's output after Docker removes it. The orchestrator has no terminal, so the default `auto` log format writes logfmt even when Watchtower writes pretty output.
 
 ## Enabling Ephemeral Self-Updates
 

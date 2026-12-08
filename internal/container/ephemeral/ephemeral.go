@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"time"
@@ -53,6 +54,10 @@ var (
 	errEphemeralCreateFailed = errors.New("failed to create ephemeral orchestrator container")
 	// errEphemeralStartFailed indicates a failure to start the ephemeral orchestrator container.
 	errEphemeralStartFailed = errors.New("failed to start ephemeral orchestrator container")
+	// errEphemeralInspectFailed indicates a failure to inspect the created ephemeral orchestrator container.
+	errEphemeralInspectFailed = errors.New("failed to inspect ephemeral orchestrator container")
+	// errEphemeralNetworkFailed indicates a failure to connect the ephemeral orchestrator container to a network.
+	errEphemeralNetworkFailed = errors.New("failed to connect ephemeral orchestrator container to network")
 )
 
 // Settings holds the old instance's settings that the orchestrator process
@@ -77,7 +82,8 @@ type sourceMount struct {
 }
 
 // CreateOrchestrator creates and starts the ephemeral orchestrator for
-// a self-update, and removes it again when it cannot be started.
+// a self-update, and removes it again when it cannot join the source
+// container's networks or start.
 //
 // The orchestrator's name comes from the source container's ID, so an
 // orchestrator already holding it was left behind by an earlier attempt for
@@ -86,7 +92,7 @@ type sourceMount struct {
 // Parameters:
 //   - log: Logger for the self-update.
 //   - ctx: Context for cancellation and timeout control.
-//   - api: Docker API that creates, starts, and removes the container.
+//   - api: Docker API that creates, connects, starts, and removes the container.
 //   - sourceContainer: Current Watchtower container being replaced.
 //   - newImage: Image reference for the new Watchtower container.
 //   - containerChain: Container chain label for lineage tracking.
@@ -95,7 +101,8 @@ type sourceMount struct {
 //
 // Returns:
 //   - container.ContainerID: ID of the ephemeral orchestrator container.
-//   - error: Non-nil if creation or start fails, nil on success.
+//   - error: Non-nil if creation, a network connection or start fails, nil on
+//     success.
 func CreateOrchestrator(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -151,7 +158,7 @@ func CreateOrchestrator(
 	createOptions := dockerClient.ContainerCreateOptions{
 		Config:           config,
 		HostConfig:       hostConfig,
-		NetworkingConfig: &dockerNetwork.NetworkingConfig{},
+		NetworkingConfig: buildOrchestratorNetworkingConfig(sourceContainer),
 		Name:             orchestratorName,
 	}
 
@@ -174,36 +181,22 @@ func CreateOrchestrator(
 		Str("orchestrator_id", orchestratorID.ShortID()).
 		Msg("Created ephemeral orchestrator container")
 
-	// Start the orchestrator container.
-	_, err = api.ContainerStart(
-		ctx,
-		resp.ID,
-		dockerClient.ContainerStartOptions{},
-	)
+	err = connectNetworks(clog, ctx, api, orchestratorID, sourceContainer)
+	if err != nil {
+		clog.Debug().
+			Err(err).
+			Msg("Failed to connect ephemeral orchestrator container to its networks")
+		removeOrchestrator(clog, ctx, api, orchestratorID)
+
+		return "", err
+	}
+
+	_, err = api.ContainerStart(ctx, resp.ID, dockerClient.ContainerStartOptions{})
 	if err != nil {
 		clog.Debug().
 			Err(err).
 			Msg("Failed to start ephemeral orchestrator container")
-
-		// Remove the created but not-started container. The cleanup ignores
-		// the caller's cancellation, so it still runs when ctx ends.
-		ctxCleanup, cancelCleanup := context.WithTimeout(
-			context.WithoutCancel(ctx),
-			orchestratorCleanupTimeout,
-		)
-		defer cancelCleanup()
-
-		_, cleanupErr := api.ContainerRemove(
-			ctxCleanup,
-			resp.ID,
-			dockerClient.ContainerRemoveOptions{Force: true},
-		)
-		if cleanupErr != nil {
-			clog.Warn().
-				Err(cleanupErr).
-				Str("orchestrator_id", orchestratorID.ShortID()).
-				Msg(logging.OrchestratorCleanupFailed)
-		}
+		removeOrchestrator(clog, ctx, api, orchestratorID)
 
 		return "", fmt.Errorf("%w: %w", errEphemeralStartFailed, err)
 	}
@@ -285,6 +278,41 @@ func removeLeftoverOrchestrator(
 		Msg("Removed an orchestrator left behind by an earlier self-update")
 
 	return true
+}
+
+// removeOrchestrator removes a created orchestrator that has not started.
+//
+// The removal ignores the caller's cancellation, so it still runs when the
+// context ends, and it logs a failed removal as a warning.
+//
+// Parameters:
+//   - clog: Logger for the self-update.
+//   - ctx: Context whose values the removal keeps.
+//   - api: Docker API that removes the container.
+//   - orchestratorID: ID of the created orchestrator.
+func removeOrchestrator(
+	clog *zerolog.Logger,
+	ctx context.Context,
+	api dockerClient.APIClient,
+	orchestratorID container.ContainerID,
+) {
+	ctxCleanup, cancelCleanup := context.WithTimeout(
+		context.WithoutCancel(ctx),
+		orchestratorCleanupTimeout,
+	)
+	defer cancelCleanup()
+
+	_, err := api.ContainerRemove(
+		ctxCleanup,
+		string(orchestratorID),
+		dockerClient.ContainerRemoveOptions{Force: true},
+	)
+	if err != nil {
+		clog.Warn().
+			Err(err).
+			Str("orchestrator_id", orchestratorID.ShortID()).
+			Msg(logging.OrchestratorCleanupFailed)
+	}
 }
 
 // buildOrchestratorConfig builds the Docker container configuration for the
@@ -414,6 +442,136 @@ func buildOrchestratorHostConfig(
 	hostConfig.UsernsMode = source.UsernsMode
 
 	return hostConfig
+}
+
+// buildOrchestratorNetworkingConfig builds the networking configuration for
+// creating the ephemeral orchestrator.
+//
+// It gives the orchestrator an endpoint on the network in the source
+// container's network mode when the source container's endpoint there has
+// settings the orchestrator keeps.
+//
+// Parameters:
+//   - sourceContainer: Source container whose network mode the orchestrator
+//     inherits.
+//
+// Returns:
+//   - *dockerNetwork.NetworkingConfig: The networking configuration.
+func buildOrchestratorNetworkingConfig(sourceContainer *container.Container) *dockerNetwork.NetworkingConfig {
+	config := &dockerNetwork.NetworkingConfig{}
+
+	containerInfo := sourceContainer.ContainerInfo()
+	if containerInfo == nil || containerInfo.HostConfig == nil {
+		return config
+	}
+
+	// Docker API versions before 1.44 accept one endpoint at create, for the
+	// network in the network mode. Because Docker and Podman give a default
+	// network other names, a network gets the endpoint when the source
+	// container reports it under the network mode's own name. A network given
+	// by ID stays an ID in the network mode, which matches the network's ID.
+	mode := string(containerInfo.HostConfig.NetworkMode)
+	networks := sourceContainer.Networks()
+
+	source, ok := networks[mode]
+	if !ok {
+		for _, endpoint := range networks {
+			if endpoint != nil && endpoint.NetworkID == mode {
+				source = endpoint
+
+				break
+			}
+		}
+	}
+
+	if endpoint := orchestratorEndpoint(source); endpoint != nil {
+		config.EndpointsConfig = map[string]*dockerNetwork.EndpointSettings{mode: endpoint}
+	}
+
+	return config
+}
+
+// orchestratorEndpoint returns the endpoint settings the orchestrator gets on a
+// network the source container joins.
+//
+// It keeps the gateway priority, which decides the network that provides the
+// orchestrator's default route as it does for the source container. Docker
+// API versions before 1.48 ignore it.
+//
+// Parameters:
+//   - source: The source container's endpoint on the network.
+//
+// Returns:
+//   - *dockerNetwork.EndpointSettings: The settings, nil when the source
+//     endpoint has none to keep.
+func orchestratorEndpoint(source *dockerNetwork.EndpointSettings) *dockerNetwork.EndpointSettings {
+	if source == nil || source.GwPriority == 0 {
+		return nil
+	}
+
+	return &dockerNetwork.EndpointSettings{GwPriority: source.GwPriority}
+}
+
+// connectNetworks connects a created orchestrator to each of the source
+// container's networks that the create left out.
+//
+// The orchestrator joins each network with the source container's gateway
+// priority but without its addresses or aliases, which the running source
+// container still holds.
+//
+// Parameters:
+//   - clog: Logger for the self-update.
+//   - ctx: Context for cancellation and timeout control.
+//   - api: Docker API that inspects and connects the orchestrator.
+//   - orchestratorID: ID of the created orchestrator.
+//   - sourceContainer: Source container whose networks the orchestrator joins.
+//
+// Returns:
+//   - error: Non-nil when the inspect of the orchestrator or a network
+//     connection fails.
+func connectNetworks(
+	clog *zerolog.Logger,
+	ctx context.Context,
+	api dockerClient.APIClient,
+	orchestratorID container.ContainerID,
+	sourceContainer *container.Container,
+) error {
+	networks := sourceContainer.Networks()
+	if len(networks) == 0 {
+		return nil
+	}
+
+	// Docker API versions before 1.44 accept one network at create, the one
+	// the network mode names. Because Docker and Podman name that network
+	// differently, the orchestrator's inspect data tells which networks it
+	// already joined.
+	created, err := api.ContainerInspect(ctx, string(orchestratorID), dockerClient.ContainerInspectOptions{})
+	if err != nil {
+		return fmt.Errorf("%w: %w", errEphemeralInspectFailed, err)
+	}
+
+	var joined map[string]*dockerNetwork.EndpointSettings
+	if created.Container.NetworkSettings != nil {
+		joined = created.Container.NetworkSettings.Networks
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(networks)) {
+		if _, ok := joined[name]; ok {
+			continue
+		}
+
+		_, err := api.NetworkConnect(ctx, name, dockerClient.NetworkConnectOptions{
+			Container:      string(orchestratorID),
+			EndpointConfig: orchestratorEndpoint(networks[name]),
+		})
+		if err != nil {
+			return fmt.Errorf("%w %s: %w", errEphemeralNetworkFailed, name, err)
+		}
+
+		clog.Debug().Str("network", name).Msg("Connected ephemeral orchestrator to network")
+	}
+
+	return nil
 }
 
 // sourceMounts returns the source container's bind strings and its bind and

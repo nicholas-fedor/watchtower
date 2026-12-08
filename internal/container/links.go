@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	dockerContainer "github.com/moby/moby/api/types/container"
+	dockerNetwork "github.com/moby/moby/api/types/network"
 
 	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
@@ -50,6 +51,24 @@ func (c *Container) NetworkContainer() string {
 	}
 
 	return NormalizeContainerName(info.HostConfig.NetworkMode.ConnectedContainer())
+}
+
+// Networks returns the networks the container joins, keyed by network name.
+//
+// A container in another container's network namespace has none of its own,
+// although Podman reports the other container's networks for it.
+//
+// Returns:
+//   - map[string]*dockerNetwork.EndpointSettings: The container's endpoint
+//     on each network, nil when it has none or its inspect data has no
+//     network settings.
+func (c *Container) Networks() map[string]*dockerNetwork.EndpointSettings {
+	info := c.ContainerInfo()
+	if info == nil || info.NetworkSettings == nil || c.NetworkContainer() != "" {
+		return nil
+	}
+
+	return info.NetworkSettings.Networks
 }
 
 // ResolvConfPath returns the host path of the resolv.conf that the container

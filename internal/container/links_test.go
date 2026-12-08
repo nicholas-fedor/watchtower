@@ -1,6 +1,8 @@
 package container
 
 import (
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -90,6 +92,42 @@ func TestContainer_NetworkContainer(t *testing.T) {
 
 			c := MockContainer(containerfixture.WithNetworkMode(tt.mode))
 			assert.Equal(t, tt.want, c.NetworkContainer())
+		})
+	}
+}
+
+// TestContainer_Networks verifies that a container reports the networks it
+// joins, and none when it joins another container's network namespace, for
+// which Podman reports that container's networks.
+func TestContainer_Networks(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		mode     string
+		networks []string
+		want     []string
+	}{
+		{name: "own networks", mode: "frontnet", networks: []string{"frontnet", "proxynet"}, want: []string{"frontnet", "proxynet"}},
+		{name: "another container's namespace", mode: "container:vpn", networks: []string{"frontnet"}, want: nil},
+		{name: "no networks", mode: "frontnet", networks: nil, want: nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := MockContainer(
+				containerfixture.WithNetworkMode(tt.mode),
+				containerfixture.WithNetworks(tt.networks...),
+			)
+
+			var got []string
+			if networks := c.Networks(); len(networks) > 0 {
+				got = slices.Sorted(maps.Keys(networks))
+			}
+
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }
