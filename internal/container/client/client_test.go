@@ -2321,7 +2321,8 @@ func TestClientWrappers(t *testing.T) {
 			return options.Config != nil && options.Config.Image == "watchtower:v2" &&
 				slices.Contains(options.Config.Env, "WATCHTOWER_REMOVE_VOLUMES=true") &&
 				slices.Contains(options.Config.Env, "WATCHTOWER_DISABLE_MEMORY_SWAPPINESS=true") &&
-				slices.Contains(options.Config.Env, "WATCHTOWER_CPU_COPY_MODE=none")
+				slices.Contains(options.Config.Env, "WATCHTOWER_CPU_COPY_MODE=none") &&
+				slices.Contains(options.Config.Env, "DOCKER_HOST=tcp://socket-proxy:2375")
 		})).Return(dockerClient.ContainerCreateResult{ID: "orchestrator-id"}, nil).Once()
 		api.EXPECT().ContainerStart(mock.Anything, "orchestrator-id", dockerClient.ContainerStartOptions{}).
 			Return(dockerClient.ContainerStartResult{}, nil).Once()
@@ -2330,6 +2331,7 @@ func TestClientWrappers(t *testing.T) {
 
 		client := &Client{
 			log: newTestLogger(t), api: api,
+			Docker:        dockerConfig.Docker{Host: "tcp://socket-proxy:2375"},
 			RemoveVolumes: true, DisableMemorySwappiness: true, CPUCopyMode: "none",
 		}
 

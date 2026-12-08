@@ -3,9 +3,9 @@ package docker
 import (
 	"crypto/tls"
 	"fmt"
+	"iter"
 	"net/http"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/docker/go-connections/tlsconfig"
@@ -38,7 +38,70 @@ const idleConnTimeout = 30 * time.Second
 // Returns:
 //   - bool: True for a local socket and false for a TCP or SSH host.
 func (d Docker) LocalSocket() bool {
-	return d.Host == "" || strings.HasPrefix(d.Host, "unix://") || strings.HasPrefix(d.Host, "npipe://")
+	_, ok := d.SocketPath()
+
+	return ok
+}
+
+// SocketPath returns the path of the Unix socket or Windows named pipe that
+// these settings connect through. An empty host means the Docker SDK's default
+// socket.
+//
+// Returns:
+//   - string: The socket or pipe path.
+//   - bool: False for a TCP or SSH host, or a host the Docker SDK cannot
+//     parse.
+func (d Docker) SocketPath() (string, bool) {
+	host := d.Host
+	if host == "" {
+		host = dockerClient.DefaultDockerHost
+	}
+
+	// The Docker SDK parses the host and matches its scheme case-sensitively.
+	hostURL, err := dockerClient.ParseHostURL(host)
+	if err != nil || (hostURL.Scheme != "unix" && hostURL.Scheme != "npipe") {
+		return "", false
+	}
+
+	return hostURL.Host, true
+}
+
+// Environment returns the DOCKER_* variables that give Docker's own tools
+// these settings.
+//
+// It yields all five variables those tools read. Each setting that is empty or
+// false yields an empty value because the tools treat any value as set, even 0.
+// With a certificate path it also yields DOCKER_TLS, which makes the tools use
+// TLS when verification is off.
+//
+// Returns:
+//   - iter.Seq2[string, string]: each variable's name and value.
+func (d Docker) Environment() iter.Seq2[string, string] {
+	tlsVerify := ""
+	if d.TLSVerify {
+		tlsVerify = "1"
+	}
+
+	useTLS := ""
+	if d.CertPath != "" {
+		useTLS = "1"
+	}
+
+	variables := []struct{ name, value string }{
+		{name: "DOCKER_HOST", value: d.Host},
+		{name: "DOCKER_TLS", value: useTLS},
+		{name: "DOCKER_TLS_VERIFY", value: tlsVerify},
+		{name: "DOCKER_API_VERSION", value: d.APIVersion},
+		{name: "DOCKER_CERT_PATH", value: d.CertPath},
+	}
+
+	return func(yield func(string, string) bool) {
+		for _, variable := range variables {
+			if !yield(variable.name, variable.value) {
+				return
+			}
+		}
+	}
 }
 
 // ConnectionOptions returns the Docker SDK options that connect to the daemon these

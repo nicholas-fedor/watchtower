@@ -80,9 +80,8 @@ func NewClient(docker dockerConfig.Docker) *Client {
 // ExportConnection sets the DOCKER_* connection variables to the Docker connection settings.
 //
 // The build tools Compose starts read the connection from these variables, because Compose
-// passes them only the daemon host. A certificate path also sets DOCKER_TLS, so they use TLS
-// when verification is off. A variable whose setting is empty or false is unset rather than
-// left stale, because those tools treat any value as set, even "0".
+// passes them the daemon host alone. A variable whose setting is empty or false is unset
+// rather than left stale.
 //
 // Parameters:
 //   - settings: Docker connection settings.
@@ -90,32 +89,16 @@ func NewClient(docker dockerConfig.Docker) *Client {
 // Returns:
 //   - error: Non-nil when a variable cannot be set or unset.
 func ExportConnection(settings dockerConfig.Docker) error {
-	tlsVerify := ""
-	if settings.TLSVerify {
-		tlsVerify = "1"
-	}
-
-	useTLS := ""
-	if settings.CertPath != "" {
-		useTLS = "1"
-	}
-
-	for _, variable := range []struct{ name, value string }{
-		{name: "DOCKER_HOST", value: settings.Host},
-		{name: "DOCKER_TLS", value: useTLS},
-		{name: "DOCKER_TLS_VERIFY", value: tlsVerify},
-		{name: "DOCKER_API_VERSION", value: settings.APIVersion},
-		{name: "DOCKER_CERT_PATH", value: settings.CertPath},
-	} {
+	for name, value := range settings.Environment() {
 		var err error
-		if variable.value == "" {
-			err = os.Unsetenv(variable.name)
+		if value == "" {
+			err = os.Unsetenv(name)
 		} else {
-			err = os.Setenv(variable.name, variable.value)
+			err = os.Setenv(name, value)
 		}
 
 		if err != nil {
-			return fmt.Errorf("%w: %s: %w", errExportEnvFailed, variable.name, err)
+			return fmt.Errorf("%w: %s: %w", errExportEnvFailed, name, err)
 		}
 	}
 
