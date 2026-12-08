@@ -6,10 +6,6 @@ type Logging struct {
 	Level string
 	// Format is the console log format (auto, logfmt, pretty, json).
 	Format string
-	// Debug enables debug logging.
-	Debug bool
-	// Trace enables trace logging.
-	Trace bool
 	// NoColor disables ANSI color codes.
 	NoColor bool
 }

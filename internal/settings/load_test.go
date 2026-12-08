@@ -109,6 +109,53 @@ func TestLoad_CompatReachesClientOptions(t *testing.T) {
 	assert.True(t, opts.DisableMemorySwappiness)
 }
 
+// TestConfig_ClientOptions_orchestratorEnvironment verifies the settings an
+// ephemeral orchestrator inherits under their flags' environment keys. The
+// debug option sets the level, and NO_COLOR appears when color is off.
+func TestConfig_ClientOptions_orchestratorEnvironment(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{
+			name: "defaults",
+			args: nil,
+			want: []string{
+				"WATCHTOWER_REMOVE_VOLUMES=false",
+				"WATCHTOWER_CPU_COPY_MODE=auto",
+				"WATCHTOWER_DISABLE_MEMORY_SWAPPINESS=false",
+				"WATCHTOWER_LOG_LEVEL=info",
+				"WATCHTOWER_LOG_FORMAT=auto",
+			},
+		},
+		{
+			name: "every option set",
+			args: []string{
+				"--remove-volumes", "--cpu-copy-mode", "none", "--disable-memory-swappiness",
+				"--debug", "--log-format", "json", "--no-color",
+			},
+			want: []string{
+				"WATCHTOWER_REMOVE_VOLUMES=true",
+				"WATCHTOWER_CPU_COPY_MODE=none",
+				"WATCHTOWER_DISABLE_MEMORY_SWAPPINESS=true",
+				"WATCHTOWER_LOG_LEVEL=debug",
+				"WATCHTOWER_LOG_FORMAT=json",
+				"NO_COLOR=1",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, _, err := Load(newNopLogger(), newParsedCommand(t, tt.args...), nil)
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.want, cfg.ClientOptions().OrchestratorEnv)
+		})
+	}
+}
+
 func TestLoad_RollingRestartWithMonitorOnly(t *testing.T) {
 	cmd := newParsedCommand(t, "--rolling-restart", "--monitor-only")
 
@@ -759,8 +806,6 @@ func TestLoadLogging(t *testing.T) {
 		got := loadLogging(values)
 		assert.Equal(t, "json", got.Format)
 		assert.Equal(t, "debug", got.Level)
-		assert.True(t, got.Debug)
-		assert.True(t, got.Trace)
 		assert.True(t, got.NoColor)
 	})
 

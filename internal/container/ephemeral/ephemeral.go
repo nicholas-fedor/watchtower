@@ -47,20 +47,6 @@ const (
 // orchestratorCleanupTimeout is the timeout for cleanup operations on failed orchestrator creation.
 const orchestratorCleanupTimeout = 5 * time.Second
 
-// Environment variable keys of the configuration options in ClientSettings,
-// which the orchestrator's own settings read.
-const (
-	// removeVolumesEnv is the environment variable of the remove-volumes
-	// configuration option.
-	removeVolumesEnv = "WATCHTOWER_REMOVE_VOLUMES"
-	// cpuCopyModeEnv is the environment variable of the cpu-copy-mode
-	// configuration option.
-	cpuCopyModeEnv = "WATCHTOWER_CPU_COPY_MODE"
-	// memorySwappinessEnv is the environment variable of the option that
-	// clears memory swappiness.
-	memorySwappinessEnv = "WATCHTOWER_DISABLE_MEMORY_SWAPPINESS"
-)
-
 // Errors for ephemeral orchestrator operations.
 var (
 	// errEphemeralCreateFailed indicates a failure to create the ephemeral orchestrator container.
@@ -69,18 +55,14 @@ var (
 	errEphemeralStartFailed = errors.New("failed to start ephemeral orchestrator container")
 )
 
-// ClientSettings holds the old instance's settings for the orchestrator's own
-// Docker client, which removes the old container and creates its replacement.
-type ClientSettings struct {
-	// CPUCopyMode is the cpu-copy-mode configuration option.
-	CPUCopyMode string
+// Settings holds the old instance's settings that the orchestrator process
+// reads.
+type Settings struct {
 	// Docker is the old instance's connection to the Docker daemon.
 	Docker dockerConfig.Docker
-	// RemoveVolumes is the remove-volumes configuration option.
-	RemoveVolumes bool
-	// DisableMemorySwappiness is the configuration option that clears memory
-	// swappiness in a recreated container.
-	DisableMemorySwappiness bool
+	// Env holds the old instance's other resolved settings as the environment
+	// variables the orchestrator's settings read.
+	Env []string
 }
 
 // sourceMount is a mount of the source container, given either as a bind
@@ -109,7 +91,7 @@ type sourceMount struct {
 //   - newImage: Image reference for the new Watchtower container.
 //   - containerChain: Container chain label for lineage tracking.
 //   - cleanup: When true, the orchestrator removes the old image after handoff.
-//   - settings: The old instance's settings for the orchestrator's client.
+//   - settings: The old instance's settings for the orchestrator process.
 //
 // Returns:
 //   - container.ContainerID: ID of the ephemeral orchestrator container.
@@ -122,7 +104,7 @@ func CreateOrchestrator(
 	newImage string,
 	containerChain string,
 	cleanup bool,
-	settings ClientSettings,
+	settings Settings,
 ) (container.ContainerID, error) {
 	clogVal := log.With().
 		Str("source_container", sourceContainer.Name()).
@@ -315,7 +297,7 @@ func removeLeftoverOrchestrator(
 //   - Runs with --self-update-orchestrator flag
 //   - Passes old container ID, new image, original name, and container chain via environment
 //   - Passes the old instance's settings for the orchestrator's client, including
-//     its Docker connection
+//     its Docker connection, and its logging settings
 //   - Sets the orchestrator label for identification
 //   - Sets no scope label. The Watchtower label still comes from the image, so
 //     the orchestrator label is what tells it apart from Watchtower instances
@@ -325,7 +307,7 @@ func removeLeftoverOrchestrator(
 //   - newImage: Image reference for the new container.
 //   - containerChain: Container chain label for lineage tracking.
 //   - cleanup: When true, the orchestrator removes the old image after handoff.
-//   - settings: The old instance's settings for the orchestrator's client.
+//   - settings: The old instance's settings for the orchestrator process.
 //
 // Returns:
 //   - *dockerContainer.Config: The container configuration.
@@ -334,7 +316,7 @@ func buildOrchestratorConfig(
 	newImage string,
 	containerChain string,
 	cleanup bool,
-	settings ClientSettings,
+	settings Settings,
 ) *dockerContainer.Config {
 	env := slices.Concat([]string{
 		fmt.Sprintf("%s=%s", OrchestratorOldIDEnv, sourceContainer.ID()),
@@ -361,17 +343,10 @@ func buildOrchestratorConfig(
 // orchestrator.
 //
 // Returns:
-//   - []string: The variables in KEY=value form. They leave out empty values,
-//     which the orchestrator's defaults cover.
-func (s ClientSettings) environment() []string {
-	env := []string{
-		fmt.Sprintf("%s=%t", removeVolumesEnv, s.RemoveVolumes),
-		fmt.Sprintf("%s=%t", memorySwappinessEnv, s.DisableMemorySwappiness),
-	}
-
-	if s.CPUCopyMode != "" {
-		env = append(env, fmt.Sprintf("%s=%s", cpuCopyModeEnv, s.CPUCopyMode))
-	}
+//   - []string: The variables in KEY=value form. The list skips empty Docker
+//     settings, which the orchestrator's defaults cover.
+func (s Settings) environment() []string {
+	env := slices.Clone(s.Env)
 
 	for name, value := range s.Docker.Environment() {
 		if value != "" {
@@ -388,6 +363,10 @@ func (s ClientSettings) environment() []string {
 // The configuration ensures:
 //   - AutoRemove for automatic cleanup on exit
 //   - NetworkMode inherited from the source container for network parity
+//   - The source container's log driver, which sends the orchestrator's output
+//     where the old instance's output goes. A driver that stores logs outside
+//     the container, such as `journald` or `syslog`, keeps them after
+//     AutoRemove deletes the container
 //   - The source container's mounts of the Docker socket and certificates, in
 //     the form the source container declares them
 //   - No port bindings to avoid conflicts
@@ -396,7 +375,8 @@ func (s ClientSettings) environment() []string {
 // Parameters:
 //   - binds: Bind strings of the Docker socket or TLS certificates.
 //   - mounts: Mount specifications of the Docker socket or TLS certificates.
-//   - sourceContainer: Source container whose NetworkMode is inherited.
+//   - sourceContainer: Source container whose network mode and log driver the
+//     orchestrator inherits.
 //
 // Returns:
 //   - *dockerContainer.HostConfig: The host configuration.
@@ -405,25 +385,23 @@ func buildOrchestratorHostConfig(
 	mounts []dockerMount.Mount,
 	sourceContainer *container.Container,
 ) *dockerContainer.HostConfig {
-	// Inherit the source container's NetworkMode to ensure the orchestrator
-	// has the same network access as the source (e.g., host network for
-	// local Docker daemon communication, custom networks for proxy access).
-	var networkMode dockerContainer.NetworkMode
-
-	containerInfo := sourceContainer.ContainerInfo()
-	if containerInfo != nil &&
-		containerInfo.HostConfig != nil {
-		networkMode = containerInfo.HostConfig.NetworkMode
+	// Port bindings would conflict with the new Watchtower container. The
+	// orchestrator runs once, so it has no restart policy either.
+	hostConfig := &dockerContainer.HostConfig{
+		AutoRemove: true,
+		Binds:      binds,
+		Mounts:     mounts,
 	}
 
-	return &dockerContainer.HostConfig{
-		AutoRemove:  true,
-		Binds:       binds,
-		Mounts:      mounts,
-		NetworkMode: networkMode,
-		// No port bindings — avoids conflicts with the new Watchtower container
-		// No restart policy — one-shot container that exits after orchestration
+	// The orchestrator inherits the source container's network mode, which
+	// gives it the same access to a local daemon or socket proxy, and its log
+	// driver.
+	if containerInfo := sourceContainer.ContainerInfo(); containerInfo != nil && containerInfo.HostConfig != nil {
+		hostConfig.NetworkMode = containerInfo.HostConfig.NetworkMode
+		hostConfig.LogConfig = containerInfo.HostConfig.LogConfig
 	}
+
+	return hostConfig
 }
 
 // sourceMounts returns the source container's bind strings and its bind and

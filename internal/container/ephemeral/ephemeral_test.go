@@ -61,7 +61,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					containerfixture.WithImageName("watchtower:latest"),
 				)
 
-				config := buildOrchestratorConfig(source, "watchtower:v2", "old1,old2", false, ClientSettings{})
+				config := buildOrchestratorConfig(source, "watchtower:v2", "old1,old2", false, Settings{})
 
 				require.NotNil(t, config)
 				assert.Equal(t, "watchtower:v2", config.Image)
@@ -75,9 +75,6 @@ func TestEphemeralOrchestrator(t *testing.T) {
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_CONTAINER_CHAIN=old1,old2")
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_CLEANUP=false")
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NETWORK_CONTAINER=")
-				assert.Contains(t, config.Env, "WATCHTOWER_REMOVE_VOLUMES=false")
-				assert.Contains(t, config.Env, "WATCHTOWER_DISABLE_MEMORY_SWAPPINESS=false")
-				assert.False(t, hasPrefixedElement(config.Env, "WATCHTOWER_CPU_COPY_MODE="), "%v", config.Env)
 
 				// Verify the orchestrator label is set but the watchtower label is NOT set.
 				assert.Equal(t, "true", config.Labels[labels.EphemeralOrchestrator])
@@ -98,7 +95,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					containerfixture.WithNetworkMode("container:vpn"),
 				)
 
-				config := buildOrchestratorConfig(source, "watchtower:v2", "", false, ClientSettings{})
+				config := buildOrchestratorConfig(source, "watchtower:v2", "", false, Settings{})
 
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NETWORK_CONTAINER=vpn")
 			})
@@ -116,16 +113,16 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					containerfixture.WithImageName("watchtower:latest"),
 				)
 
-				config := buildOrchestratorConfig(source, "watchtower:v2", "", true, ClientSettings{})
+				config := buildOrchestratorConfig(source, "watchtower:v2", "", true, Settings{})
 
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_CLEANUP=true")
 			})
 		})
 
-		t.Run("the old instance has client settings", func(t *testing.T) {
+		t.Run("the old instance has settings", func(t *testing.T) {
 			t.Parallel()
 
-			t.Run("should pass them as the orchestrator's setting variables", func(t *testing.T) {
+			t.Run("should pass them unchanged", func(t *testing.T) {
 				t.Parallel()
 
 				source := modelfixture.Container(
@@ -134,15 +131,13 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					containerfixture.WithImageName("watchtower:latest"),
 				)
 
-				config := buildOrchestratorConfig(source, "watchtower:v2", "", false, ClientSettings{
-					CPUCopyMode:             "none",
-					RemoveVolumes:           true,
-					DisableMemorySwappiness: true,
+				config := buildOrchestratorConfig(source, "watchtower:v2", "", false, Settings{
+					Env: []string{"WATCHTOWER_REMOVE_VOLUMES=true", "WATCHTOWER_LOG_LEVEL=debug", "NO_COLOR=1"},
 				})
 
 				assert.Contains(t, config.Env, "WATCHTOWER_REMOVE_VOLUMES=true")
-				assert.Contains(t, config.Env, "WATCHTOWER_DISABLE_MEMORY_SWAPPINESS=true")
-				assert.Contains(t, config.Env, "WATCHTOWER_CPU_COPY_MODE=none")
+				assert.Contains(t, config.Env, "WATCHTOWER_LOG_LEVEL=debug")
+				assert.Contains(t, config.Env, "NO_COLOR=1")
 			})
 		})
 
@@ -158,7 +153,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					containerfixture.WithImageName("watchtower:latest"),
 				)
 
-				config := buildOrchestratorConfig(source, "watchtower:v2", "", false, ClientSettings{})
+				config := buildOrchestratorConfig(source, "watchtower:v2", "", false, Settings{})
 
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_CONTAINER_CHAIN=")
 			})
@@ -176,7 +171,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					containerfixture.WithImageName("watchtower:latest"),
 				)
 
-				config := buildOrchestratorConfig(source, "watchtower:v2", "chain1", false, ClientSettings{
+				config := buildOrchestratorConfig(source, "watchtower:v2", "chain1", false, Settings{
 					Docker: dockerConfig.Docker{
 						Host:       "tcp://remote:2376",
 						APIVersion: "1.41",
@@ -204,7 +199,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					containerfixture.WithImageName("watchtower:latest"),
 				)
 
-				config := buildOrchestratorConfig(source, "watchtower:v2", "chain1", false, ClientSettings{})
+				config := buildOrchestratorConfig(source, "watchtower:v2", "chain1", false, Settings{})
 
 				// The orchestrator variables are still set.
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_OLD_ID=abc123")
@@ -260,6 +255,28 @@ func TestEphemeralOrchestrator(t *testing.T) {
 				assert.Equal(t, dockerContainer.NetworkMode("host"), hostConfig.NetworkMode)
 			})
 		})
+
+		t.Run("source container has a log driver", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("should inherit it with its options", func(t *testing.T) {
+				t.Parallel()
+
+				logConfig := dockerContainer.LogConfig{Type: "local", Config: map[string]string{"max-size": "10m"}}
+				source := modelfixture.Container(containerfixture.WithLogConfig(logConfig))
+				hostConfig := buildOrchestratorHostConfig(nil, nil, source)
+
+				assert.Equal(t, logConfig, hostConfig.LogConfig)
+			})
+
+			t.Run("should use the daemon's default without one", func(t *testing.T) {
+				t.Parallel()
+
+				hostConfig := buildOrchestratorHostConfig(nil, nil, modelfixture.Container())
+
+				assert.Empty(t, hostConfig.LogConfig.Type)
+			})
+		})
 	})
 
 	t.Run("CreateEphemeralOrchestrator", func(t *testing.T) {
@@ -296,7 +313,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					Return(dockerClient.ContainerStartResult{}, nil).Once()
 
 				orchestratorID, err := CreateOrchestrator(
-					newTestLogger(t), t.Context(), api, newSource(), "watchtower:v2", "chain1", false, ClientSettings{},
+					newTestLogger(t), t.Context(), api, newSource(), "watchtower:v2", "chain1", false, Settings{},
 				)
 
 				require.NoError(t, err)
@@ -318,7 +335,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 				log, buf := logcapture.NewJSON(zerolog.InfoLevel)
 
 				orchestratorID, err := CreateOrchestrator(
-					log, t.Context(), api, newSource(), "watchtower:v2", "chain1", false, ClientSettings{},
+					log, t.Context(), api, newSource(), "watchtower:v2", "chain1", false, Settings{},
 				)
 
 				require.ErrorIs(t, err, errEphemeralCreateFailed)
@@ -358,7 +375,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 				log, buf := logcapture.NewJSON(zerolog.InfoLevel)
 
 				orchestratorID, err := CreateOrchestrator(
-					log, ctx, api, newSource(), "watchtower:v2", "chain1", false, ClientSettings{},
+					log, ctx, api, newSource(), "watchtower:v2", "chain1", false, Settings{},
 				)
 
 				require.ErrorIs(t, err, errEphemeralStartFailed)
@@ -389,7 +406,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 
 				log, buf := logcapture.NewJSON(zerolog.InfoLevel)
 
-				_, err := CreateOrchestrator(log, t.Context(), api, newSource(), "watchtower:v2", "chain1", false, ClientSettings{})
+				_, err := CreateOrchestrator(log, t.Context(), api, newSource(), "watchtower:v2", "chain1", false, Settings{})
 				require.ErrorIs(t, err, errEphemeralStartFailed)
 
 				assert.Equal(t, []cleanupEntry{{
@@ -511,7 +528,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					log, buf := logcapture.NewJSON(zerolog.InfoLevel)
 
 					orchestratorID, err := CreateOrchestrator(
-						log, t.Context(), api, newSource(), "watchtower:v2", "chain1", false, ClientSettings{},
+						log, t.Context(), api, newSource(), "watchtower:v2", "chain1", false, Settings{},
 					)
 
 					// The caller reports the outcome, so nothing is logged above
@@ -611,7 +628,7 @@ func TestCreateOrchestrator_forwardsDockerSettings(t *testing.T) {
 			)
 
 			_, err := CreateOrchestrator(newTestLogger(t), t.Context(), api, source, "watchtower:v2", "chain1", false,
-				ClientSettings{Docker: tt.docker})
+				Settings{Docker: tt.docker})
 			require.NoError(t, err)
 
 			require.NotNil(t, created.Config)

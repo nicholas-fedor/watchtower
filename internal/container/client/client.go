@@ -139,14 +139,25 @@ type ClientOptions struct {
 	// registry host. NewClient creates one when it is nil.
 	RateLimiter *ratelimit.Limiter
 	// Docker holds the settings for connecting to the Docker daemon.
-	Docker           dockerConfig.Docker
-	CPUCopyMode      string
+	Docker dockerConfig.Docker
+	// OrchestratorEnv holds the environment variables that pass the process's
+	// other resolved settings to the ephemeral orchestrators this client
+	// creates.
+	OrchestratorEnv []string
+	// CPUCopyMode is the cpu-copy-mode configuration option.
+	CPUCopyMode string
+	// WarnOnHeadFailed is the warn-on-head-failure configuration option.
 	WarnOnHeadFailed containerImage.WarningStrategy
 	// Registry holds the settings for registry digest and image age requests.
-	Registry                registryConfig.Registry
-	RemoveVolumes           bool
-	IncludeStopped          bool
-	IncludeRestarting       bool
+	Registry registryConfig.Registry
+	// RemoveVolumes is the remove-volumes configuration option.
+	RemoveVolumes bool
+	// IncludeStopped is the include-stopped configuration option.
+	IncludeStopped bool
+	// IncludeRestarting is the include-restarting configuration option.
+	IncludeRestarting bool
+	// DisableMemorySwappiness is the configuration option that clears memory
+	// swappiness in a recreated container.
 	DisableMemorySwappiness bool
 }
 

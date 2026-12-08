@@ -16,7 +16,7 @@ The ephemeral self-update mechanism is an alternative to the default rename-base
     - Starts the new Watchtower container.
     - Verifies the new container is running.
     - Removes the old container.
-4. The orchestrator exits and is automatically removed.
+4. The orchestrator exits and is automatically removed. It uses Watchtower's log level, log format setting, and log driver. A driver that stores logs outside the container, such as `journald` or `syslog`, keeps the orchestrator's output after its removal. The orchestrator has no terminal, so with the default `auto` format it writes logfmt even when Watchtower writes pretty output to a terminal.
 
 ## Enabling Ephemeral Self-Updates
 
