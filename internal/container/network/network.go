@@ -68,16 +68,7 @@ func FromContainer(log *zerolog.Logger,
 		Bool("is_host", isHostNetwork).
 		Msg("Evaluated network mode")
 
-	// Podman 5 reports the networks of the container whose namespace this one
-	// joins and rejects them when the replacement is created with them.
-	if sourceContainer.NetworkContainer() != "" {
-		clog.Debug().Msg("Container joins another container's network, so it has no networks of its own")
-
-		return config
-	}
-
-	// Process each network endpoint
-	for networkName, sourceEndpoint := range containerInfo.NetworkSettings.Networks {
+	for networkName, sourceEndpoint := range sourceContainer.Networks() {
 		if sourceEndpoint == nil {
 			clog.Debug().
 				Str("network", networkName).
@@ -382,6 +373,14 @@ func validateMacAddresses(log *zerolog.Logger,
 	// address only for bridge and user-defined networks.
 	if isHostNetwork || dockerAPIVersion.LessThan(clientVersion, "1.44") {
 		clog.Debug().Msg("Skipping MAC address validation for host network or legacy API")
+
+		return nil
+	}
+
+	// A container in another container's network namespace has no endpoint of
+	// its own, so it has no MAC address to check.
+	if sourceContainer.NetworkContainer() != "" {
+		clog.Debug().Msg("Skipping MAC address validation for a container in another container's network")
 
 		return nil
 	}

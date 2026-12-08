@@ -17,6 +17,7 @@ import (
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerImage "github.com/moby/moby/api/types/image"
 	dockerMount "github.com/moby/moby/api/types/mount"
+	dockerNetwork "github.com/moby/moby/api/types/network"
 	dockerClient "github.com/moby/moby/client"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
@@ -577,6 +578,187 @@ func TestEphemeralOrchestrator(t *testing.T) {
 			}
 		})
 	})
+}
+
+// TestCreateOrchestrator_connectsNetworks verifies that the orchestrator joins
+// the source container's networks that the create left out before it starts,
+// with their gateway priorities but without the addresses and aliases the
+// running source container holds, and that a failed connection removes it.
+func TestCreateOrchestrator_connectsNetworks(t *testing.T) {
+	t.Parallel()
+
+	const orchestratorID = "orchestrator-net"
+
+	serverError := errors.New("Error response from daemon: internal server error")
+
+	tests := []struct {
+		name string
+		// source configures the Watchtower container the update replaces.
+		source []containerfixture.Update
+		// inspectErr fails the inspect of the created orchestrator.
+		inspectErr error
+		// createEndpoints holds the endpoints in the orchestrator's create
+		// request.
+		createEndpoints map[string]*dockerNetwork.EndpointSettings
+		// joined lists the networks the create joined. A case that lists
+		// them or fails the inspect expects an inspect of the orchestrator.
+		joined []string
+		// connects lists the networks connected after the create, in order.
+		connects []string
+		// connectEndpoints holds the endpoint settings of each connection that
+		// has any.
+		connectEndpoints map[string]*dockerNetwork.EndpointSettings
+		// connectErr fails the last connection.
+		connectErr error
+		wantErr    error
+	}{
+		{
+			name: "joins the networks the create left out",
+			source: []containerfixture.Update{
+				containerfixture.WithNetworkMode("frontnet"),
+				containerfixture.WithNetworks("frontnet", "proxynet", "backnet"),
+			},
+			joined:   []string{"frontnet"},
+			connects: []string{"backnet", "proxynet"},
+		},
+		{
+			// The priorities differ, so a network given another network's
+			// priority fails the case.
+			name: "keeps each network's gateway priority",
+			source: []containerfixture.Update{
+				containerfixture.WithNetworkMode("frontnet"),
+				containerfixture.WithNetworkSettings(map[string]*dockerNetwork.EndpointSettings{
+					"frontnet": {GwPriority: 5, Aliases: []string{"watchtower"}},
+					"proxynet": {GwPriority: 10, Aliases: []string{"watchtower"}},
+					"backnet":  {},
+				}),
+			},
+			createEndpoints: map[string]*dockerNetwork.EndpointSettings{"frontnet": {GwPriority: 5}},
+			joined:          []string{"frontnet"},
+			connects:        []string{"backnet", "proxynet"},
+			connectEndpoints: map[string]*dockerNetwork.EndpointSettings{
+				"proxynet": {GwPriority: 10},
+			},
+		},
+		{
+			name: "connects nothing when the create joined every network",
+			source: []containerfixture.Update{
+				containerfixture.WithNetworkMode("default"),
+				containerfixture.WithNetworks("bridge"),
+			},
+			joined: []string{"bridge"},
+		},
+		{
+			name:   "has no networks to join",
+			source: []containerfixture.Update{containerfixture.WithNetworkMode("frontnet")},
+		},
+		{
+			// Podman reports the networks of the container whose namespace
+			// the source joins.
+			name: "source joins another container's network",
+			source: []containerfixture.Update{
+				containerfixture.WithNetworkMode("container:vpn"),
+				containerfixture.WithNetworks("frontnet", "proxynet"),
+			},
+		},
+		{
+			name: "removes the orchestrator when it cannot be inspected",
+			source: []containerfixture.Update{
+				containerfixture.WithNetworkMode("frontnet"),
+				containerfixture.WithNetworks("frontnet", "proxynet"),
+			},
+			inspectErr: serverError,
+			wantErr:    errEphemeralInspectFailed,
+		},
+		{
+			name: "removes the orchestrator when a network cannot be connected",
+			source: []containerfixture.Update{
+				containerfixture.WithNetworkMode("frontnet"),
+				containerfixture.WithNetworks("frontnet", "proxynet"),
+			},
+			joined:     []string{"frontnet"},
+			connects:   []string{"proxynet"},
+			connectErr: serverError,
+			wantErr:    errEphemeralNetworkFailed,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			source := modelfixture.Container(append([]containerfixture.Update{
+				containerfixture.WithID("source123"),
+				containerfixture.WithName("watchtower-source"),
+				containerfixture.WithImageName("watchtower:latest"),
+			}, tt.source...)...)
+
+			api := mockContainer.NewMockAPIClient(t)
+			calls := []*mock.Call{
+				api.EXPECT().ContainerCreate(mock.Anything, mock.MatchedBy(
+					func(options dockerClient.ContainerCreateOptions) bool {
+						return assert.ObjectsAreEqual(tt.createEndpoints, options.NetworkingConfig.EndpointsConfig)
+					},
+				)).Return(dockerClient.ContainerCreateResult{ID: orchestratorID}, nil).Once(),
+			}
+
+			if tt.joined != nil || tt.inspectErr != nil {
+				created := dockerClient.ContainerInspectResult{}
+				created.Container.NetworkSettings = &dockerContainer.NetworkSettings{
+					Networks: make(map[string]*dockerNetwork.EndpointSettings),
+				}
+
+				for _, name := range tt.joined {
+					created.Container.NetworkSettings.Networks[name] = &dockerNetwork.EndpointSettings{}
+				}
+
+				calls = append(calls, api.EXPECT().
+					ContainerInspect(mock.Anything, orchestratorID, dockerClient.ContainerInspectOptions{}).
+					Return(created, tt.inspectErr).Once())
+			}
+
+			for i, name := range tt.connects {
+				var err error
+				if i == len(tt.connects)-1 {
+					err = tt.connectErr
+				}
+
+				calls = append(calls, api.EXPECT().
+					NetworkConnect(mock.Anything, name, dockerClient.NetworkConnectOptions{
+						Container:      orchestratorID,
+						EndpointConfig: tt.connectEndpoints[name],
+					}).
+					Return(dockerClient.NetworkConnectResult{}, err).Once())
+			}
+
+			if tt.wantErr == nil {
+				calls = append(calls, api.EXPECT().
+					ContainerStart(mock.Anything, orchestratorID, dockerClient.ContainerStartOptions{}).
+					Return(dockerClient.ContainerStartResult{}, nil).Once())
+			} else {
+				calls = append(calls, api.EXPECT().
+					ContainerRemove(mock.Anything, orchestratorID, dockerClient.ContainerRemoveOptions{Force: true}).
+					Return(dockerClient.ContainerRemoveResult{}, nil).Once())
+			}
+
+			mock.InOrder(calls...)
+
+			gotID, err := CreateOrchestrator(
+				newTestLogger(t), t.Context(), api, source, "watchtower:v2", "chain1", false, Settings{},
+			)
+
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				require.ErrorIs(t, err, serverError)
+				assert.Empty(t, gotID)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, container.ContainerID(orchestratorID), gotID)
+		})
+	}
 }
 
 // TestCreateOrchestrator_forwardsDockerSettings verifies that the orchestrator
