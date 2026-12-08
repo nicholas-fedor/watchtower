@@ -401,9 +401,10 @@ func buildOrchestratorHostConfig(
 	source := containerInfo.HostConfig
 	hostConfig.LogConfig = source.LogConfig
 
-	// The orchestrator needs these settings to reach the daemon's host and to
-	// open its socket, which SELinux labels or a remapped user namespace can
-	// otherwise deny.
+	// With these settings the orchestrator resolves and connects to the
+	// daemon's host as the source container does. They also let it open a
+	// socket that SELinux labels or a remapped user namespace would otherwise
+	// deny.
 	hostConfig.NetworkMode = source.NetworkMode
 	hostConfig.ExtraHosts = source.ExtraHosts
 	hostConfig.DNS = source.DNS
