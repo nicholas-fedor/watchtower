@@ -68,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update go to 1.27.5 by @nicholas-fedor in [#4243](https://github.com/nicholas-fedor/watchtower/pull/4243)
 - Update google.golang.org/genproto/googleapis/rpc digest to ec42e8b by @renovate[bot] in [#4241](https://github.com/nicholas-fedor/watchtower/pull/4241)
 - Update golang:alpine3.24 docker digest to b0372d0 by @renovate[bot] in [#4239](https://github.com/nicholas-fedor/watchtower/pull/4239)
 - Update google.golang.org/genproto/googleapis/api digest to ec42e8b by @renovate[bot] in [#4235](https://github.com/nicholas-fedor/watchtower/pull/4235)
