@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Give the ephemeral orchestrator the old container's network settings by @nicholas-fedor in [#4232](https://github.com/nicholas-fedor/watchtower/pull/4232)
 - Pass log settings to the ephemeral orchestrator by @nicholas-fedor in [#4228](https://github.com/nicholas-fedor/watchtower/pull/4228)
 - Forward mounted sockets to the ephemeral orchestrator by @nicholas-fedor in [#4226](https://github.com/nicholas-fedor/watchtower/pull/4226)
 - Pass the Docker connection to the ephemeral orchestrator by @nicholas-fedor in [#4222](https://github.com/nicholas-fedor/watchtower/pull/4222)
