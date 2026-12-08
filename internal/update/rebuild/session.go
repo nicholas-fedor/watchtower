@@ -29,7 +29,8 @@ type Applier interface {
 	//   - req: Project, services, labels, and build-only flag.
 	//
 	// Returns:
-	//   - []composeApply.Container: Service instances after apply.
+	//   - []composeApply.Container: Service instances after apply. After a
+	//     failed compose up, the instances compose ps still reports.
 	//   - error: Non-nil when load or apply fails.
 	Apply(ctx context.Context, req composeApply.Request) ([]composeApply.Container, error)
 }
@@ -39,16 +40,30 @@ var _ Applier = (*composeApply.Client)(nil)
 
 // Session holds watcher results for one Update() invocation.
 type Session struct {
-	apply    Applier
-	client   *git.Client
+	// apply runs the session's Compose applies.
+	apply Applier
+	// client checks Git refs and authenticates Git URL builds. A nil client
+	// turns Git monitoring off for the session.
+	client *git.Client
+	// checkout moves a Compose project directory to a commit. NewSession sets
+	// the project package's checkout, and tests replace it.
 	checkout func(ctx context.Context, dir, commit string, opts project.CheckoutOptions) error
-	results  map[container.ContainerID]git.CheckResult
-	built    map[container.ContainerID]container.ImageID
-	applied  map[container.ContainerID]struct{}
+	// results holds the Git check result of each watched container.
+	results map[container.ContainerID]git.CheckResult
+	// built holds the image each rebuilt container got. A no-restart Compose
+	// build that doesn't report an image ID records its commit as a git:
+	// placeholder.
+	built map[container.ContainerID]container.ImageID
+	// applied holds the IDs of the containers a Compose apply replaced,
+	// including one whose result matched no instance and one a failed apply
+	// replaced before it failed.
+	applied map[container.ContainerID]struct{}
 	// created holds the IDs of the containers Compose reported after the
 	// session's applies that recreate containers.
 	created []container.ContainerID
-	mu      sync.Mutex
+	// mu guards the session's maps and the list of created containers, since
+	// the session's Git checks run in parallel.
+	mu sync.Mutex
 }
 
 // NewSession constructs an empty session for one Update() call.
@@ -229,6 +244,47 @@ func (s *Session) ExcludeApplied(containers []*container.Container) []*container
 	}
 
 	return kept
+}
+
+// IncludeApplied adds the listed containers that a Compose apply replaced to
+// the restart plan, unless the plan already holds them.
+//
+// A failed or unmatched apply leaves the container it replaced out of the
+// plan, while the containers that need it still have to be rebound to its
+// replacement. [Session.ExcludeApplied] drops it again once they're rebound.
+//
+// Parameters:
+//   - plan: Containers to restart, in restart order.
+//   - all: Containers the session listed.
+//
+// Returns:
+//   - []*container.Container: The plan, followed by the replaced containers
+//     it lacked.
+func (s *Session) IncludeApplied(plan, all []*container.Container) []*container.Container {
+	if s == nil {
+		return plan
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if len(s.applied) == 0 {
+		return plan
+	}
+
+	inPlan := make(map[container.ContainerID]struct{}, len(plan))
+	for _, c := range plan {
+		inPlan[c.ID()] = struct{}{}
+	}
+
+	for _, c := range all {
+		_, applied := s.applied[c.ID()]
+		if _, planned := inPlan[c.ID()]; applied && !planned {
+			plan = append(plan, c)
+		}
+	}
+
+	return plan
 }
 
 // NoRestartBuiltIDs returns a snapshot of container IDs built during a no-restart update.

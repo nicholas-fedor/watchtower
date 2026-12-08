@@ -292,9 +292,34 @@ func (s *Session) runComposeApply(
 
 	if err != nil {
 		applyErr := composeApplyError(params, err)
-		markComposeResultFailures(log, applied, progress, failed, applyErr)
+
+		// Compose can replace containers before it fails.
+		reported := make(map[string]container.ContainerID, len(applied))
+		for _, item := range applied {
+			if item.Name != "" {
+				reported[strings.TrimPrefix(item.Name, "/")] = item.ID
+			}
+		}
+
+		replaced := markComposeResultFailures(log, reported, progress, failed, applyErr)
 
 		if !params.NoRestart {
+			// The batch's members count even when progress lacks them. The
+			// session rebinds the containers that need any container Compose
+			// replaced.
+			for _, member := range batch.members {
+				c := member.container
+				if newID, ok := reportedReplacement(reported, c.ID(), c.Name()); ok && newID != "" && newID != c.ID() {
+					replaced = append(replaced, c.ID())
+				}
+			}
+
+			s.mu.Lock()
+			for _, id := range replaced {
+				s.applied[id] = struct{}{}
+			}
+			s.mu.Unlock()
+
 			s.rejectComposeApply(batch)
 		}
 
@@ -309,7 +334,8 @@ func (s *Session) runComposeApply(
 // recordComposeResults matches the instances Compose reports to the members of
 // each service and saves each match to the session and its progress. A member
 // whose service is missing from the result, or that matches no identifiable
-// instance, is marked failed, since its runtime state is unknown.
+// instance, counts as failed, since its runtime state is unknown. With
+// restarts, the session also counts it as replaced.
 //
 // Parameters:
 //   - log: Process logger.
@@ -326,6 +352,26 @@ func (s *Session) recordComposeResults(
 	progress *state.Progress,
 	failed map[container.ContainerID]error,
 ) {
+	// failUnmatched records a member that no instance in the result matched.
+	// With restarts, Compose ran up for its service and replaced it. The
+	// session then rebinds the containers that need it.
+	failUnmatched := func(c *container.Container, service, message string) {
+		failed[c.ID()] = errGitComposeInstance
+		c.SetStale(false)
+
+		if !params.NoRestart {
+			s.mu.Lock()
+			s.applied[c.ID()] = struct{}{}
+			s.mu.Unlock()
+		}
+
+		log.Warn().
+			Str("container", c.Name()).
+			Str("image", c.ImageName()).
+			Str("service", service).
+			Msg(message)
+	}
+
 	appliedByService := make(map[string][]composeApply.Container, len(applied))
 	for _, item := range applied {
 		appliedByService[item.Service] = append(appliedByService[item.Service], item)
@@ -337,14 +383,7 @@ func (s *Session) recordComposeResults(
 		items := appliedByService[name]
 		if len(items) == 0 {
 			for _, member := range members {
-				c := member.container
-				failed[c.ID()] = errGitComposeInstance
-				c.SetStale(false)
-				log.Warn().
-					Str("container", c.Name()).
-					Str("image", c.ImageName()).
-					Str("service", name).
-					Msg(logging.ComposeServiceOmitted)
+				failUnmatched(member.container, name, logging.ComposeServiceOmitted)
 			}
 
 			continue
@@ -364,13 +403,7 @@ func (s *Session) recordComposeResults(
 
 			item, matchedInstance := matchedComposeInstance(c, members, items, byName)
 			if !matchedInstance || (!params.NoRestart && item.ID == "") {
-				failed[c.ID()] = errGitComposeInstance
-				c.SetStale(false)
-				log.Warn().
-					Str("container", c.Name()).
-					Str("image", c.ImageName()).
-					Str("service", name).
-					Msg(logging.ComposeReplicaUnidentified)
+				failUnmatched(c, name, logging.ComposeReplicaUnidentified)
 
 				continue
 			}
@@ -489,8 +522,8 @@ func (s *Session) recordComposeApply(
 	progress.MarkForUpdate(log, containerID)
 }
 
-// markComposeResultFailures records apply failures for result containers
-// represented in session progress.
+// markComposeResultFailures records apply failures for the containers in
+// session progress that a failed apply reported.
 //
 // A result container that replaced its tracked container becomes that
 // container's new container ID, so a later rebind of it updates the tracked
@@ -498,49 +531,78 @@ func (s *Session) recordComposeApply(
 //
 // Parameters:
 //   - log: Process logger.
-//   - items: Compose results returned before the failure.
+//   - reported: IDs of the containers Compose reported before the failure,
+//     keyed by name without a leading slash.
 //   - progress: Session progress, or nil.
 //   - failed: Map to record errors.
 //   - err: Failure to record for each matching tracked container.
 //
 // Returns:
-//   - none.
+//   - []container.ContainerID: The tracked containers Compose replaced.
 func markComposeResultFailures(
 	log *zerolog.Logger,
-	items []composeApply.Container,
+	reported map[string]container.ContainerID,
 	progress *state.Progress,
 	failed map[container.ContainerID]error,
 	err error,
-) {
+) []container.ContainerID {
 	if progress == nil {
-		return
+		return nil
 	}
 
-	statuses := make(map[string]struct{}, len(*progress))
-	for _, status := range *progress {
-		if status != nil {
-			statuses[strings.TrimPrefix(status.Name(), "/")] = struct{}{}
-		}
-	}
+	var replaced []container.ContainerID
 
-	for _, item := range items {
-		if item.Name == "" {
+	for trackedID, status := range *progress {
+		if status == nil {
 			continue
 		}
 
-		name := strings.TrimPrefix(item.Name, "/")
-		if _, known := statuses[name]; known {
-			for id, status := range *progress {
-				if status != nil && strings.TrimPrefix(status.Name(), "/") == name {
-					failed[id] = err
+		newID, ok := reportedReplacement(reported, trackedID, strings.TrimPrefix(status.Name(), "/"))
+		if !ok {
+			continue
+		}
 
-					if item.ID != "" && item.ID != id {
-						progress.SetNewContainerID(log, id, item.ID)
-					}
-				}
-			}
+		failed[trackedID] = err
+
+		if newID != "" && newID != trackedID {
+			progress.SetNewContainerID(log, trackedID, newID)
+
+			replaced = append(replaced, trackedID)
 		}
 	}
+
+	return replaced
+}
+
+// reportedReplacement returns the ID of the container Compose reported in
+// place of a tracked container.
+//
+// Compose creates a replacement under a temporary name, the first 12
+// characters of the old container's ID, an underscore and the name, and
+// renames it last. Because a failed apply can stop before the rename, the
+// function looks up the replacement under either name.
+//
+// Parameters:
+//   - reported: IDs of the containers Compose reported, keyed by name
+//     without a leading slash.
+//   - trackedID: The tracked container's ID.
+//   - name: The tracked container's name without a leading slash.
+//
+// Returns:
+//   - container.ContainerID: The reported container's ID.
+//   - bool: False when Compose reported neither name.
+func reportedReplacement(
+	reported map[string]container.ContainerID,
+	trackedID container.ContainerID,
+	name string,
+) (container.ContainerID, bool) {
+	if newID, ok := reported[name]; ok {
+		return newID, true
+	}
+
+	newID, ok := reported[trackedID.ShortID()+"_"+name]
+
+	return newID, ok
 }
 
 // recordComposeReplicas records successful Compose results for tracked replicas that were not already matched.

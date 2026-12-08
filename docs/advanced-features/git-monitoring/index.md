@@ -490,8 +490,15 @@ With report mode off, a Git update sends `Found new Git revision`, then `Built i
 
 ### Failed Builds
 
-For a Git URL build, the host build finishes before the running container is replaced. If the build fails, the running container is left untouched.
-Docker Compose can partially recreate services before reporting an apply error. Watchtower does not accept the commit written onto those containers, so a later session in the same process retries from the previous baseline, and continues with other projects and containers. That rejection is held only in memory for the current Watchtower process. A restart, self-update, or separate [Run Once](../../configuration/scheduling/index.md#run_once) invocation may read the new container stamp and therefore will not retry from the previous baseline.
+A Git URL build finishes before Watchtower replaces the running container. If the build fails, Watchtower leaves that container alone.
+
+A Compose apply can fail after Docker Compose has already recreated some services. Watchtower then:
+
+- Recreates each container that joins the network of a recreated service, or has a legacy link to it, so it uses the new container.
+- Ignores the `com.centurylinklabs.watchtower.git-last-commit` label Compose wrote onto the recreated containers. A later session then retries the apply from the previous commit.
+- Goes on with the other projects and containers.
+
+Watchtower keeps the ignored commit in memory for the life of the process. After a restart, a self-update or a separate [Run Once](../../configuration/scheduling/index.md#run_once) run, it may read the commit from the label and skip the retry.
 
 ## Build Context
 

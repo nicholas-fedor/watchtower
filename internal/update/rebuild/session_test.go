@@ -473,6 +473,43 @@ func TestSession_ExcludeApplied(t *testing.T) {
 	})
 }
 
+// TestSession_IncludeApplied verifies that IncludeApplied appends each
+// container a Compose apply replaced that the plan lacks, once each.
+func TestSession_IncludeApplied(t *testing.T) {
+	t.Parallel()
+
+	planned := gitAssociatedContainer("planned", "/planned", "myapp:latest", nil)
+	appliedPlanned := gitAssociatedContainer("applied-planned", "/applied-planned", "myapp:latest", nil)
+	appliedOut := gitAssociatedContainer("applied-out", "/applied-out", "myapp:latest", nil)
+	other := gitAssociatedContainer("other", "/other", "other:latest", nil)
+
+	t.Run("returns the plan when the session is nil or nothing was applied", func(t *testing.T) {
+		t.Parallel()
+
+		plan := []*container.Container{planned}
+
+		var sess *Session
+		assert.Equal(t, plan, sess.IncludeApplied(plan, []*container.Container{appliedOut}))
+
+		sess = NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
+		assert.Equal(t, plan, sess.IncludeApplied(plan, []*container.Container{appliedOut}))
+	})
+
+	t.Run("adds the replaced containers the plan lacks", func(t *testing.T) {
+		t.Parallel()
+
+		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
+		sess.applied[appliedPlanned.ID()] = struct{}{}
+		sess.applied[appliedOut.ID()] = struct{}{}
+
+		got := sess.IncludeApplied(
+			[]*container.Container{planned, appliedPlanned},
+			[]*container.Container{planned, appliedPlanned, appliedOut, other},
+		)
+		assert.Equal(t, []*container.Container{planned, appliedPlanned, appliedOut}, got)
+	})
+}
+
 // TestSession_NoRestartBuiltIDs verifies the snapshot of containers built
 // during a no-restart update.
 func TestSession_NoRestartBuiltIDs(t *testing.T) {
