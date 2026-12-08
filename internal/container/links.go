@@ -1,6 +1,7 @@
 package container
 
 import (
+	"path"
 	"slices"
 	"strings"
 
@@ -10,6 +11,14 @@ import (
 	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 )
+
+// legacyLink is a legacy link from a container's host config.
+type legacyLink struct {
+	// name is the linked container's name or ID, without a leading slash.
+	name string
+	// alias is the name the linking container knows the linked one by.
+	alias string
+}
 
 // LabelLinks returns the dependencies that the container's labels list.
 //
@@ -214,6 +223,43 @@ func (c *Container) isNamed(reference string) bool {
 	return reference == c.Name() || reference == string(c.ID())
 }
 
+// legacyLinks returns the legacy links from the container's host config.
+//
+// Docker stores a link as /name:/container/alias. Each result keeps the
+// alias's last path segment, as Docker's own link parsing does. Docker never
+// stores a link that lacks a container name or an alias, so such a link gets a
+// warning and no result.
+//
+// Returns:
+//   - []legacyLink: The well-formed links.
+func (c *Container) legacyLinks() []legacyLink {
+	info := c.ContainerInfo()
+	if info == nil || info.HostConfig == nil {
+		return nil
+	}
+
+	links := make([]legacyLink, 0, len(info.HostConfig.Links))
+
+	for _, link := range info.HostConfig.Links {
+		name, aliasPath, _ := strings.Cut(link, ":")
+		_, alias := path.Split(aliasPath)
+
+		name = NormalizeContainerName(name)
+		if name == "" || alias == "" {
+			c.Logger().Warn().
+				Str("container", c.Name()).
+				Str("link", link).
+				Msg("Invalid link format in host config, expected 'name:alias'")
+
+			continue
+		}
+
+		links = append(links, legacyLink{name: name, alias: alias})
+	}
+
+	return links
+}
+
 // filterSelfReferences removes the links equal to containerName.
 //
 // Parameters:
@@ -403,56 +449,13 @@ func getLinksFromComposeLabel(c *Container) []string {
 // Returns:
 //   - []string: The names or IDs the host config gives for those containers.
 func startReferences(c *Container) []string {
-	names := legacyLinkNames(c)
+	var names []string
+	for _, link := range c.legacyLinks() {
+		names = append(names, link.name)
+	}
+
 	if networkContainer := c.NetworkContainer(); networkContainer != "" {
 		names = append(names, networkContainer)
-	}
-
-	return names
-}
-
-// legacyLinkNames returns the names of the containers HostConfig.Links
-// names, as Docker stores them.
-//
-// A malformed legacy link is skipped with a warning. Docker stores links as
-// /name:/container/alias, so this only happens with inspect data Docker did
-// not write.
-//
-// Parameters:
-//   - c: Container instance.
-//
-// Returns:
-//   - []string: The linked container names without a leading slash.
-func legacyLinkNames(c *Container) []string {
-	info := c.ContainerInfo()
-
-	if info == nil || info.HostConfig == nil || len(info.HostConfig.Links) == 0 {
-		return nil
-	}
-
-	names := make([]string, 0, len(info.HostConfig.Links))
-
-	for _, link := range info.HostConfig.Links {
-		if !strings.Contains(link, ":") {
-			c.Logger().Warn().
-				Str("container", c.Name()).
-				Str("link", link).
-				Msg("Invalid link format in host config, expected 'name:alias'")
-
-			continue
-		}
-
-		parts := strings.SplitN(link, ":", linkPartsCount)
-		if len(parts) < 1 || parts[0] == "" {
-			c.Logger().Warn().
-				Str("container", c.Name()).
-				Str("link", link).
-				Msg("Invalid link format in host config, missing container name")
-
-			continue
-		}
-
-		names = append(names, NormalizeContainerName(parts[0]))
 	}
 
 	return names
