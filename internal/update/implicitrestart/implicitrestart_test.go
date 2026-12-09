@@ -824,7 +824,7 @@ func TestRebind(t *testing.T) {
 func TestExcludeHeld(t *testing.T) {
 	t.Parallel()
 
-	// held describes each entry as "container by joiner", in order.
+	// held formats each entry as "container by dependent" and keeps their order.
 	held := func(entries []Held) []string {
 		pairs := make([]string, 0, len(entries))
 		for _, h := range entries {
@@ -837,7 +837,7 @@ func TestExcludeHeld(t *testing.T) {
 	stopped := containerfixture.WithContainerState(dockerContainer.State{Status: "exited"})
 	restarting := containerfixture.WithContainerState(dockerContainer.State{Status: "restarting", Restarting: true})
 
-	t.Run("keeps a container that a running joiner outside the plan joins", func(t *testing.T) {
+	t.Run("keeps a container that a running network dependent outside the plan joins", func(t *testing.T) {
 		t.Parallel()
 
 		vpn := namedContainer("vpn", "bridge")
@@ -870,7 +870,7 @@ func TestExcludeHeld(t *testing.T) {
 		assert.False(t, reader.IsRebinding())
 	})
 
-	t.Run("counts a restarting joiner as running", func(t *testing.T) {
+	t.Run("counts a restarting dependent as running", func(t *testing.T) {
 		t.Parallel()
 
 		vpn := namedContainer("vpn", "bridge")
@@ -882,7 +882,7 @@ func TestExcludeHeld(t *testing.T) {
 		assert.Equal(t, []string{"vpn by job"}, held(got))
 	})
 
-	t.Run("a stopped joiner holds nothing", func(t *testing.T) {
+	t.Run("a stopped dependent holds nothing", func(t *testing.T) {
 		t.Parallel()
 
 		vpn := namedContainer("vpn", "bridge")
@@ -894,7 +894,7 @@ func TestExcludeHeld(t *testing.T) {
 		assert.Empty(t, got)
 	})
 
-	t.Run("a joiner in the plan holds nothing", func(t *testing.T) {
+	t.Run("a dependent in the plan holds nothing", func(t *testing.T) {
 		t.Parallel()
 
 		vpn := namedContainer("vpn", "bridge")

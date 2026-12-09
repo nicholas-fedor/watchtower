@@ -549,7 +549,7 @@ func settled(
 //
 //nolint:nonamedreturns // Same-type returns need names.
 func splitReaching(group []*container.Container) (reaching, others []*container.Container) {
-	reaching = joinersOf(group[0], group[1:], (*container.Container).IsRebinding)
+	reaching = joiningNetworkOf(group[0], group[1:], (*container.Container).IsRebinding)
 
 	for _, member := range group[1:] {
 		if !slices.Contains(reaching, member) {
@@ -560,19 +560,21 @@ func splitReaching(group []*container.Container) (reaching, others []*container.
 	return reaching, others
 }
 
-// joinersOf returns the candidates that join the network namespace of a
-// container itself or of another returned candidate.
+// joiningNetworkOf returns the candidates that join the network namespace of
+// a container itself or of another returned candidate.
 //
-// Each joiner must come after the container it joins, as in restart order.
+// Each candidate must come after the container whose namespace it joins, as
+// in restart order.
 //
 // Parameters:
 //   - c: The container whose network namespace counts.
 //   - candidates: The containers that may join it, in restart order.
-//   - eligible: Reports whether a candidate counts as a joiner.
+//   - eligible: Reports whether to consider a candidate.
 //
 // Returns:
-//   - []*container.Container: The eligible joiners, in candidate order.
-func joinersOf(
+//   - []*container.Container: The eligible candidates that join it, in
+//     candidate order.
+func joiningNetworkOf(
 	c *container.Container,
 	candidates []*container.Container,
 	eligible func(*container.Container) bool,

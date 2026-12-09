@@ -236,7 +236,7 @@ Containers using `network_mode: service:SERVICE`:
     The `sidecar` container is treated as dependent on `main-app`, ensuring proper update sequencing.
 
 !!! Note
-    Watchtower creates the replacement of a container that others join before the joiners that have no update of their own stop, unless that replacement refers to another container the same update recreates. When Watchtower can't create that replacement, the container and those joiners keep running. A joiner with an update of its own stops first, and Watchtower recreates it against the container that keeps running. See [Replacements](../../configuration/update-behavior/index.md#replacements) for how an update renames containers and recovers after an interruption.
+    Watchtower creates the replacement of a container that others join before it stops the joining containers that have no update of their own, unless that replacement refers to another container the same update recreates. If Watchtower can't create the replacement, the container keeps running along with the joining containers that have no update of their own. A joining container with an update of its own has already stopped by then. Watchtower recreates it against the container that keeps running. See [Replacements](../../configuration/update-behavior/index.md#replacements) for how an update renames containers and recovers after an interruption.
 
 ### Watchtower in Another Container's Network
 

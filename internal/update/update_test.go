@@ -102,7 +102,8 @@ func staleGitTestContainer(
 	return app, session, gitClient, commit
 }
 
-// joiningTestContainer returns a running container in the network namespace of vpn.
+// vpnNetworkTestContainer returns a running container that joins the network
+// namespace of `vpn`.
 //
 // Parameters:
 //   - name: Container name, without the leading slash.
@@ -111,7 +112,7 @@ func staleGitTestContainer(
 //
 // Returns:
 //   - *container.Container: The container.
-func joiningTestContainer(name, id string, containerLabels map[string]string) *container.Container {
+func vpnNetworkTestContainer(name, id string, containerLabels map[string]string) *container.Container {
 	return modelfixture.Container(
 		containerfixture.WithName("/"+name),
 		containerfixture.WithID(id),
@@ -141,7 +142,7 @@ func TestUpdate_ListingFailure(t *testing.T) {
 
 // TestUpdate_RecoversContainersLeftRenamed verifies that a session lists the
 // containers again after a container left under its temporary name takes its
-// own name back, since the first listing names it and its joiners by the
+// own name back, since the first listing names it and its dependents by the
 // temporary name. A name filter for the container's own name then selects it,
 // and the session checks it for an update. The test builds its client mock
 // without the shared helper, whose recovery listing finds nothing.
@@ -505,8 +506,8 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		vpn := skipTestContainer("vpn-id", "vpn", nil)
 		vpn.SetStale(true)
 
-		excluded := joiningTestContainer("excluded", "excluded-id", nil)
-		monitorOnly := joiningTestContainer("monitor-only", "monitor-only-id", map[string]string{labels.MonitorOnly: "true"})
+		excluded := vpnNetworkTestContainer("excluded", "excluded-id", nil)
+		monitorOnly := vpnNetworkTestContainer("monitor-only", "monitor-only-id", map[string]string{labels.MonitorOnly: "true"})
 		stopped := modelfixture.Container(
 			containerfixture.WithName("/stopped"),
 			containerfixture.WithID("stopped-id"),
@@ -545,7 +546,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		vpn := skipTestContainer("vpn-id", "vpn", nil)
 		vpn.SetStale(true)
 
-		cyclic := joiningTestContainer("cyclic", "cyclic-id", nil)
+		cyclic := vpnNetworkTestContainer("cyclic", "cyclic-id", nil)
 		monitored := []*container.Container{vpn, cyclic}
 
 		log := newTestLogger(t)
@@ -606,22 +607,23 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 	})
 }
 
-// TestPlanRestarts_protectsRunningJoiners verifies that the plan treats a
-// running joiner of a stale container alike whether the session's listing or
-// the later listing of dependents returns it. Podman's running filter
-// leaves out a stopping container, which the later listing then returns from
-// outside the dependency graph. The plan rebinds an ordinary joiner after the
-// container it joins and keeps that container in place for a job run.
-func TestPlanRestarts_protectsRunningJoiners(t *testing.T) {
+// TestPlanRestarts_protectsRunningDependents verifies that the plan treats a
+// running container in the network namespace of a stale container alike
+// whether the session's listing or the later listing of dependents returns
+// it. Podman's running filter leaves out a stopping container, which the later
+// listing then returns from outside the dependency graph. The plan rebinds an
+// ordinary container after the stale one and keeps the stale one in place for
+// a job run.
+func TestPlanRestarts_protectsRunningDependents(t *testing.T) {
 	t.Parallel()
 
 	for _, kind := range []struct {
-		name         string
-		joinerLabels map[string]string
-		held         bool
+		name      string
+		appLabels map[string]string
+		held      bool
 	}{
-		{name: "ordinary", joinerLabels: nil, held: false},
-		{name: "job run", joinerLabels: map[string]string{labels.JobID: "backup"}, held: true},
+		{name: "ordinary", appLabels: nil, held: false},
+		{name: "job run", appLabels: map[string]string{labels.JobID: "backup"}, held: true},
 	} {
 		for _, laterListing := range []bool{false, true} {
 			source := "session listing"
@@ -636,8 +638,8 @@ func TestPlanRestarts_protectsRunningJoiners(t *testing.T) {
 				// record from hiding a hold's warning.
 				prefix := "protects-" + kind.name + "-" + source + "-"
 				vpn := skipTestContainer(prefix+"vpn-id", "vpn", nil)
-				joiner := joiningTestContainer("joiner", prefix+"joiner-id", kind.joinerLabels)
-				require.True(t, joiner.IsRunning())
+				app := vpnNetworkTestContainer("app", prefix+"app-id", kind.appLabels)
+				require.True(t, app.IsRunning())
 
 				log := newTestLogger(t)
 				config := updateParams.Params{}
@@ -651,10 +653,10 @@ func TestPlanRestarts_protectsRunningJoiners(t *testing.T) {
 
 				var unmonitored, dependents []*container.Container
 				if laterListing {
-					dependents = []*container.Container{joiner}
+					dependents = []*container.Container{app}
 				} else {
-					all = append(all, joiner)
-					unmonitored = []*container.Container{joiner}
+					all = append(all, app)
+					unmonitored = []*container.Container{app}
 				}
 
 				graph, err := sorter.NewDependencyGraph(log, monitored, unmonitored, false)
@@ -671,14 +673,14 @@ func TestPlanRestarts_protectsRunningJoiners(t *testing.T) {
 				if kind.held {
 					assert.Empty(t, restarts)
 					assert.Equal(t, map[string]string{
-						"vpn": "a container that depends on it is not recreated: joiner",
+						"vpn": "a container that depends on it is not recreated: app",
 					}, reportErrors(progress.Report(log).Skipped()))
 
 					return
 				}
 
-				assert.Equal(t, []*container.Container{vpn, joiner}, restarts)
-				assert.True(t, joiner.IsRebinding())
+				assert.Equal(t, []*container.Container{vpn, app}, restarts)
+				assert.True(t, app.IsRebinding())
 				assert.Empty(t, progress.Report(log).Skipped())
 			})
 		}
@@ -692,11 +694,11 @@ func TestPlanRestarts_keepsHeldContainers(t *testing.T) {
 	t.Parallel()
 
 	for _, tt := range []struct {
-		name   string
-		joiner map[string]string
+		name          string
+		sidecarLabels map[string]string
 	}{
-		{name: "job run", joiner: map[string]string{labels.JobID: "backup"}},
-		{name: "watchtower", joiner: map[string]string{labels.Watchtower: "true"}},
+		{name: "job run", sidecarLabels: map[string]string{labels.JobID: "backup"}},
+		{name: "watchtower", sidecarLabels: map[string]string{labels.Watchtower: "true"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -706,10 +708,10 @@ func TestPlanRestarts_keepsHeldContainers(t *testing.T) {
 			vpn := skipTestContainer(containerfixture.RandomID(), "vpn", nil)
 			db := skipTestContainer(containerfixture.RandomID(), "db", nil)
 			app := skipTestContainer(containerfixture.RandomID(), "app", map[string]string{labels.DependsOn: "vpn"})
-			joiner := joiningTestContainer("joiner", containerfixture.RandomID(), tt.joiner)
+			sidecar := vpnNetworkTestContainer("sidecar", containerfixture.RandomID(), tt.sidecarLabels)
 
 			monitored := []*container.Container{vpn, db, app}
-			all := []*container.Container{vpn, db, app, joiner}
+			all := []*container.Container{vpn, db, app, sidecar}
 
 			log, logs := logcapture.NewJSON(zerolog.DebugLevel)
 			config := updateParams.Params{}
@@ -720,7 +722,7 @@ func TestPlanRestarts_keepsHeldContainers(t *testing.T) {
 				progress.AddScanned(log, c, container.ImageID("sha256:new"), config)
 			}
 
-			graph, err := sorter.NewDependencyGraph(log, monitored, []*container.Container{joiner}, false)
+			graph, err := sorter.NewDependencyGraph(log, monitored, []*container.Container{sidecar}, false)
 			require.NoError(t, err)
 
 			client := mockUpdate.NewMockClient(t)
@@ -733,7 +735,7 @@ func TestPlanRestarts_keepsHeldContainers(t *testing.T) {
 
 			assert.Equal(t, []*container.Container{db}, restarts)
 			assert.Equal(t, map[string]string{
-				"vpn": "a container that depends on it is not recreated: joiner",
+				"vpn": "a container that depends on it is not recreated: sidecar",
 			}, reportErrors(progress.Report(log).Skipped()))
 			assert.Equal(t, []string{logging.DependentNotRecreated}, logcapture.Messages(t, logs.String(), "warn"))
 		})
@@ -752,7 +754,7 @@ func TestPlanRestarts_holdsComposeServices(t *testing.T) {
 	progress := &state.Progress{}
 	members, session := staleComposeServices(t, config, progress, applier, composeService{name: "vpn"})
 
-	job := joiningTestContainer("job", "compose-held-job-id", map[string]string{labels.JobID: "backup"})
+	job := vpnNetworkTestContainer("job", "compose-held-job-id", map[string]string{labels.JobID: "backup"})
 	all := append(slices.Clone(members), job)
 
 	log := newTestLogger(t)
@@ -795,7 +797,7 @@ func TestPlanRestarts_rebindsComposeCreated(t *testing.T) {
 	// which the client returns on inspection, and plans the session's restarts
 	// with recreated, a stale container Watchtower recreates itself. Each old
 	// container runs in its replacement's network mode, so the test fails if
-	// a container Compose replaced counted as a running joiner.
+	// a container Compose replaced counted as a running dependent.
 	plan := func(
 		t *testing.T,
 		recreated *container.Container,
@@ -837,7 +839,7 @@ func TestPlanRestarts_rebindsComposeCreated(t *testing.T) {
 		return restarts
 	}
 
-	t.Run("rebinds a joiner of a container Watchtower recreates", func(t *testing.T) {
+	t.Run("rebinds a network dependent of a container Watchtower recreates", func(t *testing.T) {
 		t.Parallel()
 
 		vpn := skipTestContainer("vpn-id", "vpn", nil)
@@ -849,7 +851,7 @@ func TestPlanRestarts_rebindsComposeCreated(t *testing.T) {
 		assert.True(t, app.IsRebinding())
 	})
 
-	t.Run("rebinds a joiner of a rebound container Compose created", func(t *testing.T) {
+	t.Run("rebinds a network dependent of a rebound container Compose created", func(t *testing.T) {
 		t.Parallel()
 
 		vpn := skipTestContainer("vpn-id", "vpn", nil)
@@ -862,7 +864,7 @@ func TestPlanRestarts_rebindsComposeCreated(t *testing.T) {
 		assert.True(t, worker.IsRebinding())
 	})
 
-	t.Run("leaves a joiner of an applied container alone", func(t *testing.T) {
+	t.Run("leaves a network dependent of an applied container alone", func(t *testing.T) {
 		t.Parallel()
 
 		db := skipTestContainer("db-id", "db", nil)

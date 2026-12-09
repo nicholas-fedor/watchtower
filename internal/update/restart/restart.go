@@ -316,7 +316,7 @@ func replaceContainer(
 	switch {
 	case err == nil:
 		recordReplacement(log, c, newContainerID, renamed, cleanupImageInfos, progress)
-	case errors.Is(err, errRejoined):
+	case errors.Is(err, errRebound):
 		newContainerID = replacement.newID
 	default:
 		return err
@@ -1054,7 +1054,7 @@ func shouldRecreate(c *container.Container, wasStopped bool, containers, restart
 // Returns:
 //   - bool: True when the replacement or its recreation started.
 func replacementRuns(c *container.Container, config updateParams.Params, err error) bool {
-	return (err == nil || errors.Is(err, errRejoined)) && replacementStarts(c, config)
+	return (err == nil || errors.Is(err, errRebound)) && replacementStarts(c, config)
 }
 
 // runsUpdateHooks reports whether a container's pre- and post-update hooks

@@ -202,7 +202,7 @@ func update(
 	// may be replacing the container an old one would recover. The session
 	// lists the containers again after a recovery, since this listing may
 	// show a replacement that recovery removed or a recovered container's
-	// joiners bound to it under its temporary name.
+	// dependents bound to it under its temporary name.
 	if restart.RecoverReplaced(log, ctx, client, config) {
 		allContainers, err = client.ListContainers(ctx, filters.NoFilter)
 		if err != nil {
@@ -1123,9 +1123,9 @@ func planRestarts(
 	}
 
 	// The containers Compose created did not exist when the holds were
-	// decided, so the plan is checked again for a running joiner that is not
-	// recreated. The containers Compose replaced are left out of that check,
-	// since they no longer run whatever their listing says.
+	// decided. The session checks the plan again for a running dependent that
+	// Watchtower doesn't recreate. That check leaves out the containers Compose
+	// replaced, since they no longer run whatever their listing says.
 	allContainersToRestart, heldLate := implicitrestart.ExcludeHeld(
 		graph,
 		allContainersToRestart,
