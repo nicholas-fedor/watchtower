@@ -892,7 +892,7 @@ func TestPlanRestarts_rebindsToComposeReplacements(t *testing.T) {
 
 	tests := []struct {
 		name string
-		// applied is what the apply reports for the vpn service.
+		// applied holds the containers the apply reports for the stale service.
 		applied     []composeApply.Container
 		err         error
 		wantRebound bool
@@ -945,7 +945,7 @@ func TestPlanRestarts_rebindsToComposeReplacements(t *testing.T) {
 			)
 
 			// The session inspects the container Compose created in place of
-			// vpn, which joins nothing in the plan.
+			// the stale service's container, which joins nothing in the plan.
 			client := newMockClient(t)
 			client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-vpn-id")).
 				Return(modelfixture.Container(
