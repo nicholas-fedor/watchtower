@@ -288,49 +288,44 @@ func httpHost(hostname string) string {
 	return hostname
 }
 
-// githubAPIAt builds a GitHub REST URL from an API origin.
+// githubAPIAt returns the GitHub REST API root for an API origin.
 //
 // github.com serves its API from api.github.com. Any other origin is a GitHub
 // Enterprise Server, which serves it under /api/v3.
 //
 // Parameters:
 //   - origin: HTTP API origin from a git-host label, or originOf(host).
-//   - segments: Path segments after the API root.
 //
 // Returns:
-//   - *url.URL: Absolute API URL.
-func githubAPIAt(origin url.URL, segments ...string) *url.URL {
+//   - url.URL: Absolute API root URL.
+func githubAPIAt(origin url.URL) url.URL {
 	if provider.Hostname(origin.Hostname()) == "github.com" {
-		return (&url.URL{Scheme: "https", Host: "api.github.com"}).JoinPath(segments...)
+		return url.URL{Scheme: "https", Host: "api.github.com"}
 	}
 
-	return origin.JoinPath(append([]string{"api", "v3"}, segments...)...)
+	return *origin.JoinPath("api", "v3")
 }
 
 // gitlabAPIAt returns the GitLab REST API root for an API origin.
 //
-// Callers append each path segment escaped, because a GitLab project path
-// such as group/app is a single segment.
-//
 // Parameters:
 //   - origin: HTTP API origin from a git-host label, or originOf(host).
 //
 // Returns:
-//   - *url.URL: Absolute API root URL.
-func gitlabAPIAt(origin url.URL) *url.URL {
-	return origin.JoinPath("api", "v4")
+//   - url.URL: Absolute API root URL.
+func gitlabAPIAt(origin url.URL) url.URL {
+	return *origin.JoinPath("api", "v4")
 }
 
-// giteaAPIAt builds a Gitea or Forgejo REST URL from an API origin.
+// giteaAPIAt returns the Gitea or Forgejo REST API root for an API origin.
 //
 // Parameters:
 //   - origin: HTTP API origin from a git-host label, or originOf(host).
-//   - segments: Path segments after the API root.
 //
 // Returns:
-//   - *url.URL: Absolute API URL.
-func giteaAPIAt(origin url.URL, segments ...string) *url.URL {
-	return origin.JoinPath(append([]string{"api", "v1"}, segments...)...)
+//   - url.URL: Absolute API root URL.
+func giteaAPIAt(origin url.URL) url.URL {
+	return *origin.JoinPath("api", "v1")
 }
 
 // newGitHTTPClient builds an HTTP client for REST probes and API ref checks.
@@ -363,8 +358,7 @@ func newGitHTTPClient(insecure bool, caPEM []byte) *http.Client {
 
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
 	if insecure {
-		// Operator opt-in via git-insecure-skip-tls for private CAs that cannot be bundled.
-		cfg.InsecureSkipVerify = true
+		cfg.InsecureSkipVerify = true //nolint:gosec // G402: The operator opts in with git-insecure-skip-tls, for private CAs that cannot be bundled.
 	}
 
 	if len(caPEM) > 0 {
@@ -386,32 +380,29 @@ func newGitHTTPClient(insecure bool, caPEM []byte) *http.Client {
 
 // joinEscaped appends path segments onto base, escaping each segment.
 //
-// Use this when a segment may contain slashes, such as GitLab project IDs.
+// Joining escapes a slash inside a segment, as in a GitLab project path, so
+// each segment is one path level of the result. Pass each level of a value
+// such as a GitHub ref as its own segment. Escaping leaves a . or ..
+// segment unchanged, and a server resolves it against the path, so callers
+// reject those segments first.
 //
 // Parameters:
-//   - base: API origin.
+//   - base: URL to extend, such as an API root or a host origin.
 //   - segments: Path segments to escape and join.
 //
 // Returns:
-//   - *url.URL: Joined URL. Empty when base is nil.
-func joinEscaped(base *url.URL, segments ...string) *url.URL {
-	if base == nil {
-		return &url.URL{}
-	}
-
+//   - *url.URL: Joined URL.
+func joinEscaped(base url.URL, segments ...string) *url.URL {
 	escaped := make([]string, 0, len(segments))
 	for _, segment := range segments {
 		escaped = append(escaped, url.PathEscape(segment))
 	}
 
-	raw := strings.TrimSuffix(base.String(), "/") + "/" + strings.Join(escaped, "/")
+	joined := base
+	joined.Path = strings.TrimSuffix(base.Path, "/") + "/" + strings.Join(segments, "/")
+	joined.RawPath = strings.TrimSuffix(base.EscapedPath(), "/") + "/" + strings.Join(escaped, "/")
 
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return base.JoinPath(segments...)
-	}
-
-	return parsed
+	return &joined
 }
 
 // rejectCrossHostRedirect blocks redirects that change scheme or host.

@@ -3,7 +3,6 @@ package git
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -1138,12 +1137,12 @@ func TestGitHubAPIWithRewrittenClient(t *testing.T) {
 	mux.HandleFunc("/repos/org/app/git/ref/heads/main", func(w http.ResponseWriter, r *http.Request) {
 		assert.Empty(t, r.Header.Get("Authorization"))
 
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"object": map[string]any{"sha": "apihash", "type": "commit"},
 		})
 	})
 	mux.HandleFunc("/repos/org/app/tags", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode([]map[string]any{
+		writeJSON(w, []map[string]any{
 			{"name": "v1.0.1", "commit": map[string]string{"sha": "tag1"}},
 		})
 	})
@@ -1235,7 +1234,7 @@ func TestGitHubRefTriesTagsAfterMissingBranch(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	})
 	mux.HandleFunc("/repos/org/app/git/ref/tags/v1.2.3", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, map[string]any{
 			"object": map[string]any{"sha": "tagcommit", "type": "commit"},
 		})
 	})
@@ -1264,7 +1263,7 @@ func TestGitHubTagsFollowsLinkHeader(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/repos/org/app/tags", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("page") == "2" {
-			_ = json.NewEncoder(w).Encode([]map[string]any{
+			writeJSON(w, []map[string]any{
 				{"name": "v1.0.1", "commit": map[string]string{"sha": "newer"}},
 			})
 
@@ -1272,7 +1271,7 @@ func TestGitHubTagsFollowsLinkHeader(t *testing.T) {
 		}
 
 		w.Header().Set("Link", `<https://api.github.com/repos/org/app/tags?page=2>; rel="next"`)
-		_ = json.NewEncoder(w).Encode([]map[string]any{
+		writeJSON(w, []map[string]any{
 			{"name": "v1.0.0", "commit": map[string]string{"sha": "older"}},
 		})
 	})

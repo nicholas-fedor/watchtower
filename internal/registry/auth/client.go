@@ -159,10 +159,8 @@ func RedactURL(rawURL string) string {
 //   - tlsConfig: The base TLS configuration to modify.
 //   - settings: Registry request settings.
 func configureTLS(log *zerolog.Logger, tlsConfig *tls.Config, settings registryConfig.Registry) {
-	// InsecureSkipVerify is intentional when the registry-tls-skip
-	// configuration option is set.
 	if settings.TLSSkip {
-		tlsConfig.InsecureSkipVerify = true
+		tlsConfig.InsecureSkipVerify = true //nolint:gosec // G402: The operator opts in with the registry-tls-skip configuration option.
 
 		if log != nil {
 			log.Debug().

@@ -54,6 +54,42 @@ func TestResolveViaAPI(t *testing.T) {
 		assert.Equal(t, kindBranch, resolved.Kind)
 	})
 
+	t.Run("github branch with slashes", func(t *testing.T) {
+		t.Parallel()
+
+		mux := http.NewServeMux()
+		mux.HandleFunc("/repos/org/app/git/ref/heads/feature/x", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, map[string]any{
+				"object": map[string]any{"sha": "abc123", "type": "commit"},
+			})
+		})
+
+		client := newDetectClient(t, mux)
+		resolved, found, err := client.resolveViaAPI(t.Context(), "https://github.com/org/app.git", "feature/x", "")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, "abc123", resolved.Hash)
+	})
+
+	// A ref with a .. segment would name another API resource. The check
+	// doesn't send an API request for it and leaves the ref to ls-remote.
+	t.Run("ref with a dot segment skips the api", func(t *testing.T) {
+		t.Parallel()
+
+		nop := zerolog.Nop()
+		client := New(&nop, Options{Token: "tok"})
+		client.http = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			t.Errorf("unexpected request to %s", req.URL)
+
+			return nil, http.ErrHandlerTimeout
+		})}
+
+		resolved, found, err := client.resolveViaAPI(t.Context(), "https://github.com/org/app.git", "../../../user", "")
+		require.NoError(t, err)
+		assert.False(t, found)
+		assert.Empty(t, resolved.Hash)
+	})
+
 	// A fully qualified clone host names github.com, so the lookup goes to
 	// api.github.com and carries the token.
 	t.Run("fully qualified github.com uses api.github.com", func(t *testing.T) {
@@ -289,6 +325,9 @@ func TestSplitOwnerRepo(t *testing.T) {
 		{name: "trailing slash", host: "github.com", path: "org/"},
 		{name: "empty path", host: "github.com", path: ""},
 		{name: "leading slash only", host: "github.com", path: "/"},
+		{name: "dots inside a name", host: "github.com", path: "org/my..app", owner: "org", repo: "my..app", ok: true},
+		{name: "dot-dot owner segment", host: "github.com", path: "../admin/app"},
+		{name: "dot repository name", host: "github.com", path: "org/."},
 	}
 
 	for _, tt := range tests {
