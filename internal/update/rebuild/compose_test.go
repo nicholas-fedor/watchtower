@@ -600,7 +600,10 @@ func TestSession_applyCompose(t *testing.T) {
 		assert.Contains(t, failed[c.ID()].Error(), "partially recreated services")
 		require.ErrorIs(t, failed[fresh.ID()], context.Canceled)
 		assert.False(t, c.IsStale())
-		assert.Empty(t, sess.applied)
+		// Compose reported both tracked containers under new IDs, which means
+		// it replaced them before the apply failed, including the one outside
+		// the batch.
+		assert.Equal(t, map[container.ContainerID]struct{}{c.ID(): {}, fresh.ID(): {}}, sess.applied)
 		assert.Empty(t, report.Updated())
 		require.Len(t, report.Failed(), 2)
 		assert.Contains(t, logs.String(), "may have partially recreated services")
@@ -661,8 +664,10 @@ func TestSession_applyCompose(t *testing.T) {
 		assert.NotContains(t, failed, api.ID())
 		require.ErrorIs(t, failed[worker.ID()], errGitComposeInstance)
 		assert.False(t, worker.IsStale())
+		// Compose ran up for the omitted service too. The session counts it
+		// as replaced and rebinds the containers that need it.
 		assert.Contains(t, sess.applied, api.ID())
-		assert.NotContains(t, sess.applied, worker.ID())
+		assert.Contains(t, sess.applied, worker.ID())
 		require.Len(t, report.Updated(), 1)
 		require.Len(t, report.Failed(), 1)
 		assert.Contains(t, logs.String(), "Runtime state is unknown")
@@ -1109,7 +1114,7 @@ func TestSession_applyCompose(t *testing.T) {
 		require.ErrorIs(t, failed[two.ID()], errGitComposeInstance)
 		assert.False(t, two.IsStale())
 		assert.Contains(t, sess.applied, one.ID())
-		assert.NotContains(t, sess.applied, two.ID())
+		assert.Contains(t, sess.applied, two.ID())
 	})
 }
 

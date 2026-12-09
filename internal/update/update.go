@@ -1088,13 +1088,15 @@ func planRestarts(
 	}
 
 	// The containers that need a container Compose applied are rebound too,
-	// which happens before the plan drops the applied ones. A container the
-	// dependency phase skipped is still rebound, since it keeps the image it
-	// runs and would otherwise stay bound to the removed container. A
-	// no-restart build and a held container keep running as they are.
+	// which happens before the plan drops the applied ones. That includes a
+	// container a failed or unmatched apply replaced, which left the plan
+	// earlier. A container the dependency phase skipped is still rebound, since
+	// it keeps the image it runs and would otherwise stay bound to the removed
+	// container. A no-restart build and a held container keep running as they
+	// are.
 	allContainersToRestart = implicitrestart.Rebind(log,
 		graph,
-		allContainersToRestart,
+		gitSession.IncludeApplied(allContainersToRestart, allContainers),
 		listed,
 		config,
 		notRebound,

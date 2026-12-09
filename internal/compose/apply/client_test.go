@@ -492,6 +492,68 @@ services:
 	}, containers)
 }
 
+// TestClientApplyReportsContainersAfterFailedUp verifies that a failed
+// compose up still returns the service containers that run afterwards, since
+// Compose may have replaced some of them before it failed. The listing runs
+// even when the context passed to Apply has ended. When compose ps fails too,
+// Apply returns the compose up error alone.
+func TestClientApplyReportsContainersAfterFailedUp(t *testing.T) {
+	t.Parallel()
+
+	upErr := errors.New("port is already allocated")
+
+	for _, tt := range []struct {
+		name    string
+		listErr error
+		want    []Container
+		// canceled ends the context passed to Apply before the call.
+		canceled bool
+	}{
+		{
+			name: "returns the listed containers",
+			want: []Container{{Service: "app", Name: "project-app-1", ID: "new-app"}},
+		},
+		{
+			name:     "lists the containers after the context ends",
+			want:     []Container{{Service: "app", Name: "project-app-1", ID: "new-app"}},
+			canceled: true,
+		},
+		{
+			name:    "returns none when the listing fails",
+			listErr: errors.New("daemon unavailable"),
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  app:\n    build: .\n"), 0o600))
+
+			service := mockCompose.NewMockCompose(t)
+			service.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).Return(upErr).Once()
+			service.EXPECT().Ps(mock.MatchedBy(func(ctx context.Context) bool { return ctx.Err() == nil }), "project", mock.Anything).
+				Return([]api.ContainerSummary{{Service: "app", Name: "project-app-1", ID: "new-app"}}, tt.listErr).Once()
+			service.EXPECT().Images(mock.Anything, "project", mock.Anything).
+				Return(map[string]api.ImageSummary{}, nil).Maybe()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			if tt.canceled {
+				cancel()
+			}
+
+			defer cancel()
+
+			client := &Client{service: service}
+			containers, err := client.Apply(ctx, Request{
+				Ref:      composeProject.ProjectRef{Dir: dir, Name: "project"},
+				Services: []string{"app"},
+			})
+			require.ErrorIs(t, err, upErr)
+			assert.Equal(t, tt.want, containers)
+		})
+	}
+}
+
 // TestClientApplyRejectsInvalidRequests verifies that Client.Apply rejects invalid requests before invoking Compose.
 func TestClientApplyRejectsInvalidRequests(t *testing.T) {
 	t.Parallel()

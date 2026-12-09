@@ -876,6 +876,102 @@ func TestPlanRestarts_rebindsComposeCreated(t *testing.T) {
 	})
 }
 
+// TestPlanRestarts_rebindsToComposeReplacements verifies that the session
+// rebinds a container in the network namespace of a Compose-applied container
+// to its replacement after a failed apply that replaced it. An apply that
+// succeeded but left the service out of its result counts as replacing it too.
+// The replaced container stays out of the restarts. The session leaves the
+// other container alone when a failed apply reports the applied container
+// under its old ID, under its replacement's temporary name, or not at all,
+// since no replacement it could join is running then.
+func TestPlanRestarts_rebindsToComposeReplacements(t *testing.T) {
+	t.Parallel()
+
+	upFailed := errors.New("compose up: port is already allocated")
+
+	tests := []struct {
+		name string
+		// applied holds the containers the apply reports for the stale service.
+		applied     []composeApply.Container
+		err         error
+		wantRebound bool
+	}{
+		{
+			name:        "an apply that failed after replacing it",
+			applied:     []composeApply.Container{{Service: "vpn", Name: "/vpn", ID: "new-vpn-id"}},
+			err:         upFailed,
+			wantRebound: true,
+		},
+		{
+			// Compose creates a replacement under a temporary name and starts
+			// it after renaming it.
+			name:    "a failed apply that left its replacement unrenamed",
+			applied: []composeApply.Container{{Service: "vpn", Name: "/vpn-id_vpn", ID: "new-vpn-id"}},
+			err:     upFailed,
+		},
+		{
+			name:        "an apply whose result omits its service",
+			applied:     []composeApply.Container{},
+			wantRebound: true,
+		},
+		{
+			name:    "a failed apply that reports it unchanged",
+			applied: []composeApply.Container{{Service: "vpn", Name: "/vpn", ID: "vpn-id"}},
+			err:     upFailed,
+		},
+		{
+			name: "a failed apply that reports nothing",
+			err:  errors.New("load compose project: invalid compose file"),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			applier := mockRebuild.NewMockApplier(t)
+			applier.EXPECT().Apply(mock.Anything, mock.Anything).Return(tt.applied, tt.err).Once()
+
+			config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+			progress := &state.Progress{}
+			members, session := staleComposeServices(t, config, progress, applier, composeService{name: "vpn"})
+
+			app := modelfixture.Container(
+				containerfixture.WithName("/app"),
+				containerfixture.WithID("app-id"),
+				containerfixture.WithNetworkMode("container:vpn"),
+			)
+
+			// The session inspects the container Compose created in place of
+			// the stale service's container, which joins nothing in the plan.
+			client := newMockClient(t)
+			client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-vpn-id")).
+				Return(modelfixture.Container(
+					containerfixture.WithName("/vpn"),
+					containerfixture.WithID("new-vpn-id"),
+				), nil).Maybe()
+
+			log := newTestLogger(t)
+			graph, err := sorter.NewDependencyGraph(log, members, nil, false)
+			require.NoError(t, err)
+
+			restarts, err := planRestarts(log, t.Context(), client, config, session, progress,
+				graph, append(slices.Clone(members), app), members, nil)
+			require.NoError(t, err)
+
+			if tt.wantRebound {
+				assert.Equal(t, []*container.Container{app}, restarts)
+				assert.True(t, app.IsRebinding())
+
+				return
+			}
+
+			assert.Empty(t, restarts)
+			assert.False(t, app.IsRebinding())
+		})
+	}
+}
+
 // TestInspectUnlisted verifies that only the containers the listing does not
 // hold are inspected, each once and in the given order. A removed container is
 // left out quietly. A failed inspection warns and moves on, and an ended
