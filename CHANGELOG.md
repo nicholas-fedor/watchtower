@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rebind dependents of containers a compose apply replaced by @nicholas-fedor in [#4256](https://github.com/nicholas-fedor/watchtower/pull/4256)
 - Parse legacy links in one place by @nicholas-fedor in [#4247](https://github.com/nicholas-fedor/watchtower/pull/4247)
 
+### Changed
+
+- Replace joiner terminology with join and dependent wording by @nicholas-fedor in [#4265](https://github.com/nicholas-fedor/watchtower/pull/4265)
+
 ### Chores
 
 - Update golang.org/x/tools digest to 5c81fd6 by @renovate[bot] in [#4262](https://github.com/nicholas-fedor/watchtower/pull/4262)
