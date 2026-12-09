@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/mattn/go-runewidth to v0.0.32 by @renovate[bot] in [#4259](https://github.com/nicholas-fedor/watchtower/pull/4259)
 - Update dependency python to v3.15.3 by @renovate[bot] in [#4257](https://github.com/nicholas-fedor/watchtower/pull/4257)
 - Update module github.com/gofiber/schema to v1.11.2 by @renovate[bot] in [#4252](https://github.com/nicholas-fedor/watchtower/pull/4252)
 - Update module golang.org/x/net to v0.64.0 by @renovate[bot] in [#4253](https://github.com/nicholas-fedor/watchtower/pull/4253)
