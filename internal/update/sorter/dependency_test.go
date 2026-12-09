@@ -187,7 +187,7 @@ func Test_dependencySorter(t *testing.T) {
 			assert.NotContains(t, adjacency["other-svc"], "qbittorrent-app")
 		})
 
-		t.Run("should not report a cycle when a peer named like the network mode ID depends on the joiner", func(t *testing.T) {
+		t.Run("should not report a cycle when a peer named like the network mode ID depends on qbittorrent", func(t *testing.T) {
 			t.Parallel()
 
 			const providerID = "25e75393800b5c450a6841212a3b92ed28fa35414a586dec9f2c8a520d4910c2"

@@ -110,12 +110,12 @@ func TestRollingSpans(t *testing.T) {
 		want       [][]*container.Container
 	}{
 		{
-			name:       "a joiner directly behind the container it joins",
+			name:       "a network dependent directly behind the container it joins",
 			containers: []*container.Container{vpn, app, other},
 			want:       [][]*container.Container{{vpn, app}, {other}},
 		},
 		{
-			name:       "a joiner placed after another group",
+			name:       "a network dependent placed after another group",
 			containers: []*container.Container{vpn, db, observer, app, other},
 			want:       [][]*container.Container{{vpn, db, observer, app}, {other}},
 		},
@@ -144,9 +144,10 @@ func TestRollingSpans(t *testing.T) {
 // others join gets its replacement while it still runs, before they stop. It
 // then stops and steps aside before the replacement takes its name. The
 // cases cover these failures:
-//   - a failed create leaves the container and its joiners as they are
-//   - a joining container that fails to stop drops the replacement and leaves
-//     the container running
+//   - a failed create leaves the container and its network dependents as
+//     they are
+//   - a network dependent that fails to stop drops the replacement and
+//     leaves the container running
 //   - Watchtower skips a container that disappeared before its stop
 //   - a failed rename aside starts the container again
 //   - Watchtower removes a replacement that cannot take the name, and the
@@ -207,7 +208,7 @@ func TestStopContainersInReversedOrder_networkGroup(t *testing.T) {
 			wantOutcomes: []container.ContainerID{"vpn-id", "torrent-id", "chain-id"},
 		},
 		{
-			name: "joining container that cannot be stopped drops the replacement",
+			name: "network dependent that cannot be stopped drops the replacement",
 			expect: func(client *mockRestart.MockClient, vpn, torrent, chain *container.Container) {
 				unstarted := modelfixture.Container(containerfixture.WithID("new-vpn"))
 
@@ -341,14 +342,15 @@ func TestStopContainersInReversedOrder_networkGroup(t *testing.T) {
 // TestStopContainersInReversedOrder_networkGroupAutoRemove verifies that
 // Watchtower stops and removes a container that others join and that runs
 // with the AutoRemove option instead of letting it step aside, since Docker
-// deletes it when it stops. Before that stop, Watchtower confirms vpn still
-// exists and removes the joiners that stepped aside, the chain container
-// before the torrent container it joins, since they cannot run without vpn
-// and Podman refuses to delete vpn while they exist. The replacement of
-// vpn, created before the joiners stopped, then takes the free name, also
-// when vpn ends after Watchtower removed its joiners. When Docker deleted
-// vpn already, as after a one-off job ended, Watchtower skips it, removes its replacement
-// and keeps the joiners under their temporary names.
+// deletes it when it stops. Before that stop, Watchtower confirms that `vpn`
+// still exists and removes the containers in its network namespace that
+// stepped aside. It removes `chain` before `torrent`, since `chain` joins the
+// network of `torrent`. They can't run without `vpn`. Podman also refuses to delete `vpn` while they
+// exist. The replacement of `vpn`, which Watchtower created before those
+// containers stopped, then takes the free name, also when `vpn` ends after
+// Watchtower removed them. Watchtower skips `vpn` and removes its replacement
+// when Docker already deleted `vpn`, as it does after a one-off job ends.
+// Those containers then keep their temporary names.
 func TestStopContainersInReversedOrder_networkGroupAutoRemove(t *testing.T) {
 	t.Parallel()
 
@@ -395,16 +397,16 @@ func TestStopContainersInReversedOrder_networkGroupAutoRemove(t *testing.T) {
 			"vpn-id": "new-vpn", "torrent-id": "", "chain-id": "",
 		}, replacementIDs(stepped))
 
-		// The joiners' replacements are the last copies of their
+		// The replacements of torrent and chain are the last copies of their
 		// configuration, and the removal of the old containers skips them.
 		assert.False(t, stepped[torrent.ID()].aside.HasTemporaryName())
 		assert.False(t, stepped[chain.ID()].aside.HasTemporaryName())
 	})
 
 	// The vpn container ends between its inspect and its stop, after
-	// Watchtower removed its joiners, and its replacement gives them a
-	// container to rejoin.
-	t.Run("gone after its joiners were removed", func(t *testing.T) {
+	// Watchtower removed torrent and chain. Its replacement gives them a
+	// container to join again.
+	t.Run("gone after its network dependents were removed", func(t *testing.T) {
 		t.Parallel()
 
 		group := newGroup()
@@ -560,21 +562,21 @@ func TestStopContainersInReversedOrder_networkGroupStopFails(t *testing.T) {
 	assert.ErrorContains(t, failed[gateway.ID()], "vpn")
 }
 
-// TestStopContainersInReversedOrder_networkGroupPausedJoiner verifies how
-// Watchtower handles a paused container that joins vpn and fails to stop,
-// which keeps vpn in place and drops the replacement for vpn. Watchtower
-// reads the joiner's state again before starting it. When Podman refuses the
-// stop and the joiner remains paused, Watchtower leaves it paused, since
-// Docker and Podman refuse to start a paused container. When the joiner
-// exited although its stop reported an error, it starts again. In both cases
-// Watchtower skips the joiner and lets the failure of vpn alone report the
-// cause. The strict mock fails on any other start.
-func TestStopContainersInReversedOrder_networkGroupPausedJoiner(t *testing.T) {
+// TestStopContainersInReversedOrder_networkGroupPausedContainer verifies how
+// Watchtower handles a paused container that joins the network namespace of
+// `vpn` and fails to stop, which keeps `vpn` in place and drops its
+// replacement. Watchtower reads the paused container's state again before
+// starting it. When Podman refuses the stop and the container remains paused,
+// Watchtower leaves it paused, since Docker and Podman refuse to start a
+// paused container. When it exited although its stop reported an error, it
+// starts again. In both cases Watchtower skips it and lets the failure of
+// `vpn` alone report the cause. The strict mock fails on any other start.
+func TestStopContainersInReversedOrder_networkGroupPausedContainer(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name string
-		// now is the joining container's state when it is read again.
+		// now is the paused container's state when Watchtower reads it again.
 		now dockerContainer.State
 		// wantStart reports whether it starts again.
 		wantStart bool
@@ -625,7 +627,7 @@ func TestStopContainersInReversedOrder_networkGroupPausedJoiner(t *testing.T) {
 	}
 }
 
-// TestStopContainersInReversedOrder_networkGroupWithWaitingJoiner verifies
+// TestStopContainersInReversedOrder_networkGroupWithWaitingDependent verifies
 // that a container still gets its replacement before a rebound container
 // joining it stops when the stop order puts that rebound container after
 // another container it waits for. That other container stops first, ahead
@@ -634,7 +636,7 @@ func TestStopContainersInReversedOrder_networkGroupPausedJoiner(t *testing.T) {
 // in place because it does not join the namespace. Watchtower removes the
 // replacement it created for that other container while it still ran and
 // starts the container again at once, since nothing recreates it.
-func TestStopContainersInReversedOrder_networkGroupWithWaitingJoiner(t *testing.T) {
+func TestStopContainersInReversedOrder_networkGroupWithWaitingDependent(t *testing.T) {
 	t.Parallel()
 
 	vpn := modelfixture.Container(
@@ -708,11 +710,11 @@ func newMergedGroup() []*container.Container {
 }
 
 // TestStopContainersInReversedOrder_mergedGroup verifies the stop order of a
-// group that holds containers other than vpn's rebound joiners. The k
-// container and the rebound r2 container that joins it stop first, in reverse
-// order, before vpn's own pre-update work, as they would without the
-// replacement. The rebound r container, which reaches vpn, stops only after
-// vpn's replacement exists.
+// group that holds containers other than the rebound containers in the
+// network namespace of `vpn`. The `k` container and the rebound `r2` container
+// that joins it stop first, in reverse order, before the pre-update work of
+// `vpn`, as they would without the replacement. The rebound `r` container,
+// which reaches `vpn`, doesn't stop until the replacement of `vpn` exists.
 func TestStopContainersInReversedOrder_mergedGroup(t *testing.T) {
 	t.Parallel()
 
@@ -889,7 +891,8 @@ func TestStopContainersInReversedOrder_mergedGroupCanceled(t *testing.T) {
 // the replacement for vpn exists, the stops and renames of vpn and of the
 // containers that join it run to their end when a cancellation interrupts the
 // update, since Docker finishes a stop it has begun. A stop cut short would
-// leave the joining container stopped while vpn keeps running.
+// leave one of those containers stopped while the container it joins keeps
+// running.
 func TestStopContainersInReversedOrder_networkGroupCanceled(t *testing.T) {
 	t.Parallel()
 
@@ -913,14 +916,14 @@ func TestStopContainersInReversedOrder_networkGroupCanceled(t *testing.T) {
 	}, replacementIDs(stepped))
 }
 
-// TestStopContainersInReversedOrder_heldByJoiner verifies that a container
-// stays running when a container that joins its network namespace could not
-// be stopped. A pre-update command that skips the joining container keeps it
-// running in that namespace, so the container it joins fails instead of
-// stopping. The joining container starts again at once, since the container
-// it joins stays. Containers that join nothing still stop, with their
-// replacement created first.
-func TestStopContainersInReversedOrder_heldByJoiner(t *testing.T) {
+// TestStopContainersInReversedOrder_heldByNetworkDependent verifies that a
+// container keeps running when Watchtower can't stop a container that joins
+// its network namespace. A pre-update command that skips the network
+// dependent keeps it running in the namespace. The container it joins then
+// fails instead of stopping. The network dependent starts again at once, since
+// the container it joins keeps running too. Containers that join nothing still
+// stop, with their replacement created first.
+func TestStopContainersInReversedOrder_heldByNetworkDependent(t *testing.T) {
 	t.Parallel()
 
 	vpn := modelfixture.Container(
@@ -972,10 +975,10 @@ func TestStopContainersInReversedOrder_heldByJoiner(t *testing.T) {
 
 // TestRun_networkGroup verifies that both restart modes start the
 // replacement created before the containers joining it stopped and then
-// recreate those containers. Watchtower removes the old containers last, the
-// joiners before the container they join. A rolling restart waits for the
-// health check of each started replacement but not for that of the stopped
-// chain container.
+// recreate those containers. Watchtower removes the old containers last, each
+// before the container whose network it joins. A rolling restart waits
+// for the health check of each started replacement but not for that of the
+// stopped chain container.
 func TestRun_networkGroup(t *testing.T) {
 	t.Parallel()
 
@@ -1184,11 +1187,12 @@ func TestRun_reboundWatchtower(t *testing.T) {
 	}
 }
 
-// TestRun_rollingMonitoredJoiner verifies that a rolling restart stops a
-// monitored container that joins a recreated container's network before that
-// container stops. Watchtower then recreates both in order and waits for
-// each health check before it removes the old containers, the joiner first.
-func TestRun_rollingMonitoredJoiner(t *testing.T) {
+// TestRun_rollingMonitoredNetworkDependent verifies that a rolling restart
+// stops a monitored container that joins a recreated container's network
+// before that container stops. Watchtower then recreates both in order and
+// waits for each health check before it removes the old containers, the
+// monitored container first.
+func TestRun_rollingMonitoredNetworkDependent(t *testing.T) {
 	t.Parallel()
 
 	vpn := modelfixture.Container(
@@ -1230,13 +1234,14 @@ func TestRun_rollingMonitoredJoiner(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// TestPerformRollingRestart_spanKeepsGroupReplacement verifies that a group
-// placed between a monitored joiner and the container it joins keeps its own
-// replacement in a rolling restart. The joiner stops first. The replacement
-// for db fails to create while db still runs, which leaves db and
-// observer, the container that joins db, in place. Watchtower then
-// replaces vpn and recreates app against it. It removes the old app and
-// vpn after their replacements start.
+// TestPerformRollingRestart_spanKeepsGroupReplacement verifies that in a
+// rolling restart, a group placed between a monitored container and the
+// container whose network it joins still gets a replacement of its own. The
+// monitored container stops first. The replacement for `db` fails to create
+// while `db` still runs, which leaves `db` and `observer`, the container that
+// joins `db`, in place. Watchtower then replaces `vpn` and recreates `app`
+// against it. It removes the old `app` and `vpn` after their replacements
+// start.
 func TestPerformRollingRestart_spanKeepsGroupReplacement(t *testing.T) {
 	t.Parallel()
 

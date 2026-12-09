@@ -634,7 +634,7 @@ func TestDefaultLegacyGitSkipAndComposeMessages(t *testing.T) {
 			want:    "Skipped app: depends on itself",
 		},
 		{
-			name:    "rebind failure of a network joiner",
+			name:    "rebind failure of a network dependent",
 			message: "Could not reconnect container to a recreated container",
 			data:    map[string]any{"container": "torrent", "network_container": "vpn", "error": "create failed"},
 			want:    "Could not reconnect torrent to the network of vpn: create failed",

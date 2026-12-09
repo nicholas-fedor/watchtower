@@ -2462,7 +2462,7 @@ func TestReplacementRuns(t *testing.T) {
 	stopped := modelfixture.Container(containerfixture.WithName("/app"),
 		containerfixture.WithContainerState(dockerContainer.State{Status: "exited"}))
 	failure := errors.New("start failed")
-	rejoined := fmt.Errorf("%w, and %w", failure, errRejoined)
+	reboundErr := fmt.Errorf("%w, and %w", failure, errRebound)
 
 	tests := []struct {
 		name   string
@@ -2475,8 +2475,8 @@ func TestReplacementRuns(t *testing.T) {
 		{name: "replacement left stopped by no-restart", c: running, config: updateParams.Params{NoRestart: true}, want: false},
 		{name: "stopped container", c: stopped, want: false},
 		{name: "failed replacement", c: running, err: failure, want: false},
-		{name: "recreated against the replacement of a container it needs", c: running, err: rejoined, want: true},
-		{name: "recreated and left stopped", c: stopped, err: rejoined, want: false},
+		{name: "recreated against the replacement of a container it needs", c: running, err: reboundErr, want: true},
+		{name: "recreated and left stopped", c: stopped, err: reboundErr, want: false},
 	}
 
 	for _, tt := range tests {
@@ -2488,13 +2488,13 @@ func TestReplacementRuns(t *testing.T) {
 	}
 }
 
-// TestReplaceContainer_rejoined verifies that a rolling restart waits on the
+// TestReplaceContainer_rebound verifies that a rolling restart waits on the
 // health check of a container recreated against the replacement of the
 // container whose network it joins. The wait matches the one for a
 // replacement that started, and the result still reports the failed update.
 // Watchtower doesn't wait for a recreated container left stopped, and the
 // strict mock fails on any other wait.
-func TestReplaceContainer_rejoined(t *testing.T) {
+func TestReplaceContainer_rebound(t *testing.T) {
 	t.Parallel()
 
 	startErr := errors.New("start failed")
@@ -2529,12 +2529,12 @@ func TestReplaceContainer_rejoined(t *testing.T) {
 
 			calls = append(calls,
 				client.EXPECT().SnapshotCopyFiles(liveContext, r.source).Return(nil).Once(),
-				client.EXPECT().CreateContainer(liveContext, r.source, "app").Return("rejoined-app", nil).Once(),
+				client.EXPECT().CreateContainer(liveContext, r.source, "app").Return("rebound-app", nil).Once(),
 			)
 			if running {
 				calls = append(calls,
-					client.EXPECT().StartContainerByID(liveContext, container.ContainerID("rejoined-app")).Return(nil).Once(),
-					client.EXPECT().WaitForContainerHealthy(mock.Anything, container.ContainerID("rejoined-app"), mock.Anything).
+					client.EXPECT().StartContainerByID(liveContext, container.ContainerID("rebound-app")).Return(nil).Once(),
+					client.EXPECT().WaitForContainerHealthy(mock.Anything, container.ContainerID("rebound-app"), mock.Anything).
 						Return(nil).Once(),
 				)
 			}
@@ -2545,7 +2545,7 @@ func TestReplaceContainer_rejoined(t *testing.T) {
 
 			err := replaceContainer(newTestLogger(t), t.Context(), r.source, r, client, updateParams.Params{}, &images, nil)
 
-			require.ErrorIs(t, err, errRejoined)
+			require.ErrorIs(t, err, errRebound)
 			assert.Empty(t, images)
 		})
 	}

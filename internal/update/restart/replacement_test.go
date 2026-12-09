@@ -205,7 +205,7 @@ func TestCreatesEarly(t *testing.T) {
 // keeps the replacement because no other copy of the container's
 // configuration exists. After a failed stop, the replacement takes the name
 // when Docker deleted the container anyway, also when the stop used up its
-// time limit, so the containers that join it have a container to rejoin.
+// time limit, so the containers that join it have a container to join again.
 // Watchtower removes the replacement when the container still exists, and
 // keeps it under its temporary name when Docker may still be removing the
 // container. A container gone before the stop, such as a one-off job that
@@ -456,15 +456,15 @@ func TestReplacement_restore(t *testing.T) {
 		})
 	}
 
-	t.Run("failed rename back makes joiners join the container by ID", func(t *testing.T) {
+	t.Run("failed rename back makes network dependents join the container by ID", func(t *testing.T) {
 		t.Parallel()
 
 		client := mockRestart.NewMockClient(t)
 		r := steppedAside(t, client, "")
 
-		joiner := modelfixture.Container(containerfixture.WithName("/sidecar"), containerfixture.WithNetworkMode("container:app"))
+		sidecar := modelfixture.Container(containerfixture.WithName("/sidecar"), containerfixture.WithNetworkMode("container:app"))
 		other := modelfixture.Container(containerfixture.WithName("/web"), containerfixture.WithNetworkMode("container:db"))
-		r.joiners = []*container.Container{r.source, joiner, other}
+		r.containers = []*container.Container{r.source, sidecar, other}
 
 		client.EXPECT().RenameContainer(liveContext, r.source.ID(), "app").Return(renameErr).Once()
 		client.EXPECT().StartContainerByID(liveContext, r.source.ID()).Return(nil).Once()
@@ -472,7 +472,7 @@ func TestReplacement_restore(t *testing.T) {
 		err := r.restore(newTestLogger(t), t.Context(), client, updateParams.Params{}, cause)
 
 		require.ErrorIs(t, err, errNotRestored)
-		assert.Equal(t, string(r.source.ID()), joiner.NetworkContainer())
+		assert.Equal(t, string(r.source.ID()), sidecar.NetworkContainer())
 		assert.Equal(t, "db", other.NetworkContainer())
 	})
 
@@ -555,19 +555,19 @@ func TestReplacement_restoreDependent(t *testing.T) {
 		return r
 	}
 
-	rejoins := []struct {
+	rebinds := []struct {
 		name       string
 		dependency containerfixture.Update
 		running    bool
 	}{
-		{name: "network joiner running", dependency: joinsVPN, running: true},
-		{name: "network joiner stopped", dependency: joinsVPN},
-		{name: "legacy link running", dependency: linksVPN, running: true},
-		{name: "legacy link stopped", dependency: linksVPN},
+		{name: "a running network dependent", dependency: joinsVPN, running: true},
+		{name: "a stopped network dependent", dependency: joinsVPN},
+		{name: "a running legacy-link dependent", dependency: linksVPN, running: true},
+		{name: "a stopped legacy-link dependent", dependency: linksVPN},
 	}
 
-	for _, tt := range rejoins {
-		t.Run("rejoins the replacement "+tt.name, func(t *testing.T) {
+	for _, tt := range rebinds {
+		t.Run("rebinds "+tt.name+" to the replacement", func(t *testing.T) {
 			t.Parallel()
 
 			client := mockRestart.NewMockClient(t)
@@ -575,10 +575,10 @@ func TestReplacement_restoreDependent(t *testing.T) {
 
 			calls := slices.Concat(expectReplacementRemoved(client, "new-app"), []*mock.Call{
 				client.EXPECT().SnapshotCopyFiles(liveContext, r.source).Return(nil).Once(),
-				client.EXPECT().CreateContainer(liveContext, r.source, "app").Return("rejoined-app", nil).Once(),
+				client.EXPECT().CreateContainer(liveContext, r.source, "app").Return("rebound-app", nil).Once(),
 			})
 			if tt.running {
-				calls = append(calls, client.EXPECT().StartContainerByID(liveContext, container.ContainerID("rejoined-app")).Return(nil).Once())
+				calls = append(calls, client.EXPECT().StartContainerByID(liveContext, container.ContainerID("rebound-app")).Return(nil).Once())
 			}
 
 			mock.InOrder(calls...)
@@ -589,15 +589,15 @@ func TestReplacement_restoreDependent(t *testing.T) {
 			err := r.restore(newTestLogger(t), ctx, client, updateParams.Params{}, cause)
 
 			require.ErrorIs(t, err, cause)
-			require.ErrorIs(t, err, errRejoined)
+			require.ErrorIs(t, err, errRebound)
 			require.NotErrorIs(t, err, errNotRestored)
-			assert.Equal(t, container.ContainerID("rejoined-app"), r.newID)
+			assert.Equal(t, container.ContainerID("rebound-app"), r.newID)
 			assert.True(t, r.aside.HasTemporaryName())
 			assert.True(t, r.source.RestartsForAnother())
 		})
 	}
 
-	t.Run("failed snapshot restores the joiner", func(t *testing.T) {
+	t.Run("failed snapshot restores the dependent", func(t *testing.T) {
 		t.Parallel()
 
 		client := mockRestart.NewMockClient(t)
@@ -612,12 +612,12 @@ func TestReplacement_restoreDependent(t *testing.T) {
 		err := r.restore(newTestLogger(t), t.Context(), client, updateParams.Params{}, cause)
 
 		require.ErrorIs(t, err, cause)
-		require.NotErrorIs(t, err, errRejoined)
+		require.NotErrorIs(t, err, errRebound)
 		assert.Empty(t, r.newID)
 		assert.False(t, r.source.RestartsForAnother())
 	})
 
-	t.Run("failed recreation restores the joiner", func(t *testing.T) {
+	t.Run("failed recreation restores the dependent", func(t *testing.T) {
 		t.Parallel()
 
 		client := mockRestart.NewMockClient(t)
@@ -633,12 +633,12 @@ func TestReplacement_restoreDependent(t *testing.T) {
 		err := r.restore(newTestLogger(t), t.Context(), client, updateParams.Params{}, cause)
 
 		require.ErrorIs(t, err, cause)
-		require.NotErrorIs(t, err, errRejoined)
+		require.NotErrorIs(t, err, errRebound)
 		assert.Empty(t, r.newID)
 		assert.False(t, r.source.RestartsForAnother())
 	})
 
-	t.Run("failed start restores the joiner", func(t *testing.T) {
+	t.Run("failed start restores the dependent", func(t *testing.T) {
 		t.Parallel()
 
 		client := mockRestart.NewMockClient(t)
@@ -646,9 +646,9 @@ func TestReplacement_restoreDependent(t *testing.T) {
 
 		calls := slices.Concat(expectReplacementRemoved(client, "new-app"), []*mock.Call{
 			client.EXPECT().SnapshotCopyFiles(liveContext, r.source).Return(nil).Once(),
-			client.EXPECT().CreateContainer(liveContext, r.source, "app").Return("rejoined-app", nil).Once(),
-			client.EXPECT().StartContainerByID(liveContext, container.ContainerID("rejoined-app")).Return(cause).Once(),
-		}, expectReplacementRemoved(client, "rejoined-app"), []*mock.Call{
+			client.EXPECT().CreateContainer(liveContext, r.source, "app").Return("rebound-app", nil).Once(),
+			client.EXPECT().StartContainerByID(liveContext, container.ContainerID("rebound-app")).Return(cause).Once(),
+		}, expectReplacementRemoved(client, "rebound-app"), []*mock.Call{
 			client.EXPECT().RenameContainer(liveContext, r.source.ID(), "app").Return(nil).Once(),
 			client.EXPECT().StartContainerByID(liveContext, r.source.ID()).Return(nil).Once(),
 		})
@@ -657,7 +657,7 @@ func TestReplacement_restoreDependent(t *testing.T) {
 		err := r.restore(newTestLogger(t), t.Context(), client, updateParams.Params{}, cause)
 
 		require.ErrorIs(t, err, cause)
-		require.NotErrorIs(t, err, errRejoined)
+		require.NotErrorIs(t, err, errRebound)
 		assert.Empty(t, r.newID)
 		assert.False(t, r.source.RestartsForAnother())
 	})
@@ -668,7 +668,7 @@ func TestReplacement_restoreDependent(t *testing.T) {
 		joinedReplacement container.ContainerID
 	}{
 		{name: "volumes-from dependent is restored", dependency: containerfixture.WithVolumesFrom([]string{"vpn"}), joinedReplacement: "new-vpn"},
-		{name: "joiner of a restored container is restored", dependency: joinsVPN},
+		{name: "network dependent of a restored container is restored", dependency: joinsVPN},
 	}
 
 	for _, tt := range restored {
@@ -686,7 +686,7 @@ func TestReplacement_restoreDependent(t *testing.T) {
 			err := r.restore(newTestLogger(t), t.Context(), client, updateParams.Params{}, cause)
 
 			require.ErrorIs(t, err, cause)
-			require.NotErrorIs(t, err, errRejoined)
+			require.NotErrorIs(t, err, errRebound)
 			assert.Empty(t, r.newID)
 		})
 	}

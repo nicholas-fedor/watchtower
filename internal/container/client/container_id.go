@@ -183,9 +183,9 @@ func GetCurrentContainerID(
 		Err(mountinfoErr).
 		Msg("Mountinfo detection failed")
 
-	// The cgroup file was already read for the joiners. They all report the
-	// network container's hostname, so hostname matching cannot tell them
-	// apart either.
+	// The cgroup file was already read for the Watchtower containers that join
+	// the network container. They all report its hostname, so hostname
+	// matching cannot tell them apart either.
 	if errors.Is(mountinfoErr, errAmbiguousOwnContainer) {
 		return "", nil, fmt.Errorf("failed to detect current container ID: %w", mountinfoErr)
 	}
@@ -246,9 +246,10 @@ func GetCurrentContainerID(
 //     Watchtower image without the Watchtower label.
 //
 // When the cgroup file names a container, as on cgroup v1 or with the host's
-// cgroup namespace, that ID is returned instead of a joiner. Otherwise the
-// joiners count as candidates for Watchtower's own container, under the rules
-// that hostname matching also follows.
+// cgroup namespace, joiningWatchtower returns that ID. Otherwise the
+// Watchtower containers that join the network namespace count as candidates
+// for Watchtower's own container, under the rules that hostname matching also
+// follows.
 //
 // Parameters:
 //   - log: Process logger.
@@ -305,7 +306,7 @@ func joiningWatchtower(
 		return mountID, nil, nil
 	}
 
-	var joiners []*container.Container
+	var candidates []*container.Container
 
 	for _, c := range watchtowers {
 		// Docker and Podman write the resolv.conf of every container in a
@@ -314,11 +315,11 @@ func joiningWatchtower(
 		// resolv.conf bind-mounted from the host lies in no container's
 		// directory.
 		if c.JoinsNetworkOf(mounted) || extractContainerIDFromPath(c.ResolvConfPath()) == mounted.ID() {
-			joiners = append(joiners, c)
+			candidates = append(candidates, c)
 		}
 	}
 
-	joiner, err := ownContainer(log, fsys, joiners)
+	own, err := ownContainer(log, fsys, candidates)
 	if errors.Is(err, errNoOwnContainer) {
 		return mountID, nil, nil
 	}
@@ -331,7 +332,7 @@ func joiningWatchtower(
 		Str("network_container_id", string(mountID)).
 		Msg("Mountinfo names the network container that Watchtower joins")
 
-	return joiner.ID(), joiner, nil
+	return own.ID(), own, nil
 }
 
 // ownContainer returns the candidate that is Watchtower's own container.

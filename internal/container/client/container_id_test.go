@@ -1063,8 +1063,9 @@ func TestContainerStartedAt(t *testing.T) {
 // container. A Watchtower that joins another container's network namespace
 // sees that container's hostname, hosts and resolv.conf mounts, so mountinfo
 // names the network container. A Watchtower that joins it through another
-// joiner mounts the resolv.conf that the runtime wrote into the directory of
-// the network container, which detection reads instead of the network mode.
+// container in that namespace mounts the resolv.conf that the runtime wrote
+// into the directory of the network container, which detection reads instead
+// of the network mode.
 // A resolv.conf bind-mounted from the host lies in no container's directory.
 func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 	const vpnID = "1111111111111111111111111111111111111111111111111111111111111111"
@@ -1081,7 +1082,7 @@ func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 		ephemeralOrchestrator())
 	stopped := watchtowerContainer(otherID, "/watchtower-stopped", "vpn",
 		containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited}))
-	pausedJoiner := watchtowerContainer(otherID, "/watchtower-paused", "vpn", paused())
+	pausedWatchtower := watchtowerContainer(otherID, "/watchtower-paused", "vpn", paused())
 	// restarting waits to restart, which Docker reports as running too.
 	restarting := watchtowerContainer(otherID, "/watchtower-restarting", "vpn",
 		containerfixture.WithContainerState(dockerContainer.State{
@@ -1180,8 +1181,8 @@ func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 		{
 			// With the network container's PID namespace too, PID 1 is the
 			// network container's first process, which started with the
-			// other joiner.
-			name: "a joiner started with PID 1 outside this container",
+			// other Watchtower container.
+			name: "a Watchtower container started with PID 1 outside this container",
 			listed: []*container.Container{
 				watchtowerContainer(otherID, "/watchtower-b", "vpn", startedAt(testProcessStarted.Add(500*time.Millisecond))),
 				watchtowerContainer(selfID, "/watchtower-a", "vpn", startedAt(testProcessStarted.Add(-time.Hour))),
@@ -1200,7 +1201,7 @@ func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 		},
 		{
 			name:         "a paused Watchtower container joins as well",
-			listed:       []*container.Container{self, pausedJoiner},
+			listed:       []*container.Container{self, pausedWatchtower},
 			wantID:       selfID,
 			wantDetected: true,
 		},
@@ -1244,8 +1245,9 @@ func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 			wantID: vpnID,
 		},
 		{
-			// Every joiner reports the network container's hostname, so
-			// hostname matching cannot tell them apart either and is skipped.
+			// Every Watchtower container in the namespace reports the network
+			// container's hostname. Matching by hostname can't tell them apart
+			// either, so detection doesn't try it.
 			name:    "several Watchtower containers join",
 			listed:  []*container.Container{self, watchtowerContainer(otherID, "/watchtower-b", "vpn")},
 			wantErr: errAmbiguousOwnContainer,
@@ -1273,8 +1275,8 @@ func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 			wantDetected: true,
 		},
 		{
-			// A joiner whose resolv.conf the runtime did not write still
-			// joins by its network mode.
+			// A Watchtower container whose resolv.conf the runtime did not
+			// write still joins by its network mode.
 			name:         "a Watchtower container joins directly with a resolv.conf of its own",
 			listed:       []*container.Container{watchtowerContainer(selfID, "/watchtower", "vpn", hostResolvConf)},
 			wantID:       selfID,
@@ -1311,8 +1313,9 @@ func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// The several-joiners cases must fail without hostname matching,
-			// which would succeed with this HOSTNAME.
+			// The cases with more than one Watchtower container in the
+			// namespace must fail without hostname matching, which would
+			// succeed with this HOSTNAME.
 			t.Setenv("HOSTNAME", "vpn-hostname")
 
 			fsys := fstest.MapFS{}

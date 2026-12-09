@@ -490,11 +490,11 @@ func TestDependencyGraph_PlaceRebound(t *testing.T) {
 
 	tests := []struct {
 		name string
-		// deployment lists every container. The ones named by plan restart,
-		// and the ones named by joining are rebound.
+		// deployment lists every container. The ones plan names restart and
+		// the ones rebound names are rebound.
 		deployment []deployed
 		plan       []string
-		joining    []string
+		rebound    []string
 		// monitored makes the rebound containers members of the graph, as
 		// a monitor-only container is, so their labels resolve.
 		monitored bool
@@ -508,7 +508,7 @@ func TestDependencyGraph_PlaceRebound(t *testing.T) {
 				{name: "app", networkMode: "container:vpn"},
 			},
 			plan:    []string{"vpn", "db"},
-			joining: []string{"app"},
+			rebound: []string{"app"},
 			want:    []string{"vpn", "app", "db"},
 		},
 		{
@@ -519,7 +519,7 @@ func TestDependencyGraph_PlaceRebound(t *testing.T) {
 				{name: "monitor", networkMode: "container:vpn", dependsOn: "watchtower"},
 			},
 			plan:      []string{"vpn", "watchtower"},
-			joining:   []string{"monitor"},
+			rebound:   []string{"monitor"},
 			monitored: true,
 			want:      []string{"vpn", "monitor", "watchtower"},
 		},
@@ -535,7 +535,7 @@ func TestDependencyGraph_PlaceRebound(t *testing.T) {
 				{name: "b", networkMode: "container:vpn", volumesFrom: []string{"a"}},
 			},
 			plan:    []string{"vpn"},
-			joining: []string{"d", "a", "b"},
+			rebound: []string{"d", "a", "b"},
 			want:    []string{"vpn", "a", "d", "b"},
 		},
 		{
@@ -578,7 +578,7 @@ func TestDependencyGraph_PlaceRebound(t *testing.T) {
 				{name: "app", networkMode: "container:vpn"},
 			},
 			plan:    []string{"vpn", "db"},
-			joining: []string{"watchtower", "app"},
+			rebound: []string{"watchtower", "app"},
 			want:    []string{"vpn", "app", "db", "watchtower"},
 		},
 		{
@@ -589,7 +589,7 @@ func TestDependencyGraph_PlaceRebound(t *testing.T) {
 				{name: "watchtower", networkMode: "container:vpn", watchtower: true},
 			},
 			plan:    []string{"vpn", "db"},
-			joining: []string{"watchtower"},
+			rebound: []string{"watchtower"},
 			want:    []string{"vpn", "db", "watchtower"},
 		},
 	}
@@ -600,7 +600,7 @@ func TestDependencyGraph_PlaceRebound(t *testing.T) {
 
 			containers := deploy(tt.deployment...)
 			plan := pick(containers, tt.plan...)
-			monitored, unmonitored := plan, pick(containers, tt.joining...)
+			monitored, unmonitored := plan, pick(containers, tt.rebound...)
 
 			if tt.monitored {
 				monitored, unmonitored = containers, nil
@@ -609,7 +609,7 @@ func TestDependencyGraph_PlaceRebound(t *testing.T) {
 			graph, err := NewDependencyGraph(newTestLogger(t), monitored, unmonitored, false)
 			require.NoError(t, err)
 
-			assert.Equal(t, tt.want, containerNames(graph.PlaceRebound(plan, rebound(pick(containers, tt.joining...)...))))
+			assert.Equal(t, tt.want, containerNames(graph.PlaceRebound(plan, rebound(pick(containers, tt.rebound...)...))))
 		})
 	}
 
@@ -961,7 +961,7 @@ func TestDependencyGraph_DependsOn(t *testing.T) {
 		deployed{name: "app", dependsOn: "db"},
 		deployed{name: "db"},
 		deployed{name: "vpn"},
-		deployed{name: "joiner", networkMode: "container:" + ownerID},
+		deployed{name: "sidecar", networkMode: "container:" + ownerID},
 		deployed{name: ownerID},
 	)
 	unmonitored := deploy(
@@ -990,8 +990,8 @@ func TestDependencyGraph_DependsOn(t *testing.T) {
 		{name: "legacy link outside the graph", c: "web", target: "db", want: true},
 		{name: "volumes-from outside the graph", c: "backup", target: "db", want: true},
 		{name: "no dependency", c: "other", target: "db", want: false},
-		{name: "full ID owned by an unmonitored container", c: "joiner", target: "owner", want: true},
-		{name: "container named like a full ID another container owns", c: "joiner", target: ownerID, want: false},
+		{name: "full ID owned by an unmonitored container", c: "sidecar", target: "owner", want: true},
+		{name: "container named like a full ID another container owns", c: "sidecar", target: ownerID, want: false},
 	}
 
 	for _, tt := range tests {

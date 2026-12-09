@@ -419,8 +419,8 @@ func (g *DependencyGraph) PlaceRebound(plan, rebound []*container.Container) []*
 
 	members := slices.Concat(ordered, rebound)
 
-	// The containers that join each member's namespace, with those of plan
-	// before the rebound ones.
+	// The containers that join each member's network namespace, with those of
+	// plan before the rebound ones.
 	joining := make(map[container.ContainerID][]*container.Container)
 
 	for _, c := range members {
@@ -437,9 +437,9 @@ func (g *DependencyGraph) PlaceRebound(plan, rebound []*container.Container) []*
 
 	pending, dependents := g.reboundEdges(members, rebound)
 
-	// A joiner waits from the start, so it is placed as soon as it can be.
-	// Any other container of plan waits once its turn came before its
-	// dependencies were placed.
+	// A container that joins another's network namespace waits from the start.
+	// Any other container of plan waits when its turn comes before its
+	// dependencies are in the order.
 	waiting := make(map[container.ContainerID]bool, len(members))
 	for _, c := range rebound {
 		waiting[c.ID()] = true
@@ -464,7 +464,8 @@ func (g *DependencyGraph) PlaceRebound(plan, rebound []*container.Container) []*
 			pending[dependent.ID()]--
 		}
 
-		// The containers that join c come first, then the others c freed.
+		// The containers that join this container's network namespace come
+		// first, then the others it freed.
 		for _, next := range slices.Concat(joining[c.ID()], dependents[c.ID()]) {
 			if !placed[next.ID()] && waiting[next.ID()] && pending[next.ID()] == 0 {
 				place(next)

@@ -35,8 +35,9 @@ type containerReplacement struct {
 	newID container.ContainerID
 	// aside is the source's rename to its temporary name.
 	aside selfupdate.TemporaryRename
-	// joiners are the containers the update may recreate against the source.
-	joiners []*container.Container
+	// containers lists, in restart order, the containers the update may recreate
+	// against the source.
+	containers []*container.Container
 }
 
 // Errors for replacing a container.
@@ -49,9 +50,9 @@ var (
 	// errReplacementKept indicates that Watchtower kept a replacement because Docker may still be removing the
 	// container whose stop failed.
 	errReplacementKept = errors.New("kept the replacement, since Docker may still be removing the container")
-	// errRejoined indicates that Watchtower recreated a container from its running image after its replacement failed,
+	// errRebound indicates that Watchtower recreated a container from its running image after its replacement failed,
 	// since another replacement took over a container it needs to run.
-	errRejoined = errors.New("recreated the container from its running image against the replacement of a container it needs")
+	errRebound = errors.New("recreated the container from its running image against the replacement of a container it needs")
 	// errNameInOtherScope indicates that the name of a container left under its temporary name belongs to a
 	// container in another scope.
 	errNameInOtherScope = errors.New("the name belongs to a container in another scope")
@@ -92,7 +93,7 @@ var (
 //   - bool: True when recovery removed a replacement that had a container's
 //     name or tried to give a container its name back. The caller then lists
 //     the containers again, since its listing may show the removed
-//     replacement or the container's joiners still bound to it under the
+//     replacement or the container's dependents still bound to it under the
 //     temporary name.
 func RecoverReplaced(
 	log *zerolog.Logger,
@@ -147,10 +148,10 @@ func newContainerReplacement(
 	stepped map[container.ContainerID]*containerReplacement,
 ) *containerReplacement {
 	return &containerReplacement{
-		source:  source,
-		aside:   selfupdate.NewTemporaryRename(source),
-		joiners: containers,
-		stepped: stepped,
+		source:     source,
+		aside:      selfupdate.NewTemporaryRename(source),
+		containers: containers,
+		stepped:    stepped,
 	}
 }
 
@@ -289,8 +290,9 @@ func (r *containerReplacement) stepAside(
 // instead. These steps keep the values of the update's context but not its
 // cancellation. The rename and the start each get the stop timeout plus 30
 // seconds. A source without its temporary name no longer exists, since Docker
-// deleted it when it stopped or Watchtower removed it as a joiner of such a
-// container. Any replacement of it stays as the last copy of its configuration.
+// deleted it when it stopped or Watchtower removed it before stopping such a
+// container whose network namespace it joins. Any replacement of it stays as
+// the last copy of its configuration.
 //
 // Parameters:
 //   - log: Logger with fields for the source.
@@ -314,9 +316,9 @@ func (r *containerReplacement) restore(
 	}
 
 	if r.needsReplacement() {
-		err := r.rejoin(log, ctx, client, config)
+		err := r.rebind(log, ctx, client, config)
 		if err == nil {
-			return fmt.Errorf("%w, and %w", cause, errRejoined)
+			return fmt.Errorf("%w, and %w", cause, errRebound)
 		}
 
 		log.Debug().Err(err).Msg("Failed to recreate container against the replacement of a container it needs")
@@ -361,9 +363,9 @@ func (r *containerReplacement) discard(
 
 	err := r.aside.Rollback(log, ctx, client, newID, config)
 	if err != nil {
-		for _, joiner := range r.joiners {
-			if joiner.JoinsNetworkOf(r.source) {
-				joiner.SetNetworkContainer(string(r.source.ID()))
+		for _, c := range r.containers {
+			if c.JoinsNetworkOf(r.source) {
+				c.SetNetworkContainer(string(r.source.ID()))
 			}
 		}
 	}
@@ -436,7 +438,7 @@ func (r *containerReplacement) needsReplacement() bool {
 	return false
 }
 
-// rejoin replaces a failed replacement with one recreated from the source's
+// rebind replaces a failed replacement with one recreated from the source's
 // running image against the replacements of the containers the source needs.
 //
 // The source cannot run again, since Docker binds its network container and
@@ -457,7 +459,7 @@ func (r *containerReplacement) needsReplacement() bool {
 // Returns:
 //   - error: The client's error when a step fails. Any container the failed
 //     start left is the replacement, for the restore to remove.
-func (r *containerReplacement) rejoin(
+func (r *containerReplacement) rebind(
 	log *zerolog.Logger,
 	ctx context.Context,
 	client Client,
@@ -555,11 +557,11 @@ func (r *containerReplacement) remove(
 //
 // Returns:
 //   - error: Nil once Docker deleted the source, also when it disappeared
-//     after Watchtower removed its joiners. A source gone before the stop
-//     returns the client's not-found error. A failed stop of a source that can
-//     start again returns the client's error. When Docker may still be
-//     removing the source, the error wraps errReplacementKept and the
-//     replacement stays.
+//     after Watchtower removed the containers that join its network
+//     namespace. A source gone before the stop returns the client's not-found
+//     error. A failed stop of a source that can start again returns the
+//     client's error. When Docker may still be removing the source, the error
+//     wraps errReplacementKept and the replacement stays.
 func (r *containerReplacement) stopAndRemove(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -572,15 +574,15 @@ func (r *containerReplacement) stopAndRemove(
 		return ok
 	}
 
-	joiners := joinersOf(r.source, r.joiners, steppedAside)
-	if len(joiners) > 0 {
+	joining := joiningNetworkOf(r.source, r.containers, steppedAside)
+	if len(joining) > 0 {
 		_, err := r.inspect(ctx, client, config)
 		if err != nil {
 			return err
 		}
 
-		for _, joiner := range slices.Backward(joiners) {
-			r.stepped[joiner.ID()].release(log, ctx, client, config)
+		for _, c := range slices.Backward(joining) {
+			r.stepped[c.ID()].release(log, ctx, client, config)
 		}
 	}
 
@@ -589,10 +591,10 @@ func (r *containerReplacement) stopAndRemove(
 
 	err := client.StopAndRemoveContainer(stopCtx, r.source, config.Timeout)
 
-	// A source that disappeared after Watchtower removed its joiners still
-	// leaves its replacement to take over, which gives them a container to
-	// rejoin.
-	if err == nil || (cerrdefs.IsNotFound(err) && len(joiners) > 0) {
+	// A source that disappeared after Watchtower removed the containers that
+	// join its network namespace still leaves its replacement to take over,
+	// which gives them a container to join again.
+	if err == nil || (cerrdefs.IsNotFound(err) && len(joining) > 0) {
 		return nil
 	}
 
