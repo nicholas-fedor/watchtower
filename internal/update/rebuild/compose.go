@@ -293,7 +293,10 @@ func (s *Session) runComposeApply(
 	if err != nil {
 		applyErr := composeApplyError(params, err)
 
-		// Compose can replace containers before it fails.
+		// Compose can replace containers before it fails. A replacement counts
+		// once it has its container's name. Compose renames a replacement from
+		// its temporary name before compose up starts any container, so one
+		// that still has that name never ran and nothing can join it.
 		reported := make(map[string]container.ContainerID, len(applied))
 		for _, item := range applied {
 			if item.Name != "" {
@@ -309,7 +312,7 @@ func (s *Session) runComposeApply(
 			// replaced.
 			for _, member := range batch.members {
 				c := member.container
-				if newID, ok := reportedReplacement(reported, c.ID(), c.Name()); ok && newID != "" && newID != c.ID() {
+				if newID := reported[c.Name()]; newID != "" && newID != c.ID() {
 					replaced = append(replaced, c.ID())
 				}
 			}
@@ -557,7 +560,7 @@ func markComposeResultFailures(
 			continue
 		}
 
-		newID, ok := reportedReplacement(reported, trackedID, strings.TrimPrefix(status.Name(), "/"))
+		newID, ok := reported[strings.TrimPrefix(status.Name(), "/")]
 		if !ok {
 			continue
 		}
@@ -572,37 +575,6 @@ func markComposeResultFailures(
 	}
 
 	return replaced
-}
-
-// reportedReplacement returns the ID of the container Compose reported in
-// place of a tracked container.
-//
-// Compose creates a replacement under a temporary name, the first 12
-// characters of the old container's ID, an underscore and the name, and
-// renames it last. Because a failed apply can stop before the rename, the
-// function looks up the replacement under either name.
-//
-// Parameters:
-//   - reported: IDs of the containers Compose reported, keyed by name
-//     without a leading slash.
-//   - trackedID: The tracked container's ID.
-//   - name: The tracked container's name without a leading slash.
-//
-// Returns:
-//   - container.ContainerID: The reported container's ID.
-//   - bool: False when Compose reported neither name.
-func reportedReplacement(
-	reported map[string]container.ContainerID,
-	trackedID container.ContainerID,
-	name string,
-) (container.ContainerID, bool) {
-	if newID, ok := reported[name]; ok {
-		return newID, true
-	}
-
-	newID, ok := reported[trackedID.ShortID()+"_"+name]
-
-	return newID, ok
 }
 
 // recordComposeReplicas records successful Compose results for tracked replicas that were not already matched.

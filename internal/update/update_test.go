@@ -878,13 +878,12 @@ func TestPlanRestarts_rebindsComposeCreated(t *testing.T) {
 
 // TestPlanRestarts_rebindsToComposeReplacements verifies that the session
 // rebinds a container in the network namespace of a Compose-applied container
-// to its replacement after a failed apply that replaced it. Compose may report
-// the replacement under the container's name or a temporary one. An apply that
+// to its replacement after a failed apply that replaced it. An apply that
 // succeeded but left the service out of its result counts as replacing it too.
 // The replaced container stays out of the restarts. The session leaves the
 // other container alone when a failed apply reports the applied container
-// under its old ID or doesn't report it at all, since the apply didn't replace
-// it then.
+// under its old ID, under its replacement's temporary name, or not at all,
+// since no replacement it could join is running then.
 func TestPlanRestarts_rebindsToComposeReplacements(t *testing.T) {
 	t.Parallel()
 
@@ -904,12 +903,11 @@ func TestPlanRestarts_rebindsToComposeReplacements(t *testing.T) {
 			wantRebound: true,
 		},
 		{
-			// Compose names a replacement after the old ID's first 12
-			// characters and renames it last.
-			name:        "an apply that failed before renaming the replacement",
-			applied:     []composeApply.Container{{Service: "vpn", Name: "/vpn-id_vpn", ID: "new-vpn-id"}},
-			err:         upFailed,
-			wantRebound: true,
+			// Compose creates a replacement under a temporary name and starts
+			// it after renaming it.
+			name:    "a failed apply that left its replacement unrenamed",
+			applied: []composeApply.Container{{Service: "vpn", Name: "/vpn-id_vpn", ID: "new-vpn-id"}},
+			err:     upFailed,
 		},
 		{
 			name:        "an apply whose result omits its service",
