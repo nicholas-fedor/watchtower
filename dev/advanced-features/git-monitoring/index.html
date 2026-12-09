@@ -4915,8 +4915,14 @@ A container that only carries Git labels, but is still updated from its registry
 <p>The built-in report template adds the ref and the changelog to an updated container when they are set.
 With report mode off, a Git update sends <code>Found new Git revision</code>, then <code>Built image</code> for a Git URL build, then the same stop and start lines as a registry update. Compose sends the found line once, then those stop and start lines for each recreated container. It does not send a built-image line. The identity is <code>host/path@tag</code> or <code>host/path@branch</code>, with a 12-character commit. The log still records the full commit.</p>
 <h3 id="failed_builds">Failed Builds<a class="headerlink" href="#failed_builds" title="Permanent link">&para;</a></h3>
-<p>For a Git URL build, the host build finishes before the running container is replaced. If the build fails, the running container is left untouched.
-Docker Compose can partially recreate services before reporting an apply error. Watchtower does not accept the commit written onto those containers, so a later session in the same process retries from the previous baseline, and continues with other projects and containers. That rejection is held only in memory for the current Watchtower process. A restart, self-update, or separate <a href="../../configuration/scheduling/#run_once">Run Once</a> invocation may read the new container stamp and therefore will not retry from the previous baseline.</p>
+<p>A Git URL build finishes before Watchtower replaces the running container. If the build fails, Watchtower leaves that container alone.</p>
+<p>A Compose apply can fail after Docker Compose has already recreated some services. Watchtower then:</p>
+<ul>
+<li>Recreates each container that joins the network of a recreated service, or has a legacy link to it, so it uses the new container.</li>
+<li>Ignores the <code>com.centurylinklabs.watchtower.git-last-commit</code> label Compose wrote onto the recreated containers. A later session then retries the apply from the previous commit.</li>
+<li>Goes on with the other projects and containers.</li>
+</ul>
+<p>Watchtower keeps the ignored commit in memory for the life of the process. After a restart, a self-update or a separate <a href="../../configuration/scheduling/#run_once">Run Once</a> run, it may read the commit from the label and skip the retry.</p>
 <h2 id="build_context">Build Context<a class="headerlink" href="#build_context" title="Permanent link">&para;</a></h2>
 <h3 id="two_context_kinds">Two Context Kinds<a class="headerlink" href="#two_context_kinds" title="Permanent link">&para;</a></h3>
 <p>Monitoring is the same for both kinds.
@@ -5756,7 +5762,7 @@ The first session after Watchtower restarts builds the current commit once more.
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 30, 2026 17:12:48 UTC"><span class="timeago" datetime="2026-11-30T17:12:48+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 30, 2026 17:12:48 UTC">2026-11-30</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 02:42:08 UTC"><span class="timeago" datetime="2026-12-09T02:42:08+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 02:42:08 UTC">2026-12-09</span>
   </span>
 
     
