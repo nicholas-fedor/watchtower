@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Decide an image's source before comparing digests by @nicholas-fedor in [#4283](https://github.com/nicholas-fedor/watchtower/pull/4283)
 - Escape provider API paths and resolve golangci-lint 2.16 findings by @nicholas-fedor in [#4270](https://github.com/nicholas-fedor/watchtower/pull/4270)
 - Rebind dependents of containers a compose apply replaced by @nicholas-fedor in [#4256](https://github.com/nicholas-fedor/watchtower/pull/4256)
 - Parse legacy links in one place by @nicholas-fedor in [#4247](https://github.com/nicholas-fedor/watchtower/pull/4247)
