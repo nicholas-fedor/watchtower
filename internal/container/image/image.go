@@ -200,7 +200,9 @@ func NewClient(
 
 // IsContainerStale determines if a container's image is outdated.
 //
-// It skips pulling if NoPull is set, otherwise pulls and compares images.
+// It checks only the local image cache when no-pull applies or the daemon
+// built the image without pushing or pulling it. Otherwise it pulls and
+// compares images.
 // When a cooldown holds the update back, it returns false with a
 // [CooldownError].
 //
@@ -227,9 +229,8 @@ func (c Client) IsContainerStale(
 		Logger()
 	clog := &clogVal
 
-	// Skip pull if NoPull is enabled.
-	if sourceContainer.IsNoPull(policy) {
-		return c.checkLocalImageStaleness(ctx, sourceContainer, clog)
+	if reason := localCheckReason(sourceContainer, policy); reason != "" {
+		return c.checkLocalImageStaleness(ctx, sourceContainer, reason, clog)
 	}
 
 	err := c.PullImage(ctx, sourceContainer, warnOnHeadFailed, policy)
@@ -273,9 +274,10 @@ func (c Client) IsContainerStale(
 // CheckContainerUpdate reports whether a newer image is available without
 // downloading image layers.
 //
-// When NoPull is active it inspects the local Docker cache only. Otherwise it
-// compares the container's local digests against the registry (HEAD with GET
-// fallback). Cooldown is not applied. It remains an apply-time gate for updates.
+// When no-pull applies or the daemon built the image without pushing or
+// pulling it, it inspects the local Docker cache only. Otherwise it compares
+// the container's local digests against the registry (HEAD with GET fallback).
+// Cooldown is not applied. It remains an apply-time gate for updates.
 //
 // Parameters:
 //   - ctx: Context for operation control.
@@ -298,9 +300,8 @@ func (c Client) CheckContainerUpdate(
 		Logger()
 	clog := &clogVal
 
-	// Respect no-pull: monitor local image cache only.
-	if sourceContainer.IsNoPull(policy) {
-		return c.checkLocalImageStaleness(ctx, sourceContainer, clog)
+	if reason := localCheckReason(sourceContainer, policy); reason != "" {
+		return c.checkLocalImageStaleness(ctx, sourceContainer, reason, clog)
 	}
 
 	// Pinned digests cannot receive tag-based updates.
@@ -337,6 +338,10 @@ func (c Client) CheckContainerUpdate(
 		c.rateLimiter,
 		endpoints...,
 	)
+	if errors.Is(err, digest.ErrLocalOnlyImage) {
+		return c.checkLocalImageStaleness(ctx, sourceContainer, "registry refused", clog)
+	}
+
 	if err != nil {
 		clog.Debug().
 			Err(err).
@@ -810,7 +815,6 @@ func (c Client) shouldSkipPull(
 	endpoints := c.buildMirrorEndpoints(mirrorInfo, sourceContainer.ImageName())
 
 	// Compare current and remote digests, trying each endpoint.
-	// Local-only images are handled inside CompareDigest (match=true, err=nil).
 	match, err := digest.CompareDigest(c.logger(), ctx, sourceContainer, registryAuth, c.registrySettings, c.rateLimiter, endpoints...)
 	if err != nil {
 		clog.Debug().
@@ -824,6 +828,11 @@ func (c Client) shouldSkipPull(
 	}
 
 	switch {
+	case errors.Is(err, digest.ErrLocalOnlyImage):
+		// The caller compares the local tag after a skipped pull.
+		clog.Debug().Msg("Local-only image, skipping pull")
+
+		return true, nil
 	case ratelimit.Is(err):
 		clog.Debug().
 			Err(err).
@@ -846,7 +855,7 @@ func (c Client) shouldSkipPull(
 
 		return false, nil
 	case match:
-		// Digests match (or local-only image treated as up-to-date). No pull needed.
+		// Digests match. No pull needed.
 		clog.Debug().Msg("Digest match, skipping pull")
 
 		return true, nil
@@ -1037,6 +1046,28 @@ func (c Client) warnOnHeadFailed(
 	return registry.WarnOnAPIConsumption(c.logger(), sourceContainer)
 }
 
+// localCheckReason returns why a container's image is checked against the local
+// image cache only.
+//
+// Parameters:
+//   - sourceContainer: Container to check.
+//   - policy: Update policy for the no-pull check.
+//
+// Returns:
+//   - string: The reason, or empty when the registry is checked. The reason is
+//     "no-pull" when the no-pull option applies and "local build" when the
+//     daemon built the image and never pulled or pushed it.
+func localCheckReason(sourceContainer *container.Container, policy updateConfig.Policy) string {
+	switch {
+	case sourceContainer.IsNoPull(policy):
+		return "no-pull"
+	case sourceContainer.HasLocallyBuiltImage():
+		return "local build"
+	default:
+		return ""
+	}
+}
+
 // checkLocalImageStaleness checks if a container's image is stale without pulling.
 //
 // It performs local image inspection and comparison, handling logging.
@@ -1044,18 +1075,23 @@ func (c Client) warnOnHeadFailed(
 // Parameters:
 //   - ctx: Context for operation control.
 //   - sourceContainer: Container to check.
+//   - reason: The reason to log for checking the local image only.
 //   - clog: Logger with container and image fields.
 //
 // Returns:
 //   - bool: True if image is stale, false otherwise.
 //   - container.ImageID: Latest image ID.
+//   - string: Latest image's repository digest (empty if unavailable).
 //   - error: Non-nil if inspection fails, nil on success.
 func (c Client) checkLocalImageStaleness(
 	ctx context.Context,
 	sourceContainer *container.Container,
+	reason string,
 	clog *zerolog.Logger,
 ) (bool, container.ImageID, string, error) {
-	clog.Debug().Msg("Skipping image pull due to no-pull setting - checking local image only")
+	clog.Debug().
+		Str("reason", reason).
+		Msg("Checking local image only")
 	clog.Debug().
 		Str("current_image_id", string(sourceContainer.ImageID())).
 		Msg("Current container image ID")

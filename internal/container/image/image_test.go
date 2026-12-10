@@ -47,6 +47,23 @@ const (
 	wantHubPullLimit = "failed to pull image: docker.io/library/nginx:latest: registry rate limited: " + hubPullLimit
 )
 
+// Test values shared across the image client tests.
+var (
+	// buildIdentity is the build record the daemon keeps for an image it built.
+	buildIdentity = []dockerImage.BuildIdentity{{Ref: "build-ref"}}
+	// unservedResponses maps a name to the manifest response of a registry
+	// that does not serve a tag.
+	unservedResponses = map[string]struct {
+		status int
+		header http.Header
+	}{
+		"missing manifest": {status: http.StatusNotFound},
+		"refused repository": {status: http.StatusUnauthorized, header: http.Header{
+			"Www-Authenticate": {`Bearer realm="https://auth.example.com/token",service="registry",error="insufficient_scope"`},
+		}},
+	}
+)
+
 // newTestImageClient returns an image client on api with a daemon info cache of
 // its own, so tests never share a cached Info answer.
 //
@@ -122,6 +139,35 @@ func digestRegistry(t *testing.T, remoteDigest string) *httpstub.Server {
 		httpstub.CombineHandlers(
 			httpstub.VerifyRequest(t, http.MethodHead, httpstub.Path("/v2/test/image/manifests/latest")),
 			httpstub.RespondWith(http.StatusOK, "", http.Header{digest.ContentDigestHeader: {remoteDigest}}),
+		),
+	)
+
+	return server
+}
+
+// unservedRegistry starts a stub registry that needs no authentication and
+// does not serve the latest tag of test/image. Its manifest HEAD response has
+// the status and headers passed in.
+//
+// Parameters:
+//   - t: Test that owns the registry.
+//   - status: Status of the manifest response.
+//   - header: Headers of the manifest response.
+//
+// Returns:
+//   - *httpstub.Server: The registry.
+func unservedRegistry(t *testing.T, status int, header http.Header) *httpstub.Server {
+	t.Helper()
+
+	server := httpstub.New(t)
+	server.AppendHandlers(
+		httpstub.CombineHandlers(
+			httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v2/")),
+			httpstub.RespondWith(http.StatusOK, "", nil),
+		),
+		httpstub.CombineHandlers(
+			httpstub.VerifyRequest(t, http.MethodHead, httpstub.Path("/v2/test/image/manifests/latest")),
+			httpstub.RespondWith(status, "", header),
 		),
 	)
 
@@ -777,7 +823,8 @@ func TestImageClient_IsContainerStale_noPull(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, stale)
 			assert.Equal(t, container.ImageID(currentImageID), latestID)
-			assert.Contains(t, logbuf.String(), `msg="Skipping image pull due to no-pull setting - checking local image only"`)
+			assert.Contains(t, logbuf.String(), `msg="Checking local image only"`)
+			assert.Contains(t, logbuf.String(), "reason=no-pull")
 			assert.Contains(t, logbuf.String(), `msg="No new image found"`)
 		})
 	})
@@ -801,7 +848,8 @@ func TestImageClient_IsContainerStale_noPull(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, stale)
 			assert.Equal(t, container.ImageID(newImageID), latestID)
-			assert.Contains(t, logbuf.String(), `msg="Skipping image pull due to no-pull setting - checking local image only"`)
+			assert.Contains(t, logbuf.String(), `msg="Checking local image only"`)
+			assert.Contains(t, logbuf.String(), "reason=no-pull")
 			assert.Contains(t, logbuf.String(), `msg="Found new image"`)
 		})
 	})
@@ -892,7 +940,8 @@ func TestImageClient_IsContainerStale_noPull(t *testing.T) {
 			require.Error(t, err)
 			assert.False(t, stale)
 			assert.Equal(t, container.ImageID(currentImageID), latestID)
-			assert.Contains(t, logbuf.String(), `msg="Skipping image pull due to no-pull setting - checking local image only"`)
+			assert.Contains(t, logbuf.String(), `msg="Checking local image only"`)
+			assert.Contains(t, logbuf.String(), "reason=no-pull")
 			assert.Contains(t, logbuf.String(), `msg="Failed to inspect latest image"`)
 		})
 	})
@@ -930,7 +979,9 @@ func TestImageClient_IsContainerStale_noPull(t *testing.T) {
 // new image's digest reported. A matching digest skips the pull while the
 // local tag is still compared. An image the engine cannot find leaves the
 // running one current, and any other failed pull returns the engine's error.
-// An image without repo digests is never pulled.
+// An image without repo digests is pulled when the registry has its tag. When
+// the registry does not serve the tag, the image is compared with its local
+// tag without a pull.
 //
 // Pulls share package-level slots per registry host, so the test does not run
 // in parallel.
@@ -1017,28 +1068,128 @@ func TestImageClient_IsContainerStale_pull(t *testing.T) {
 		}
 	})
 
-	// Empty RepoDigests skips the registry pull, but HasNewImage still compares
-	// the running image ID to the local tag.
-	t.Run("container image has empty RepoDigests but the local tag points at a different ID", func(t *testing.T) {
-		t.Run("skips pull and still reports the container as stale", func(t *testing.T) {
+	// A loaded image has no repo digests, so no registry digest can match it.
+	t.Run("the running image has no repo digests", func(t *testing.T) {
+		t.Run("should pull the registry's image and report the container as stale", func(t *testing.T) {
+			newDigest := "sha256:" + containerfixture.RandomID()
 			currentImageID := "sha256:" + containerfixture.RandomID()
-			newerLocalImageID := "sha256:" + containerfixture.RandomID()
+			newImageID := "sha256:" + containerfixture.RandomID()
+
+			registry := digestRegistry(t, newDigest)
+			image := registry.Addr() + "/test/image:latest"
 
 			api := newImageAPI(t)
-			api.EXPECT().ImageInspect(mock.Anything, "registry.example.com/app:latest").Return(inspected(newerLocalImageID), nil).Once()
+			api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).Return(pullResponse(t, nil), nil).Once()
+			api.EXPECT().ImageInspect(mock.Anything, image).Return(inspected(newImageID, registry.Addr()+"/test/image@"+newDigest), nil).Once()
+
+			c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+
+			stale, latestID, latestDigest, err := c.IsContainerStale(t.Context(), runningImage(image, currentImageID), updateConfig.Policy{}, "")
+			require.NoError(t, err)
+			assert.True(t, stale)
+			assert.Equal(t, newImageID, string(latestID))
+			assert.Equal(t, newDigest, latestDigest)
+		})
+	})
+
+	// A local build on the classic image store has no repo digests and no
+	// identity, so only the registry's response shows it is local.
+	t.Run("the registry does not serve an image without repo digests", func(t *testing.T) {
+		for name, response := range unservedResponses {
+			t.Run(name, func(t *testing.T) {
+				currentImageID := "sha256:" + containerfixture.RandomID()
+				rebuiltImageID := "sha256:" + containerfixture.RandomID()
+				image := unservedRegistry(t, response.status, response.header).Addr() + "/test/image:latest"
+
+				// The mock fails the test on any call it does not expect, such
+				// as ImagePull.
+				api := newImageAPI(t)
+				api.EXPECT().ImageInspect(mock.Anything, image).Return(inspected(rebuiltImageID), nil).Once()
+
+				c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+
+				stale, latestID, _, err := c.IsContainerStale(t.Context(), runningImage(image, currentImageID), updateConfig.Policy{}, "")
+				require.NoError(t, err)
+				assert.True(t, stale)
+				assert.Equal(t, rebuiltImageID, string(latestID))
+			})
+		}
+	})
+}
+
+// TestImageClient_IsContainerStale_localBuild verifies that an image the daemon
+// built and never pushed is compared with its local tag without a registry
+// request, while a pushed build is still checked against its registry.
+func TestImageClient_IsContainerStale_localBuild(t *testing.T) {
+	t.Parallel()
+
+	runningID := "sha256:" + containerfixture.RandomID()
+
+	tests := []struct {
+		name string
+		// localTagID is the ID of the image the local tag points at.
+		localTagID string
+		wantStale  bool
+	}{
+		{name: "the local tag points at the running image", localTagID: runningID, wantStale: false},
+		{name: "the image was rebuilt under the same tag", localTagID: "sha256:" + containerfixture.RandomID(), wantStale: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			target := modelfixture.Container(
+				containerfixture.WithImageName("local/app:latest"),
+				containerfixture.WithImageID(runningID),
+				containerfixture.WithImageIdentity(&dockerImage.Identity{Build: buildIdentity}),
+			)
+
+			// The mock fails the test on any call it does not expect, such as
+			// ImagePull.
+			api := newImageAPI(t)
+			api.EXPECT().ImageInspect(mock.Anything, "local/app:latest").Return(inspected(tt.localTagID), nil).Once()
 
 			log, logbuf := logcapture.New(zerolog.DebugLevel)
 			c := newTestImageClient(api, log, registryConfig.Registry{}, ratelimit.New())
 
-			stale, latestID, latestDigest, err := c.IsContainerStale(t.Context(), runningImage("registry.example.com/app:latest", currentImageID, []string{}...), updateConfig.Policy{}, "")
+			stale, latestID, _, err := c.IsContainerStale(t.Context(), target, updateConfig.Policy{}, "")
 			require.NoError(t, err)
-			assert.True(t, stale)
-			assert.Equal(t, newerLocalImageID, string(latestID))
-			assert.Empty(t, latestDigest)
-			assert.Contains(t, logbuf.String(), "empty RepoDigests")
-			assert.Contains(t, logbuf.String(), "Digest match, skipping pull")
-			assert.Contains(t, logbuf.String(), "Found new image")
+			assert.Equal(t, tt.wantStale, stale)
+			assert.Equal(t, tt.localTagID, string(latestID))
+			assert.Contains(t, logbuf.String(), `reason="local build"`)
 		})
+	}
+
+	t.Run("the build was pushed", func(t *testing.T) {
+		t.Parallel()
+
+		localDigest := "sha256:" + containerfixture.RandomID()
+		currentImageID := "sha256:" + containerfixture.RandomID()
+
+		registry := digestRegistry(t, localDigest)
+		image := registry.Addr() + "/test/image:latest"
+
+		target := modelfixture.Container(
+			containerfixture.WithImageName(image),
+			containerfixture.WithImageID(currentImageID),
+			containerfixture.WithRepoDigests([]string{registry.Addr() + "/test/image@" + localDigest}),
+			containerfixture.WithImageIdentity(&dockerImage.Identity{
+				Build: buildIdentity,
+				Pull:  []dockerImage.PullIdentity{{Repository: registry.Addr() + "/test/image"}},
+			}),
+		)
+
+		api := newImageAPI(t)
+		api.EXPECT().ImageInspect(mock.Anything, image).Return(inspected(currentImageID, registry.Addr()+"/test/image@"+localDigest), nil).Once()
+
+		log, logbuf := logcapture.New(zerolog.DebugLevel)
+		c := newTestImageClient(api, log, registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+
+		stale, _, _, err := c.IsContainerStale(t.Context(), target, updateConfig.Policy{}, "")
+		require.NoError(t, err)
+		assert.False(t, stale)
+		assert.Contains(t, logbuf.String(), "Digest match, skipping pull")
 	})
 }
 
@@ -1162,8 +1313,9 @@ func TestIsImagePinnedByDigest(t *testing.T) {
 }
 
 // TestImageClient_CheckContainerUpdate verifies the update check that does not
-// pull: a pinned image or an image without repo digests has no update, no-pull
-// checks only the local image, and otherwise the registry digest decides.
+// pull. A pinned image has no update. No-pull, a local build, and an image
+// without repo digests that the registry does not serve check only the local
+// image. Otherwise the registry digest decides.
 func TestImageClient_CheckContainerUpdate(t *testing.T) {
 	t.Parallel()
 
@@ -1209,20 +1361,72 @@ func TestImageClient_CheckContainerUpdate(t *testing.T) {
 		})
 	})
 
-	t.Run("local image has empty RepoDigests", func(t *testing.T) {
+	t.Run("the daemon built the image", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("treats the image as up-to-date without pulling", func(t *testing.T) {
+		t.Run("uses local image inspection only", func(t *testing.T) {
 			t.Parallel()
 
 			currentImageID := "sha256:" + containerfixture.RandomID()
-			c := newTestImageClient(newImageAPI(t), newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
+			target := modelfixture.Container(
+				containerfixture.WithImageName("local/app:latest"),
+				containerfixture.WithImageID(currentImageID),
+				containerfixture.WithImageIdentity(&dockerImage.Identity{Build: buildIdentity}),
+			)
 
-			available, latestID, latestDigest, err := c.CheckContainerUpdate(t.Context(), runningImage("local-build:latest", currentImageID, []string{}...), updateConfig.Policy{})
+			api := newImageAPI(t)
+			api.EXPECT().ImageInspect(mock.Anything, "local/app:latest").Return(inspected(currentImageID), nil).Once()
+
+			c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
+
+			available, latestID, _, err := c.CheckContainerUpdate(t.Context(), target, updateConfig.Policy{})
 			require.NoError(t, err)
 			assert.False(t, available)
 			assert.Equal(t, container.ImageID(currentImageID), latestID)
-			assert.Empty(t, latestDigest)
+		})
+	})
+
+	t.Run("the registry does not serve an image without repo digests", func(t *testing.T) {
+		t.Parallel()
+
+		for name, response := range unservedResponses {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				currentImageID := "sha256:" + containerfixture.RandomID()
+				newImageID := "sha256:" + containerfixture.RandomID()
+				image := unservedRegistry(t, response.status, response.header).Addr() + "/test/image:latest"
+
+				api := newImageAPI(t)
+				api.EXPECT().ImageInspect(mock.Anything, image).Return(inspected(newImageID), nil).Once()
+
+				c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+
+				available, latestID, _, err := c.CheckContainerUpdate(t.Context(), runningImage(image, currentImageID), updateConfig.Policy{})
+				require.NoError(t, err)
+				assert.True(t, available)
+				assert.Equal(t, container.ImageID(newImageID), latestID)
+			})
+		}
+	})
+
+	t.Run("the running image has no repo digests", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("reports an update when the registry has the tag", func(t *testing.T) {
+			t.Parallel()
+
+			remoteDigest := "sha256:" + containerfixture.RandomID()
+			registry := digestRegistry(t, remoteDigest)
+			image := registry.Addr() + "/test/image:latest"
+
+			c := newTestImageClient(newImageAPI(t), newTestLogger(t), registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+
+			available, latestID, latestDigest, err := c.CheckContainerUpdate(t.Context(), runningImage(image, "sha256:"+containerfixture.RandomID()), updateConfig.Policy{})
+			require.NoError(t, err)
+			assert.True(t, available)
+			assert.Empty(t, latestID)
+			assert.Equal(t, remoteDigest, latestDigest)
 		})
 	})
 

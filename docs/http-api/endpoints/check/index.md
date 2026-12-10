@@ -10,6 +10,7 @@ Containers associated for [Git monitoring](../../../advanced-features/git-monito
 It does **not** download image layers and does **not** check against the configured [image cooldown](../../../advanced-features/image-cooldown/index.md), as the cooldown functionality remains an apply-time gate for scheduled updates and `/v1/update`.
 
 When [no-pull](../../../configuration/update-behavior/index.md#disable_image_pulling) is enabled globally or via the container label, a registry-path container is checked against the local image cache only. The registry is not contacted.
+A local build is also checked against the local image cache only. The [no-pull](../../../configuration/update-behavior/index.md#disable_image_pulling) section describes how Watchtower recognizes one.
 A Git-watched container is not checked. The Git remote is not contacted, and the result is `update_available: false`.
 
 Include `check` in [`http-api-endpoints`](../../../configuration/http-api/index.md#http_api_endpoints) to enable this endpoint.

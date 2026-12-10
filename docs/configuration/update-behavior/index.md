@@ -230,6 +230,15 @@ Environment Variable: WATCHTOWER_NO_PULL
              Default: false
 ```
 
+!!! Note "Watchtower recognizes some local builds without this option."
+    Watchtower checks an image against the local image cache when the Docker daemon built it and has never pushed or pulled it.
+    Docker records this only with the containerd image store and Docker Engine API version 1.53 or later.
+    On the classic image store, Watchtower recognizes a local build when the registry does not have the image or refuses access to its repository.
+
+!!! Warning "Set this option for other local builds."
+    Without it, Watchtower replaces a local build with the registry's image when the registry serves an image under the same name.
+    The update check of such a build also fails while its registry is unreachable.
+
 !!! Note
     Can be set per container via the `com.centurylinklabs.watchtower.no-pull` label.
 
