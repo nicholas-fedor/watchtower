@@ -3012,6 +3012,7 @@
 Containers associated for <a href="../../../advanced-features/git-monitoring/">Git monitoring</a> use the same watch split as scheduled updates. Watchtower reports whether the hosted Git ref is stale. It does not clone or build.</p>
 <p>It does <strong>not</strong> download image layers and does <strong>not</strong> check against the configured <a href="../../../advanced-features/image-cooldown/">image cooldown</a>, as the cooldown functionality remains an apply-time gate for scheduled updates and <code>/v1/update</code>.</p>
 <p>When <a href="../../../configuration/update-behavior/#disable_image_pulling">no-pull</a> is enabled globally or via the container label, a registry-path container is checked against the local image cache only. The registry is not contacted.
+A local build is also checked against the local image cache only. The <a href="../../../configuration/update-behavior/#disable_image_pulling">no-pull</a> section describes how Watchtower recognizes one.
 A Git-watched container is not checked. The Git remote is not contacted, and the result is <code>update_available: false</code>.</p>
 <p>Include <code>check</code> in <a href="../../../configuration/http-api/#http_api_endpoints"><code>http-api-endpoints</code></a> to enable this endpoint.</p>
 <h2 id="configuration">Configuration<a class="headerlink" href="#configuration" title="Permanent link">&para;</a></h2>
@@ -3158,7 +3159,7 @@ The <code>failed</code> field counts containers whose per-container check return
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 12, 2026 13:17:10 UTC"><span class="timeago" datetime="2026-11-12T13:17:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 12, 2026 13:17:10 UTC">2026-11-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 08:17:01 UTC"><span class="timeago" datetime="2026-12-10T08:17:01+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 08:17:01 UTC">2026-12-10</span>
   </span>
 
     

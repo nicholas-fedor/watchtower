@@ -3388,6 +3388,17 @@ Useful for locally built images.</p>
 <a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>             Default: false
 </code></pre></div>
 <div class="admonition note">
+<p class="admonition-title">Watchtower recognizes some local builds without this option.</p>
+<p>Watchtower checks an image against the local image cache when the Docker daemon built it and has never pushed or pulled it.
+Docker records this only with the containerd image store and Docker Engine API version 1.53 or later.
+On the classic image store, Watchtower recognizes a local build when the registry does not have the image or refuses access to its repository.</p>
+</div>
+<div class="admonition warning">
+<p class="admonition-title">Set this option for other local builds.</p>
+<p>Without it, Watchtower replaces a local build with the registry's image when the registry serves an image under the same name.
+The update check of such a build also fails while its registry is unreachable.</p>
+</div>
+<div class="admonition note">
 <p class="admonition-title">Note</p>
 <p>Can be set per container via the <code>com.centurylinklabs.watchtower.no-pull</code> label.</p>
 <p>The HTTP API <a href="../../http-api/endpoints/check/"><code>/v1/check</code></a> endpoint also respects no-pull and inspects the local cache only.</p>
@@ -3455,7 +3466,7 @@ See <a href="../../advanced-features/ephemeral-self-updates/">Advanced Features 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 7, 2026 22:25:32 UTC"><span class="timeago" datetime="2026-12-07T22:25:32+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 7, 2026 22:25:32 UTC">2026-12-07</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 08:17:01 UTC"><span class="timeago" datetime="2026-12-10T08:17:01+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 08:17:01 UTC">2026-12-10</span>
   </span>
 
     
