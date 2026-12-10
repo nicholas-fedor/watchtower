@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update golang.org/x/tools digest to 840f0b1 by @renovate[bot] in [#4267](https://github.com/nicholas-fedor/watchtower/pull/4267)
 - Update golang.org/x/tools digest to 5c81fd6 by @renovate[bot] in [#4262](https://github.com/nicholas-fedor/watchtower/pull/4262)
 - Update github/codeql-action action to v4.39.6 by @renovate[bot] in [#4263](https://github.com/nicholas-fedor/watchtower/pull/4263)
 - Update module github.com/mattn/go-runewidth to v0.0.32 by @renovate[bot] in [#4259](https://github.com/nicholas-fedor/watchtower/pull/4259)
