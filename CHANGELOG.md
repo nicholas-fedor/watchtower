@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module golang.org/x/tools to v0.54.0 by @renovate[bot] in [#4281](https://github.com/nicholas-fedor/watchtower/pull/4281)
+- Update module golang.org/x/text to v0.45.0 by @renovate[bot] in [#4280](https://github.com/nicholas-fedor/watchtower/pull/4280)
 - Update module go.opentelemetry.io/proto/slim/otlp to v1.12.0 by @renovate[bot] in [#4277](https://github.com/nicholas-fedor/watchtower/pull/4277)
 - Update module go.opentelemetry.io/proto/otlp to v1.12.0 by @renovate[bot] in [#4276](https://github.com/nicholas-fedor/watchtower/pull/4276)
 - Update module google.golang.org/grpc to v1.85.1 by @renovate[bot] in [#4273](https://github.com/nicholas-fedor/watchtower/pull/4273)
