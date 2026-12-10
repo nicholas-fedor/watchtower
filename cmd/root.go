@@ -881,6 +881,7 @@ func (p *process) runMain(processCtx context.Context, runCfg settings.RunConfig)
 		UpdateOnStart:         runCfg.UpdateOnStart,
 		ReplacedOlderInstance: totalRemovedInstances > 0,
 		BaseParams:            sharedBase,
+		ContainerSchedules:    schedule.ListFrom(p.cfg.Schedule.ContainerSchedules, p.client),
 	})
 
 	// Stop the HTTP API and give it its shutdown grace period to finish the
