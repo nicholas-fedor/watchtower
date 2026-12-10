@@ -13,7 +13,7 @@ import (
 const updateEnv = "UPDATE_GOLDEN"
 
 // goldenFileMode is the permission used when writing golden files.
-const goldenFileMode = 0o644
+const goldenFileMode = 0o600
 
 // goldenDirMode is the permission used when creating the testdata directory.
 const goldenDirMode = 0o755

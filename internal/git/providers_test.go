@@ -54,6 +54,42 @@ func TestResolveViaAPI(t *testing.T) {
 		assert.Equal(t, kindBranch, resolved.Kind)
 	})
 
+	t.Run("github branch with slashes", func(t *testing.T) {
+		t.Parallel()
+
+		mux := http.NewServeMux()
+		mux.HandleFunc("/repos/org/app/git/ref/heads/feature/x", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, map[string]any{
+				"object": map[string]any{"sha": "abc123", "type": "commit"},
+			})
+		})
+
+		client := newDetectClient(t, mux)
+		resolved, found, err := client.resolveViaAPI(t.Context(), "https://github.com/org/app.git", "feature/x", "")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, "abc123", resolved.Hash)
+	})
+
+	// A ref with a .. segment would name another API resource. The check
+	// doesn't send an API request for it and leaves the ref to ls-remote.
+	t.Run("ref with a dot segment skips the api", func(t *testing.T) {
+		t.Parallel()
+
+		nop := zerolog.Nop()
+		client := New(&nop, Options{Token: "tok"})
+		client.http = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			t.Errorf("unexpected request to %s", req.URL)
+
+			return nil, http.ErrHandlerTimeout
+		})}
+
+		resolved, found, err := client.resolveViaAPI(t.Context(), "https://github.com/org/app.git", "../../../user", "")
+		require.NoError(t, err)
+		assert.False(t, found)
+		assert.Empty(t, resolved.Hash)
+	})
+
 	// A fully qualified clone host names github.com, so the lookup goes to
 	// api.github.com and carries the token.
 	t.Run("fully qualified github.com uses api.github.com", func(t *testing.T) {
@@ -150,6 +186,48 @@ func TestResolveViaAPI(t *testing.T) {
 		require.True(t, found)
 		assert.Equal(t, "giteasha", resolved.Hash)
 		assert.Equal(t, kindBranch, resolved.Kind)
+	})
+
+	// Gitea answers a refs request with every ref whose name starts with the
+	// requested one. The other branches and tags in these responses must not
+	// count.
+	t.Run("gitea ignores refs that only share the prefix", func(t *testing.T) {
+		t.Parallel()
+
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api/v1/version", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, map[string]string{"version": "1.22.0"})
+		})
+		mux.HandleFunc("/api/v1/repos/org/app/git/refs/heads/main", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, []map[string]any{
+				{"ref": "refs/heads/main-old", "object": map[string]string{"sha": "oldsha", "type": "commit"}},
+				{"ref": "refs/heads/main", "object": map[string]string{"sha": "mainsha", "type": "commit"}},
+				{"ref": "refs/heads/main/next", "object": map[string]string{"sha": "nextsha", "type": "commit"}},
+			})
+		})
+		mux.HandleFunc("/api/v1/repos/org/app/git/refs/heads/feature", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, []map[string]any{
+				{"ref": "refs/heads/feature-2", "object": map[string]string{"sha": "f2sha", "type": "commit"}},
+			})
+		})
+		mux.HandleFunc("/api/v1/repos/org/app/git/refs/tags/feature", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, []map[string]any{
+				{"ref": "refs/tags/feature-1.0", "object": map[string]string{"sha": "tagobj", "type": "tag"}},
+				{"ref": "refs/tags/feature-1.0^{}", "object": map[string]string{"sha": "peeledsha", "type": "commit"}},
+			})
+		})
+
+		client := newDetectClient(t, mux)
+
+		resolved, found, err := client.resolveViaAPI(t.Context(), "https://git.example.com/org/app.git", "main", "https://git.example.com")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, "mainsha", resolved.Hash)
+
+		resolved, found, err = client.resolveViaAPI(t.Context(), "https://git.example.com/org/app.git", "feature", "https://git.example.com")
+		require.NoError(t, err)
+		assert.False(t, found)
+		assert.Empty(t, resolved.Hash)
 	})
 }
 
@@ -289,6 +367,9 @@ func TestSplitOwnerRepo(t *testing.T) {
 		{name: "trailing slash", host: "github.com", path: "org/"},
 		{name: "empty path", host: "github.com", path: ""},
 		{name: "leading slash only", host: "github.com", path: "/"},
+		{name: "dots inside a name", host: "github.com", path: "org/my..app", owner: "org", repo: "my..app", ok: true},
+		{name: "dot-dot owner segment", host: "github.com", path: "../admin/app"},
+		{name: "dot repository name", host: "github.com", path: "org/."},
 	}
 
 	for _, tt := range tests {
@@ -686,7 +767,7 @@ func TestGiteaRef(t *testing.T) {
 		mux := http.NewServeMux()
 		mux.HandleFunc("/api/v1/repos/org/app/git/refs/heads/main", func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, []map[string]any{
-				{"object": map[string]string{"sha": "branchsha", "type": "commit"}},
+				{"ref": "refs/heads/main", "object": map[string]string{"sha": "branchsha", "type": "commit"}},
 			})
 		})
 
@@ -706,7 +787,7 @@ func TestGiteaRef(t *testing.T) {
 		})
 		mux.HandleFunc("/api/v1/repos/org/app/git/refs/tags/v1.0.0", func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, []map[string]any{
-				{"object": map[string]string{"sha": "tagsha", "type": "commit"}},
+				{"ref": "refs/tags/v1.0.0", "object": map[string]string{"sha": "tagsha", "type": "commit"}},
 			})
 		})
 
@@ -741,7 +822,7 @@ func TestGiteaRefs(t *testing.T) {
 			writeJSON(w, []any{})
 		})
 
-		_, found, err := newDetectClient(t, mux).giteaRefs(t.Context(), "https://git.example.com/refs", "main", kindBranch, "")
+		_, found, err := newDetectClient(t, mux).giteaRefs(t.Context(), "https://git.example.com/refs", "refs/heads/main", "main", kindBranch, "")
 		require.NoError(t, err)
 		assert.False(t, found)
 	})
@@ -754,7 +835,7 @@ func TestGiteaRefs(t *testing.T) {
 			writeJSON(w, []map[string]any{{"object": map[string]string{"sha": ""}}})
 		})
 
-		_, found, err := newDetectClient(t, mux).giteaRefs(t.Context(), "https://git.example.com/refs", "main", kindBranch, "")
+		_, found, err := newDetectClient(t, mux).giteaRefs(t.Context(), "https://git.example.com/refs", "refs/heads/main", "main", kindBranch, "")
 		require.NoError(t, err)
 		assert.False(t, found)
 	})
@@ -770,7 +851,7 @@ func TestGiteaRefs(t *testing.T) {
 			})
 		})
 
-		resolved, found, err := newDetectClient(t, mux).giteaRefs(t.Context(), "https://git.example.com/refs", "v1.0.0", kindTag, "")
+		resolved, found, err := newDetectClient(t, mux).giteaRefs(t.Context(), "https://git.example.com/refs", "refs/tags/v1.0.0", "v1.0.0", kindTag, "")
 		require.NoError(t, err)
 		require.True(t, found)
 		assert.Equal(t, "peeled", resolved.Hash)
@@ -787,7 +868,7 @@ func TestGiteaRefs(t *testing.T) {
 			})
 		})
 
-		resolved, found, err := newDetectClient(t, mux).giteaRefs(t.Context(), "https://git.example.com/refs", "v1.0.0", kindTag, "")
+		resolved, found, err := newDetectClient(t, mux).giteaRefs(t.Context(), "https://git.example.com/refs", "refs/tags/v1.0.0", "v1.0.0", kindTag, "")
 		require.NoError(t, err)
 		assert.False(t, found)
 		assert.Empty(t, resolved.Hash)
@@ -803,7 +884,7 @@ func TestGiteaRefs(t *testing.T) {
 			})
 		})
 
-		resolved, found, err := newDetectClient(t, mux).giteaRefs(t.Context(), "https://git.example.com/refs", "v1.0.0", kindTag, "")
+		resolved, found, err := newDetectClient(t, mux).giteaRefs(t.Context(), "https://git.example.com/refs", "refs/tags/v1.0.0", "v1.0.0", kindTag, "")
 		require.NoError(t, err)
 		assert.False(t, found)
 		assert.Empty(t, resolved.Hash)

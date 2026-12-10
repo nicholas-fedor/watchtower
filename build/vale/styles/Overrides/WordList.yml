@@ -1,0 +1,15 @@
+# Overrides.WordList
+#
+# Replaces `Google.WordList` in Go comments. It accepts the code label that
+# starts a Parameters or Returns item, such as `- *url.URL: The endpoint`,
+# whose package name is lowercase.
+
+# The synced rule, whose message, level, and other swaps this rule keeps.
+extends: Google.WordList
+
+# Report a lowercase url except as the package name of a qualified type that
+# labels a list item, such as url.URL followed by a colon.
+swap-:
+  - url
+swap+:
+  '(?<!(?:^|\n)[ \t]*- (?:\*|\[\])*)url|url(?!\.[A-Z][A-Za-z0-9]*:)': URL

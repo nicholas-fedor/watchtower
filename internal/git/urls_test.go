@@ -178,30 +178,30 @@ func TestGithubAPI(t *testing.T) {
 	t.Run("github.com uses api.github.com", func(t *testing.T) {
 		t.Parallel()
 
-		got := githubAPIAt(originOf("GitHub.com"), "repos", "org", "app")
-		assert.Equal(t, "https://api.github.com/repos/org/app", got.String())
+		got := githubAPIAt(originOf("GitHub.com"))
+		assert.Equal(t, "https://api.github.com", got.String())
 	})
 
 	t.Run("fully qualified github.com uses api.github.com", func(t *testing.T) {
 		t.Parallel()
 
-		got := githubAPIAt(url.URL{Scheme: "https", Host: "github.com."}, "repos", "org", "app")
-		assert.Equal(t, "https://api.github.com/repos/org/app", got.String())
+		got := githubAPIAt(url.URL{Scheme: "https", Host: "github.com."})
+		assert.Equal(t, "https://api.github.com", got.String())
 	})
 
 	t.Run("enterprise uses origin", func(t *testing.T) {
 		t.Parallel()
 
 		origin := url.URL{Scheme: "https", Host: "github.company.com", Path: "/ghe"}
-		got := githubAPIAt(origin, "repos", "org", "app")
+		got := joinEscaped(githubAPIAt(origin), "repos", "org", "app")
 		assert.Equal(t, "https://github.company.com/ghe/api/v3/repos/org/app", got.String())
 	})
 
 	t.Run("enterprise default origin", func(t *testing.T) {
 		t.Parallel()
 
-		got := githubAPIAt(originOf("github.company.com"), "user")
-		assert.Equal(t, "https://github.company.com/api/v3/user", got.String())
+		got := githubAPIAt(originOf("github.company.com"))
+		assert.Equal(t, "https://github.company.com/api/v3", got.String())
 	})
 }
 
@@ -209,19 +209,20 @@ func TestGitlabAPI(t *testing.T) {
 	t.Parallel()
 
 	origin := url.URL{Scheme: "https", Host: "gitlab.internal:8443", Path: "/gitlab"}
-	assert.Equal(t, "https://gitlab.internal:8443/gitlab/api/v4",
-		gitlabAPIAt(origin).String())
-	assert.Equal(t, "https://gitlab.com/api/v4",
-		gitlabAPIAt(originOf("gitlab.com")).String())
+	gitlab := gitlabAPIAt(origin)
+	assert.Equal(t, "https://gitlab.internal:8443/gitlab/api/v4", gitlab.String())
+
+	gitlab = gitlabAPIAt(originOf("gitlab.com"))
+	assert.Equal(t, "https://gitlab.com/api/v4", gitlab.String())
 }
 
 func TestGiteaAPI(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, "https://git.example.com/api/v1/version",
-		giteaAPIAt(originOf("git.example.com"), "version").String())
+	gitea := giteaAPIAt(originOf("git.example.com"))
+	assert.Equal(t, "https://git.example.com/api/v1", gitea.String())
 	assert.Equal(t, "https://codeberg.org/api/v1/repos/org/app",
-		giteaAPIAt(originOf("codeberg.org"), "repos", "org", "app").String())
+		joinEscaped(giteaAPIAt(originOf("codeberg.org")), "repos", "org", "app").String())
 }
 
 func TestRejectCrossHostRedirect(t *testing.T) {
@@ -388,35 +389,38 @@ func TestSanitizeRepositoryMessage(t *testing.T) {
 func TestJoinEscaped(t *testing.T) {
 	t.Parallel()
 
-	t.Run("nil base", func(t *testing.T) {
-		t.Parallel()
-
-		got := joinEscaped(nil, "projects", "group/app")
-		assert.Empty(t, got.String())
-	})
-
 	t.Run("escapes slashes in segments", func(t *testing.T) {
 		t.Parallel()
 
-		base := &url.URL{Scheme: "https", Host: "gitlab.com", Path: "/api/v4"}
+		base := url.URL{Scheme: "https", Host: "gitlab.com", Path: "/api/v4"}
 		got := joinEscaped(base, "projects", "group/app", "repository", "commits", "main")
 		assert.Equal(t, "https://gitlab.com/api/v4/projects/group%2Fapp/repository/commits/main", got.String())
+		assert.Equal(t, "/api/v4/projects/group/app/repository/commits/main", got.Path)
+	})
+
+	t.Run("escapes query, fragment and percent characters", func(t *testing.T) {
+		t.Parallel()
+
+		base := url.URL{Scheme: "https", Host: "github.com"}
+		got := joinEscaped(base, "repos", "a?b#c%2Fd")
+		assert.Equal(t, "https://github.com/repos/a%3Fb%23c%252Fd", got.String())
+		assert.Empty(t, got.RawQuery)
+		assert.Empty(t, got.Fragment)
 	})
 
 	t.Run("trims trailing slash on base", func(t *testing.T) {
 		t.Parallel()
 
-		base := &url.URL{Scheme: "https", Host: "gitlab.com", Path: "/api/v4/"}
+		base := url.URL{Scheme: "https", Host: "gitlab.com", Path: "/api/v4/"}
 		got := joinEscaped(base, "version")
 		assert.Equal(t, "https://gitlab.com/api/v4/version", got.String())
 	})
 
-	t.Run("falls back to join path when parse fails", func(t *testing.T) {
+	t.Run("keeps an escaped base path", func(t *testing.T) {
 		t.Parallel()
 
-		base := &url.URL{Scheme: ":", Host: "x.com"}
-		got := joinEscaped(base, "projects", "group/app")
-		assert.NotNil(t, got)
-		assert.Contains(t, got.Path, "projects")
+		base := url.URL{Scheme: "https", Host: "git.example.com", Path: "/a b", RawPath: "/a%20b"}
+		got := joinEscaped(base, "api")
+		assert.Equal(t, "https://git.example.com/a%20b/api", got.String())
 	})
 }

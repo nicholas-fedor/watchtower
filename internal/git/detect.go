@@ -60,7 +60,7 @@ var knownAPIs = []knownAPI{
 func (c *Client) detectKind(ctx context.Context, origin url.URL, cloneHost string) string {
 	for _, spec := range knownAPIs {
 		for _, segments := range spec.paths {
-			endpoint := origin.JoinPath(segments...)
+			endpoint := joinEscaped(origin, segments...)
 
 			probe, err := c.probeAPI(ctx, endpoint, cloneHost)
 			if err != nil {

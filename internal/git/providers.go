@@ -37,7 +37,7 @@ const (
 //   - error: Non-nil on HTTP failure other than not found.
 func (c *Client) resolveViaAPI(ctx context.Context, repo, ref, apiOrigin string) (resolvedRef, bool, error) {
 	host, owner, name, ok := splitRepo(repo)
-	if !ok {
+	if !ok || hasDotSegment(ref) {
 		return resolvedRef{}, false, nil
 	}
 
@@ -176,7 +176,7 @@ func splitRepo(repo string) (string, string, string, bool) {
 //   - string: Host.
 //   - string: Owner path.
 //   - string: Repository name.
-//   - bool: True when both owner and name are non-empty.
+//   - bool: True when both owner and name are non-empty and neither has a . or .. segment.
 func splitOwnerRepo(host, path string) (string, string, string, bool) {
 	path = strings.Trim(path, "/")
 	path = strings.TrimSuffix(path, ".git")
@@ -189,11 +189,28 @@ func splitOwnerRepo(host, path string) (string, string, string, bool) {
 	owner := path[:slash]
 	name := path[slash+1:]
 
-	if owner == "" || name == "" {
+	if owner == "" || name == "" || hasDotSegment(owner) || hasDotSegment(name) {
 		return "", "", "", false
 	}
 
 	return host, owner, name, true
+}
+
+// hasDotSegment reports whether any segment of a path is one dot or two dots.
+//
+// Parameters:
+//   - path: Slash-separated path, such as a repository owner or a ref.
+//
+// Returns:
+//   - bool: True when a segment is one dot or two dots.
+func hasDotSegment(path string) bool {
+	for segment := range strings.SplitSeq(path, "/") {
+		if segment == "." || segment == ".." {
+			return true
+		}
+	}
+
+	return false
 }
 
 // githubRef resolves a GitHub git/ref path such as heads/main or tags/v1.0.0.
@@ -212,7 +229,8 @@ func splitOwnerRepo(host, path string) (string, string, string, bool) {
 //   - bool: True when the ref exists.
 //   - error: Non-nil on HTTP failure.
 func (c *Client) githubRef(ctx context.Context, host string, origin url.URL, owner, repo, ref string) (resolvedRef, bool, error) {
-	endpoint := githubAPIAt(origin, "repos", owner, repo, "git", "ref", ref)
+	segments := append([]string{"repos", owner, repo, "git", "ref"}, strings.Split(ref, "/")...)
+	endpoint := joinEscaped(githubAPIAt(origin), segments...)
 
 	var body struct {
 		Object struct {
@@ -293,7 +311,7 @@ func (c *Client) githubRef(ctx context.Context, host string, origin url.URL, own
 //   - bool: True when the API was used.
 //   - error: Non-nil on HTTP failure.
 func (c *Client) githubTags(ctx context.Context, host string, origin url.URL, owner, repo string) ([]RemoteRef, bool, error) {
-	endpointURL := githubAPIAt(origin, "repos", owner, repo, "tags")
+	endpointURL := joinEscaped(githubAPIAt(origin), "repos", owner, repo, "tags")
 	query := endpointURL.Query()
 	query.Set("per_page", strconv.Itoa(tagsPerPage))
 	endpointURL.RawQuery = query.Encode()
@@ -451,31 +469,37 @@ func (c *Client) gitlabTags(ctx context.Context, host string, origin url.URL, ow
 //   - bool: True when the ref exists.
 //   - error: Non-nil on HTTP failure.
 func (c *Client) giteaRef(ctx context.Context, host string, origin url.URL, owner, repo, ref string) (resolvedRef, bool, error) {
-	endpoint := giteaAPIAt(origin, "repos", owner, repo, "git", "refs", "heads", ref)
+	refPath := strings.Split(ref, "/")
+	endpoint := joinEscaped(giteaAPIAt(origin), append([]string{"repos", owner, repo, "git", "refs", "heads"}, refPath...)...)
 
-	resolved, found, err := c.giteaRefs(ctx, endpoint.String(), ref, kindBranch, host)
+	resolved, found, err := c.giteaRefs(ctx, endpoint.String(), "refs/heads/"+ref, ref, kindBranch, host)
 	if err != nil || found {
 		return resolved, found, err
 	}
 
-	endpoint = giteaAPIAt(origin, "repos", owner, repo, "git", "refs", "tags", ref)
+	endpoint = joinEscaped(giteaAPIAt(origin), append([]string{"repos", owner, repo, "git", "refs", "tags"}, refPath...)...)
 
-	return c.giteaRefs(ctx, endpoint.String(), ref, kindTag, host)
+	return c.giteaRefs(ctx, endpoint.String(), "refs/tags/"+ref, ref, kindTag, host)
 }
 
 // giteaRefs decodes a Gitea git/refs response.
 //
+// Gitea lists every ref whose name starts with the requested name. The
+// function reads the entry for the full ref name or its peeled form and
+// ignores the rest.
+//
 // Parameters:
 //   - ctx: Cancellation and timeout.
 //   - endpoint: Full refs URL.
+//   - fullName: Full ref name to match, such as refs/heads/main.
 //   - ref: Short name to record.
 //   - kind: kindBranch or kindTag.
 //
 // Returns:
 //   - resolvedRef: Name, hash, and kind.
-//   - bool: True when a SHA is present.
+//   - bool: True when the full ref name has a commit SHA.
 //   - error: Non-nil on HTTP failure.
-func (c *Client) giteaRefs(ctx context.Context, endpoint, ref, kind, cloneHost string) (resolvedRef, bool, error) {
+func (c *Client) giteaRefs(ctx context.Context, endpoint, fullName, ref, kind, cloneHost string) (resolvedRef, bool, error) {
 	var body []struct {
 		Ref    string `json:"ref"`
 		Object struct {
@@ -503,7 +527,7 @@ func (c *Client) giteaRefs(ctx context.Context, endpoint, ref, kind, cloneHost s
 			continue
 		}
 
-		if strings.HasSuffix(item.Ref, "^{}") {
+		if item.Ref == fullName+"^{}" {
 			if item.Object.Type != "commit" {
 				return resolvedRef{}, false, nil
 			}
@@ -513,7 +537,7 @@ func (c *Client) giteaRefs(ctx context.Context, endpoint, ref, kind, cloneHost s
 			continue
 		}
 
-		if item.Object.Type == "commit" && commitHash == "" {
+		if item.Ref == fullName && item.Object.Type == "commit" {
 			commitHash = item.Object.SHA
 		}
 	}
@@ -551,7 +575,7 @@ func (c *Client) giteaTags(ctx context.Context, host string, origin url.URL, own
 
 	var tags []RemoteRef
 
-	endpointURL := giteaAPIAt(origin, "repos", owner, repo, "tags")
+	endpointURL := joinEscaped(giteaAPIAt(origin), "repos", owner, repo, "tags")
 	query := endpointURL.Query()
 	query.Set("limit", strconv.Itoa(giteaTagsPerPage))
 	query.Set("page", "1")
@@ -579,7 +603,7 @@ func (c *Client) giteaTags(ctx context.Context, host string, origin url.URL, own
 				break
 			}
 
-			endpointURL = giteaAPIAt(origin, "repos", owner, repo, "tags")
+			endpointURL = joinEscaped(giteaAPIAt(origin), "repos", owner, repo, "tags")
 			query = endpointURL.Query()
 			query.Set("limit", strconv.Itoa(giteaTagsPerPage))
 			query.Set("page", strconv.Itoa(page+1))
