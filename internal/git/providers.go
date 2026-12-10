@@ -472,29 +472,34 @@ func (c *Client) giteaRef(ctx context.Context, host string, origin url.URL, owne
 	refPath := strings.Split(ref, "/")
 	endpoint := joinEscaped(giteaAPIAt(origin), append([]string{"repos", owner, repo, "git", "refs", "heads"}, refPath...)...)
 
-	resolved, found, err := c.giteaRefs(ctx, endpoint.String(), ref, kindBranch, host)
+	resolved, found, err := c.giteaRefs(ctx, endpoint.String(), "refs/heads/"+ref, ref, kindBranch, host)
 	if err != nil || found {
 		return resolved, found, err
 	}
 
 	endpoint = joinEscaped(giteaAPIAt(origin), append([]string{"repos", owner, repo, "git", "refs", "tags"}, refPath...)...)
 
-	return c.giteaRefs(ctx, endpoint.String(), ref, kindTag, host)
+	return c.giteaRefs(ctx, endpoint.String(), "refs/tags/"+ref, ref, kindTag, host)
 }
 
 // giteaRefs decodes a Gitea git/refs response.
 //
+// Gitea lists every ref whose name starts with the requested name. The
+// function reads the entry for the full ref name or its peeled form and
+// ignores the rest.
+//
 // Parameters:
 //   - ctx: Cancellation and timeout.
 //   - endpoint: Full refs URL.
+//   - fullName: Full ref name to match, such as refs/heads/main.
 //   - ref: Short name to record.
 //   - kind: kindBranch or kindTag.
 //
 // Returns:
 //   - resolvedRef: Name, hash, and kind.
-//   - bool: True when a SHA is present.
+//   - bool: True when the full ref name has a commit SHA.
 //   - error: Non-nil on HTTP failure.
-func (c *Client) giteaRefs(ctx context.Context, endpoint, ref, kind, cloneHost string) (resolvedRef, bool, error) {
+func (c *Client) giteaRefs(ctx context.Context, endpoint, fullName, ref, kind, cloneHost string) (resolvedRef, bool, error) {
 	var body []struct {
 		Ref    string `json:"ref"`
 		Object struct {
@@ -522,7 +527,7 @@ func (c *Client) giteaRefs(ctx context.Context, endpoint, ref, kind, cloneHost s
 			continue
 		}
 
-		if strings.HasSuffix(item.Ref, "^{}") {
+		if item.Ref == fullName+"^{}" {
 			if item.Object.Type != "commit" {
 				return resolvedRef{}, false, nil
 			}
@@ -532,7 +537,7 @@ func (c *Client) giteaRefs(ctx context.Context, endpoint, ref, kind, cloneHost s
 			continue
 		}
 
-		if item.Object.Type == "commit" && commitHash == "" {
+		if item.Ref == fullName && item.Object.Type == "commit" {
 			commitHash = item.Object.SHA
 		}
 	}
