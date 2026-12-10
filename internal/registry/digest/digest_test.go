@@ -2093,7 +2093,8 @@ func TestCompareDigestWithRemote_LocalOnlyRefused(t *testing.T) {
 // TestCompareDigestWithRemote_unservedImageWithoutRepoDigests verifies that an
 // image without repo digests is local when the registry responds to its
 // manifest request with a 404 or refuses its repository, whatever its name.
-// The verdict is not cached, so the next check probes the registry again.
+// A 404 to the GET fallback counts as a 404. The verdict is not cached, so the
+// next check probes the registry again.
 func TestCompareDigestWithRemote_unservedImageWithoutRepoDigests(t *testing.T) {
 	const manifestPath = "/v2/local/app/manifests/latest"
 
@@ -2101,6 +2102,8 @@ func TestCompareDigestWithRemote_unservedImageWithoutRepoDigests(t *testing.T) {
 		name string
 		// probe returns the registry's handlers for one check.
 		probe func(t *testing.T) []http.HandlerFunc
+		// wantRequests is the number of requests two checks send.
+		wantRequests int
 	}{
 		{
 			name: "missing manifest",
@@ -2112,6 +2115,21 @@ func TestCompareDigestWithRemote_unservedImageWithoutRepoDigests(t *testing.T) {
 					manifestHandler(t, http.MethodHead, manifestPath, http.StatusNotFound, nil),
 				}
 			},
+			wantRequests: 4,
+		},
+		{
+			name: "missing manifest after the GET fallback",
+			probe: func(t *testing.T) []http.HandlerFunc {
+				t.Helper()
+
+				return []http.HandlerFunc{
+					anonymousRegistryHandler(t),
+					manifestHandler(t, http.MethodHead, manifestPath, http.StatusInternalServerError, nil),
+					anonymousRegistryHandler(t),
+					manifestHandler(t, http.MethodGet, manifestPath, http.StatusNotFound, nil),
+				}
+			},
+			wantRequests: 8,
 		},
 		{
 			name: "refused repository",
@@ -2120,6 +2138,7 @@ func TestCompareDigestWithRemote_unservedImageWithoutRepoDigests(t *testing.T) {
 
 				return refusedProbeHandlers(t, manifestPath)
 			},
+			wantRequests: 4,
 		},
 	}
 
@@ -2143,7 +2162,7 @@ func TestCompareDigestWithRemote_unservedImageWithoutRepoDigests(t *testing.T) {
 				assert.Empty(t, remoteDigest)
 			}
 
-			assert.Len(t, server.ReceivedRequests(), 4, "the verdict was cached instead of probed again")
+			assert.Len(t, server.ReceivedRequests(), tt.wantRequests, "the verdict was cached instead of probed again")
 		})
 	}
 }
@@ -2866,6 +2885,25 @@ func TestHandleManifestResponse(t *testing.T) {
 			redirected:   false,
 			parsedURL:    mustParseURL("https://registry.example.com/v2/manifests/latest"),
 			wantErr:      true,
+			wantErrIs:    errManifestNotFound,
+		},
+		{
+			name:   "GET 404 on redirected host retries on original host",
+			method: http.MethodGet,
+			setupResponse: func() *http.Response {
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Status:     "404 Not Found",
+					Header:     http.Header{},
+					Body:       http.NoBody,
+					Request:    &http.Request{URL: mustParseURL("https://redirect.example.com/v2/manifests/latest")},
+				}
+			},
+			originalHost:     "registry.example.com",
+			redirected:       true,
+			parsedURL:        mustParseURL("https://redirect.example.com/v2/manifests/latest"),
+			expectedURL:      "https://registry.example.com/v2/manifests/latest",
+			expectedRedirect: false,
 		},
 		{
 			name:   "HEAD 401 asks for the GET fallback",

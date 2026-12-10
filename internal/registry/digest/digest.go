@@ -131,7 +131,7 @@ var (
 	errMissingImageInfo = errors.New("container image info missing")
 	// errInvalidRegistryResponse indicates the registry's HEAD response lacks a digest or is malformed.
 	errInvalidRegistryResponse = errors.New("registry responded with invalid HEAD request")
-	// errManifestNotFound indicates the registry returned 404 for a HEAD manifest request.
+	// errManifestNotFound indicates the registry returned 404 for a manifest request.
 	errManifestNotFound = errors.New("manifest not found")
 	// errHeadFallback indicates a HEAD manifest response contained no digest, so
 	// the manifest should be requested with GET.
@@ -1329,6 +1329,21 @@ func handleManifestResponse(log *zerolog.Logger,
 			parsedURL.Host = originalHost
 
 			return manifestReply{digest: "", retryURL: parsedURL.String(), redirect: false}, nil
+		}
+
+		// Past the retry above, a GET 404 means the registry has no such
+		// manifest, as a HEAD 404 does.
+		if resp.StatusCode == http.StatusNotFound {
+			log.Debug().
+				Fields(fields).
+				Msg("Registry has no such manifest")
+
+			return manifestReply{}, fmt.Errorf(
+				"%w: %w: status %s",
+				errManifestNotFound,
+				errInvalidRegistryResponse,
+				resp.Status,
+			)
 		}
 
 		if refused {
