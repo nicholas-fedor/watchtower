@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dockerContainer "github.com/moby/moby/api/types/container"
+	dockerImage "github.com/moby/moby/api/types/image"
 	dockerMount "github.com/moby/moby/api/types/mount"
 	dockerNetwork "github.com/moby/moby/api/types/network"
 
@@ -1873,6 +1874,41 @@ func TestContainer_IsPaused(t *testing.T) {
 			assert.Equal(t, tt.want, NewContainer(nil, tt.info, nil).IsPaused())
 		})
 	}
+}
+
+// TestContainer_HasLocallyBuiltImage verifies that only an image whose identity
+// lists a build and no registry location counts as locally built. An image
+// without identity, as the classic image store reports it, does not.
+func TestContainer_HasLocallyBuiltImage(t *testing.T) {
+	t.Parallel()
+
+	build := []dockerImage.BuildIdentity{{Ref: "build-ref"}}
+	pull := []dockerImage.PullIdentity{{Repository: "docker.io/library/busybox"}}
+
+	tests := []struct {
+		name     string
+		identity *dockerImage.Identity
+		want     bool
+	}{
+		{name: "built and never pushed", identity: &dockerImage.Identity{Build: build}, want: true},
+		{name: "built and pushed", identity: &dockerImage.Identity{Build: build, Pull: pull}, want: false},
+		{name: "pulled", identity: &dockerImage.Identity{Pull: pull}, want: false},
+		{name: "no identity", identity: nil, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, MockContainer(containerfixture.WithImageIdentity(tt.identity)).HasLocallyBuiltImage())
+		})
+	}
+
+	t.Run("no image info", func(t *testing.T) {
+		t.Parallel()
+
+		assert.False(t, NewContainer(nil, &dockerContainer.InspectResponse{}, nil).HasLocallyBuiltImage())
+	})
 }
 
 // TestIsRemovalState verifies that the removing and dead states count as a

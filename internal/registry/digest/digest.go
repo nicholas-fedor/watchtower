@@ -123,6 +123,10 @@ type manifestReply struct {
 
 // Errors for digest retrieval operations.
 var (
+	// ErrLocalOnlyImage indicates that the registry does not serve an image
+	// that has no registry origin, so the image has no registry digest to
+	// compare.
+	ErrLocalOnlyImage = errors.New("image is local-only")
 	// errMissingImageInfo indicates the container lacks image metadata, preventing digest operations.
 	errMissingImageInfo = errors.New("container image info missing")
 	// errInvalidRegistryResponse indicates the registry's HEAD response lacks a digest or is malformed.
@@ -257,7 +261,8 @@ func NormalizeDigest(log *zerolog.Logger, digest string) string {
 //
 // Returns:
 //   - bool: True if digests match (image is up-to-date), false otherwise.
-//   - error: Non-nil if operation fails, nil on success.
+//   - error: [ErrLocalOnlyImage] when the image looks local-only, another
+//     non-nil error if the comparison fails, nil on success.
 func CompareDigest(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -346,11 +351,6 @@ func repoPartHasRegistryHost(repoPart string) bool {
 // CompareDigestWithRemote checks whether a container's current image digest matches
 // the latest from its registry and returns the remote digest used for comparison.
 //
-// It first inspects the image to check if it's locally built (empty RepoDigests).
-// For local images, digest comparison against a remote registry is not possible,
-// so it returns true to indicate the image should not be updated. This avoids
-// unnecessary HTTP requests and confusing error messages for locally built images.
-//
 // When endpoints are provided (registry mirror hosts), each is tried in order.
 // An empty string in the endpoints list means use the canonical registry host.
 //
@@ -365,7 +365,8 @@ func repoPartHasRegistryHost(repoPart string) bool {
 // Returns:
 //   - bool: True if digests match (image is up-to-date), false otherwise.
 //   - string: Remote registry digest in "sha256:..." form (empty when unavailable).
-//   - error: Non-nil if operation fails, nil on success.
+//   - error: [ErrLocalOnlyImage] when the image looks local-only, another
+//     non-nil error if the comparison fails, nil on success.
 func CompareDigestWithRemote(log *zerolog.Logger,
 	ctx context.Context,
 	c *container.Container,
@@ -388,24 +389,6 @@ func CompareDigestWithRemote(log *zerolog.Logger,
 		return false, "", errMissingImageInfo
 	}
 
-	// Check if the container's image has no RepoDigests, which indicates a locally
-	// built image that has never been pushed or pulled. For such images, there is
-	// no remote digest to compare against, so we treat them as up-to-date to avoid
-	// unnecessary registry requests and confusing error messages.
-	//
-	// We check container.ImageInfo().RepoDigests rather than inspecting via the
-	// Docker daemon because:
-	// 1. The container was already populated with image info during initialization
-	// 2. For locally built images, RepoDigests are either empty or registry-less
-	// 3. This avoids an extra Docker daemon call
-	if len(c.ImageInfo().RepoDigests) == 0 {
-		log.Debug().
-			Fields(fields).
-			Msg("Image with no registry reference detected (empty RepoDigests) - skipping digest comparison")
-
-		return true, "", nil
-	}
-
 	// Skip registry probes for images previously confirmed local-only (same name+ID).
 	// This prevents repeated Docker Hub refusals that can rate-limit concurrent
 	// checks for other containers in the same update session.
@@ -414,7 +397,7 @@ func CompareDigestWithRemote(log *zerolog.Logger,
 			Fields(fields).
 			Msg("Cached local-only image - skipping digest comparison")
 
-		return true, "", nil
+		return false, "", ErrLocalOnlyImage
 	}
 
 	lookup, release, err := newDigestLookup(log, ctx, c, registryAuth, settings, limiter, "", endpoints)
@@ -438,15 +421,30 @@ func CompareDigestWithRemote(log *zerolog.Logger,
 	}
 
 	if err != nil {
-		// A refused local-only image is up to date. Return no error so callers
-		// skip the pull without logging a warning.
+		// The daemon records a repo digest when it pulls or pushes an image.
+		// An image without one has no registry origin, so a registry that does
+		// not serve its reference leaves the local image as its only source.
+		// The verdict is not cached, so a tag the registry publishes later is
+		// found on the next check.
+		if len(c.ImageInfo().RepoDigests) == 0 &&
+			(errors.Is(err, errManifestNotFound) || errors.Is(err, errRepositoryDenied)) {
+			log.Debug().
+				Err(err).
+				Fields(fields).
+				Msg("Registry does not serve an image without repo digests - treating as local image")
+
+			return false, "", ErrLocalOnlyImage
+		}
+
+		// A refused local-only image has no registry digest, so callers check
+		// the local image only.
 		if isRefusedLocalImage(c, err) {
 			rememberLocalOnlyImage(c)
 			log.Debug().
 				Fields(fields).
 				Msg("Registry refused the repository - treating as local image")
 
-			return true, "", nil
+			return false, "", ErrLocalOnlyImage
 		}
 
 		return false, "", err
@@ -522,9 +520,8 @@ func FetchDigestForTag(
 	limiter *ratelimit.Limiter,
 	endpoints ...string,
 ) (string, error) {
-	// An image without repo digests was built locally, so the registry has no
-	// tags for it.
-	if c.HasImageInfo() && len(c.ImageInfo().RepoDigests) == 0 {
+	// The registry has no tags for an image the daemon built and never pushed.
+	if c.HasLocallyBuiltImage() {
 		return "", fmt.Errorf("%w: no digest for tag %s", errInvalidRegistryResponse, tag)
 	}
 
@@ -728,8 +725,7 @@ func buildManifestURLForImage(log *zerolog.Logger,
 // Parameters:
 //   - log: Logger.
 //   - ctx: Context for the rate-limit hold.
-//   - c: Container whose digest is looked up. Callers skip a locally built
-//     image, which has no repo digests for the registry to match.
+//   - c: Container whose digest is looked up.
 //   - registryAuth: Base64-encoded auth string.
 //   - settings: Registry request settings.
 //   - limiter: Rate limiter shared by registry requests.

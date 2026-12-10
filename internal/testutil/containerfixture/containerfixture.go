@@ -167,6 +167,19 @@ func WithRepoTags(tags []string) Update {
 	}
 }
 
+// WithImageIdentity sets the identity the daemon records for the mock image.
+//
+// Parameters:
+//   - identity: Build and pull records of the image.
+//
+// Returns:
+//   - Update: Function to set Identity on image metadata.
+func WithImageIdentity(identity *dockerImage.Identity) Update {
+	return func(_ *dockerContainer.InspectResponse, i *dockerImage.InspectResponse) {
+		i.Identity = identity
+	}
+}
+
 // WithLinks sets dependency links for the mock container.
 //
 // Parameters:
