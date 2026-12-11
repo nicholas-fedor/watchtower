@@ -672,9 +672,10 @@ func TestFormatDigest(t *testing.T) {
 	}
 }
 
-// TestCompareDigestWithRemote_match verifies digest comparison for containers
-// without image info, images without repo digests, and anonymous registries
-// that answer the HEAD request or only a GET request.
+// TestCompareDigestWithRemote_match verifies digest comparison against
+// anonymous registries that answer the HEAD request or only a GET request.
+// It also covers containers without image info and images without repo
+// digests.
 func TestCompareDigestWithRemote_match(t *testing.T) {
 	t.Parallel()
 
@@ -989,7 +990,7 @@ func TestCompareDigestWithRemote_stubRegistry(t *testing.T) {
 }
 
 // TestCompareDigestWithRemote_hashesManifestWithoutDigestHeader verifies that
-// when a registry sends no digest on HEAD or GET, the comparison uses the
+// when a registry doesn't send a digest on HEAD or GET, the comparison uses the
 // sha256 of the manifest list it serves, so an image pulled from that list
 // matches. A HEAD response whose digest header is missing or has no hash
 // triggers the GET fallback.
@@ -1283,8 +1284,8 @@ func TestDigestLookup_fetch_redirectHostFailure(t *testing.T) {
 }
 
 // TestCompareDigestWithRemote_redirectedChallenge verifies that when the
-// registry redirects the /v2/ challenge to another host, the digest is
-// compared with a HEAD request to that host.
+// registry redirects the /v2/ challenge to another host, the comparison sends
+// its HEAD request to that host.
 func TestCompareDigestWithRemote_redirectedChallenge(t *testing.T) {
 	t.Parallel()
 

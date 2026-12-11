@@ -205,8 +205,8 @@ func NewClient(
 // It checks only the local image cache when no-pull applies or the daemon
 // built the image without pushing or pulling it. A digest-pinned image is
 // never stale. Otherwise a registry digest that matches the running image
-// reports it as current. Any other image is pulled and compared with the
-// running one.
+// reports it as current. For any other image, it pulls the tag and compares
+// the result with the running image.
 // When a cooldown holds the update back, it returns false with a
 // [CooldownError].
 //
@@ -384,8 +384,8 @@ func (c Client) CheckContainerUpdate(
 		return false, sourceContainer.ImageID(), remoteDigest, nil
 	}
 
-	// Report the registry digest, as the new image has no local ID until it
-	// is pulled.
+	// Report the registry digest, as the new image has no local ID before a
+	// pull.
 	clog.Info().
 		Str("new_id", container.ImageID(remoteDigest).ShortID()).
 		Str("latest_digest", remoteDigest).
@@ -763,8 +763,8 @@ func (c Client) pullLatestImage(
 	policy updateConfig.Policy,
 	clog *zerolog.Logger,
 ) (bool, container.ImageID, string, error) {
-	// The cooldown check runs before the pull, so no layers of an image
-	// inside its cooldown window are downloaded.
+	// Check the cooldown first, so Watchtower doesn't download any layer of
+	// an image inside its cooldown window.
 	_, err := c.isOutsideCooldown(ctx, sourceContainer, policy)
 	if err != nil {
 		if errors.Is(err, ErrImageCooldown) {
@@ -783,9 +783,9 @@ func (c Client) pullLatestImage(
 
 	err = c.performImagePull(ctx, sourceContainer.ImageName(), opts)
 	if err != nil {
-		// A pull error names its engine only after the container client
-		// detects it, so this line logs the engine's own error. The container
-		// client logs the pull failures returned here.
+		// The container client sets the pull error's engine later, so this
+		// line logs the engine's own error. The container client also logs
+		// the pull failures returned here.
 		pullErr, isPullError := errors.AsType[*PullError](err)
 		if isPullError && cerrdefs.IsNotFound(pullErr.Err) {
 			clog.Debug().
