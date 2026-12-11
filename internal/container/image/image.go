@@ -206,7 +206,8 @@ func NewClient(
 // built the image without pushing or pulling it. A digest-pinned image is
 // never stale. Otherwise a registry digest that matches the running image
 // reports it as current. For any other image, it pulls the tag and compares
-// the result with the running image.
+// the result with the running image. An image the engine cannot find is
+// current, unless the registry denied the digest check access to it.
 // When a cooldown holds the update back, it returns false with a
 // [CooldownError].
 //
@@ -258,18 +259,18 @@ func (c Client) IsContainerStale(
 		)
 	}
 
-	match, remoteDigest, err := c.compareRegistryDigest(ctx, sourceContainer, opts.RegistryAuth)
+	match, remoteDigest, digestErr := c.compareRegistryDigest(ctx, sourceContainer, opts.RegistryAuth)
 
 	switch {
-	case errors.Is(err, digest.ErrLocalOnlyImage):
+	case errors.Is(digestErr, digest.ErrLocalOnlyImage):
 		return c.checkLocalImageStaleness(ctx, sourceContainer, localOnlyReason, clog)
-	case ratelimit.Is(err):
+	case ratelimit.Is(digestErr):
 		clog.Debug().
-			Err(err).
+			Err(digestErr).
 			Msg("Registry rate limited digest check. Aborting pull")
 
-		return false, sourceContainer.ImageID(), "", fmt.Errorf("digest check rate limited: %w", err)
-	case err != nil:
+		return false, sourceContainer.ImageID(), "", fmt.Errorf("digest check rate limited: %w", digestErr)
+	case digestErr != nil:
 		// The fallback pull reports its own failures, so this entry stays
 		// out of notifications.
 		headLevel := zerolog.DebugLevel
@@ -278,7 +279,7 @@ func (c Client) IsContainerStale(
 		}
 
 		clog.WithLevel(headLevel).
-			Err(err).
+			Err(digestErr).
 			Str("notify", "no").
 			Msg("Digest retrieval failed, falling back to full pull")
 	case match:
@@ -295,7 +296,22 @@ func (c Client) IsContainerStale(
 			Msg("Digest mismatch, proceeding with pull")
 	}
 
-	return c.pullLatestImage(ctx, sourceContainer, opts, policy, clog)
+	stale, latestID, latestDigest, err := c.pullLatestImage(ctx, sourceContainer, opts, policy, clog)
+
+	// Moby reports a denied pull as not found, so a not-found pull fails the
+	// check when the registry also denied the digest check access. Otherwise
+	// the running image is current. The container client sets the pull
+	// error's engine later, so this line logs the engine's own error.
+	pullErr, isPullError := errors.AsType[*PullError](err)
+	if isPullError && cerrdefs.IsNotFound(pullErr.Err) && !errors.Is(digestErr, digest.ErrAccessDenied) {
+		clog.Debug().
+			Err(pullErr.Err).
+			Msg("Image not found in any registry - treating as up-to-date")
+
+		return false, sourceContainer.ImageID(), "", nil
+	}
+
+	return stale, latestID, latestDigest, err
 }
 
 // CheckContainerUpdate reports whether a newer image is available without
@@ -478,47 +494,18 @@ func (c Client) HasNewImage(
 // Returns:
 //   - string: The extracted digest (e.g., "sha256:abc..."), or "" if unavailable.
 func ExtractImageDigest(repoDigests []string, imageName string) string {
-	var preferred string
-
-	if imageName != "" {
-		// Strip any digest suffix so normalization operates on the base name.
-		namePart, _, found := strings.Cut(imageName, "@")
-		if found {
-			imageName = namePart
-		}
-
-		// Derive the canonical repository name for preferred-match comparison.
-		ref, err := reference.ParseNormalizedNamed(imageName)
-		if err == nil {
-			preferred = reference.TrimNamed(ref).Name()
-		}
+	if matching := digest.DigestForRepository(repoDigests, imageName); matching != "" {
+		return matching
 	}
-
-	var fallback string
 
 	for _, repoDigest := range repoDigests {
-		namePart, digest, found := strings.Cut(repoDigest, "@")
-		if !found || digest == "" {
-			continue
-		}
-
-		// Remember the first valid digest in case no preferred match is found.
-		if fallback == "" {
-			fallback = digest
-		}
-
-		if preferred != "" {
-			// Normalize the RepoDigest name and compare canonical repository names.
-			ref, err := reference.ParseNormalizedNamed(namePart)
-			if err == nil {
-				if reference.TrimNamed(ref).Name() == preferred {
-					return digest
-				}
-			}
+		_, first, found := strings.Cut(repoDigest, "@")
+		if found && first != "" {
+			return first
 		}
 	}
 
-	return fallback
+	return ""
 }
 
 // LocalDigest returns the digest of the image a container runs, as recorded
@@ -741,8 +728,6 @@ func (c Client) logger() *zerolog.Logger {
 // pulled image differs from the running one.
 //
 // When a cooldown defers the pull, it returns false with a [CooldownError].
-// When the engine reports the image as not found, the running image is
-// current.
 //
 // Parameters:
 //   - ctx: Context for operation control.
@@ -783,18 +768,6 @@ func (c Client) pullLatestImage(
 
 	err = c.performImagePull(ctx, sourceContainer.ImageName(), opts)
 	if err != nil {
-		// The container client sets the pull error's engine later, so this
-		// line logs the engine's own error. The container client also logs
-		// the pull failures returned here.
-		pullErr, isPullError := errors.AsType[*PullError](err)
-		if isPullError && cerrdefs.IsNotFound(pullErr.Err) {
-			clog.Debug().
-				Err(pullErr.Err).
-				Msg("Image not found in any registry - treating as up-to-date")
-
-			return false, sourceContainer.ImageID(), "", nil
-		}
-
 		return false, sourceContainer.ImageID(), "", err
 	}
 
@@ -816,7 +789,8 @@ func (c Client) pullLatestImage(
 //   - bool: True if the digests match.
 //   - string: The registry's digest for the tag.
 //   - error: [digest.ErrLocalOnlyImage] when the registry does not serve a
-//     local-only image, another non-nil error if the check fails, or nil.
+//     local-only image or [digest.ErrAccessDenied] when it denies access to an
+//     image it served before. Any other failed check returns another error.
 func (c Client) compareRegistryDigest(
 	ctx context.Context,
 	sourceContainer *container.Container,

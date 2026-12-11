@@ -127,6 +127,9 @@ var (
 	// that has no registry origin, so the image has no registry digest to
 	// compare.
 	ErrLocalOnlyImage = errors.New("image is local-only")
+	// ErrAccessDenied indicates that the registry denied access to an image
+	// that a repo digest shows the same repository served before.
+	ErrAccessDenied = errors.New("registry denied access to the image")
 	// errMissingImageInfo indicates the container lacks image metadata, preventing digest operations.
 	errMissingImageInfo = errors.New("container image info missing")
 	// errInvalidRegistryResponse indicates the registry's HEAD response lacks a digest or is malformed.
@@ -143,6 +146,10 @@ var (
 	// repository. It responded to the manifest request with a 401 whose
 	// challenge reports insufficient_scope.
 	errRepositoryDenied = errors.New("registry denied access to the repository")
+	// errManifestDenied indicates the registry answered a manifest request with
+	// 401 or 403, such as for rejected credentials. A refusal of the
+	// repository wraps it too.
+	errManifestDenied = errors.New("registry denied the manifest request")
 	// errFailedGetToken indicates a failure to obtain an authentication token from the registry.
 	errFailedGetToken = errors.New("failed to get token")
 	// errFailedBuildManifestURL indicates a failure to construct the manifest URL for the registry.
@@ -294,6 +301,43 @@ func isRefusedLocalImage(c *container.Container, err error) bool {
 	return true
 }
 
+// DigestForRepository returns the digest that the repo digests record for the
+// image's repository, or an empty string when they record none.
+//
+// It compares canonical repository names, so nginx matches
+// docker.io/library/nginx. It ignores any tag or digest on the image name.
+//
+// Parameters:
+//   - repoDigests: Repo digests, each in the form "name@sha256:...".
+//   - imageName: Image reference whose repository to look for.
+//
+// Returns:
+//   - string: The matching digest, such as "sha256:abc...", or empty.
+func DigestForRepository(repoDigests []string, imageName string) string {
+	namePart, _, _ := strings.Cut(imageName, "@")
+
+	ref, err := reference.ParseNormalizedNamed(namePart)
+	if err != nil {
+		return ""
+	}
+
+	repository := reference.TrimNamed(ref).Name()
+
+	for _, repoDigest := range repoDigests {
+		digestName, digest, found := strings.Cut(repoDigest, "@")
+		if !found || digest == "" {
+			continue
+		}
+
+		digestRef, err := reference.ParseNormalizedNamed(digestName)
+		if err == nil && reference.TrimNamed(digestRef).Name() == repository {
+			return digest
+		}
+	}
+
+	return ""
+}
+
 // repoPartHasRegistryHost reports whether a RepoDigest repository path starts
 // with a registry host.
 //
@@ -326,8 +370,9 @@ func repoPartHasRegistryHost(repoPart string) bool {
 // Returns:
 //   - bool: True if digests match (image is up-to-date), false otherwise.
 //   - string: Remote registry digest in "sha256:..." form (empty when unavailable).
-//   - error: [ErrLocalOnlyImage] when the image looks local-only, another
-//     non-nil error if the comparison fails, nil on success.
+//   - error: [ErrLocalOnlyImage] when the image looks local-only or
+//     [ErrAccessDenied] when the registry denies access to an image it served
+//     before. Any other failed comparison returns another error.
 func CompareDigestWithRemote(log *zerolog.Logger,
 	ctx context.Context,
 	c *container.Container,
@@ -406,6 +451,16 @@ func CompareDigestWithRemote(log *zerolog.Logger,
 				Msg("Registry refused the repository - treating as local image")
 
 			return false, "", ErrLocalOnlyImage
+		}
+
+		// A denial of an image the registry served before points to the
+		// credentials. A repo digest for the image's repository shows that the
+		// registry served it. On the containerd image store every tag has a
+		// repo digest, which makes a local retag under the registry's name
+		// count as served too.
+		if (errors.Is(err, errManifestDenied) || errors.Is(err, auth.ErrTokenDenied)) &&
+			DigestForRepository(c.ImageInfo().RepoDigests, c.ImageName()) != "" {
+			return false, "", fmt.Errorf("%w: %w", ErrAccessDenied, err)
 		}
 
 		return false, "", err
@@ -1312,7 +1367,20 @@ func handleManifestResponse(log *zerolog.Logger,
 				Fields(fields).
 				Msg("Registry denied access to the repository")
 
-			return manifestReply{}, fmt.Errorf("%w: status %s", errRepositoryDenied, resp.Status)
+			return manifestReply{}, fmt.Errorf("%w: %w: status %s", errRepositoryDenied, errManifestDenied, resp.Status)
+		}
+
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			log.Debug().
+				Fields(fields).
+				Msg("Registry denied the manifest request")
+
+			return manifestReply{}, fmt.Errorf(
+				"%w: %w: status %s",
+				errManifestDenied,
+				errInvalidRegistryResponse,
+				resp.Status,
+			)
 		}
 
 		log.Debug().

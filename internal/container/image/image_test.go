@@ -174,6 +174,34 @@ func unservedRegistry(t *testing.T, status int, header http.Header) *httpstub.Se
 	return server
 }
 
+// denyingTokenRegistry starts a stub registry whose token service denies the
+// token request for test/image with 403, as GHCR does for a repository the
+// request cannot read.
+//
+// Parameters:
+//   - t: Test that owns the registry.
+//
+// Returns:
+//   - *httpstub.Server: The registry.
+func denyingTokenRegistry(t *testing.T) *httpstub.Server {
+	t.Helper()
+
+	server := httpstub.New(t)
+	challenge := fmt.Sprintf(`Bearer realm="http://%s/token",service="denying",scope="repository:test/image:pull"`, server.Addr())
+	server.AppendHandlers(
+		httpstub.CombineHandlers(
+			httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v2/")),
+			httpstub.RespondWith(http.StatusUnauthorized, "", http.Header{"WWW-Authenticate": {challenge}}),
+		),
+		httpstub.CombineHandlers(
+			httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/token")),
+			httpstub.RespondWith(http.StatusForbidden, `{"errors":[{"code":"DENIED"}]}`, nil),
+		),
+	)
+
+	return server
+}
+
 // waitFor returns the value ch delivers within timeout, and fails the test when
 // none arrives.
 //
@@ -902,7 +930,10 @@ func TestImageClient_IsContainerStale_noPull(t *testing.T) {
 // new image's digest reported. A matching digest reports the running image as
 // current before any pull or local tag inspection. An image the engine cannot
 // find leaves the running one current, and any other failed pull returns the
-// engine's error.
+// engine's error. The engine reports a denied pull as not found, so after the
+// registry denied the digest check access to an image with repo digests, the
+// not-found pull returns the engine's error too, while a pull that succeeds
+// after such a denial reports the pulled image.
 // An image without repo digests is pulled when the registry has its tag. When
 // the registry does not serve the tag, the image is compared with its local
 // tag without a pull.
@@ -964,26 +995,49 @@ func TestImageClient_IsContainerStale_pull(t *testing.T) {
 	})
 
 	t.Run("the engine's pull fails", func(t *testing.T) {
+		// refusingRegistry returns the address of a registry that refuses
+		// the image's repository, which the digest check reports as a denial.
+		refusingRegistry := func(t *testing.T) string {
+			t.Helper()
+
+			response := unservedResponses["refused repository"]
+
+			return unservedRegistry(t, response.status, response.header).Addr()
+		}
+
+		// tokenDenyingRegistry returns the address of a registry whose token
+		// service denies the token request, as GHCR does.
+		tokenDenyingRegistry := func(t *testing.T) string {
+			t.Helper()
+
+			return denyingTokenRegistry(t).Addr()
+		}
+
 		tests := []struct {
-			name    string
-			pullErr error
-			wantErr bool
+			name string
+			// registry returns the address of the registry the digest check asks.
+			registry func(t *testing.T) string
+			pullErr  error
+			wantErr  bool
 		}{
-			{name: "the registry does not have the image", pullErr: cerrdefs.ErrNotFound.WithMessage("manifest unknown"), wantErr: false},
-			{name: "the registry does not answer", pullErr: errors.New("net/http: timeout awaiting response headers"), wantErr: true},
+			{name: "the registry does not have the image", registry: failingRegistry, pullErr: cerrdefs.ErrNotFound.WithMessage("manifest unknown"), wantErr: false},
+			{name: "the registry does not answer", registry: failingRegistry, pullErr: errors.New("net/http: timeout awaiting response headers"), wantErr: true},
+			{name: "the registry denies access to an image it served", registry: refusingRegistry, pullErr: cerrdefs.ErrNotFound.WithMessage("pull access denied"), wantErr: true},
+			{name: "the registry denies the token for an image it served", registry: tokenDenyingRegistry, pullErr: cerrdefs.ErrNotFound.WithMessage("pull access denied"), wantErr: true},
 		}
 
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				currentImageID := "sha256:" + containerfixture.RandomID()
-				image := failingRegistry(t) + "/app:latest"
+				repository := tt.registry(t) + "/test/image"
+				image := repository + ":latest"
 
 				api := newImageAPI(t)
 				api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).Return(nil, tt.pullErr).Once()
 
 				c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{TLSSkip: true}, ratelimit.New())
 
-				stale, latestID, _, err := c.IsContainerStale(t.Context(), runningImage(image, currentImageID, image+"@sha256:"+containerfixture.RandomID()), updateConfig.Policy{}, "")
+				stale, latestID, _, err := c.IsContainerStale(t.Context(), runningImage(image, currentImageID, repository+"@sha256:"+containerfixture.RandomID()), updateConfig.Policy{}, "")
 				assert.False(t, stale)
 				assert.Equal(t, container.ImageID(currentImageID), latestID)
 
@@ -994,6 +1048,29 @@ func TestImageClient_IsContainerStale_pull(t *testing.T) {
 				}
 			})
 		}
+	})
+
+	// The pull stays as the safety net when the digest check reports a denial.
+	t.Run("the pull succeeds after the registry denied the digest check", func(t *testing.T) {
+		t.Run("should report the pulled image", func(t *testing.T) {
+			currentImageID := "sha256:" + containerfixture.RandomID()
+			newImageID := "sha256:" + containerfixture.RandomID()
+			newDigest := "sha256:" + containerfixture.RandomID()
+			repository := denyingTokenRegistry(t).Addr() + "/test/image"
+			image := repository + ":latest"
+
+			api := newImageAPI(t)
+			api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).Return(pullResponse(t, nil), nil).Once()
+			api.EXPECT().ImageInspect(mock.Anything, image).Return(inspected(newImageID, repository+"@"+newDigest), nil).Once()
+
+			c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+
+			stale, latestID, latestDigest, err := c.IsContainerStale(t.Context(), runningImage(image, currentImageID, repository+"@sha256:"+containerfixture.RandomID()), updateConfig.Policy{}, "")
+			require.NoError(t, err)
+			assert.True(t, stale)
+			assert.Equal(t, newImageID, string(latestID))
+			assert.Equal(t, newDigest, latestDigest)
+		})
 	})
 
 	// A loaded image has no repo digests, so no registry digest can match it.

@@ -24,13 +24,30 @@ import (
 
 // Errors for authentication operations.
 var (
-	errFailedCreateBearerRequest     = errors.New("failed to create bearer token request")
-	errFailedConstructBearerAuthURL  = errors.New("failed to construct bearer auth url")
-	errFailedExecuteBearerRequest    = errors.New("failed to execute bearer token request")
+	// ErrTokenDenied indicates that the token service answered the token
+	// request with 401 or 403, such as for rejected credentials.
+	ErrTokenDenied = errors.New("registry denied the token request")
+	// errFailedCreateBearerRequest indicates a failure to build the token
+	// request.
+	errFailedCreateBearerRequest = errors.New("failed to create bearer token request")
+	// errFailedConstructBearerAuthURL indicates a failure to build the token
+	// request's URL from the challenge.
+	errFailedConstructBearerAuthURL = errors.New("failed to construct bearer auth url")
+	// errFailedExecuteBearerRequest indicates that the token request failed
+	// to send or received a status other than success.
+	errFailedExecuteBearerRequest = errors.New("failed to execute bearer token request")
+	// errFailedUnmarshalBearerResponse indicates that the token response is
+	// not valid JSON.
 	errFailedUnmarshalBearerResponse = errors.New("failed to unmarshal bearer token response")
-	errFailedDecodeResponse          = errors.New("failed to decode response")
-	errFailedParseImageName          = errors.New("failed to parse image name")
-	errInvalidRealmURL               = errors.New("invalid realm URL in challenge header")
+	// errFailedDecodeResponse indicates that the token request gave no usable
+	// token, such as when the response body is unreadable or empty.
+	errFailedDecodeResponse = errors.New("failed to decode response")
+	// errFailedParseImageName indicates that the image name is not a valid
+	// reference.
+	errFailedParseImageName = errors.New("failed to parse image name")
+	// errInvalidRealmURL indicates that the challenge's realm is not a usable
+	// token service URL.
+	errInvalidRealmURL = errors.New("invalid realm URL in challenge header")
 )
 
 // Default token TTL when the registry does not provide expires_in.
@@ -394,6 +411,7 @@ func performBearerTokenFetch(log *zerolog.Logger,
 		return "", time.Time{}, err
 	}
 
+	// Attach the credentials, if any, for access to private repositories.
 	addBasicAuth(log, r, imageName, registryAuth, settings)
 	log.Debug().
 		Str("url", r.URL.String()).
@@ -412,11 +430,23 @@ func performBearerTokenFetch(log *zerolog.Logger,
 	defer authResponse.Body.Close()
 
 	// Reject non-success responses before reading the body to avoid
-	// attempting to parse error pages as bearer token JSON.
+	// attempting to parse error pages as bearer token JSON. A 429 becomes a
+	// rate-limit error with the registry's retry hint.
 	if authResponse.StatusCode == http.StatusTooManyRequests {
 		body := ratelimit.ReadBody(authResponse, ratelimit.DefaultBodyLimit)
 
 		return "", time.Time{}, ratelimit.FromResponse(authResponse, body)
+	}
+
+	// A 401 or 403 means the token service rejected the credentials or the
+	// requested scope.
+	if authResponse.StatusCode == http.StatusUnauthorized || authResponse.StatusCode == http.StatusForbidden {
+		return "", time.Time{}, fmt.Errorf(
+			"%w: %w: status %s",
+			errFailedExecuteBearerRequest,
+			ErrTokenDenied,
+			authResponse.Status,
+		)
 	}
 
 	if authResponse.StatusCode < http.StatusOK || authResponse.StatusCode >= http.StatusMultipleChoices {
@@ -427,6 +457,7 @@ func performBearerTokenFetch(log *zerolog.Logger,
 		)
 	}
 
+	// Read the token and its expiry from the JSON body.
 	token, expiresAt, err := readBearerTokenWithExpiry(log,
 		authResponse.Body,
 		imageName,
@@ -435,6 +466,7 @@ func performBearerTokenFetch(log *zerolog.Logger,
 		return "", time.Time{}, err
 	}
 
+	// A successful response without a token cannot authorize a request.
 	if token == "" {
 		log.Debug().
 			Str("image", imageName).
