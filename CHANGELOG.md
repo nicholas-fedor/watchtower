@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/moby/buildkit to v0.35.2 by @renovate[bot] in [#4286](https://github.com/nicholas-fedor/watchtower/pull/4286)
+- Update golang.org/x/exp digest to b1bff2a by @renovate[bot] in [#4285](https://github.com/nicholas-fedor/watchtower/pull/4285)
 - Update module golang.org/x/tools to v0.54.0 by @renovate[bot] in [#4281](https://github.com/nicholas-fedor/watchtower/pull/4281)
 - Update module golang.org/x/text to v0.45.0 by @renovate[bot] in [#4280](https://github.com/nicholas-fedor/watchtower/pull/4280)
 - Update module go.opentelemetry.io/proto/slim/otlp to v1.12.0 by @renovate[bot] in [#4277](https://github.com/nicholas-fedor/watchtower/pull/4277)
