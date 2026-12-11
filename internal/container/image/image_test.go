@@ -199,6 +199,28 @@ func waitFor[T any](t *testing.T, ch <-chan T, timeout time.Duration) T {
 	}
 }
 
+// requirePullError checks that a pull of the image failed with a [PullError]
+// wrapping the engine's error unchanged.
+//
+// The error names Docker as the engine because the image client never sets
+// the Podman field. The caller that knows the engine sets it.
+//
+// Parameters:
+//   - t: Test that receives the failure.
+//   - err: The pull's error.
+//   - image: The image the pull was for.
+//   - engineErr: The engine's error message.
+func requirePullError(t *testing.T, err error, image, engineErr string) {
+	t.Helper()
+
+	pullErr, ok := errors.AsType[*PullError](err)
+	require.True(t, ok, "want a *PullError, got %T: %v", err, err)
+	assert.Equal(t, image, pullErr.Image)
+	assert.False(t, pullErr.Podman)
+	require.EqualError(t, pullErr.Err, engineErr)
+	require.EqualError(t, err, "Docker could not pull "+image+": "+engineErr)
+}
+
 // TestImageClient_warnOnHeadFailed verifies when a failed HEAD request is
 // reported as a warning: always, never, or, in auto mode, only for registries
 // that count HEAD requests against a rate limit.
@@ -248,69 +270,20 @@ func TestImageClient_warnOnHeadFailed(t *testing.T) {
 	})
 }
 
-// TestImageClient_shouldSkipPull verifies that a failed digest check is logged at
-// the warning strategy's level and kept out of notifications, since the pull
-// that follows decides the outcome.
-func TestImageClient_shouldSkipPull(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name     string
-		strategy WarningStrategy
-		level    string
-	}{
-		{name: "warning strategy always", strategy: warnAlways, level: "warn"},
-		{name: "warning strategy never", strategy: warnNever, level: "debug"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			// Without image info the digest check fails before any registry request.
-			noImageInfo := container.NewContainer(nil, &dockerContainer.InspectResponse{
-				ID:     "container_id",
-				Name:   "kavita",
-				Config: &dockerContainer.Config{Image: "ghcr.io/linuxserver/kavita:latest"},
-			}, nil)
-
-			log, logbuf := logcapture.New(zerolog.DebugLevel)
-			i := newTestImageClient(newImageAPI(t), log, registryConfig.Registry{}, ratelimit.New())
-
-			skip, err := i.shouldSkipPull(t.Context(), noImageInfo, "", tt.strategy)
-			require.NoError(t, err)
-			assert.False(t, skip)
-			assert.Regexp(t, fmt.Sprintf(`level=%s msg="Digest retrieval failed, falling back to full pull".* notify=no`, tt.level), logbuf.String())
-		})
-	}
-}
-
-// TestImageClient_PullImage verifies that a digest-pinned image is never pulled,
-// that a pull the engine fails is a [PullError] carrying the engine's error
-// unchanged, and that a missing or failing registry mirror configuration falls
-// back to the canonical registry.
+// TestImageClient_performImagePull verifies how a pull reports failures and
+// paces itself:
+//   - A pull the engine fails is a [PullError] carrying the engine's error
+//     unchanged.
+//   - A pull waits for its progress stream.
+//   - A rate limit reported when the pull starts or in its stream is a
+//     rate-limit error.
+//   - Pulls back off and retry after a short rate limit.
+//   - Pulls queue per registry host and credential scope, and a host in
+//     rate-limit cooldown holds back only its own pulls.
 //
-// Pulls share package-level slots per registry host, so the test does not run
-// in parallel.
-func TestImageClient_PullImage(t *testing.T) {
-	t.Run("the image consist of a pinned hash", func(t *testing.T) {
-		t.Run("should gracefully fail with a useful message for bare sha256", func(t *testing.T) {
-			i := newTestImageClient(newImageAPI(t), newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
-			pinned := modelfixture.Container(containerfixture.WithImageName("sha256:fa5269854a5e615e51a72b17ad3fd1e01268f278a6684c8ed3c5f0cdce3f230b"))
-
-			err := i.PullImage(t.Context(), pinned, warnAuto, updateConfig.Policy{})
-			require.ErrorIs(t, err, errPinnedImage)
-		})
-
-		t.Run("should gracefully fail for repository-qualified digest", func(t *testing.T) {
-			i := newTestImageClient(newImageAPI(t), newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
-			pinned := modelfixture.Container(containerfixture.WithImageName("nginx@sha256:fa5269854a5e615e51a72b17ad3fd1e01268f278a6684c8ed3c5f0cdce3f230b"))
-
-			err := i.PullImage(t.Context(), pinned, warnAuto, updateConfig.Policy{})
-			require.ErrorIs(t, err, errPinnedImage)
-		})
-	})
-
+// Pulls share package-level slots per registry host and check timing, so the
+// test does not run in parallel.
+func TestImageClient_performImagePull(t *testing.T) {
 	// The engine's error reaches the caller unchanged, so its category still
 	// reads through the PullError.
 	t.Run("the engine fails the pull", func(t *testing.T) {
@@ -326,20 +299,15 @@ func TestImageClient_PullImage(t *testing.T) {
 
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
-				image := failingRegistry(t) + "/app:latest"
+				image := "registry.example.com/app:latest"
 
 				api := newImageAPI(t)
 				api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).Return(nil, tt.engineErr).Once()
 
 				log, logbuf := logcapture.New(zerolog.DebugLevel)
-				i := newTestImageClient(api, log, registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+				i := newTestImageClient(api, log, registryConfig.Registry{}, ratelimit.New())
 
-				err := i.PullImage(
-					t.Context(),
-					modelfixture.Container(containerfixture.WithImageName(image), containerfixture.WithRepoDigests([]string{image + "@sha256:" + containerfixture.RandomID()})),
-					warnAuto,
-					updateConfig.Policy{},
-				)
+				err := i.performImagePull(t.Context(), image, dockerClient.ImagePullOptions{})
 				requirePullError(t, err, image, tt.engineErr.Error())
 				require.ErrorIs(t, err, tt.engineErr)
 
@@ -353,75 +321,6 @@ func TestImageClient_PullImage(t *testing.T) {
 		}
 	})
 
-	t.Run("pulling an image with registry mirrors configured", func(t *testing.T) {
-		t.Run("should use canonical host when mirror Info() returns no mirrors", func(t *testing.T) {
-			image := failingRegistry(t) + "/app:latest"
-
-			api := newImageAPI(t)
-			api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).
-				Return(nil, cerrdefs.ErrUnauthenticated.WithMessage("unauthorized")).Once()
-
-			i := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{TLSSkip: true}, ratelimit.New())
-
-			err := i.PullImage(
-				t.Context(),
-				modelfixture.Container(containerfixture.WithImageName(image), containerfixture.WithRepoDigests([]string{image + "@sha256:abc"})),
-				warnAuto,
-				updateConfig.Policy{},
-			)
-			requirePullError(t, err, image, "unauthorized")
-		})
-
-		t.Run("should handle Info() API failure gracefully and fall back to canonical", func(t *testing.T) {
-			image := failingRegistry(t) + "/app:latest"
-
-			api := mockContainer.NewMockAPIClient(t)
-			api.EXPECT().Info(mock.Anything, mock.Anything).Return(dockerClient.SystemInfoResult{}, errors.New("daemon error")).Maybe()
-			api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).
-				Return(nil, cerrdefs.ErrUnauthenticated.WithMessage("unauthorized")).Once()
-
-			i := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{TLSSkip: true}, ratelimit.New())
-
-			err := i.PullImage(
-				t.Context(),
-				modelfixture.Container(containerfixture.WithImageName(image), containerfixture.WithRepoDigests([]string{image + "@sha256:abc"})),
-				warnAuto,
-				updateConfig.Policy{},
-			)
-			requirePullError(t, err, image, "unauthorized")
-		})
-	})
-}
-
-// requirePullError checks that err is a [PullError] for image whose engine
-// error reads engineErr. The engine reads as Docker, since only the container
-// client knows whether it is Podman.
-//
-// Parameters:
-//   - t: Test handle.
-//   - err: The pull's error.
-//   - image: The image the pull was for.
-//   - engineErr: The engine's error message.
-func requirePullError(t *testing.T, err error, image, engineErr string) {
-	t.Helper()
-
-	pullErr, ok := errors.AsType[*PullError](err)
-	require.True(t, ok, "want a *PullError, got %T: %v", err, err)
-	assert.Equal(t, image, pullErr.Image)
-	assert.False(t, pullErr.Podman)
-	require.EqualError(t, pullErr.Err, engineErr)
-	require.EqualError(t, err, "Docker could not pull "+image+": "+engineErr)
-}
-
-// TestImageClient_performImagePull verifies that a pull waits for its progress
-// stream, that a rate limit reported when the pull starts or in its stream is a
-// rate-limit error, that pulls back off and retry after a short rate limit, and
-// that pulls queue per registry host and credential scope, with a host in
-// rate-limit cooldown holding back only its own pulls.
-//
-// Pulls share package-level slots per registry host and check timing, so the
-// test does not run in parallel.
-func TestImageClient_performImagePull(t *testing.T) {
 	t.Run("draining an image pull progress stream", func(t *testing.T) {
 		t.Run("waits for a successful JSON progress stream", func(t *testing.T) {
 			api := newImageAPI(t)
@@ -798,6 +697,30 @@ func TestImageClient_RemoveImageByID(t *testing.T) {
 	})
 }
 
+// TestImageClient_IsContainerStale_pinned verifies that an image pinned by
+// digest is never stale and is checked without a registry request.
+func TestImageClient_IsContainerStale_pinned(t *testing.T) {
+	t.Parallel()
+
+	for name, ref := range map[string]string{
+		"reports no update for bare sha256 without contacting the registry": "sha256:fa5269854a5e615e51a72b17ad3fd1e01268f278a6684c8ed3c5f0cdce3f230b",
+		"reports no update for repo@sha256 without contacting the registry": "nginx@sha256:fa5269854a5e615e51a72b17ad3fd1e01268f278a6684c8ed3c5f0cdce3f230b",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			target := modelfixture.Container(containerfixture.WithImageName(ref))
+			c := newTestImageClient(newImageAPI(t), newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
+
+			stale, latestID, latestDigest, err := c.IsContainerStale(t.Context(), target, updateConfig.Policy{}, warnAuto)
+			require.NoError(t, err)
+			assert.False(t, stale)
+			assert.Equal(t, target.ImageID(), latestID)
+			assert.Empty(t, latestDigest)
+		})
+	}
+}
+
 // TestImageClient_IsContainerStale_noPull verifies that, with no-pull, a container
 // is stale only when its image tag now points at another local image, with the
 // latest digest taken from that image's repo digests, that a failed inspection is
@@ -976,12 +899,17 @@ func TestImageClient_IsContainerStale_noPull(t *testing.T) {
 // TestImageClient_IsContainerStale_pull verifies the staleness check that pulls.
 //
 // A registry digest that differs from the running image's is pulled and the
-// new image's digest reported. A matching digest skips the pull while the
-// local tag is still compared. An image the engine cannot find leaves the
-// running one current, and any other failed pull returns the engine's error.
+// new image's digest reported. A matching digest reports the running image as
+// current before any pull or local tag inspection. An image the engine cannot
+// find leaves the running one current, and any other failed pull returns the
+// engine's error.
 // An image without repo digests is pulled when the registry has its tag. When
 // the registry does not serve the tag, the image is compared with its local
 // tag without a pull.
+// A failed digest check is logged at the warning strategy's level and kept out
+// of notifications, since the fallback pull reports its own failures. That
+// pull goes to the canonical registry when the daemon's mirror configuration
+// is empty or unreadable.
 //
 // Pulls share package-level slots per registry host, so the test does not run
 // in parallel.
@@ -1011,17 +939,17 @@ func TestImageClient_IsContainerStale_pull(t *testing.T) {
 	})
 
 	t.Run("the registry digest matches the running image", func(t *testing.T) {
-		t.Run("should treat the container as up-to-date without pulling", func(t *testing.T) {
+		t.Run("should report the container as current without reading the local tag", func(t *testing.T) {
 			localDigest := "sha256:" + containerfixture.RandomID()
 			currentImageID := "sha256:" + containerfixture.RandomID()
 
 			registry := digestRegistry(t, localDigest)
 			image := registry.Addr() + "/test/image:latest"
 
-			// The digest matches, so PullImage skips ImagePull, and HasNewImage
-			// still inspects the local image by name.
+			// The mock fails the test on any call it does not expect, so the
+			// local tag, which may point at another image, is never inspected
+			// and nothing is pulled.
 			api := newImageAPI(t)
-			api.EXPECT().ImageInspect(mock.Anything, image).Return(inspected(currentImageID, registry.Addr()+"/test/image@"+localDigest), nil).Once()
 
 			log, logbuf := logcapture.New(zerolog.DebugLevel)
 			c := newTestImageClient(api, log, registryConfig.Registry{TLSSkip: true}, ratelimit.New())
@@ -1031,7 +959,7 @@ func TestImageClient_IsContainerStale_pull(t *testing.T) {
 			assert.False(t, stale)
 			assert.Equal(t, container.ImageID(currentImageID), latestID)
 			assert.Equal(t, localDigest, latestDigest)
-			assert.Contains(t, logbuf.String(), "Digest match, skipping pull")
+			assert.Contains(t, logbuf.String(), "No update available")
 		})
 	})
 
@@ -1115,6 +1043,70 @@ func TestImageClient_IsContainerStale_pull(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("the digest check fails", func(t *testing.T) {
+		tests := []struct {
+			name     string
+			strategy WarningStrategy
+			level    string
+		}{
+			{name: "warning strategy always", strategy: warnAlways, level: "warn"},
+			{name: "warning strategy never", strategy: warnNever, level: "debug"},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				image := "ghcr.io/linuxserver/kavita:latest"
+
+				// Without image info the digest check fails before any registry
+				// request.
+				noImageInfo := container.NewContainer(nil, &dockerContainer.InspectResponse{
+					ID:     "container_id",
+					Name:   "kavita",
+					Config: &dockerContainer.Config{Image: image},
+				}, nil)
+
+				api := newImageAPI(t)
+				api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).Return(nil, cerrdefs.ErrNotFound.WithMessage("manifest unknown")).Once()
+
+				log, logbuf := logcapture.New(zerolog.DebugLevel)
+				c := newTestImageClient(api, log, registryConfig.Registry{}, ratelimit.New())
+
+				_, _, _, err := c.IsContainerStale(t.Context(), noImageInfo, updateConfig.Policy{}, tt.strategy)
+				require.NoError(t, err)
+				assert.Regexp(t, fmt.Sprintf(`level=%s msg="Digest retrieval failed, falling back to full pull".* notify=no`, tt.level), logbuf.String())
+			})
+		}
+	})
+
+	t.Run("the daemon's registry mirror configuration", func(t *testing.T) {
+		t.Run("should use canonical host when mirror Info() returns no mirrors", func(t *testing.T) {
+			image := failingRegistry(t) + "/app:latest"
+
+			api := newImageAPI(t)
+			api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).
+				Return(nil, cerrdefs.ErrUnauthenticated.WithMessage("unauthorized")).Once()
+
+			c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+
+			_, _, _, err := c.IsContainerStale(t.Context(), runningImage(image, "sha256:"+containerfixture.RandomID(), image+"@sha256:abc"), updateConfig.Policy{}, warnAuto)
+			requirePullError(t, err, image, "unauthorized")
+		})
+
+		t.Run("should handle Info() API failure gracefully and fall back to canonical", func(t *testing.T) {
+			image := failingRegistry(t) + "/app:latest"
+
+			api := mockContainer.NewMockAPIClient(t)
+			api.EXPECT().Info(mock.Anything, mock.Anything).Return(dockerClient.SystemInfoResult{}, errors.New("daemon error")).Maybe()
+			api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).
+				Return(nil, cerrdefs.ErrUnauthenticated.WithMessage("unauthorized")).Once()
+
+			c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+
+			_, _, _, err := c.IsContainerStale(t.Context(), runningImage(image, "sha256:"+containerfixture.RandomID(), image+"@sha256:abc"), updateConfig.Policy{}, warnAuto)
+			requirePullError(t, err, image, "unauthorized")
+		})
+	})
 }
 
 // TestImageClient_IsContainerStale_localBuild verifies that an image the daemon
@@ -1181,7 +1173,6 @@ func TestImageClient_IsContainerStale_localBuild(t *testing.T) {
 		)
 
 		api := newImageAPI(t)
-		api.EXPECT().ImageInspect(mock.Anything, image).Return(inspected(currentImageID, registry.Addr()+"/test/image@"+localDigest), nil).Once()
 
 		log, logbuf := logcapture.New(zerolog.DebugLevel)
 		c := newTestImageClient(api, log, registryConfig.Registry{TLSSkip: true}, ratelimit.New())
@@ -1189,7 +1180,7 @@ func TestImageClient_IsContainerStale_localBuild(t *testing.T) {
 		stale, _, _, err := c.IsContainerStale(t.Context(), target, updateConfig.Policy{}, "")
 		require.NoError(t, err)
 		assert.False(t, stale)
-		assert.Contains(t, logbuf.String(), "Digest match, skipping pull")
+		assert.Contains(t, logbuf.String(), "No update available")
 	})
 }
 

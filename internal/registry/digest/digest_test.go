@@ -672,10 +672,11 @@ func TestFormatDigest(t *testing.T) {
 	}
 }
 
-// TestCompareDigest verifies digest comparison for containers without image
-// info, images without repo digests, and anonymous registries that answer the
-// HEAD request or only a GET request.
-func TestCompareDigest(t *testing.T) {
+// TestCompareDigestWithRemote_match verifies digest comparison against
+// anonymous registries that answer the HEAD request or only a GET request.
+// It also covers containers without image info and images without repo
+// digests.
+func TestCompareDigestWithRemote_match(t *testing.T) {
 	t.Parallel()
 
 	const (
@@ -766,7 +767,7 @@ func TestCompareDigest(t *testing.T) {
 				server.AppendHandlers(tt.handlers(t)...)
 			}
 
-			got, err := CompareDigest(newTestLogger(t), context.Background(),
+			got, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
 				tt.container, "", registryConfig.Registry{}, ratelimit.New(), server.URL())
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
@@ -779,9 +780,10 @@ func TestCompareDigest(t *testing.T) {
 	}
 }
 
-// TestCompareDigest_StubRegistry verifies digest comparison against a plain HTTP
-// registry, from the /v2/ challenge through the manifest HEAD request.
-func TestCompareDigest_StubRegistry(t *testing.T) {
+// TestCompareDigestWithRemote_stubRegistry verifies digest comparison against
+// a plain HTTP registry, from the /v2/ challenge through the manifest HEAD
+// request.
+func TestCompareDigestWithRemote_stubRegistry(t *testing.T) {
 	t.Parallel()
 
 	const manifestPath = "/v2/test/image/manifests/latest"
@@ -970,7 +972,7 @@ func TestCompareDigest_StubRegistry(t *testing.T) {
 
 			c := newRegistryContainer(server.Addr()+"/test/image:latest", testRepoDigest)
 
-			got, err := CompareDigest(newTestLogger(t), context.Background(),
+			got, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
 				c, "token", registryConfig.Registry{TLSSkip: true}, ratelimit.New())
 			if tt.errContains != "" {
 				require.ErrorContains(t, err, tt.errContains)
@@ -987,12 +989,12 @@ func TestCompareDigest_StubRegistry(t *testing.T) {
 	}
 }
 
-// TestCompareDigest_HashesManifestWithoutDigestHeader verifies that when a
-// registry sends no digest on HEAD or GET, the comparison uses the sha256 of
-// the manifest list it serves, so an image pulled from that list matches. A
-// HEAD response whose digest header is missing or has no hash triggers the GET
-// fallback.
-func TestCompareDigest_HashesManifestWithoutDigestHeader(t *testing.T) {
+// TestCompareDigestWithRemote_hashesManifestWithoutDigestHeader verifies that
+// when a registry doesn't send a digest on HEAD or GET, the comparison uses the
+// sha256 of the manifest list it serves, so an image pulled from that list
+// matches. A HEAD response whose digest header is missing or has no hash
+// triggers the GET fallback.
+func TestCompareDigestWithRemote_hashesManifestWithoutDigestHeader(t *testing.T) {
 	t.Parallel()
 
 	const manifestPath = "/v2/test/image/manifests/latest"
@@ -1281,10 +1283,10 @@ func TestDigestLookup_fetch_redirectHostFailure(t *testing.T) {
 	}
 }
 
-// TestCompareDigest_RedirectedChallenge verifies that when the registry
-// redirects the /v2/ challenge to another host, the digest is compared with a
-// HEAD request to that host.
-func TestCompareDigest_RedirectedChallenge(t *testing.T) {
+// TestCompareDigestWithRemote_redirectedChallenge verifies that when the
+// registry redirects the /v2/ challenge to another host, the comparison sends
+// its HEAD request to that host.
+func TestCompareDigestWithRemote_redirectedChallenge(t *testing.T) {
 	t.Parallel()
 
 	server := httpstub.New(t)
@@ -1304,7 +1306,7 @@ func TestCompareDigest_RedirectedChallenge(t *testing.T) {
 
 	c := newRegistryContainer(server.Addr()+"/test/image:latest", testRepoDigest)
 
-	got, err := CompareDigest(newTestLogger(t), context.Background(),
+	got, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
 		c, "token", registryConfig.Registry{TLSSkip: true}, ratelimit.New())
 	require.NoError(t, err)
 	assert.True(t, got)
@@ -1839,7 +1841,7 @@ func TestTokenService_SeparatesTestsSharingATokenURL(t *testing.T) {
 
 			c := newRegistryContainer(registry.Addr()+"/test/image:latest", testRepoDigest)
 
-			match, err := CompareDigest(newTestLogger(t), context.Background(),
+			match, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
 				c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New())
 			require.NoError(t, err)
 			assert.True(t, match)

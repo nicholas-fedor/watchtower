@@ -692,8 +692,8 @@ func checkContainerStaleness(
 	}
 
 	// For fresh containers, set newestImage to current image ID for proper categorization.
-	// (The cooldown decision happens in the image client's PullImage, after the
-	// digest staleness check and before any layer is pulled.)
+	// The image client applies the cooldown after the registry digest check
+	// and before any layer is pulled.
 	if !result.stale {
 		result.newestImage = sourceContainer.ImageID()
 	}

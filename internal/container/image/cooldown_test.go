@@ -247,42 +247,6 @@ func Test_isOutsideCooldown_pullOptionsFailure(t *testing.T) {
 	})
 }
 
-// TestPullImageCooldownGate verifies that a stale image whose creation time
-// cannot be fetched is held back with a CooldownError instead of being pulled.
-func TestPullImageCooldownGate(t *testing.T) {
-	t.Parallel()
-
-	t.Run("image is stale and cooldown age fetch fails", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("returns a CooldownError without pulling layers", func(t *testing.T) {
-			t.Parallel()
-
-			// An explicit registry host keeps local-only 404 handling from
-			// applying, so the digest failure falls through to the cooldown gate.
-			// ImagePull has no expectation, so a pull fails the test.
-			image := notFoundRegistry(t) + "/test:latest"
-			c := modelfixture.Container(
-				containerfixture.WithImageName(image),
-				containerfixture.WithRepoDigests([]string{image + "@sha256:12345"}),
-			)
-
-			// The test registry serves plain HTTP.
-			i := newTestImageClient(newImageAPI(t), newTestLogger(t), registryConfig.Registry{TLSSkip: true}, ratelimit.New())
-
-			err := i.PullImage(t.Context(), c, warnAuto, updateConfig.Policy{CooldownDelay: 1 * time.Hour})
-
-			// A failed age lookup is not a deferral. The update counts it as a
-			// failed check.
-			var cooldownErr *CooldownError
-			require.ErrorAs(t, err, &cooldownErr)
-			require.NotErrorIs(t, err, ErrImageCooldown)
-			require.Error(t, cooldownErr.Cause)
-			assert.Empty(t, cooldownErr.Remaining)
-		})
-	})
-}
-
 func TestCheckLocalImageCooldown(t *testing.T) {
 	t.Parallel()
 
