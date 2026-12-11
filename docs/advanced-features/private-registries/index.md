@@ -6,6 +6,8 @@ In many cases, accessing a private registry requires a valid username and passwo
 In order to operate in such an environment, Watchtower needs to know the credentials to access the registry.
 The credentials can be provided to Watchtower in a configuration file called `config.json`.
 
+Watchtower reports a failed pull for the container when the registry later denies access to an image that came from it. Expired credentials can cause this. Docker Hub also denies access to a repository that no longer exists.
+
 There are two ways to generate this configuration file:
 
 1. The configuration file can be created manually.

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/distribution/reference"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -191,6 +192,54 @@ func FuzzDigestsMatch(f *testing.F) {
 	})
 }
 
+// FuzzDigestForRepository checks that the digest found for an image name is
+// either nothing or the digest part of a repo digest. A repo digest for the
+// image's own repository always matches, whatever tag or digest follows the
+// name, and wins when it comes first in the list. An entry without an @
+// separator never changes the result.
+//
+// The seeds pair short Docker Hub names, names with a registry port, a tag and
+// a digest, and uppercase, empty and malformed names with matching, other and
+// malformed repo digests.
+func FuzzDigestForRepository(f *testing.F) {
+	f.Add("nginx:latest", "docker.io/library/nginx@sha256:abc123")
+	f.Add("docker.io/library/nginx", "nginx@sha256:abc123")
+	f.Add("ghcr.io/owner/app:1.0@sha256:def456", "ghcr.io/owner/app@sha256:abc123")
+	f.Add("registry.example.com:5000/org/app:tag", "registry.example.com:5000/org/app@sha256:abc123")
+	f.Add("owner/app:latest", "busybox@sha256:abc123")
+	f.Add("Owner/App:latest", "owner/app@sha256:abc123")
+	f.Add("", "nginx@sha256:abc123")
+	f.Add("nginx:latest", "nginx@")
+	f.Add("nginx:latest", "no-separator")
+	f.Add("@sha256:abc", "@sha256:abc")
+
+	const ownDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+
+	f.Fuzz(func(t *testing.T, imageName, repoDigest string) {
+		got := DigestForRepository([]string{repoDigest}, imageName)
+		if got != "" {
+			_, part, _ := strings.Cut(repoDigest, "@")
+			assert.Equal(t, part, got)
+		}
+
+		assert.Equal(t, got, DigestForRepository([]string{"no-separator", repoDigest}, imageName),
+			"an entry without @ changed the result")
+
+		namePart, _, _ := strings.Cut(imageName, "@")
+
+		ref, err := reference.ParseNormalizedNamed(namePart)
+		if err != nil {
+			assert.Empty(t, got, "an unparseable image name matched")
+
+			return
+		}
+
+		own := reference.TrimNamed(ref).String() + "@" + ownDigest
+		assert.Equal(t, ownDigest, DigestForRepository([]string{own, repoDigest}, imageName),
+			"the image's own repository %q did not match first", own)
+	})
+}
+
 // FuzzBuildManifestURLForImage checks that a manifest URL built for an image
 // reference is a /v2/ manifest URL on the registry's host with the scheme the
 // TLS setting selects, that the URL parses back to the host it was built with,
@@ -268,7 +317,7 @@ func FuzzBuildManifestURLForImage(f *testing.F) {
 //   - HEAD and GET successes with digest headers and JSON bodies
 //   - redirects with valid and invalid locations
 //   - missing and malformed digests
-//   - 401, 404, 429 and 500 statuses, with refused and rejected-token challenges
+//   - 401, 403, 404, 429 and 500 statuses, with refused and rejected-token challenges
 //   - redirected and original hosts
 func FuzzHandleManifestResponse(f *testing.F) {
 	f.Add(200, "HEAD", "example.com", "example.com",
@@ -289,6 +338,8 @@ func FuzzHandleManifestResponse(f *testing.F) {
 	f.Add(429, "GET", "example.com", "example.com", "", false)
 	f.Add(401, "HEAD", "example.com", "example.com", `Bearer realm="https://auth.example.com/token",error="insufficient_scope"`, false)
 	f.Add(401, "GET", "example.com", "example.com", `Bearer realm="https://auth.example.com/token",error="invalid_token"`, false)
+	f.Add(403, "GET", "example.com", "example.com", "", false)
+	f.Add(403, "HEAD", "example.com", "example.com", "", false)
 
 	f.Fuzz(func(
 		t *testing.T,
@@ -341,10 +392,24 @@ func FuzzHandleManifestResponse(f *testing.F) {
 				assert.Equal(t, http.MethodHead, method, "a GET response asked for the GET fallback")
 			}
 
-			// Only a 401 whose challenge refuses the scope is a refusal.
+			// Only a 401 whose challenge refuses the scope is a refusal, and
+			// every refusal is a denied manifest request.
 			if errors.Is(err, errRepositoryDenied) {
 				assert.Equal(t, http.StatusUnauthorized, statusCode)
 				assert.True(t, auth.IsRepositoryRefusal(resp), "a refusal without insufficient_scope")
+				assert.ErrorIs(t, err, errManifestDenied)
+			}
+
+			// Only a 401 or 403 denies the manifest request.
+			if errors.Is(err, errManifestDenied) {
+				assert.Contains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, statusCode)
+			}
+
+			// A 401 or 403 answer to a GET request without a retry URL is a
+			// denied manifest request.
+			if method == http.MethodGet &&
+				(statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden) {
+				require.ErrorIs(t, err, errManifestDenied)
 			}
 
 			assert.Equal(t, manifestReply{}, reply)

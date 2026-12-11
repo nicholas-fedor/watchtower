@@ -935,7 +935,7 @@ func Test_performBearerTokenFetch_sendsBasicAuth(t *testing.T) {
 
 // Test_performBearerTokenFetch verifies that a token is read from a successful
 // token response, and that a failed request or an error status is an error, a
-// 429 a rate-limit error.
+// 429 a rate-limit error. Only a 401 or 403 reports the token as denied.
 func Test_performBearerTokenFetch(t *testing.T) {
 	t.Parallel()
 
@@ -945,6 +945,7 @@ func Test_performBearerTokenFetch(t *testing.T) {
 		doErr    error
 		want     string
 		wantErr  error
+		denied   bool
 	}{
 		{
 			name:     "successful token fetch",
@@ -963,6 +964,16 @@ func Test_performBearerTokenFetch(t *testing.T) {
 				Body:       io.NopCloser(strings.NewReader(`{"error":"invalid credentials"}`)),
 			},
 			wantErr: errFailedExecuteBearerRequest,
+			denied:  true,
+		},
+		{
+			name: "403 Forbidden returns error",
+			response: &http.Response{
+				StatusCode: http.StatusForbidden,
+				Body:       io.NopCloser(strings.NewReader(`{"errors":[{"code":"DENIED","message":"requested access to the resource is denied"}]}`)),
+			},
+			wantErr: errFailedExecuteBearerRequest,
+			denied:  true,
 		},
 		{
 			name: "429 Too Many Requests returns error",
@@ -992,6 +1003,12 @@ func Test_performBearerTokenFetch(t *testing.T) {
 			got, _, err := performBearerTokenFetch(newTestLogger(t), t.Context(), mustParseURL("https://test.com/token?service=test.com"), "test/image", "", client, registryConfig.Registry{})
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
+
+				if tt.denied {
+					require.ErrorIs(t, err, ErrTokenDenied)
+				} else {
+					require.NotErrorIs(t, err, ErrTokenDenied)
+				}
 
 				return
 			}

@@ -2175,7 +2175,9 @@ func TestCompareDigestWithRemote_unservedImageWithoutRepoDigests(t *testing.T) {
 //
 // The next check probes the image again. A 404 means the repository exists
 // without the tag. A 401 for a token the registry does not accept, such as an
-// expired one, says nothing about the repository.
+// expired one, says nothing about the repository. The check reports it as a
+// denial of access, since the image's repo digest shows that repository served
+// it.
 func TestCompareDigestWithRemote_FailedProbeIsNotLocalOnly(t *testing.T) {
 	const manifestPath = "/v2/library/nginx/manifests/latest"
 
@@ -2184,8 +2186,9 @@ func TestCompareDigestWithRemote_FailedProbeIsNotLocalOnly(t *testing.T) {
 	tests := []struct {
 		name string
 		// probe returns the registry's handlers for one check.
-		probe   func(t *testing.T) []http.HandlerFunc
-		wantErr error
+		probe      func(t *testing.T) []http.HandlerFunc
+		wantErr    error
+		wantDenied bool
 		// wantRequests is the number of requests two checks send.
 		wantRequests int
 	}{
@@ -2215,6 +2218,7 @@ func TestCompareDigestWithRemote_FailedProbeIsNotLocalOnly(t *testing.T) {
 				}
 			},
 			wantErr:      errInvalidRegistryResponse,
+			wantDenied:   true,
 			wantRequests: 8,
 		},
 	}
@@ -2236,9 +2240,215 @@ func TestCompareDigestWithRemote_FailedProbeIsNotLocalOnly(t *testing.T) {
 					c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), server.Addr())
 				require.ErrorIs(t, err, tt.wantErr)
 				assert.False(t, match)
+
+				if tt.wantDenied {
+					require.ErrorIs(t, err, ErrAccessDenied)
+				} else {
+					require.NotErrorIs(t, err, ErrAccessDenied)
+				}
 			}
 
 			assert.Len(t, server.ReceivedRequests(), tt.wantRequests, "a failed probe was cached instead of repeated")
+		})
+	}
+}
+
+// TestCompareDigestWithRemote_accessDenied verifies that a registry that
+// denies access to an image it served before reports the denial.
+//
+// The registry denies access when it refuses the repository or denies the
+// token request. A denial is not reported for an image without a repo digest
+// for its repository, such as a pulled image retagged on the classic image
+// store. TestCompareDigestWithRemote_FailedProbeIsNotLocalOnly covers a
+// rejected manifest request and a missing tag.
+func TestCompareDigestWithRemote_accessDenied(t *testing.T) {
+	t.Parallel()
+
+	const manifestPath = "/v2/owner/app/manifests/latest"
+
+	served := []string{"owner/app@" + testLocalDigest}
+
+	// refused returns the handlers of a registry that refuses the repository,
+	// as Docker Hub does for a repository the request cannot read.
+	refused := func(t *testing.T, _ string) []http.HandlerFunc {
+		t.Helper()
+
+		return refusedProbeHandlers(t, manifestPath)
+	}
+
+	// deniedToken returns the handlers of a registry whose token service
+	// denies the token request, as GHCR does for a repository the request
+	// cannot read.
+	deniedToken := func(t *testing.T, addr string) []http.HandlerFunc {
+		t.Helper()
+
+		return []http.HandlerFunc{
+			bearerChallengeHandler(t, addr, "repository:owner/app:pull"),
+			httpstub.CombineHandlers(
+				httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/token")),
+				httpstub.RespondWith(http.StatusForbidden, `{"errors":[{"code":"DENIED"}]}`, nil),
+			),
+		}
+	}
+
+	tests := []struct {
+		name string
+		// probe returns the registry's handlers for the check.
+		probe       func(t *testing.T, addr string) []http.HandlerFunc
+		repoDigests []string
+		wantDenied  bool
+	}{
+		{name: "refused repository", probe: refused, repoDigests: served, wantDenied: true},
+		{name: "denied token request", probe: deniedToken, repoDigests: served, wantDenied: true},
+		{name: "denied token request for an image without repo digests", probe: deniedToken},
+		{name: "refused repository for a retagged image", probe: refused, repoDigests: []string{"busybox@" + testLocalDigest}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httpstub.New(t)
+			handlers := tt.probe(t, server.Addr())
+			server.AppendHandlers(handlers...)
+
+			c := newRegistryContainer("owner/app:latest", tt.repoDigests...)
+
+			match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
+				c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), server.Addr())
+			require.Error(t, err)
+			require.NotErrorIs(t, err, ErrLocalOnlyImage)
+			assert.False(t, match)
+			assert.Empty(t, remoteDigest)
+
+			if tt.wantDenied {
+				require.ErrorIs(t, err, ErrAccessDenied)
+			} else {
+				require.NotErrorIs(t, err, ErrAccessDenied)
+			}
+
+			assert.Len(t, server.ReceivedRequests(), len(handlers))
+		})
+	}
+}
+
+// TestCompareDigestWithRemote_accessDeniedWithMirror verifies that only the
+// canonical registry's denial reports access as denied when a Docker Hub
+// mirror comes first.
+//
+// The registry's denied token request decides the result even after a mirror
+// whose HEAD request fails. A mirror's refusal does not count when the
+// registry has no such tag.
+func TestCompareDigestWithRemote_accessDeniedWithMirror(t *testing.T) {
+	t.Parallel()
+
+	const manifestPath = "/v2/owner/app/manifests/latest"
+
+	t.Run("the registry denies the token after a failed mirror", func(t *testing.T) {
+		t.Parallel()
+
+		mirror := httpstub.New(t)
+		registry := httpstub.New(t)
+
+		// The mirror's HEAD failure asks for the GET fallback, and the
+		// registry denies its token in the HEAD and the GET round.
+		mirror.AppendHandlers(
+			anonymousRegistryHandler(t),
+			manifestHandler(t, http.MethodHead, manifestPath, http.StatusServiceUnavailable, nil),
+			anonymousRegistryHandler(t),
+			manifestHandler(t, http.MethodGet, manifestPath, http.StatusServiceUnavailable, nil),
+		)
+
+		for range 2 {
+			registry.AppendHandlers(
+				bearerChallengeHandler(t, registry.Addr(), "repository:owner/app:pull"),
+				httpstub.CombineHandlers(
+					httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/token")),
+					httpstub.RespondWith(http.StatusForbidden, `{"errors":[{"code":"DENIED"}]}`, nil),
+				),
+			)
+		}
+
+		c := newRegistryContainer("owner/app:latest", "owner/app@"+testLocalDigest)
+
+		match, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
+			c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), mirror.Addr(), registry.Addr())
+		require.ErrorIs(t, err, ErrAccessDenied)
+		assert.False(t, match)
+		assert.Len(t, mirror.ReceivedRequests(), 4)
+		assert.Len(t, registry.ReceivedRequests(), 4)
+	})
+
+	t.Run("the mirror refuses and the registry has no such tag", func(t *testing.T) {
+		t.Parallel()
+
+		mirror := httpstub.New(t)
+		registry := httpstub.New(t)
+
+		mirror.AppendHandlers(refusedProbeHandlers(t, manifestPath)...)
+		registry.AppendHandlers(
+			anonymousRegistryHandler(t),
+			manifestHandler(t, http.MethodHead, manifestPath, http.StatusNotFound, nil),
+		)
+
+		c := newRegistryContainer("owner/app:latest", "owner/app@"+testLocalDigest)
+
+		match, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
+			c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), mirror.Addr(), registry.Addr())
+		require.ErrorIs(t, err, errManifestNotFound)
+		require.NotErrorIs(t, err, ErrAccessDenied)
+		assert.False(t, match)
+	})
+}
+
+// TestDigestForRepository verifies that a repo digest matches an image's repository
+// in canonical form, whatever tag or digest follows the image name, and that
+// no other repository and no malformed entry matches.
+func TestDigestForRepository(t *testing.T) {
+	t.Parallel()
+
+	const digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+
+	tests := []struct {
+		name        string
+		repoDigests []string
+		imageName   string
+		want        string
+	}{
+		{
+			name:        "short Docker Hub name",
+			repoDigests: []string{"docker.io/library/nginx@" + digest},
+			imageName:   "nginx:latest",
+			want:        digest,
+		},
+		{
+			name:        "registry host and digest suffix",
+			repoDigests: []string{"other/app@sha256:22", "ghcr.io/owner/app@" + digest},
+			imageName:   "ghcr.io/owner/app:1.0@sha256:33",
+			want:        digest,
+		},
+		{
+			name:        "another repository",
+			repoDigests: []string{"busybox@" + digest},
+			imageName:   "owner/app:latest",
+		},
+		{
+			name:        "entries without a digest",
+			repoDigests: []string{"owner/app", "owner/app@"},
+			imageName:   "owner/app:latest",
+		},
+		{
+			name:        "unparseable image name",
+			repoDigests: []string{"owner/app@" + digest},
+			imageName:   "Owner/App:latest",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, DigestForRepository(tt.repoDigests, tt.imageName))
 		})
 	}
 }
@@ -3029,6 +3239,39 @@ func TestHandleManifestResponse(t *testing.T) {
 			parsedURL:    mustParseURL("https://registry.example.com/v2/manifests/latest"),
 			wantErr:      true,
 			wantErrIs:    errRepositoryDenied,
+		},
+		{
+			name:   "rejected GET returns a denied manifest request",
+			method: http.MethodGet,
+			setupResponse: func() *http.Response {
+				return &http.Response{
+					StatusCode: http.StatusUnauthorized,
+					Status:     "401 Unauthorized",
+					Header:     http.Header{"Www-Authenticate": []string{`Basic realm="Registry Realm"`}},
+					Body:       http.NoBody,
+					Request:    &http.Request{URL: mustParseURL("https://registry.example.com/v2/manifests/latest")},
+				}
+			},
+			originalHost: "registry.example.com",
+			parsedURL:    mustParseURL("https://registry.example.com/v2/manifests/latest"),
+			wantErr:      true,
+			wantErrIs:    errManifestDenied,
+		},
+		{
+			name:   "forbidden GET returns a denied manifest request",
+			method: http.MethodGet,
+			setupResponse: func() *http.Response {
+				return &http.Response{
+					StatusCode: http.StatusForbidden,
+					Status:     "403 Forbidden",
+					Body:       http.NoBody,
+					Request:    &http.Request{URL: mustParseURL("https://registry.example.com/v2/manifests/latest")},
+				}
+			},
+			originalHost: "registry.example.com",
+			parsedURL:    mustParseURL("https://registry.example.com/v2/manifests/latest"),
+			wantErr:      true,
+			wantErrIs:    errManifestDenied,
 		},
 		{
 			name:   "refused HEAD on redirected host retries on original host",
