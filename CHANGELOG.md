@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update github.com/tonistiigi/fsutil digest to 5fbfb20 by @renovate[bot] in [#4288](https://github.com/nicholas-fedor/watchtower/pull/4288)
 - Update module github.com/moby/moby/client to v0.6.4 by @renovate[bot] in [#4299](https://github.com/nicholas-fedor/watchtower/pull/4299)
 - Update module github.com/moby/sys/symlink to v0.3.1 by @renovate[bot] in [#4300](https://github.com/nicholas-fedor/watchtower/pull/4300)
 - Update module github.com/jedib0t/go-pretty/v6 to v6.9.6 by @renovate[bot] in [#4294](https://github.com/nicholas-fedor/watchtower/pull/4294)
