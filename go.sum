@@ -222,8 +222,8 @@ github.com/go-openapi/validate v1.0.0 h1:dFsYCLVUQUL6Vi2lQSexgwmCXDuHe7eWRDhQxkE
 github.com/go-openapi/validate v1.0.0/go.mod h1:wwXGRqMQzOZ7PCqBcgNk+DD9+Cacnxv7we5T0M/eA3Y=
 github.com/go-viper/mapstructure/v2 v2.5.0 h1:vM5IJoUAy3d7zRSVtIwQgBj7BiWtMPfmPEgAXnvj1Ro=
 github.com/go-viper/mapstructure/v2 v2.5.0/go.mod h1:oJDH3BJKyqBA2TXFhDsKDGDTlndYOZ6rGS0BRZIxGhM=
-github.com/gofiber/contrib/v3/swaggo v1.0.20 h1:DxJ07GhHFUKygMA7rE6rU0PMuGrOkDxuMt6NCqoE08s=
-github.com/gofiber/contrib/v3/swaggo v1.0.20/go.mod h1:j3r5MwWVggdhEN+QUJClSVK82lLO9HQSKSCOdhu9cc0=
+github.com/gofiber/contrib/v3/swaggo v1.0.21 h1:bTbGxAvOhsPs1wGKkuF0XjbqWNIW0Ux8FqWCMtZHD7Y=
+github.com/gofiber/contrib/v3/swaggo v1.0.21/go.mod h1:RU+aHvoznWJ0cy/gAhgt28whxeTo+867MPWC25BtD4c=
 github.com/gofiber/contrib/v3/zerolog v1.1.15 h1:6hJpwJHM6LWYr1Zs5ToMUrv3PDgQQ1gcOtcT98Ks/jM=
 github.com/gofiber/contrib/v3/zerolog v1.1.15/go.mod h1:kKnWBF5pSewDXNxI1pqYu0oSc5AOrj8wkCqzGbsA7tk=
 github.com/gofiber/fiber/v3 v3.7.0 h1:aF+GfB7nP9Dd0wVsv6wmr8675v66OGfjSyoDhPmvKEo=
