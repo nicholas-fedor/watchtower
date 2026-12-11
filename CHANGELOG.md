@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/jedib0t/go-pretty/v6 to v6.9.6 by @renovate[bot] in [#4294](https://github.com/nicholas-fedor/watchtower/pull/4294)
+- Update module github.com/moby/moby/api to v1.57.1 by @renovate[bot] in [#4295](https://github.com/nicholas-fedor/watchtower/pull/4295)
 - Update module github.com/gofiber/contrib/v3/swaggo to v1.0.21 by @renovate[bot] in [#4291](https://github.com/nicholas-fedor/watchtower/pull/4291)
 - Update module github.com/gofiber/contrib/v3/zerolog to v1.1.15 by @renovate[bot] in [#4292](https://github.com/nicholas-fedor/watchtower/pull/4292)
 - Update module github.com/docker/cli to v29.10.2+incompatible by @renovate[bot] in [#4289](https://github.com/nicholas-fedor/watchtower/pull/4289)
