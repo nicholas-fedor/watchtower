@@ -245,45 +245,6 @@ func NormalizeDigest(log *zerolog.Logger, digest string) string {
 	return digest
 }
 
-// CompareDigest checks whether a container's current image digest matches the
-// latest from its registry.
-//
-// It is a convenience wrapper around CompareDigestWithRemote that discards the
-// remote digest.
-//
-// Parameters:
-//   - ctx: Context for request lifecycle control.
-//   - c: Container whose digest is being compared.
-//   - registryAuth: Base64-encoded auth string.
-//   - settings: Registry request settings.
-//   - limiter: Rate limiter shared by registry requests. Must not be nil.
-//   - endpoints: Optional list of registry mirror host overrides to try before the canonical host.
-//
-// Returns:
-//   - bool: True if digests match (image is up-to-date), false otherwise.
-//   - error: [ErrLocalOnlyImage] when the image looks local-only, another
-//     non-nil error if the comparison fails, nil on success.
-func CompareDigest(
-	log *zerolog.Logger,
-	ctx context.Context,
-	c *container.Container,
-	registryAuth string,
-	settings registryConfig.Registry,
-	limiter *ratelimit.Limiter,
-	endpoints ...string,
-) (bool, error) {
-	match, _, err := CompareDigestWithRemote(log,
-		ctx,
-		c,
-		registryAuth,
-		settings,
-		limiter,
-		endpoints...,
-	)
-
-	return match, err
-}
-
 // isRefusedLocalImage reports whether the digest fetch failed because the
 // registry refused the repository and the container's image looks local-only.
 //

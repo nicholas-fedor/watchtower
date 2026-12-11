@@ -34,12 +34,16 @@ const (
 	warnNever WarningStrategy = "never"
 	// warnAuto indicates warnings should be logged for HEAD request failures based on registry heuristics.
 	warnAuto WarningStrategy = "auto"
-
-	// maxConcurrentPulls caps simultaneous ImagePull calls per registry host
-	// so digest checks can stay parallel without bursting blob downloads
-	// against one registry.
-	maxConcurrentPulls = 1
 )
+
+// maxConcurrentPulls caps the image pulls that run at once against one
+// registry host. Digest checks still run in parallel while their layer
+// downloads stay within that cap.
+const maxConcurrentPulls = 1
+
+// localOnlyReason is the local check's reason for an image that the registry
+// does not serve and that has no registry origin.
+const localOnlyReason = "not served by registry"
 
 // pullSlots serializes layer pulls per registry host.
 var (
@@ -51,8 +55,6 @@ var (
 var (
 	// ErrImageInUse indicates that the image is actively used by a container and cannot be removed.
 	ErrImageInUse = errors.New("image is actively used by a container")
-	// errPinnedImage indicates an attempt to pull an immutable (sha256-pinned) image.
-	errPinnedImage = errors.New("image is pinned with sha256, skipping pull")
 	// errInspectImageFailed indicates a failure to inspect an image from the Docker daemon.
 	errInspectImageFailed = errors.New("failed to inspect image")
 	// errPullImageFailed indicates that Watchtower could not start a pull, such
@@ -201,8 +203,10 @@ func NewClient(
 // IsContainerStale determines if a container's image is outdated.
 //
 // It checks only the local image cache when no-pull applies or the daemon
-// built the image without pushing or pulling it. Otherwise it pulls and
-// compares images.
+// built the image without pushing or pulling it. A digest-pinned image is
+// never stale. Otherwise a registry digest that matches the running image
+// reports it as current. Any other image is pulled and compared with the
+// running one.
 // When a cooldown holds the update back, it returns false with a
 // [CooldownError].
 //
@@ -233,42 +237,65 @@ func (c Client) IsContainerStale(
 		return c.checkLocalImageStaleness(ctx, sourceContainer, reason, clog)
 	}
 
-	err := c.PullImage(ctx, sourceContainer, warnOnHeadFailed, policy)
-	if err != nil {
-		if errors.Is(err, ErrImageCooldown) {
-			clog.Debug().
-				Err(err).
-				Msg("Cooldown active - pull skipped")
+	// Pinned digests cannot receive tag-based updates.
+	if IsImagePinnedByDigest(sourceContainer.ImageName()) {
+		clog.Debug().Msg("Skipping update check for pinned digest image")
 
-			return false, sourceContainer.ImageID(), "", err
-		}
-
-		// A cooldown that could not read the image's age also holds the pull
-		// back. No pull was attempted.
-		if _, isCooldown := errors.AsType[*CooldownError](err); isCooldown {
-			clog.Debug().
-				Err(err).
-				Msg("Image age unavailable - pull skipped")
-
-			return false, sourceContainer.ImageID(), "", err
-		}
-
-		// A pull error names its engine only after the container client
-		// detects it, so this line logs the engine's own error. The container
-		// client logs the pull failures returned here.
-		pullErr, isPullError := errors.AsType[*PullError](err)
-		if isPullError && cerrdefs.IsNotFound(pullErr.Err) {
-			clog.Debug().
-				Err(pullErr.Err).
-				Msg("Image not found in any registry - treating as up-to-date")
-
-			return false, sourceContainer.ImageID(), "", nil
-		}
-
-		return false, sourceContainer.ImageID(), "", err
+		return false, sourceContainer.ImageID(), "", nil
 	}
 
-	return c.HasNewImage(ctx, sourceContainer)
+	opts, err := registry.GetPullOptions(c.logger(), sourceContainer.ImageName())
+	if err != nil {
+		clog.Debug().
+			Err(err).
+			Msg("Failed to load authentication credentials")
+
+		return false, sourceContainer.ImageID(), "", fmt.Errorf(
+			"%w: %s: %w",
+			errPullImageFailed,
+			sourceContainer.ImageName(),
+			err,
+		)
+	}
+
+	match, remoteDigest, err := c.compareRegistryDigest(ctx, sourceContainer, opts.RegistryAuth)
+
+	switch {
+	case errors.Is(err, digest.ErrLocalOnlyImage):
+		return c.checkLocalImageStaleness(ctx, sourceContainer, localOnlyReason, clog)
+	case ratelimit.Is(err):
+		clog.Debug().
+			Err(err).
+			Msg("Registry rate limited digest check. Aborting pull")
+
+		return false, sourceContainer.ImageID(), "", fmt.Errorf("digest check rate limited: %w", err)
+	case err != nil:
+		// The fallback pull reports its own failures, so this entry stays
+		// out of notifications.
+		headLevel := zerolog.DebugLevel
+		if c.warnOnHeadFailed(sourceContainer, warnOnHeadFailed) {
+			headLevel = zerolog.WarnLevel
+		}
+
+		clog.WithLevel(headLevel).
+			Err(err).
+			Str("notify", "no").
+			Msg("Digest retrieval failed, falling back to full pull")
+	case match:
+		// The running image is the registry's current image, so a local tag
+		// that points elsewhere is not an update.
+		clog.Debug().
+			Str("latest_digest", remoteDigest).
+			Msg("No update available")
+
+		return false, sourceContainer.ImageID(), remoteDigest, nil
+	default:
+		clog.Debug().
+			Str("latest_digest", remoteDigest).
+			Msg("Digest mismatch, proceeding with pull")
+	}
+
+	return c.pullLatestImage(ctx, sourceContainer, opts, policy, clog)
 }
 
 // CheckContainerUpdate reports whether a newer image is available without
@@ -300,6 +327,7 @@ func (c Client) CheckContainerUpdate(
 		Logger()
 	clog := &clogVal
 
+	// Check no-pull and locally built images against their local tag only.
 	if reason := localCheckReason(sourceContainer, policy); reason != "" {
 		return c.checkLocalImageStaleness(ctx, sourceContainer, reason, clog)
 	}
@@ -313,6 +341,7 @@ func (c Client) CheckContainerUpdate(
 
 	clog.Debug().Msg("Checking registry digests for update availability")
 
+	// Load registry credentials for the digest request.
 	opts, err := registry.GetPullOptions(c.logger(), sourceContainer.ImageName())
 	if err != nil {
 		clog.Debug().
@@ -327,21 +356,16 @@ func (c Client) CheckContainerUpdate(
 		)
 	}
 
-	mirrorInfo := c.resolveRegistryMirrorConfig(ctx)
-	endpoints := c.buildMirrorEndpoints(mirrorInfo, sourceContainer.ImageName())
+	// Compare the running image's digests with the registry's without pulling.
+	match, remoteDigest, err := c.compareRegistryDigest(ctx, sourceContainer, opts.RegistryAuth)
 
-	match, remoteDigest, err := digest.CompareDigestWithRemote(c.logger(),
-		ctx,
-		sourceContainer,
-		opts.RegistryAuth,
-		c.registrySettings,
-		c.rateLimiter,
-		endpoints...,
-	)
+	// Check an image the registry does not serve against its local tag.
 	if errors.Is(err, digest.ErrLocalOnlyImage) {
-		return c.checkLocalImageStaleness(ctx, sourceContainer, "registry refused", clog)
+		return c.checkLocalImageStaleness(ctx, sourceContainer, localOnlyReason, clog)
 	}
 
+	// Return other failures, including rate limits, as there is no pull to
+	// fall back on.
 	if err != nil {
 		clog.Debug().
 			Err(err).
@@ -350,6 +374,8 @@ func (c Client) CheckContainerUpdate(
 		return false, sourceContainer.ImageID(), "", err
 	}
 
+	// A matching digest means the running image is current, wherever the
+	// local tag points.
 	if match {
 		clog.Debug().
 			Str("latest_digest", remoteDigest).
@@ -358,6 +384,8 @@ func (c Client) CheckContainerUpdate(
 		return false, sourceContainer.ImageID(), remoteDigest, nil
 	}
 
+	// Report the registry digest, as the new image has no local ID until it
+	// is pulled.
 	clog.Info().
 		Str("new_id", container.ImageID(remoteDigest).ShortID()).
 		Str("latest_digest", remoteDigest).
@@ -513,76 +541,6 @@ func LocalDigest(c *container.Container) string {
 	}
 
 	return ExtractImageDigest(info.RepoDigests, c.ImageName())
-}
-
-// PullImage fetches the latest image for a container.
-//
-// It skips pinned images, checks digests, and performs a cooldown check
-// before pulling the image.
-//
-// Parameters:
-//   - ctx: Context for operation control.
-//   - sourceContainer: Container whose image to pull.
-//   - warnOnHeadFailed: Strategy for logging warnings on HEAD request failures.
-//   - policy: Update policy (for per-container cooldown via label or global).
-//
-// Returns:
-//   - Non-nil error if pull fails or cooldown defers the pull.
-//   - nil on success or skip.
-func (c Client) PullImage(
-	ctx context.Context,
-	sourceContainer *container.Container,
-	warnOnHeadFailed WarningStrategy,
-	policy updateConfig.Policy,
-) error {
-	clogVal := c.logger().With().
-		Str("container", sourceContainer.Name()).
-		Str("image", sourceContainer.ImageName()).
-		Logger()
-	clog := &clogVal
-
-	// Skip pulling immutable digest-pinned images (bare sha256: or repo@sha256:).
-	if IsImagePinnedByDigest(sourceContainer.ImageName()) {
-		clog.Debug().Msg("Skipping pull of pinned digest image")
-
-		return errPinnedImage
-	}
-
-	clog.Debug().Msg("Loading authentication credentials")
-
-	// Get pull options with authentication.
-	opts, err := registry.GetPullOptions(c.logger(), sourceContainer.ImageName())
-	if err != nil {
-		clog.Debug().
-			Err(err).
-			Msg("Failed to load authentication credentials")
-
-		return fmt.Errorf("%w: %s: %w", errPullImageFailed, sourceContainer.ImageName(), err)
-	}
-
-	// Log if authentication credentials are successfully loaded.
-	if opts.RegistryAuth != "" {
-		clog.Debug().Msg("Authentication credentials loaded")
-	}
-
-	// Skip the pull if the digest matches the current image (or local-only).
-	skip, skipErr := c.shouldSkipPull(ctx, sourceContainer, opts.RegistryAuth, warnOnHeadFailed)
-	if skipErr != nil {
-		return skipErr
-	}
-
-	if skip {
-		return nil
-	}
-
-	// Perform cooldown check to prevent downloading images that are still
-	// inside the cooldown window.
-	_, cooldownErr := c.isOutsideCooldown(ctx, sourceContainer, policy)
-	if cooldownErr != nil {
-		return cooldownErr
-	}
-
-	return c.performImagePull(ctx, sourceContainer.ImageName(), opts)
 }
 
 // RemoveImageByID deletes an image from the Docker host.
@@ -779,92 +737,102 @@ func (c Client) logger() *zerolog.Logger {
 	return nopLog()
 }
 
-// shouldSkipPull determines if an image pull can be skipped.
+// pullLatestImage pulls the container's image tag and reports whether the
+// pulled image differs from the running one.
 //
-// It compares digests via HEAD request to avoid unnecessary pulls.
+// When a cooldown defers the pull, it returns false with a [CooldownError].
+// When the engine reports the image as not found, the running image is
+// current.
+//
+// Parameters:
+//   - ctx: Context for operation control.
+//   - sourceContainer: Container whose image to pull.
+//   - opts: Pull options with the registry credentials.
+//   - policy: Update policy for the cooldown check.
+//   - clog: Logger with the container's fields.
+//
+// Returns:
+//   - bool: True if the pulled image differs from the running one.
+//   - container.ImageID: Latest image ID (or current if not pulled).
+//   - string: Latest registry manifest digest (empty if unavailable).
+//   - error: Non-nil if the pull or inspection fails or cooldown defers it.
+func (c Client) pullLatestImage(
+	ctx context.Context,
+	sourceContainer *container.Container,
+	opts dockerClient.ImagePullOptions,
+	policy updateConfig.Policy,
+	clog *zerolog.Logger,
+) (bool, container.ImageID, string, error) {
+	// The cooldown check runs before the pull, so no layers of an image
+	// inside its cooldown window are downloaded.
+	_, err := c.isOutsideCooldown(ctx, sourceContainer, policy)
+	if err != nil {
+		if errors.Is(err, ErrImageCooldown) {
+			clog.Debug().
+				Err(err).
+				Msg("Cooldown active - pull skipped")
+		} else {
+			// A failed age lookup also defers the pull.
+			clog.Debug().
+				Err(err).
+				Msg("Image age unavailable - pull skipped")
+		}
+
+		return false, sourceContainer.ImageID(), "", err
+	}
+
+	err = c.performImagePull(ctx, sourceContainer.ImageName(), opts)
+	if err != nil {
+		// A pull error names its engine only after the container client
+		// detects it, so this line logs the engine's own error. The container
+		// client logs the pull failures returned here.
+		pullErr, isPullError := errors.AsType[*PullError](err)
+		if isPullError && cerrdefs.IsNotFound(pullErr.Err) {
+			clog.Debug().
+				Err(pullErr.Err).
+				Msg("Image not found in any registry - treating as up-to-date")
+
+			return false, sourceContainer.ImageID(), "", nil
+		}
+
+		return false, sourceContainer.ImageID(), "", err
+	}
+
+	return c.HasNewImage(ctx, sourceContainer)
+}
+
+// compareRegistryDigest reports whether the registry's digest for the
+// container's image tag matches the running image.
+//
+// Docker Hub images try the daemon's registry mirrors before the canonical
+// registry.
 //
 // Parameters:
 //   - ctx: Context for operation control.
 //   - sourceContainer: Container to check.
 //   - registryAuth: Registry authentication credentials.
-//   - warnOnHeadFailed: Strategy for logging warnings on HEAD request failures.
 //
 // Returns:
-//   - bool: True if pull can be skipped, false otherwise.
-//   - error: Non-nil when a registry rate limit should abort the pull.
-func (c Client) shouldSkipPull(
+//   - bool: True if the digests match.
+//   - string: The registry's digest for the tag.
+//   - error: [digest.ErrLocalOnlyImage] when the registry does not serve a
+//     local-only image, another non-nil error if the check fails, or nil.
+func (c Client) compareRegistryDigest(
 	ctx context.Context,
 	sourceContainer *container.Container,
 	registryAuth string,
-	warnOnHeadFailed WarningStrategy,
-) (bool, error) {
-	clogVal := c.logger().With().
-		Str("container", sourceContainer.Name()).
-		Str("image", sourceContainer.ImageName()).
-		Logger()
-	clog := &clogVal
-	clog.Debug().Msg("Checking if pull is needed")
-
-	warn := c.warnOnHeadFailed(sourceContainer, warnOnHeadFailed)
-
-	// Resolve registry mirror configuration from Docker daemon.
+) (bool, string, error) {
 	mirrorInfo := c.resolveRegistryMirrorConfig(ctx)
-
-	// Build candidate endpoints: Hub mirrors first, then canonical (empty string).
-	// Non-Hub images skip daemon registry-mirrors.
 	endpoints := c.buildMirrorEndpoints(mirrorInfo, sourceContainer.ImageName())
 
-	// Compare current and remote digests, trying each endpoint.
-	match, err := digest.CompareDigest(c.logger(), ctx, sourceContainer, registryAuth, c.registrySettings, c.rateLimiter, endpoints...)
-	if err != nil {
-		clog.Debug().
-			Bool("match", match).
-			Err(err).
-			Msg("Digest comparison result")
-	} else {
-		clog.Debug().
-			Bool("match", match).
-			Msg("Digest comparison result")
-	}
-
-	switch {
-	case errors.Is(err, digest.ErrLocalOnlyImage):
-		// The caller compares the local tag after a skipped pull.
-		clog.Debug().Msg("Local-only image, skipping pull")
-
-		return true, nil
-	case ratelimit.Is(err):
-		clog.Debug().
-			Err(err).
-			Msg("Registry rate limited digest check. Aborting pull")
-
-		return false, fmt.Errorf("digest check rate limited: %w", err)
-	case err != nil:
-		// Digest retrieval failed. Log based on warning strategy and proceed with pull.
-		// The entry stays out of notifications because the pull decides the outcome
-		// and reports its own failures.
-		headLevel := zerolog.DebugLevel
-		if warn {
-			headLevel = zerolog.WarnLevel
-		}
-
-		clog.WithLevel(headLevel).
-			Err(err).
-			Str("notify", "no").
-			Msg("Digest retrieval failed, falling back to full pull")
-
-		return false, nil
-	case match:
-		// Digests match. No pull needed.
-		clog.Debug().Msg("Digest match, skipping pull")
-
-		return true, nil
-	default:
-		// Digests differ. Proceed with pull.
-		clog.Debug().Msg("Digest mismatch, proceeding with pull")
-
-		return false, nil
-	}
+	return digest.CompareDigestWithRemote(c.logger(), //nolint:wrapcheck // The digest check's error already names its failure.
+		ctx,
+		sourceContainer,
+		registryAuth,
+		c.registrySettings,
+		c.rateLimiter,
+		endpoints...,
+	)
 }
 
 // performImagePull executes a full image pull.
