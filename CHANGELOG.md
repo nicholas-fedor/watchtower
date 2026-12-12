@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update golang.org/x/exp digest to 2c960c7 by @renovate[bot] in [#4311](https://github.com/nicholas-fedor/watchtower/pull/4311)
+- Update golang:alpine3.24 docker digest to 73ccbb5 by @renovate[bot] in [#4308](https://github.com/nicholas-fedor/watchtower/pull/4308)
+- Update module google.golang.org/grpc to v1.86.0 by @renovate[bot] in [#4305](https://github.com/nicholas-fedor/watchtower/pull/4305)
+- Update module github.com/moby/sys/sequential to v0.8.0 by @renovate[bot] in [#4304](https://github.com/nicholas-fedor/watchtower/pull/4304)
+- Update module github.com/mattn/go-runewidth to v0.0.33 by @renovate[bot] in [#4312](https://github.com/nicholas-fedor/watchtower/pull/4312)
 - Update golang:1.27.5-alpine docker digest to 116c17d by @renovate[bot] in [#4307](https://github.com/nicholas-fedor/watchtower/pull/4307)
 - Update github.com/tonistiigi/fsutil digest to 5fbfb20 by @renovate[bot] in [#4288](https://github.com/nicholas-fedor/watchtower/pull/4288)
 - Update module github.com/moby/moby/client to v0.6.4 by @renovate[bot] in [#4299](https://github.com/nicholas-fedor/watchtower/pull/4299)
