@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update golang:1.27.5-alpine docker digest to 116c17d by @renovate[bot] in [#4307](https://github.com/nicholas-fedor/watchtower/pull/4307)
 - Update github.com/tonistiigi/fsutil digest to 5fbfb20 by @renovate[bot] in [#4288](https://github.com/nicholas-fedor/watchtower/pull/4288)
 - Update module github.com/moby/moby/client to v0.6.4 by @renovate[bot] in [#4299](https://github.com/nicholas-fedor/watchtower/pull/4299)
 - Update module github.com/moby/sys/symlink to v0.3.1 by @renovate[bot] in [#4300](https://github.com/nicholas-fedor/watchtower/pull/4300)
