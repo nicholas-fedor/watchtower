@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update vale-cli/vale-action action to v3.0.1 by @renovate[bot] in [#4316](https://github.com/nicholas-fedor/watchtower/pull/4316)
 - Update module github.com/go-openapi/jsonreference to v1.0.4 by @renovate[bot] in [#4314](https://github.com/nicholas-fedor/watchtower/pull/4314)
 - Update golang.org/x/exp digest to 2c960c7 by @renovate[bot] in [#4311](https://github.com/nicholas-fedor/watchtower/pull/4311)
 - Update golang:alpine3.24 docker digest to 73ccbb5 by @renovate[bot] in [#4308](https://github.com/nicholas-fedor/watchtower/pull/4308)
