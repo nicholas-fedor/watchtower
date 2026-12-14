@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep image info for containers whose image was rebuilt by @nicholas-fedor in [#4326](https://github.com/nicholas-fedor/watchtower/pull/4326)
 - Report a denied pull instead of treating the image as current by @nicholas-fedor in [#4302](https://github.com/nicholas-fedor/watchtower/pull/4302)
 - Stop deploying a locally moved tag after a digest match by @nicholas-fedor in [#4297](https://github.com/nicholas-fedor/watchtower/pull/4297)
 - Decide an image's source before comparing digests by @nicholas-fedor in [#4283](https://github.com/nicholas-fedor/watchtower/pull/4283)
@@ -23,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update peter-evans/create-pull-request action to v8.1.4 by @renovate[bot] in [#4327](https://github.com/nicholas-fedor/watchtower/pull/4327)
 - Update module github.com/klauspost/compress to v1.21.0 by @renovate[bot] in [#4324](https://github.com/nicholas-fedor/watchtower/pull/4324)
 - Update module github.com/huandu/xstrings to v1.6.10 by @renovate[bot] in [#4320](https://github.com/nicholas-fedor/watchtower/pull/4320)
 - Update module github.com/valyala/fasthttp to v1.83.0 by @renovate[bot] in [#4321](https://github.com/nicholas-fedor/watchtower/pull/4321)
