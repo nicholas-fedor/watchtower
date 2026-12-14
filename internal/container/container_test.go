@@ -1876,10 +1876,11 @@ func TestContainer_IsPaused(t *testing.T) {
 	}
 }
 
-// TestContainer_HasLocallyBuiltImage verifies that only an image whose identity
-// lists a build and no registry location counts as locally built. An image
-// without identity, as the classic image store reports it, does not.
-func TestContainer_HasLocallyBuiltImage(t *testing.T) {
+// TestIsLocalBuild verifies that only an image whose identity lists a build
+// and no registry location counts as locally built. An image without identity,
+// as the classic image store reports it, does not, and neither does missing
+// image info.
+func TestIsLocalBuild(t *testing.T) {
 	t.Parallel()
 
 	build := []dockerImage.BuildIdentity{{Ref: "build-ref"}}
@@ -1900,14 +1901,14 @@ func TestContainer_HasLocallyBuiltImage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, tt.want, MockContainer(containerfixture.WithImageIdentity(tt.identity)).HasLocallyBuiltImage())
+			assert.Equal(t, tt.want, IsLocalBuild(&dockerImage.InspectResponse{Identity: tt.identity}))
 		})
 	}
 
 	t.Run("no image info", func(t *testing.T) {
 		t.Parallel()
 
-		assert.False(t, NewContainer(nil, &dockerContainer.InspectResponse{}, nil).HasLocallyBuiltImage())
+		assert.False(t, IsLocalBuild(nil))
 	})
 }
 

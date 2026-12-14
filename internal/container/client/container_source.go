@@ -8,6 +8,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -21,6 +22,35 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 )
+
+// imageInfoStore keeps the image info of the images the client's containers
+// run. A container whose image the daemon deleted gets its image info from
+// here.
+//
+// The containerd image store deletes an image when another image takes its
+// tag, such as after a rebuild, even while a container still runs it
+// (moby/moby#46904). An image ID is a content address, so image info from an
+// earlier listing still describes the image the container runs.
+type imageInfoStore struct {
+	// byID maps image IDs to their image info.
+	byID map[string]*dockerImage.InspectResponse
+	// addedAt maps the image IDs that add stored to the add count at the time.
+	addedAt map[string]uint64
+	// addCount counts the calls to add.
+	addCount uint64
+	// mu guards the store's fields.
+	mu sync.Mutex
+}
+
+// imageLookup resolves the image inspect results of one listing.
+type imageLookup struct {
+	// listed holds the listing's results by image ID, so containers that
+	// share an image inspect it once.
+	listed map[string]*dockerImage.InspectResponse
+	// imagesInUse supplies the image info of an image in use when its
+	// inspect fails.
+	imagesInUse *imageInfoStore
+}
 
 const (
 	// defaultStopSignal is the default signal for stopping containers ("SIGTERM").
@@ -59,6 +89,142 @@ var (
 	errRemoveContainerFailed = errors.New("failed to remove container")
 )
 
+// newImageLookup returns the image lookup for one listing.
+//
+// Parameters:
+//   - imagesInUse: Image info of the images in use.
+//
+// Returns:
+//   - *imageLookup: Lookup with no results yet.
+func newImageLookup(imagesInUse *imageInfoStore) *imageLookup {
+	return &imageLookup{listed: map[string]*dockerImage.InspectResponse{}, imagesInUse: imagesInUse}
+}
+
+// lookup returns the image info of an image in use.
+//
+// Parameters:
+//   - imageID: ID of the image.
+//
+// Returns:
+//   - *dockerImage.InspectResponse: The image info, shared and read-only.
+//   - bool: True if the store has the image's info.
+func (r *imageInfoStore) lookup(imageID string) (*dockerImage.InspectResponse, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	info, ok := r.byID[imageID]
+
+	return info, ok
+}
+
+// adds returns the number of calls to add so far.
+//
+// Returns:
+//   - uint64: The count, which a listing passes to refresh.
+func (r *imageInfoStore) adds() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.addCount
+}
+
+// refresh sets the image info to a listing's plus that of the other images
+// containers run and of the images added since the listing began.
+//
+// Parameters:
+//   - listed: The listing's image info by image ID. The caller must not use
+//     the map afterwards.
+//   - inUse: IDs of the images the host's containers run, or nil to keep all
+//     the stored image info.
+//   - since: The add count when the listing began.
+func (r *imageInfoStore) refresh(
+	listed map[string]*dockerImage.InspectResponse,
+	inUse map[string]struct{},
+	since uint64,
+) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for imageID, info := range r.byID {
+		_, used := inUse[imageID]
+		if _, ok := listed[imageID]; !ok && (inUse == nil || used || r.addedAt[imageID] > since) {
+			listed[imageID] = info
+		}
+	}
+
+	for imageID, at := range r.addedAt {
+		if at <= since {
+			delete(r.addedAt, imageID)
+		}
+	}
+
+	r.byID = listed
+}
+
+// add stores the image info of an image in use until the next listing.
+//
+// Parameters:
+//   - imageID: ID of the image, as the container inspect reports it.
+//   - info: The image info.
+func (r *imageInfoStore) add(imageID string, info *dockerImage.InspectResponse) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.byID == nil {
+		r.byID = map[string]*dockerImage.InspectResponse{}
+	}
+
+	if r.addedAt == nil {
+		r.addedAt = map[string]uint64{}
+	}
+
+	r.addCount++
+	r.byID[imageID] = info
+	r.addedAt[imageID] = r.addCount
+}
+
+// inspect returns an image's inspect metadata, inspecting each image once
+// per listing.
+//
+// Parameters:
+//   - ctx: Context for cancellation and timeout control.
+//   - api: Docker API client.
+//   - imageID: Image ID or name to inspect.
+//
+// Returns:
+//   - *dockerImage.InspectResponse: Isolated inspect metadata. After a failed
+//     inspect, the image info from the images in use, or nil.
+//   - error: Non-nil if ImageInspect fails, even when stored image info stands
+//     in.
+func (l *imageLookup) inspect(
+	ctx context.Context,
+	api dockerClient.APIClient,
+	imageID string,
+) (*dockerImage.InspectResponse, error) {
+	if cached, ok := l.listed[imageID]; ok {
+		return cloneImageInspect(cached), nil
+	}
+
+	imageResult, err := api.ImageInspect(ctx, imageID)
+	if err != nil {
+		inspectErr := fmt.Errorf("inspect image: %w", err)
+
+		info, ok := l.imagesInUse.lookup(imageID)
+		if !ok {
+			return nil, inspectErr
+		}
+
+		l.listed[imageID] = info
+
+		return cloneImageInspect(info), inspectErr
+	}
+
+	imageInfo := &imageResult.InspectResponse
+	l.listed[imageID] = imageInfo
+
+	return cloneImageInspect(imageInfo), nil
+}
+
 // listSourceContainers retrieves a list of containers from the container runtime host.
 //
 // It filters containers based on options and a provided filter function.
@@ -68,6 +234,7 @@ var (
 //   - api: Docker API client.
 //   - opts: Client options for filtering.
 //   - filter: Function to filter containers.
+//   - imagesInUse: Image info of the images in use, which the listing updates.
 //   - isPodmanOptional: Optional variadic flag indicating Podman runtime (defaults to false).
 //
 // Returns:
@@ -78,6 +245,7 @@ func listSourceContainers(log *zerolog.Logger,
 	api dockerClient.APIClient,
 	opts ClientOptions,
 	filter filters.Filter,
+	imagesInUse *imageInfoStore,
 	isPodmanOptional ...bool,
 ) ([]*container.Container, error) {
 	clogVal := log.With().
@@ -102,11 +270,27 @@ func listSourceContainers(log *zerolog.Logger,
 		Interface("filter_args", filterArgs).
 		Msg("Built filter arguments")
 
+	// Image info added from here on belongs to containers this listing may
+	// not see.
+	since := imagesInUse.adds()
+
 	// Fetch containers with status filters always applied based on ClientOptions.
-	hostContainers, err := inspectListedContainers(clog, ctx, api, dockerClient.ContainerListOptions{Filters: filterArgs}, filter)
+	images := newImageLookup(imagesInUse)
+
+	hostContainers, err := inspectListedContainers(clog, ctx, api, dockerClient.ContainerListOptions{Filters: filterArgs}, filter, images)
 	if err != nil {
 		return nil, err
 	}
+
+	// The status filters leave out containers that still run their images,
+	// such as stopped ones. Without the list of every container, the refresh
+	// keeps all the stored image info.
+	inUse, err := listImagesInUse(ctx, api)
+	if err != nil {
+		clog.Debug().Err(err).Msg("Failed to list the images in use")
+	}
+
+	imagesInUse.refresh(images.listed, inUse, since)
 
 	// An update needs each container's image, so a missing one is worth a warning.
 	for _, c := range hostContainers {
@@ -120,6 +304,30 @@ func listSourceContainers(log *zerolog.Logger,
 	}
 
 	return hostContainers, nil
+}
+
+// listImagesInUse returns the IDs of the images the host's containers run, in
+// every state.
+//
+// Parameters:
+//   - ctx: Context for cancellation and timeout control.
+//   - api: Docker API client.
+//
+// Returns:
+//   - map[string]struct{}: The image IDs.
+//   - error: Non-nil if the container list fails.
+func listImagesInUse(ctx context.Context, api dockerClient.APIClient) (map[string]struct{}, error) {
+	containers, err := api.ContainerList(ctx, dockerClient.ContainerListOptions{All: true})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errListContainersFailed, err)
+	}
+
+	inUse := make(map[string]struct{}, len(containers.Items))
+	for _, summary := range containers.Items {
+		inUse[summary.ImageID] = struct{}{}
+	}
+
+	return inUse, nil
 }
 
 // inspectListedContainers lists containers with the given list options and
@@ -142,6 +350,7 @@ func inspectListedContainers(log *zerolog.Logger,
 	api dockerClient.APIClient,
 	listOptions dockerClient.ContainerListOptions,
 	filter filters.Filter,
+	images *imageLookup,
 ) ([]*container.Container, error) {
 	containers, err := api.ContainerList(ctx, listOptions)
 	if err != nil {
@@ -174,7 +383,7 @@ func inspectListedContainers(log *zerolog.Logger,
 		return nil, fmt.Errorf("%w: %w", errListContainersFailed, err)
 	}
 
-	return inspectSummaries(log, ctx, api, containers.Items, filter)
+	return inspectSummaries(log, ctx, api, containers.Items, filter, images)
 }
 
 // inspectSummaries inspects each listed container that the daemon is neither
@@ -200,11 +409,10 @@ func inspectSummaries(log *zerolog.Logger,
 	api dockerClient.APIClient,
 	summaries []dockerContainer.Summary,
 	filter filters.Filter,
+	images *imageLookup,
 ) ([]*container.Container, error) {
 	// Convert and filter containers.
 	hostContainers := make([]*container.Container, 0, len(summaries))
-	// Reuse ImageInspect results when multiple containers share an image ID.
-	imageCache := make(map[string]*dockerImage.InspectResponse, len(summaries))
 
 	for _, runningContainer := range summaries {
 		// A caller could only try to remove such a container again.
@@ -212,7 +420,7 @@ func inspectSummaries(log *zerolog.Logger,
 			continue
 		}
 
-		c, err := getSourceContainer(log, ctx, api, container.ContainerID(runningContainer.ID), imageCache)
+		c, err := getSourceContainer(log, ctx, api, container.ContainerID(runningContainer.ID), images)
 		if err != nil {
 			// Log detailed error information for debugging container inspect failures
 			log.Debug().
@@ -263,7 +471,7 @@ func inspectSummaries(log *zerolog.Logger,
 //   - ctx: Context for cancellation and timeout control.
 //   - api: Docker API client.
 //   - containerID: ID of the container to inspect.
-//   - imageCache: Optional per-list cache of ImageInspect results keyed by image ID.
+//   - images: The listing's image lookup.
 //
 // Returns:
 //   - *container.Container: Container object if successful. It has no image info when only the image inspect fails.
@@ -272,7 +480,7 @@ func getSourceContainer(log *zerolog.Logger,
 	ctx context.Context,
 	api dockerClient.APIClient,
 	containerID container.ContainerID,
-	imageCache map[string]*dockerImage.InspectResponse,
+	images *imageLookup,
 ) (*container.Container, error) {
 	clogVal := log.With().
 		Str("container_id", string(containerID)).
@@ -344,12 +552,18 @@ func getSourceContainer(log *zerolog.Logger,
 	// Rewrite volumes-from IDs to names while the sources still exist.
 	inherited := resolveVolumesFrom(ctx, api, clog, containerInfo)
 
-	imageInfo, err := resolveImageInspect(ctx, api, containerInfo.Image, imageCache)
+	imageInfo, err := images.inspect(ctx, api, containerInfo.Image)
 
 	switch {
 	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 		// A canceled or timed-out inspect ends the listing.
 		return nil, err
+	case err != nil && imageInfo != nil:
+		clog.Debug().
+			Err(err).
+			Str("container", container.NormalizeContainerName(containerInfo.Name)).
+			Str("image", containerInfo.Image).
+			Msg("Using image info from an earlier listing")
 	case err != nil:
 		// Other failures, such as a removed image, leave the container
 		// without image info.
@@ -446,42 +660,6 @@ func resolveVolumesFrom(
 	containerInfo.HostConfig.VolumesFrom = rewritten
 
 	return destinations
-}
-
-// resolveImageInspect returns image inspect metadata, using imageCache when set.
-//
-// Parameters:
-//   - ctx: Context for cancellation and timeout control.
-//   - api: Docker API client.
-//   - imageID: Image ID or name to inspect.
-//   - imageCache: Optional per-list cache of ImageInspect results.
-//
-// Returns:
-//   - *dockerImage.InspectResponse: Isolated inspect metadata, or nil on inspect failure.
-//   - error: Non-nil if ImageInspect fails.
-func resolveImageInspect(
-	ctx context.Context,
-	api dockerClient.APIClient,
-	imageID string,
-	imageCache map[string]*dockerImage.InspectResponse,
-) (*dockerImage.InspectResponse, error) {
-	if cached, ok := imageCache[imageID]; ok {
-		return cloneImageInspect(cached), nil
-	}
-
-	imageResult, err := api.ImageInspect(ctx, imageID)
-	if err != nil {
-		return nil, fmt.Errorf("inspect image: %w", err)
-	}
-
-	imageInfo := &imageResult.InspectResponse
-	if imageCache != nil {
-		imageCache[imageID] = imageInfo
-
-		return cloneImageInspect(imageInfo), nil
-	}
-
-	return imageInfo, nil
 }
 
 // cloneImageInspect returns an independent copy of image inspect metadata.

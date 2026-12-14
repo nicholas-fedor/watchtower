@@ -594,6 +594,7 @@ func TestClient(t *testing.T) {
 			t.Helper()
 
 			api := newDockerAPI(t)
+			expectImagesInUse(api)
 			expectContainerList(t, api, "running")
 			expectContainerFixtures(t, api, fixtureWatchtower, fixtureRunning)
 
@@ -651,6 +652,7 @@ func TestClient(t *testing.T) {
 				t.Parallel()
 
 				api := newDockerAPI(t)
+				expectImagesInUse(api)
 				expectContainerList(t, api, "running", "exited", "created")
 				expectContainerFixtures(t, api, fixtureStopped, fixtureWatchtower, fixtureRunning)
 
@@ -671,6 +673,7 @@ func TestClient(t *testing.T) {
 				t.Parallel()
 
 				api := newDockerAPI(t)
+				expectImagesInUse(api)
 				expectContainerList(t, api, "running", "restarting")
 				expectContainerFixtures(t, api, fixtureWatchtower, fixtureRunning, fixtureRestarting)
 
@@ -745,7 +748,7 @@ func TestClient(t *testing.T) {
 				// acted upon, so missing image metadata is worth a warning here
 				// even though getSourceContainer logs it at debug level.
 				api := newDockerAPI(t)
-				expectMissingImage(api, testContainerID)
+				expectMissingImage(api)
 
 				log, logOutput := logcapture.New(zerolog.WarnLevel)
 				c := &Client{log: log, api: api}
@@ -758,6 +761,22 @@ func TestClient(t *testing.T) {
 				assert.Contains(t, logged, "Failed to retrieve image info")
 				assert.Contains(t, logged, "test-container")
 				assert.Contains(t, logged, "test-image:latest")
+			})
+
+			t.Run("should use stored image info", func(t *testing.T) {
+				t.Parallel()
+
+				api := newDockerAPI(t)
+				expectMissingImage(api)
+
+				log, logOutput := logcapture.New(zerolog.WarnLevel)
+				c := &Client{log: log, api: api}
+				c.imagesInUse.add("test-image:latest", &dockerImage.InspectResponse{ID: "test-image:latest"})
+
+				got, err := c.GetContainer(t.Context(), container.ContainerID(testContainerID))
+				require.NoError(t, err)
+				assert.True(t, got.HasImageInfo())
+				assert.NotContains(t, logOutput.String(), "Failed to retrieve image info")
 			})
 		})
 
@@ -1244,6 +1263,7 @@ func TestClient(t *testing.T) {
 			t.Parallel()
 
 			api := newDockerAPI(t)
+			expectImagesInUse(api)
 			api.EXPECT().ContainerList(mock.Anything, mock.Anything).
 				Return(dockerClient.ContainerListResult{}, notFoundError("page not found")).Once()
 
@@ -1360,6 +1380,7 @@ func TestClient(t *testing.T) {
 				}
 
 				api := newDockerAPI(t)
+				expectImagesInUse(api)
 				api.EXPECT().ContainerList(mock.Anything, mock.Anything).
 					Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
 						{ID: valid1ID, Names: []string{"/valid-container-1"}},
@@ -1775,6 +1796,7 @@ func TestListContainers_RestartingFilterFollowsRuntime(t *testing.T) {
 				t.Parallel()
 
 				api := newDockerAPI(t)
+				expectImagesInUse(api)
 				api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{Filters: statusFilters(tt.statuses...)}).
 					Return(dockerClient.ContainerListResult{}, nil).Once()
 
@@ -2078,6 +2100,54 @@ func TestCreateFailureNamedOnce(t *testing.T) {
 	require.EqualError(t, err, "failed to create container: Error response from daemon: create failed")
 	assert.Empty(t, newID)
 	assert.Equal(t, 1, strings.Count(logOutput.String(), "create failed"), "one log line carries the failure")
+}
+
+// TestCreateContainer_storesImageInfo verifies that the client stores the image
+// info of a created container's image before the next listing, since a rebuild
+// on the containerd image store can delete the image first. A failed inspect
+// leaves the creation successful without stored image info.
+func TestCreateContainer_storesImageInfo(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		inspectErr error
+		wantStored bool
+	}{
+		{name: "the image info is stored", wantStored: true},
+		{name: "a failed inspect stores no image info", inspectErr: daemonError("image inspect failed")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			imageID := "sha256:" + containerfixture.RandomID()
+
+			api := newDockerAPI(t)
+			api.EXPECT().ContainerCreate(mock.Anything, mock.Anything).
+				Return(dockerClient.ContainerCreateResult{ID: testTargetID}, nil).Once()
+			api.EXPECT().ContainerInspect(mock.Anything, testTargetID, dockerClient.ContainerInspectOptions{}).
+				Return(dockerClient.ContainerInspectResult{Container: dockerContainer.InspectResponse{ID: testTargetID, Image: imageID}}, nil).Once()
+
+			result := dockerClient.ImageInspectResult{}
+			if tt.inspectErr == nil {
+				result = inspected(imageID)
+			}
+
+			api.EXPECT().ImageInspect(mock.Anything, imageID).Return(result, tt.inspectErr).Once()
+
+			client := &Client{log: newTestLogger(t), api: api}
+			source := modelfixture.Container(containerfixture.WithNetworkMode("bridge"))
+
+			newID, err := client.CreateContainer(t.Context(), source, source.Name())
+			require.NoError(t, err)
+			assert.Equal(t, container.ContainerID(testTargetID), newID)
+
+			_, stored := client.imagesInUse.lookup(imageID)
+			assert.Equal(t, tt.wantStored, stored)
+		})
+	}
 }
 
 // TestClientIsContainerStale_NamesEngine verifies that a pull the engine
@@ -2420,6 +2490,11 @@ func TestClientThroughDockerSDK(t *testing.T) {
 			httpstub.CombineHandlers(
 				httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v1.47/images/"+string(fixtureRunning.image.id)+"/json")),
 				respondWithFixture(t, "image_running.json"),
+			),
+			httpstub.CombineHandlers(
+				httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v1.47/containers/json")),
+				httpstub.VerifyQuery(t, "all=1"),
+				respondWithFixture(t, "containers.json"),
 			),
 		)
 

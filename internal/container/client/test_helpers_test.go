@@ -29,20 +29,20 @@ func newTestLogger(t *testing.T) *zerolog.Logger {
 	return new(zerolog.New(w))
 }
 
-// expectMissingImage expects the inspect of a running container whose image can
-// no longer be inspected, which happens when the image is removed out from
-// under it.
+// expectMissingImage expects the inspect of the running test container, whose
+// image the daemon no longer has, as after a removal or a rebuild on the
+// containerd image store.
 //
 // The container inspect succeeds and the image inspect reports not found, so
-// callers end up with a container whose HasImageInfo reports false.
+// callers end up with a container without image info unless stored image info
+// stands in.
 //
 // Parameters:
 //   - api: Mocked Docker API.
-//   - containerID: ID of the container to inspect.
-func expectMissingImage(api *mockContainer.MockAPIClient, containerID string) {
-	api.EXPECT().ContainerInspect(mock.Anything, containerID, dockerClient.ContainerInspectOptions{}).
+func expectMissingImage(api *mockContainer.MockAPIClient) {
+	api.EXPECT().ContainerInspect(mock.Anything, testContainerID, dockerClient.ContainerInspectOptions{}).
 		Return(dockerClient.ContainerInspectResult{Container: dockerContainer.InspectResponse{
-			ID:    containerID,
+			ID:    testContainerID,
 			Name:  "/test-container",
 			Image: "test-image:latest",
 			State: &dockerContainer.State{

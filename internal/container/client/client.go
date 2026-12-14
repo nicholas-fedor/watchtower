@@ -120,6 +120,10 @@ type Client struct {
 	// copyFiles holds labeled file snapshots between stop and create of a recreation.
 	copyFiles copyfile.Pending
 
+	// imagesInUse supplies the image info of images the daemon deleted while
+	// containers still run them.
+	imagesInUse imageInfoStore
+
 	ClientOptions
 
 	// runtimeMu protects the cached runtime detection result.
@@ -518,6 +522,7 @@ func (c *Client) ListContainers(ctx context.Context, filter ...filters.Filter) (
 			c.api,
 			c.ClientOptions,
 			containerFilter,
+			&c.imagesInUse,
 			isPodmanRuntime,
 		)
 		if err == nil {
@@ -590,7 +595,7 @@ func (c *Client) ListLabeledContainers(ctx context.Context, label string) ([]*co
 		Filters: make(dockerClient.Filters).Add("label", label+"=true"),
 	}
 
-	return inspectListedContainers(c.logger(), ctx, c.api, listOptions, nil)
+	return inspectListedContainers(c.logger(), ctx, c.api, listOptions, nil, newImageLookup(&c.imagesInUse))
 }
 
 // ListContainersNamed returns the containers whose name matches a pattern, in
@@ -613,7 +618,7 @@ func (c *Client) ListContainersNamed(ctx context.Context, pattern string) ([]*co
 		Filters: make(dockerClient.Filters).Add("name", pattern),
 	}
 
-	return inspectListedContainers(c.logger(), ctx, c.api, listOptions, nil)
+	return inspectListedContainers(c.logger(), ctx, c.api, listOptions, nil, newImageLookup(&c.imagesInUse))
 }
 
 // ListDependents returns the containers that join another container's
@@ -704,7 +709,7 @@ func (c *Client) ListDependents(
 		}
 	}
 
-	dependents, err := inspectSummaries(c.logger(), ctx, c.api, candidates, nil)
+	dependents, err := inspectSummaries(c.logger(), ctx, c.api, candidates, nil, newImageLookup(&c.imagesInUse))
 	if err != nil {
 		return nil, err
 	}
@@ -725,7 +730,7 @@ func (c *Client) ListDependents(
 //   - error: Non-nil if retrieval fails, nil on success.
 func (c *Client) GetContainer(ctx context.Context, containerID container.ContainerID) (*container.Container, error) {
 	// Retrieve target details using helper function.
-	target, err := getSourceContainer(c.logger(), ctx, c.api, containerID, nil)
+	target, err := getSourceContainer(c.logger(), ctx, c.api, containerID, newImageLookup(&c.imagesInUse))
 	if err != nil {
 		c.logger().Debug().
 			Err(err).
@@ -988,6 +993,13 @@ func (c *Client) CreateContainer(
 		}
 
 		return "", err
+	}
+
+	// A rebuild before the next listing would otherwise delete the new
+	// container's image along with the only copy of its image info.
+	created, err := getSourceContainer(clog, ctx, c.api, newID, newImageLookup(&c.imagesInUse))
+	if err == nil && created.HasImageInfo() {
+		c.imagesInUse.add(created.ContainerInfo().Image, created.ImageInfo())
 	}
 
 	clog.Debug().

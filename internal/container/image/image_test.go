@@ -1136,7 +1136,8 @@ func TestImageClient_IsContainerStale_pull(t *testing.T) {
 				image := "ghcr.io/linuxserver/kavita:latest"
 
 				// Without image info the digest check fails before any registry
-				// request.
+				// request. The tag's image has no build record, which keeps the
+				// check on the registry path.
 				noImageInfo := container.NewContainer(nil, &dockerContainer.InspectResponse{
 					ID:     "container_id",
 					Name:   "kavita",
@@ -1144,6 +1145,7 @@ func TestImageClient_IsContainerStale_pull(t *testing.T) {
 				}, nil)
 
 				api := newImageAPI(t)
+				api.EXPECT().ImageInspect(mock.Anything, image).Return(inspected("sha256:"+containerfixture.RandomID()), nil).Once()
 				api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).Return(nil, cerrdefs.ErrNotFound.WithMessage("manifest unknown")).Once()
 
 				log, logbuf := logcapture.New(zerolog.DebugLevel)
@@ -1188,7 +1190,9 @@ func TestImageClient_IsContainerStale_pull(t *testing.T) {
 
 // TestImageClient_IsContainerStale_localBuild verifies that an image the daemon
 // built and never pushed is compared with its local tag without a registry
-// request, while a pushed build is still checked against its registry.
+// request, while a pushed build is still checked against its registry. When the
+// daemon deleted the running image, a local build under the tag routes the
+// container to the same local check.
 func TestImageClient_IsContainerStale_localBuild(t *testing.T) {
 	t.Parallel()
 
@@ -1258,6 +1262,41 @@ func TestImageClient_IsContainerStale_localBuild(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, stale)
 		assert.Contains(t, logbuf.String(), "No update available")
+	})
+
+	t.Run("the daemon deleted the running image", func(t *testing.T) {
+		t.Parallel()
+
+		rebuiltID := "sha256:" + containerfixture.RandomID()
+
+		// The containerd image store deletes a rebuilt image while a container
+		// still runs it, so the container has no image info.
+		target := container.NewContainer(nil, &dockerContainer.InspectResponse{
+			ID:     "container_id",
+			Name:   "app",
+			Image:  runningID,
+			Config: &dockerContainer.Config{Image: "local/app:latest"},
+		}, nil)
+
+		rebuilt := dockerClient.ImageInspectResult{
+			ID:       rebuiltID,
+			Identity: &dockerImage.Identity{Build: buildIdentity},
+		}
+
+		// The mock fails the test on any call it does not expect, such as
+		// ImagePull. The check inspects the tag twice, once to route it and
+		// once to compare it.
+		api := newImageAPI(t)
+		api.EXPECT().ImageInspect(mock.Anything, "local/app:latest").Return(rebuilt, nil).Twice()
+
+		log, logbuf := logcapture.New(zerolog.DebugLevel)
+		c := newTestImageClient(api, log, registryConfig.Registry{}, ratelimit.New())
+
+		stale, latestID, _, err := c.IsContainerStale(t.Context(), target, updateConfig.Policy{}, "")
+		require.NoError(t, err)
+		assert.True(t, stale)
+		assert.Equal(t, rebuiltID, string(latestID))
+		assert.Contains(t, logbuf.String(), `reason="local build"`)
 	})
 }
 

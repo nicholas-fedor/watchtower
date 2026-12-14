@@ -537,7 +537,7 @@ func FetchDigestForTag(
 	endpoints ...string,
 ) (string, error) {
 	// The registry has no tags for an image the daemon built and never pushed.
-	if c.HasLocallyBuiltImage() {
+	if container.IsLocalBuild(c.ImageInfo()) {
 		return "", fmt.Errorf("%w: no digest for tag %s", errInvalidRegistryResponse, tag)
 	}
 
