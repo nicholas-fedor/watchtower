@@ -594,6 +594,7 @@ func TestClient(t *testing.T) {
 			t.Helper()
 
 			api := newDockerAPI(t)
+			expectImagesInUse(api)
 			expectContainerList(t, api, "running")
 			expectContainerFixtures(t, api, fixtureWatchtower, fixtureRunning)
 
@@ -651,6 +652,7 @@ func TestClient(t *testing.T) {
 				t.Parallel()
 
 				api := newDockerAPI(t)
+				expectImagesInUse(api)
 				expectContainerList(t, api, "running", "exited", "created")
 				expectContainerFixtures(t, api, fixtureStopped, fixtureWatchtower, fixtureRunning)
 
@@ -671,6 +673,7 @@ func TestClient(t *testing.T) {
 				t.Parallel()
 
 				api := newDockerAPI(t)
+				expectImagesInUse(api)
 				expectContainerList(t, api, "running", "restarting")
 				expectContainerFixtures(t, api, fixtureWatchtower, fixtureRunning, fixtureRestarting)
 
@@ -768,7 +771,7 @@ func TestClient(t *testing.T) {
 
 				log, logOutput := logcapture.New(zerolog.WarnLevel)
 				c := &Client{log: log, api: api}
-				c.imagesInUse.replace(map[string]*dockerImage.InspectResponse{"test-image:latest": {ID: "test-image:latest"}})
+				c.imagesInUse.add("test-image:latest", &dockerImage.InspectResponse{ID: "test-image:latest"})
 
 				got, err := c.GetContainer(t.Context(), container.ContainerID(testContainerID))
 				require.NoError(t, err)
@@ -1260,6 +1263,7 @@ func TestClient(t *testing.T) {
 			t.Parallel()
 
 			api := newDockerAPI(t)
+			expectImagesInUse(api)
 			api.EXPECT().ContainerList(mock.Anything, mock.Anything).
 				Return(dockerClient.ContainerListResult{}, notFoundError("page not found")).Once()
 
@@ -1376,6 +1380,7 @@ func TestClient(t *testing.T) {
 				}
 
 				api := newDockerAPI(t)
+				expectImagesInUse(api)
 				api.EXPECT().ContainerList(mock.Anything, mock.Anything).
 					Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
 						{ID: valid1ID, Names: []string{"/valid-container-1"}},
@@ -1791,6 +1796,7 @@ func TestListContainers_RestartingFilterFollowsRuntime(t *testing.T) {
 				t.Parallel()
 
 				api := newDockerAPI(t)
+				expectImagesInUse(api)
 				api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{Filters: statusFilters(tt.statuses...)}).
 					Return(dockerClient.ContainerListResult{}, nil).Once()
 
@@ -2484,6 +2490,11 @@ func TestClientThroughDockerSDK(t *testing.T) {
 			httpstub.CombineHandlers(
 				httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v1.47/images/"+string(fixtureRunning.image.id)+"/json")),
 				respondWithFixture(t, "image_running.json"),
+			),
+			httpstub.CombineHandlers(
+				httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v1.47/containers/json")),
+				httpstub.VerifyQuery(t, "all=1"),
+				respondWithFixture(t, "containers.json"),
 			),
 		)
 

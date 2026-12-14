@@ -41,12 +41,14 @@ func Test_listSourceContainers(t *testing.T) {
 	t.Parallel()
 
 	// expectListed expects one container list request filtered by exactly
-	// the given statuses, and answers it with the test container.
+	// the given statuses, and answers it with the test container. It also
+	// expects the list of every container.
 	expectListed := func(api *mockContainer.MockAPIClient, statuses ...string) {
 		api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{Filters: statusFilters(statuses...)}).
 			Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
 				{ID: testContainerID, Names: []string{"/test-container"}, State: "running"},
 			}}, nil).Once()
+		expectImagesInUse(api)
 	}
 
 	// expectInspects expects the inspects of the test container and its image.
@@ -140,6 +142,7 @@ func Test_listSourceContainers(t *testing.T) {
 			t.Parallel()
 
 			api := newDockerAPI(t)
+			expectImagesInUse(api)
 			api.EXPECT().ContainerList(mock.Anything, mock.Anything).
 				Return(dockerClient.ContainerListResult{}, notFoundError("page not found")).Once()
 
@@ -1244,20 +1247,24 @@ func TestCloneImageInspect_IsolatesMutations(t *testing.T) {
 }
 
 // newListingAPI returns a mocked Docker API that lists one running container
-// of the image imageID and answers the inspect of that image once.
+// of the image imageID and answers the inspect of that image once. The list of
+// every container, which a listing that succeeds makes, also has containers
+// of the other images in use.
 //
 // Parameters:
 //   - t: Test the mock belongs to.
 //   - imageID: ID of the container's image.
 //   - err: Error the image inspect fails with, or nil to return image info with
 //     the image's ID.
+//   - otherImagesInUse: IDs of the images other containers run.
 //
 // Returns:
 //   - *mockContainer.MockAPIClient: Mocked Docker API.
-func newListingAPI(t *testing.T, imageID string, err error) *mockContainer.MockAPIClient {
+func newListingAPI(t *testing.T, imageID string, err error, otherImagesInUse ...string) *mockContainer.MockAPIClient {
 	t.Helper()
 
 	api := newDockerAPI(t)
+	expectImagesInUse(api, append([]string{imageID}, otherImagesInUse...)...).Maybe()
 	api.EXPECT().ContainerList(mock.Anything, mock.Anything).
 		Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{{ID: testContainerID}}}, nil).Once()
 	api.EXPECT().ContainerInspect(mock.Anything, testContainerID, dockerClient.ContainerInspectOptions{}).
@@ -1347,9 +1354,10 @@ func TestListSourceContainers_ImageInspectFailure(t *testing.T) {
 // info of the images in use by the containers it finds, including the ones the
 // filter leaves out, and that stored image info stands in when a later inspect
 // of the same image fails. The containerd image store deletes a rebuilt image
-// while a container still runs it. A canceled inspect still ends the listing, a
-// listing drops the image info of an image its containers no longer run, and a
-// 404 for the list leaves the stored image info unchanged.
+// while a container still runs it. A canceled inspect still ends the listing.
+// A listing keeps the image info of an image a container outside the listing
+// runs and drops the image info of an unused image. A failed list of every
+// container leaves the stored image info unchanged.
 func TestListSourceContainers_imagesInUse(t *testing.T) {
 	t.Parallel()
 
@@ -1383,7 +1391,7 @@ func TestListSourceContainers_imagesInUse(t *testing.T) {
 		t.Parallel()
 
 		imagesInUse := &imageInfoStore{}
-		imagesInUse.replace(map[string]*dockerImage.InspectResponse{"sha256:image": {ID: "sha256:image"}})
+		imagesInUse.add("sha256:image", &dockerImage.InspectResponse{ID: "sha256:image"})
 
 		containers, err := listSourceContainers(newTestLogger(t), t.Context(),
 			newListingAPI(t, "sha256:image", fmt.Errorf("request canceled: %w", context.Canceled)), ClientOptions{}, nil, imagesInUse)
@@ -1395,7 +1403,7 @@ func TestListSourceContainers_imagesInUse(t *testing.T) {
 		t.Parallel()
 
 		imagesInUse := &imageInfoStore{}
-		imagesInUse.replace(map[string]*dockerImage.InspectResponse{"sha256:image": {ID: "sha256:image"}})
+		imagesInUse.add("sha256:image", &dockerImage.InspectResponse{ID: "sha256:image"})
 
 		_, err := listSourceContainers(newTestLogger(t), t.Context(), newListingAPI(t, "sha256:other", nil), ClientOptions{}, nil, imagesInUse)
 		require.NoError(t, err)
@@ -1407,13 +1415,29 @@ func TestListSourceContainers_imagesInUse(t *testing.T) {
 		assert.True(t, ok)
 	})
 
-	t.Run("a 404 for the list leaves the stored image info unchanged", func(t *testing.T) {
+	t.Run("image info of an image a container outside the listing runs is kept", func(t *testing.T) {
 		t.Parallel()
 
 		imagesInUse := &imageInfoStore{}
-		imagesInUse.replace(map[string]*dockerImage.InspectResponse{"sha256:image": {ID: "sha256:image"}})
+		imagesInUse.add("sha256:stopped", &dockerImage.InspectResponse{ID: "sha256:stopped"})
+
+		_, err := listSourceContainers(newTestLogger(t), t.Context(),
+			newListingAPI(t, "sha256:image", nil, "sha256:stopped"), ClientOptions{}, nil, imagesInUse)
+		require.NoError(t, err)
+
+		_, ok := imagesInUse.lookup("sha256:stopped")
+		assert.True(t, ok)
+	})
+
+	t.Run("a failed list of every container leaves the stored image info unchanged", func(t *testing.T) {
+		t.Parallel()
+
+		imagesInUse := &imageInfoStore{}
+		imagesInUse.add("sha256:image", &dockerImage.InspectResponse{ID: "sha256:image"})
 
 		api := newDockerAPI(t)
+		api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).
+			Return(dockerClient.ContainerListResult{}, notFoundError("page not found")).Once()
 		api.EXPECT().ContainerList(mock.Anything, mock.Anything).
 			Return(dockerClient.ContainerListResult{}, notFoundError("page not found")).Once()
 
@@ -1424,6 +1448,32 @@ func TestListSourceContainers_imagesInUse(t *testing.T) {
 		_, ok := imagesInUse.lookup("sha256:image")
 		assert.True(t, ok)
 	})
+}
+
+// TestImageInfoStore_refresh verifies that a refresh keeps the image info added
+// after its listing began, since that listing cannot have seen the container
+// the image info belongs to, and drops the image info of unused images added
+// earlier.
+func TestImageInfoStore_refresh(t *testing.T) {
+	t.Parallel()
+
+	imagesInUse := &imageInfoStore{}
+	imagesInUse.add("sha256:earlier", &dockerImage.InspectResponse{ID: "sha256:earlier"})
+
+	since := imagesInUse.adds()
+	imagesInUse.add("sha256:during", &dockerImage.InspectResponse{ID: "sha256:during"})
+	imagesInUse.refresh(map[string]*dockerImage.InspectResponse{}, map[string]struct{}{}, since)
+
+	_, ok := imagesInUse.lookup("sha256:during")
+	assert.True(t, ok, "image info added during the listing was dropped")
+
+	_, ok = imagesInUse.lookup("sha256:earlier")
+	assert.False(t, ok, "image info of an image no container runs was kept")
+
+	imagesInUse.refresh(map[string]*dockerImage.InspectResponse{}, map[string]struct{}{}, imagesInUse.adds())
+
+	_, ok = imagesInUse.lookup("sha256:during")
+	assert.False(t, ok, "a later listing kept image info no container runs")
 }
 
 // TestListSourceContainers_ContainerInspectFailure verifies that a failed
@@ -1456,6 +1506,7 @@ func TestListSourceContainers_ContainerInspectFailure(t *testing.T) {
 			t.Parallel()
 
 			api := newDockerAPI(t)
+			expectImagesInUse(api).Maybe()
 			api.EXPECT().ContainerList(mock.Anything, mock.Anything).
 				Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{{ID: testContainerID}}}, nil).Once()
 			expectInspect(api, testContainerID, dockerContainer.InspectResponse{}, tt.inspectErr)

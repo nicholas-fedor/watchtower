@@ -238,6 +238,27 @@ func expectContainerList(t *testing.T, api *mockContainer.MockAPIClient, statuse
 		Return(dockerClient.ContainerListResult{Items: listed}, nil).Once()
 }
 
+// expectImagesInUse expects the list of every container that a listing makes
+// to find the images in use, and answers each such list with one container per
+// image ID.
+//
+// Parameters:
+//   - api: Mocked Docker API.
+//   - imageIDs: IDs of the images the containers run.
+//
+// Returns:
+//   - *mockContainer.MockAPIClient_ContainerList_Call: The expectation, for a
+//     caller that makes it optional.
+func expectImagesInUse(api *mockContainer.MockAPIClient, imageIDs ...string) *mockContainer.MockAPIClient_ContainerList_Call {
+	items := make([]dockerContainer.Summary, 0, len(imageIDs))
+	for _, imageID := range imageIDs {
+		items = append(items, dockerContainer.Summary{ImageID: imageID})
+	}
+
+	return api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).
+		Return(dockerClient.ContainerListResult{Items: items}, nil)
+}
+
 // expectContainerFixtures expects one inspect of each container, of each
 // container it references, and of each distinct image, and answers them from
 // testdata.

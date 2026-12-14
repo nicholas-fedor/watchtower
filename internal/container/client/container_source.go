@@ -34,7 +34,11 @@ import (
 type imageInfoStore struct {
 	// byID maps image IDs to their image info.
 	byID map[string]*dockerImage.InspectResponse
-	// mu guards byID.
+	// addedAt maps the image IDs that add stored to the add count at the time.
+	addedAt map[string]uint64
+	// addCount counts the calls to add.
+	addCount uint64
+	// mu guards the store's fields.
 	mu sync.Mutex
 }
 
@@ -113,15 +117,47 @@ func (r *imageInfoStore) lookup(imageID string) (*dockerImage.InspectResponse, b
 	return info, ok
 }
 
-// replace sets the image info to that of the latest listing.
+// adds returns the number of calls to add so far.
 //
-// Parameters:
-//   - infos: Image info by image ID. The caller must not use the map afterwards.
-func (r *imageInfoStore) replace(infos map[string]*dockerImage.InspectResponse) {
+// Returns:
+//   - uint64: The count, which a listing passes to refresh.
+func (r *imageInfoStore) adds() uint64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	r.byID = infos
+	return r.addCount
+}
+
+// refresh sets the image info to a listing's plus that of the other images
+// containers run and of the images added since the listing began.
+//
+// Parameters:
+//   - listed: The listing's image info by image ID. The caller must not use
+//     the map afterwards.
+//   - inUse: IDs of the images the host's containers run.
+//   - since: The add count when the listing began.
+func (r *imageInfoStore) refresh(
+	listed map[string]*dockerImage.InspectResponse,
+	inUse map[string]struct{},
+	since uint64,
+) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for imageID, info := range r.byID {
+		_, used := inUse[imageID]
+		if _, ok := listed[imageID]; !ok && (used || r.addedAt[imageID] > since) {
+			listed[imageID] = info
+		}
+	}
+
+	for imageID, at := range r.addedAt {
+		if at <= since {
+			delete(r.addedAt, imageID)
+		}
+	}
+
+	r.byID = listed
 }
 
 // add stores the image info of an image in use until the next listing.
@@ -137,7 +173,13 @@ func (r *imageInfoStore) add(imageID string, info *dockerImage.InspectResponse) 
 		r.byID = map[string]*dockerImage.InspectResponse{}
 	}
 
+	if r.addedAt == nil {
+		r.addedAt = map[string]uint64{}
+	}
+
+	r.addCount++
 	r.byID[imageID] = info
+	r.addedAt[imageID] = r.addCount
 }
 
 // inspect returns an image's inspect metadata, inspecting each image once
@@ -227,6 +269,10 @@ func listSourceContainers(log *zerolog.Logger,
 		Interface("filter_args", filterArgs).
 		Msg("Built filter arguments")
 
+	// Image info added from here on belongs to containers this listing may
+	// not see.
+	since := imagesInUse.adds()
+
 	// Fetch containers with status filters always applied based on ClientOptions.
 	images := newImageLookup(imagesInUse)
 
@@ -235,11 +281,13 @@ func listSourceContainers(log *zerolog.Logger,
 		return nil, err
 	}
 
-	// Every listing inspects the same containers before the filter, so this
-	// listing's image info replaces the earlier image info. A listing that inspected no
-	// image, such as one the daemon answered with a 404, leaves them unchanged.
-	if len(images.listed) > 0 {
-		imagesInUse.replace(images.listed)
+	// The status filters leave out containers that still run their images,
+	// such as stopped ones.
+	inUse, err := listImagesInUse(ctx, api)
+	if err != nil {
+		clog.Debug().Err(err).Msg("Failed to list the images in use")
+	} else {
+		imagesInUse.refresh(images.listed, inUse, since)
 	}
 
 	// An update needs each container's image, so a missing one is worth a warning.
@@ -254,6 +302,30 @@ func listSourceContainers(log *zerolog.Logger,
 	}
 
 	return hostContainers, nil
+}
+
+// listImagesInUse returns the IDs of the images the host's containers run, in
+// every state.
+//
+// Parameters:
+//   - ctx: Context for cancellation and timeout control.
+//   - api: Docker API client.
+//
+// Returns:
+//   - map[string]struct{}: The image IDs.
+//   - error: Non-nil if the container list fails.
+func listImagesInUse(ctx context.Context, api dockerClient.APIClient) (map[string]struct{}, error) {
+	containers, err := api.ContainerList(ctx, dockerClient.ContainerListOptions{All: true})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errListContainersFailed, err)
+	}
+
+	inUse := make(map[string]struct{}, len(containers.Items))
+	for _, summary := range containers.Items {
+		inUse[summary.ImageID] = struct{}{}
+	}
+
+	return inUse, nil
 }
 
 // inspectListedContainers lists containers with the given list options and
