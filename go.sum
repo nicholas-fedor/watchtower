@@ -230,8 +230,8 @@ github.com/gofiber/contrib/v3/swaggo v1.0.21 h1:bTbGxAvOhsPs1wGKkuF0XjbqWNIW0Ux8
 github.com/gofiber/contrib/v3/swaggo v1.0.21/go.mod h1:RU+aHvoznWJ0cy/gAhgt28whxeTo+867MPWC25BtD4c=
 github.com/gofiber/contrib/v3/zerolog v1.1.15 h1:6hJpwJHM6LWYr1Zs5ToMUrv3PDgQQ1gcOtcT98Ks/jM=
 github.com/gofiber/contrib/v3/zerolog v1.1.15/go.mod h1:kKnWBF5pSewDXNxI1pqYu0oSc5AOrj8wkCqzGbsA7tk=
-github.com/gofiber/fiber/v3 v3.7.0 h1:aF+GfB7nP9Dd0wVsv6wmr8675v66OGfjSyoDhPmvKEo=
-github.com/gofiber/fiber/v3 v3.7.0/go.mod h1:7dlbpUZ789TJg4q/VfdS1UWDtB6Fl/Smk6ZYZusMpAQ=
+github.com/gofiber/fiber/v3 v3.8.0 h1:yzYnmhu7/aOzVTjFuVwd5F7zx8Wgbp5oI7iPEIRMq+M=
+github.com/gofiber/fiber/v3 v3.8.0/go.mod h1:JTJy+LkEI+vMWcys5zjLJPyfmgQ4ykVVcPpbMNIg+OY=
 github.com/gofiber/schema v1.11.2 h1:NkzTdyXzizYw4Mtn7mfccl6mDvXTgbyN8bA6CDCwsis=
 github.com/gofiber/schema v1.11.2/go.mod h1:I/XJCYksHGxe1zGTGH+v7EKyljGdahwQPlf1Cj0/Fqk=
 github.com/gofiber/utils/v2 v2.6.6 h1:sQh7xRZSzcq6WG/l311J4GTbeJy0AcSf+9MEo8t6350=

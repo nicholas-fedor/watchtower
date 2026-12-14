@@ -67,6 +67,14 @@ event: scan_completed
 data: {"type":"scan_completed","timestamp":"2025-01-20T11:30:45Z","data":{"scanned":8,"updated":0,"failed":0,"skipped":0}}
 ```
 
+## Stream Lifetime
+
+The stream begins with `retry: 5000`, so an `EventSource` client reconnects 5 seconds after the stream ends.
+On an idle stream, Watchtower sends a comment line every 15 seconds to keep the connection open.
+
+Watchtower ends the stream when it shuts down.
+It also ends the stream when a write to the client blocks for 30 seconds, as it does for a client that has stopped reading, which frees the client's subscriber slot.
+
 ## HTTP Status Codes
 
 | Status Code | Description                             |
@@ -74,3 +82,4 @@ data: {"type":"scan_completed","timestamp":"2025-01-20T11:30:45Z","data":{"scann
 |     200     | Event stream established                |
 |     401     | Invalid or missing authentication token |
 |     403     | Origin not allowed                      |
+|     503     | All 100 subscriber slots are in use     |
