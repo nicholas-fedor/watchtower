@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep the container's user when a lifecycle hook sets only a GID by @nicholas-fedor in [#4335](https://github.com/nicholas-fedor/watchtower/pull/4335)
 - Release stalled and discarded event streams with Fiber v3.8.0 by @nicholas-fedor in [#4329](https://github.com/nicholas-fedor/watchtower/pull/4329)
 - Keep image info for containers whose image was rebuilt by @nicholas-fedor in [#4326](https://github.com/nicholas-fedor/watchtower/pull/4326)
 - Report a denied pull instead of treating the image as current by @nicholas-fedor in [#4302](https://github.com/nicholas-fedor/watchtower/pull/4302)
