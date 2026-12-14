@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update google.golang.org/genproto/googleapis/api digest to 5f09e1c by @renovate[bot] in [#4330](https://github.com/nicholas-fedor/watchtower/pull/4330)
 - Update peter-evans/create-pull-request action to v8.1.4 by @renovate[bot] in [#4327](https://github.com/nicholas-fedor/watchtower/pull/4327)
 - Update module github.com/klauspost/compress to v1.21.0 by @renovate[bot] in [#4324](https://github.com/nicholas-fedor/watchtower/pull/4324)
 - Update module github.com/huandu/xstrings to v1.6.10 by @renovate[bot] in [#4320](https://github.com/nicholas-fedor/watchtower/pull/4320)
