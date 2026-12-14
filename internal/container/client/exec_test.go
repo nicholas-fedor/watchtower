@@ -69,7 +69,7 @@ func TestExecuteCommand_TimeoutBoundsOutputCapture(t *testing.T) {
 				start := time.Now()
 
 				_, err := (&Client{log: newTestLogger(t), api: api}).
-					ExecuteCommand(t.Context(), modelfixture.Container(), "sleep infinity", 1, 0, 0)
+					ExecuteCommand(t.Context(), modelfixture.Container(), "sleep infinity", 1, "")
 
 				require.ErrorIs(t, err, context.DeadlineExceeded)
 				assert.Equal(t, time.Minute, time.Since(start))

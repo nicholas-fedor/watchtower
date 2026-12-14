@@ -308,23 +308,25 @@ func (c *Container) getLifecycleID(label, idType string) (int, bool) {
 	return parsedID, true
 }
 
-// LifecycleUser returns the UID and GID that lifecycle hooks run as.
+// LifecycleUser returns the user lifecycle hooks run as, in the form Docker's
+// exec takes.
 //
-// Each ID comes from its lifecycle label when the label is set to a valid ID,
-// and from its default otherwise. An invalid label logs a warning once per
-// container and label.
+// A lifecycle UID or GID label with a valid ID overrides its default, while an
+// invalid label logs a warning once per container and label. A UID or GID
+// greater than 0 then replaces that part of the container's configured user
+// while the other part stays as configured.
 //
 // Parameters:
-//   - defaultUID: UID used when the UID label is unset or invalid.
-//   - defaultGID: GID used when the GID label is unset or invalid.
+//   - defaultUID: UID used when the UID label is unset or invalid. A UID of 0
+//     keeps the configured one.
+//   - defaultGID: GID used when the GID label is unset or invalid. A GID of 0
+//     keeps the configured one.
 //
 // Returns:
-//   - uid: UID the hooks run as.
-//   - gid: GID the hooks run as.
-//
-//nolint:nonamedreturns // Same-type returns need names.
-func (c *Container) LifecycleUser(defaultUID, defaultGID int) (uid, gid int) {
-	uid, gid = defaultUID, defaultGID
+//   - string: The exec user, such as "1000:1000". It is empty when neither ID
+//     is greater than 0, so the hooks run as the configured user.
+func (c *Container) LifecycleUser(defaultUID, defaultGID int) string {
+	uid, gid := defaultUID, defaultGID
 
 	if labelUID, ok := c.getLifecycleID(labels.LifecycleUID, "UID"); ok {
 		uid = labelUID
@@ -334,7 +336,32 @@ func (c *Container) LifecycleUser(defaultUID, defaultGID int) (uid, gid int) {
 		gid = labelGID
 	}
 
-	return uid, gid
+	if uid <= 0 && gid <= 0 {
+		return ""
+	}
+
+	// A GID alone keeps the configured user, since Docker runs an exec whose
+	// user part is empty as root.
+	var configured string
+	if info := c.ContainerInfo(); info != nil && info.Config != nil {
+		configured = info.Config.User
+	}
+
+	user, group, _ := strings.Cut(configured, ":")
+
+	if uid > 0 {
+		user = strconv.Itoa(uid)
+	}
+
+	if gid > 0 {
+		group = strconv.Itoa(gid)
+	}
+
+	if group == "" {
+		return user
+	}
+
+	return user + ":" + group
 }
 
 // Enabled checks if Watchtower should manage the container.

@@ -120,8 +120,7 @@ func TestUpdateAction_LifecycleHooks(t *testing.T) {
 				}))
 				require.Len(t, cleanupImageInfos, 1)
 				assert.Equal(t, int32(0), client.TestData.TriedToRemoveImageCount.Load(), "RemoveImageByID should not be called during Update")
-				assert.Equal(t, 1000, client.TestData.LastExecUID, "the hook runs as the configured UID")
-				assert.Equal(t, 1001, client.TestData.LastExecGID, "the hook runs as the configured GID")
+				assert.Equal(t, "1000:1001", client.TestData.LastExecUser, "the hook runs as the configured UID and GID")
 			})
 		})
 
@@ -338,7 +337,7 @@ func TestUpdate_PreUpdateFailureNamesItOnce(t *testing.T) {
 				Return(true, container.ImageID("sha256:new"), "", nil)
 			client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
 			client.EXPECT().
-				ExecuteCommand(mock.Anything, app, "/pre-update.sh", mock.Anything, mock.Anything, mock.Anything).
+				ExecuteCommand(mock.Anything, app, "/pre-update.sh", mock.Anything, mock.Anything).
 				Return(false, errCommand).Once()
 			client.EXPECT().StartContainerByID(mock.Anything, app.ID()).Return(nil).Once()
 

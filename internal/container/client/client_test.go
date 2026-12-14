@@ -64,7 +64,7 @@ type execCase struct {
 	execID string
 	// cmd is the command to run.
 	cmd string
-	// user is the exec user the command is expected to run as.
+	// user is the exec user the command runs as.
 	user string
 	// output is what the command writes before it exits.
 	output string
@@ -980,7 +980,7 @@ func TestClient(t *testing.T) {
 				got, err := c.GetContainer(t.Context(), "ex-cont-id")
 				require.NoError(t, err)
 
-				_, err = c.ExecuteCommand(t.Context(), got, "exec-cmd", 1, 0, 0)
+				_, err = c.ExecuteCommand(t.Context(), got, "exec-cmd", 1, "")
 				require.NoError(t, err)
 				assert.Contains(t, logOutput.String(), "container_id=ex-cont-id")
 			})
@@ -997,7 +997,7 @@ func TestClient(t *testing.T) {
 				got, err := c.GetContainer(t.Context(), "ex-cont-id")
 				require.NoError(t, err)
 
-				skipUpdate, err := c.ExecuteCommand(t.Context(), got, "exec-cmd", 1, 0, 0)
+				skipUpdate, err := c.ExecuteCommand(t.Context(), got, "exec-cmd", 1, "")
 				require.NoError(t, err)
 				assert.True(t, skipUpdate)
 				assert.Contains(t, logOutput.String(), "container_id=ex-cont-id")
@@ -1008,9 +1008,9 @@ func TestClient(t *testing.T) {
 	t.Run("ExecuteCommand results", func(t *testing.T) {
 		t.Parallel()
 
-		// run gets the container and executes tc's command in it with the
-		// given user and group IDs.
-		run := func(t *testing.T, tc execCase, uid, gid int) (bool, error) {
+		// run gets the container and executes the case's command in it as the
+		// case's user.
+		run := func(t *testing.T, tc execCase) (bool, error) {
 			t.Helper()
 
 			api := newDockerAPI(t)
@@ -1021,7 +1021,7 @@ func TestClient(t *testing.T) {
 			got, err := c.GetContainer(t.Context(), container.ContainerID(tc.containerID))
 			require.NoError(t, err)
 
-			return c.ExecuteCommand(t.Context(), got, tc.cmd, 1, uid, gid)
+			return c.ExecuteCommand(t.Context(), got, tc.cmd, 1, tc.user)
 		}
 
 		t.Run("command exits with code 0", func(t *testing.T) {
@@ -1030,7 +1030,7 @@ func TestClient(t *testing.T) {
 			t.Run("should return false and nil error", func(t *testing.T) {
 				t.Parallel()
 
-				skipUpdate, err := run(t, execCase{containerID: "ex-cont-id", execID: "success-exec-id", cmd: "success-cmd"}, 0, 0)
+				skipUpdate, err := run(t, execCase{containerID: "ex-cont-id", execID: "success-exec-id", cmd: "success-cmd"})
 				require.NoError(t, err)
 				assert.False(t, skipUpdate)
 			})
@@ -1050,7 +1050,7 @@ func TestClient(t *testing.T) {
 					cmd:         "failure-cmd",
 					output:      "\x1b]0;owned\a\x1b[31mfailed\x1b[0m\r\nsee \u202elog\r\n",
 					exitCode:    1,
-				}, 0, 0)
+				})
 				require.EqualError(t, err, "command execution failed with exit code 1: failed | see log")
 			})
 
@@ -1065,7 +1065,7 @@ func TestClient(t *testing.T) {
 					cmd:         "failure-cmd",
 					output:      "backup failed\n\nStarted new container: db (abc123)\n",
 					exitCode:    1,
-				}, 0, 0)
+				})
 				require.EqualError(t, err,
 					"command execution failed with exit code 1: backup failed | Started new container: db (abc123)")
 			})
@@ -1079,7 +1079,7 @@ func TestClient(t *testing.T) {
 					cmd:         "failure-cmd",
 					output:      "clone https://bot:ghp_abc@github.com/org/app.git failed\n",
 					exitCode:    1,
-				}, 0, 0)
+				})
 				require.EqualError(t, err,
 					"command execution failed with exit code 1: clone https://xxxxx:xxxxx@github.com/org/app.git failed")
 			})
@@ -1096,7 +1096,7 @@ func TestClient(t *testing.T) {
 						cmd:         "failure-cmd",
 						output:      output,
 						exitCode:    1,
-					}, 0, 0)
+					})
 					require.EqualError(t, err, "command execution failed with exit code 1")
 				}
 			})
@@ -1104,7 +1104,7 @@ func TestClient(t *testing.T) {
 			t.Run("should report the command failure rather than an inspect failure", func(t *testing.T) {
 				t.Parallel()
 
-				_, err := run(t, execCase{containerID: "ex-cont-id", execID: "failure-exec-id", cmd: "failure-cmd", exitCode: 1}, 0, 0)
+				_, err := run(t, execCase{containerID: "ex-cont-id", execID: "failure-exec-id", cmd: "failure-cmd", exitCode: 1})
 				require.ErrorIs(t, err, errCommandFailed)
 				require.NotErrorIs(t, err, errInspectExecFailed)
 				assert.True(t, strings.HasPrefix(err.Error(), "command execution failed with exit code 1"), err.Error())
@@ -1122,7 +1122,7 @@ func TestClient(t *testing.T) {
 					execID:      "inspect-fail-exec-id",
 					cmd:         "inspect-fail-cmd",
 					inspectErr:  daemonError("no such exec instance"),
-				}, 0, 0)
+				})
 				require.ErrorIs(t, err, errInspectExecFailed)
 				assert.Equal(t, 1, strings.Count(err.Error(), "failed to inspect exec instance"), err.Error())
 			})
@@ -1138,7 +1138,7 @@ func TestClient(t *testing.T) {
 					containerID: "ex-cont-id",
 					cmd:         "create-fail-cmd",
 					createErr:   daemonError("exec create failed"),
-				}, 0, 0)
+				})
 				require.ErrorContains(t, err, "failed to create exec")
 			})
 		})
@@ -1156,15 +1156,15 @@ func TestClient(t *testing.T) {
 					execID:      "start-fail-exec-id",
 					cmd:         "start-fail-cmd",
 					attachErr:   daemonError("exec start failed"),
-				}, 0, 0)
+				})
 				require.ErrorContains(t, err, "failed to start exec")
 			})
 		})
 
-		t.Run("uid and gid parameters are provided", func(t *testing.T) {
+		t.Run("a user is provided", func(t *testing.T) {
 			t.Parallel()
 
-			t.Run("should pass UID:GID to User field in ExecOptions", func(t *testing.T) {
+			t.Run("should pass the user to the exec", func(t *testing.T) {
 				t.Parallel()
 
 				skipUpdate, err := run(t, execCase{
@@ -1172,7 +1172,7 @@ func TestClient(t *testing.T) {
 					execID:      "uid-gid-exec-id",
 					cmd:         "uid-gid-cmd",
 					user:        "1000:1000",
-				}, 1000, 1000)
+				})
 				require.NoError(t, err)
 				assert.False(t, skipUpdate)
 			})

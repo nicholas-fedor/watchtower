@@ -24,8 +24,7 @@ type Client interface {
 		target *container.Container,
 		command string,
 		timeout int,
-		uid int,
-		gid int,
+		user string,
 	) (bool, error)
 }
 
@@ -235,8 +234,8 @@ func executeCheckCommand(
 		return
 	}
 
-	// The container's lifecycle labels override the configured user.
-	effectiveUID, effectiveGID := c.LifecycleUser(uid, gid)
+	// The container's lifecycle labels override the global UID and GID.
+	user := c.LifecycleUser(uid, gid)
 
 	minutes := timeout()
 
@@ -245,7 +244,7 @@ func executeCheckCommand(
 		Int("timeout", minutes).
 		Msg("Executing " + phase + " command")
 
-	_, err := client.ExecuteCommand(ctx, c, command, minutes, effectiveUID, effectiveGID)
+	_, err := client.ExecuteCommand(ctx, c, command, minutes, user)
 	if err != nil {
 		// The failure message names the phase, such as "Pre-check command failed".
 		failedMsg := "Pre-check command failed"
@@ -307,15 +306,15 @@ func ExecutePreUpdateCommand(log *zerolog.Logger,
 	timeout := c.PreUpdateTimeout()
 	clogVal = clog.With().Int("timeout", timeout).Logger()
 
-	// The container's lifecycle labels override the configured user.
-	effectiveUID, effectiveGID := c.LifecycleUser(uid, gid)
+	// The container's lifecycle labels override the global UID and GID.
+	user := c.LifecycleUser(uid, gid)
 
 	// Execute command with configured timeout.
 	clog.Debug().
 		Str("command", command).
 		Msg("Executing pre-update command")
 
-	success, err := client.ExecuteCommand(ctx, c, command, timeout, effectiveUID, effectiveGID)
+	success, err := client.ExecuteCommand(ctx, c, command, timeout, user)
 	if err != nil {
 		clog.Debug().
 			Err(err).
@@ -382,15 +381,15 @@ func ExecutePostUpdateCommand(log *zerolog.Logger,
 	timeout := newContainer.PostUpdateTimeout()
 	clogVal = clog.With().Int("timeout", timeout).Logger()
 
-	// The container's lifecycle labels override the configured user.
-	effectiveUID, effectiveGID := newContainer.LifecycleUser(uid, gid)
+	// The container's lifecycle labels override the global UID and GID.
+	user := newContainer.LifecycleUser(uid, gid)
 
 	// Execute command with configured timeout.
 	clog.Debug().
 		Str("command", command).
 		Msg("Executing post-update command")
 
-	_, err = client.ExecuteCommand(ctx, newContainer, command, timeout, effectiveUID, effectiveGID)
+	_, err = client.ExecuteCommand(ctx, newContainer, command, timeout, user)
 	if err != nil {
 		clog.Debug().
 			Err(err).

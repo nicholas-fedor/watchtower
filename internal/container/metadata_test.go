@@ -1104,53 +1104,63 @@ func TestContainer_getBoolLabelValue(t *testing.T) {
 }
 
 // TestContainer_LifecycleUser verifies that each lifecycle hook ID comes from
-// its label when the label holds a valid ID, and from the configured default
-// when the label is unset, not a number, negative or above the maximum.
+// its label when the label is a valid ID and from its default otherwise,
+// and that each ID greater than 0 replaces only its part of the container's
+// configured user. A GID alone must keep the configured user.
 func TestContainer_LifecycleUser(t *testing.T) {
 	t.Parallel()
 
-	const (
-		defaultUID = 500
-		defaultGID = 600
-	)
-
 	tests := []struct {
-		name    string
-		labels  map[string]string
-		wantUID int
-		wantGID int
+		name   string
+		labels map[string]string
+		// configured is the container's configured user.
+		configured string
+		defaultUID int
+		defaultGID int
+		want       string
 	}{
 		{
-			name:    "both labels set",
-			labels:  map[string]string{labels.LifecycleUID: "1000", labels.LifecycleGID: "1001"},
-			wantUID: 1000,
-			wantGID: 1001,
+			name:       "both labels set",
+			labels:     map[string]string{labels.LifecycleUID: "1000", labels.LifecycleGID: "1001"},
+			defaultUID: 500,
+			defaultGID: 600,
+			want:       "1000:1001",
 		},
-		{name: "no labels", labels: map[string]string{}, wantUID: defaultUID, wantGID: defaultGID},
+		{name: "defaults without labels", labels: map[string]string{}, defaultUID: 500, defaultGID: 600, want: "500:600"},
+		{name: "neither ID", labels: map[string]string{}, configured: "1000:1000", want: ""},
 		{
-			name:    "UID label only",
-			labels:  map[string]string{labels.LifecycleUID: "0"},
-			wantUID: 0,
-			wantGID: defaultGID,
-		},
-		{
-			name:    "UID that is not a number",
-			labels:  map[string]string{labels.LifecycleUID: "invalid", labels.LifecycleGID: "1001"},
-			wantUID: defaultUID,
-			wantGID: 1001,
+			name:       "UID label of 0 keeps the configured UID",
+			labels:     map[string]string{labels.LifecycleUID: "0"},
+			configured: "1000:1000",
+			defaultUID: 500,
+			defaultGID: 600,
+			want:       "1000:600",
 		},
 		{
-			name:    "negative GID",
-			labels:  map[string]string{labels.LifecycleGID: "-100"},
-			wantUID: defaultUID,
-			wantGID: defaultGID,
+			name:       "UID that is not a number",
+			labels:     map[string]string{labels.LifecycleUID: "invalid", labels.LifecycleGID: "1001"},
+			defaultUID: 500,
+			want:       "500:1001",
 		},
 		{
-			name:    "IDs above the maximum",
-			labels:  map[string]string{labels.LifecycleUID: "3000000000", labels.LifecycleGID: "5000000000"},
-			wantUID: defaultUID,
-			wantGID: defaultGID,
+			name:       "negative GID",
+			labels:     map[string]string{labels.LifecycleGID: "-100"},
+			defaultUID: 500,
+			defaultGID: 600,
+			want:       "500:600",
 		},
+		{
+			name:       "IDs above the maximum",
+			labels:     map[string]string{labels.LifecycleUID: "3000000000", labels.LifecycleGID: "5000000000"},
+			defaultUID: 500,
+			defaultGID: 600,
+			want:       "500:600",
+		},
+		{name: "UID only", labels: map[string]string{labels.LifecycleUID: "2000"}, configured: "1000:1000", want: "2000:1000"},
+		{name: "GID only", labels: map[string]string{labels.LifecycleGID: "3000"}, configured: "1000:1000", want: "1000:3000"},
+		{name: "GID only with a named user", labels: map[string]string{labels.LifecycleGID: "3000"}, configured: "app", want: "app:3000"},
+		{name: "GID only in a root container", labels: map[string]string{labels.LifecycleGID: "3000"}, want: ":3000"},
+		{name: "UID only without a configured group", labels: map[string]string{labels.LifecycleUID: "2000"}, configured: "1000", want: "2000"},
 	}
 
 	for _, tt := range tests {
@@ -1160,13 +1170,11 @@ func TestContainer_LifecycleUser(t *testing.T) {
 			c := &Container{
 				containerInfo: &dockerContainer.InspectResponse{
 					Name:   "/test-container",
-					Config: &dockerContainer.Config{Labels: tt.labels},
+					Config: &dockerContainer.Config{Labels: tt.labels, User: tt.configured},
 				},
 			}
 
-			uid, gid := c.LifecycleUser(defaultUID, defaultGID)
-			assert.Equal(t, tt.wantUID, uid)
-			assert.Equal(t, tt.wantGID, gid)
+			assert.Equal(t, tt.want, c.LifecycleUser(tt.defaultUID, tt.defaultGID))
 		})
 	}
 }

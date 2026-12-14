@@ -54,6 +54,7 @@ type TestData struct {
 	LastRenameTarget          string                                         // Last new name passed to RenameContainer.
 	NameOfContainerToKeep     string                                         // Name of the container to avoid stopping.
 	LastContainerChain        string                                         // Last container chain passed to CreateEphemeralOrchestrator.
+	LastExecUser              string                                         // User passed to the last ExecuteCommand call.
 	SetRestartPolicyID        container.ContainerID                          // Last container ID passed to SetRestartPolicy.
 	RenameTargets             []string                                       // Ordered list of rename targets.
 	Containers                []*container.Container                         // List of mock containers.
@@ -69,8 +70,6 @@ type TestData struct {
 	ListContainersFailCount      int                            // Number of times ListContainers should fail before succeeding.
 	StopContainerFailCount       int                            // Number of times StopContainer should fail before succeeding.
 	SimulatedLatency             time.Duration                  // Simulated latency for operations (default 0 for fast tests, set for context cancellation tests).
-	LastExecUID                  int                            // UID passed to the last ExecuteCommand call.
-	LastExecGID                  int                            // GID passed to the last ExecuteCommand call.
 	TriedToRemoveImageCount      atomic.Int32                   // Number of times RemoveImageByID was called.
 	RenameContainerCount         atomic.Int32                   // Number of times RenameContainer was called.
 	StopContainerCount           atomic.Int32                   // Number of times StopContainer was called.
@@ -474,16 +473,14 @@ func (client FakeClient) ExecuteCommand(
 	_ *container.Container,
 	command string,
 	_ int,
-	uid int,
-	gid int,
+	user string,
 ) (bool, error) {
 	if err := client.checkContextCancellation(ctx); err != nil {
 		return false, err
 	}
 
 	if client.TestData != nil {
-		client.TestData.LastExecUID = uid
-		client.TestData.LastExecGID = gid
+		client.TestData.LastExecUser = user
 	}
 
 	switch command {

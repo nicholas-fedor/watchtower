@@ -81,7 +81,7 @@ func TestUpdate_PreUpdateExitCode75IsSkipped(t *testing.T) {
 				Return(true, container.ImageID("sha256:new"), "", nil)
 			client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
 			client.EXPECT().
-				ExecuteCommand(mock.Anything, app, "/pre-update.sh", mock.Anything, mock.Anything, mock.Anything).
+				ExecuteCommand(mock.Anything, app, "/pre-update.sh", mock.Anything, mock.Anything).
 				Return(true, nil).Once()
 
 			report, _, err := update(newTestLogger(t), t.Context(), client,
