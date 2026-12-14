@@ -234,7 +234,7 @@ func (c Client) IsContainerStale(
 		Logger()
 	clog := &clogVal
 
-	if reason := localCheckReason(sourceContainer, policy); reason != "" {
+	if reason := c.localCheckReason(ctx, sourceContainer, policy); reason != "" {
 		return c.checkLocalImageStaleness(ctx, sourceContainer, reason, clog)
 	}
 
@@ -344,7 +344,7 @@ func (c Client) CheckContainerUpdate(
 	clog := &clogVal
 
 	// Check no-pull and locally built images against their local tag only.
-	if reason := localCheckReason(sourceContainer, policy); reason != "" {
+	if reason := c.localCheckReason(ctx, sourceContainer, policy); reason != "" {
 		return c.checkLocalImageStaleness(ctx, sourceContainer, reason, clog)
 	}
 
@@ -991,7 +991,11 @@ func (c Client) warnOnHeadFailed(
 // localCheckReason returns why a container's image is checked against the local
 // image cache only.
 //
+// Without the image info of the image the container runs, the image its tag
+// points to decides whether the name belongs to a local build.
+//
 // Parameters:
+//   - ctx: Context for the image inspect.
 //   - sourceContainer: Container to check.
 //   - policy: Update policy for the no-pull check.
 //
@@ -999,15 +1003,26 @@ func (c Client) warnOnHeadFailed(
 //   - string: The reason, or empty when the registry is checked. The reason is
 //     "no-pull" when the no-pull option applies and "local build" when the
 //     daemon built the image and never pulled or pushed it.
-func localCheckReason(sourceContainer *container.Container, policy updateConfig.Policy) string {
-	switch {
-	case sourceContainer.IsNoPull(policy):
+func (c Client) localCheckReason(ctx context.Context, sourceContainer *container.Container, policy updateConfig.Policy) string {
+	if sourceContainer.IsNoPull(policy) {
 		return "no-pull"
-	case sourceContainer.HasLocallyBuiltImage():
-		return "local build"
-	default:
-		return ""
 	}
+
+	// The containerd image store deletes a rebuilt image while a container
+	// still runs it, so the image the tag now points to stands in.
+	info := sourceContainer.ImageInfo()
+	if info == nil {
+		tagged, err := c.api.ImageInspect(ctx, sourceContainer.ImageName())
+		if err == nil {
+			info = &tagged.InspectResponse
+		}
+	}
+
+	if container.IsLocalBuild(info) {
+		return "local build"
+	}
+
+	return ""
 }
 
 // checkLocalImageStaleness checks if a container's image is stale without pulling.

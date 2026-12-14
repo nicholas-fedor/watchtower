@@ -594,24 +594,6 @@ func (c *Container) ImageInfo() *dockerImage.InspectResponse {
 	return c.imageInfo
 }
 
-// HasLocallyBuiltImage reports whether the Docker daemon built the container's
-// image and has never pulled or pushed it.
-//
-// The daemon reports this record only with the containerd image store and
-// Docker Engine API version 1.53 or later, so false does not mean the image
-// came from a registry.
-//
-// Returns:
-//   - bool: True if the image's identity lists a build and no registry
-//     location, false otherwise.
-func (c *Container) HasLocallyBuiltImage() bool {
-	if c.imageInfo == nil || c.imageInfo.Identity == nil {
-		return false
-	}
-
-	return len(c.imageInfo.Identity.Build) > 0 && len(c.imageInfo.Identity.Pull) == 0
-}
-
 // Logger returns the container's process logger, or a discarded nop if unset.
 func (c *Container) Logger() *zerolog.Logger {
 	if c != nil && c.log != nil {
@@ -704,6 +686,27 @@ func ensureImageTag(name string) string {
 	}
 
 	return name + ":latest"
+}
+
+// IsLocalBuild reports whether the Docker daemon built an image and has never
+// pulled or pushed it.
+//
+// The daemon reports this record only with the containerd image store and
+// Docker Engine API version 1.53 or later, so false does not mean the image
+// came from a registry.
+//
+// Parameters:
+//   - info: The image info, or nil.
+//
+// Returns:
+//   - bool: True if the image's identity lists a build and no registry
+//     location, false otherwise.
+func IsLocalBuild(info *dockerImage.InspectResponse) bool {
+	if info == nil || info.Identity == nil {
+		return false
+	}
+
+	return len(info.Identity.Build) > 0 && len(info.Identity.Pull) == 0
 }
 
 // NormalizeContainerName trims the leading "/" from container names.

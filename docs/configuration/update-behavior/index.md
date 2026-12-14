@@ -235,6 +235,13 @@ Environment Variable: WATCHTOWER_NO_PULL
     Docker records this only with the containerd image store and Docker Engine API version 1.53 or later.
     On the classic image store, Watchtower recognizes a local build when the registry does not have the image or refuses access to its repository.
 
+!!! Warning "Rebuilding an image on the containerd image store"
+    The containerd image store deletes an image when a rebuild moves its tag, even while a container still runs that image.
+    Watchtower keeps the configuration of the image a container runs once an update check finds the container or Watchtower recreates it.
+    A Watchtower instance that kept it before the rebuild still updates the container.
+    An instance without it, such as one started after the rebuild, cannot tell the container's own settings from that image's defaults.
+    It reports that it cannot recreate the container, so recreate it yourself, such as with `docker compose up -d`.
+
 !!! Warning "Set this option for other local builds."
     Without it, Watchtower replaces a local build with the registry's image when the registry serves an image under the same name.
     The update check of such a build also fails while its registry is unreachable.
