@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Treat images a registry never served as local builds by @nicholas-fedor in [#4340](https://github.com/nicholas-fedor/watchtower/pull/4340)
 - Keep the container's user when a lifecycle hook sets only a GID by @nicholas-fedor in [#4335](https://github.com/nicholas-fedor/watchtower/pull/4335)
 - Release stalled and discarded event streams with Fiber v3.8.0 by @nicholas-fedor in [#4329](https://github.com/nicholas-fedor/watchtower/pull/4329)
 - Keep image info for containers whose image was rebuilt by @nicholas-fedor in [#4326](https://github.com/nicholas-fedor/watchtower/pull/4326)
@@ -26,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/go-openapi/go-yaml to v0.0.6 by @renovate[bot] in [#4341](https://github.com/nicholas-fedor/watchtower/pull/4341)
 - Update github/codeql-action action to v4.39.7 by @renovate[bot] in [#4338](https://github.com/nicholas-fedor/watchtower/pull/4338)
 - Update golang.org/x/exp digest to c46b427 by @renovate[bot] in [#4337](https://github.com/nicholas-fedor/watchtower/pull/4337)
 - Update google.golang.org/genproto/googleapis/rpc digest to 5f09e1c by @renovate[bot] in [#4331](https://github.com/nicholas-fedor/watchtower/pull/4331)
