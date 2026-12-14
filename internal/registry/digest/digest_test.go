@@ -2121,7 +2121,7 @@ func TestCompareDigestWithRemote_LocalOnlyRefused(t *testing.T) {
 // TestCompareDigestWithRemote_unservedImage verifies that an image the
 // registry never served under its name is a local build when the registry
 // responds with a 404 or refuses its repository, also to the GET fallback.
-// The verdict for a name with a namespace is not cached.
+// The verdict is not cached, even for a refused single-component name.
 func TestCompareDigestWithRemote_unservedImage(t *testing.T) {
 	const manifestPath = "/v2/local/app/manifests/latest"
 
@@ -2129,6 +2129,8 @@ func TestCompareDigestWithRemote_unservedImage(t *testing.T) {
 		name string
 		// probe returns the registry's handlers for one check.
 		probe func(t *testing.T) []http.HandlerFunc
+		// imageName is the container's image name.
+		imageName string
 		// repoDigests holds none for the image's repository.
 		repoDigests []string
 		// wantRequests is the number of requests two checks send.
@@ -2144,6 +2146,7 @@ func TestCompareDigestWithRemote_unservedImage(t *testing.T) {
 					manifestHandler(t, http.MethodHead, manifestPath, http.StatusNotFound, nil),
 				}
 			},
+			imageName:    "local/app:latest",
 			wantRequests: 4,
 		},
 		{
@@ -2158,6 +2161,7 @@ func TestCompareDigestWithRemote_unservedImage(t *testing.T) {
 					manifestHandler(t, http.MethodGet, manifestPath, http.StatusNotFound, nil),
 				}
 			},
+			imageName:    "local/app:latest",
 			wantRequests: 8,
 		},
 		{
@@ -2167,6 +2171,17 @@ func TestCompareDigestWithRemote_unservedImage(t *testing.T) {
 
 				return refusedProbeHandlers(t, manifestPath)
 			},
+			imageName:    "local/app:latest",
+			wantRequests: 4,
+		},
+		{
+			name: "refused repository of a single-component name",
+			probe: func(t *testing.T) []http.HandlerFunc {
+				t.Helper()
+
+				return refusedProbeHandlers(t, "/v2/library/app/manifests/latest")
+			},
+			imageName:    "app:latest",
 			wantRequests: 4,
 		},
 		{
@@ -2179,6 +2194,7 @@ func TestCompareDigestWithRemote_unservedImage(t *testing.T) {
 					manifestHandler(t, http.MethodHead, manifestPath, http.StatusNotFound, nil),
 				}
 			},
+			imageName:    "local/app:latest",
 			repoDigests:  []string{"busybox@" + testLocalDigest},
 			wantRequests: 4,
 		},
@@ -2194,7 +2210,7 @@ func TestCompareDigestWithRemote_unservedImage(t *testing.T) {
 			server.AppendHandlers(tt.probe(t)...)
 			server.AppendHandlers(tt.probe(t)...)
 
-			c := newRegistryContainer("local/app:latest", tt.repoDigests...)
+			c := newRegistryContainer(tt.imageName, tt.repoDigests...)
 
 			for range 2 {
 				match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
@@ -2327,7 +2343,7 @@ func TestCompareDigestWithRemote_accessDenied(t *testing.T) {
 	}
 
 	// deniedManifest returns the handlers of a registry that answers a
-	// repository it does not serve as Quay does, with a 401 and no error.
+	// missing repository with a 401 and no error code, as Quay does.
 	deniedManifest := func(t *testing.T, _ string) []http.HandlerFunc {
 		t.Helper()
 
@@ -2618,8 +2634,13 @@ func TestIsRefusedLocalImage(t *testing.T) {
 			err: denied,
 		},
 		{
-			name:      "false for non-manifest errors",
+			name:      "false for a single-component name without repo digests",
 			container: newRegistryContainer("atlas-badgerdb"),
+			err:       denied,
+		},
+		{
+			name:      "false for non-manifest errors",
+			container: newRegistryContainer("atlas-badgerdb", "atlas-badgerdb"+digestSuffix),
 			err:       fmt.Errorf("%w: status 500", errInvalidRegistryResponse),
 		},
 	}

@@ -255,8 +255,8 @@ func NormalizeDigest(log *zerolog.Logger, digest string) string {
 // registry refused the repository and the container's image looks local-only.
 //
 // An image looks local-only when its repository name is a single component
-// with no registry or namespace, such as atlas-badgerdb. None of its
-// RepoDigests may name a registry host such as ghcr.io. It judges the image
+// with no registry or namespace, such as atlas-badgerdb, and it has repo
+// digests that name no registry host such as ghcr.io. It judges the image
 // name the probe requested, which a Zodiac label sets when the container runs
 // from an image ID.
 //
@@ -278,7 +278,9 @@ func isRefusedLocalImage(c *container.Container, err error) bool {
 		return false
 	}
 
-	if !c.HasImageInfo() {
+	// A refusal of an image without repo digests is not cached, so a
+	// repository published later is found on the next check.
+	if !c.HasImageInfo() || len(c.ImageInfo().RepoDigests) == 0 {
 		return false
 	}
 
