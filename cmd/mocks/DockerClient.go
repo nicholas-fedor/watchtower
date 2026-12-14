@@ -412,8 +412,8 @@ func (_c *MockDockerClient_DiscardCopyFiles_Call) RunAndReturn(run func(containe
 }
 
 // ExecuteCommand provides a mock function for the type MockDockerClient
-func (_mock *MockDockerClient) ExecuteCommand(ctx context.Context, target *container.Container, command string, timeout int, uid int, gid int) (bool, error) {
-	ret := _mock.Called(ctx, target, command, timeout, uid, gid)
+func (_mock *MockDockerClient) ExecuteCommand(ctx context.Context, target *container.Container, command string, timeout int, user string) (bool, error) {
+	ret := _mock.Called(ctx, target, command, timeout, user)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ExecuteCommand")
@@ -421,16 +421,16 @@ func (_mock *MockDockerClient) ExecuteCommand(ctx context.Context, target *conta
 
 	var r0 bool
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, string, int, int, int) (bool, error)); ok {
-		return returnFunc(ctx, target, command, timeout, uid, gid)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, string, int, string) (bool, error)); ok {
+		return returnFunc(ctx, target, command, timeout, user)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, string, int, int, int) bool); ok {
-		r0 = returnFunc(ctx, target, command, timeout, uid, gid)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, string, int, string) bool); ok {
+		r0 = returnFunc(ctx, target, command, timeout, user)
 	} else {
 		r0 = ret.Get(0).(bool)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, *container.Container, string, int, int, int) error); ok {
-		r1 = returnFunc(ctx, target, command, timeout, uid, gid)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, *container.Container, string, int, string) error); ok {
+		r1 = returnFunc(ctx, target, command, timeout, user)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -447,13 +447,12 @@ type MockDockerClient_ExecuteCommand_Call struct {
 //   - target *container.Container
 //   - command string
 //   - timeout int
-//   - uid int
-//   - gid int
-func (_e *MockDockerClient_Expecter) ExecuteCommand(ctx any, target any, command any, timeout any, uid any, gid any) *MockDockerClient_ExecuteCommand_Call {
-	return &MockDockerClient_ExecuteCommand_Call{Call: _e.mock.On("ExecuteCommand", ctx, target, command, timeout, uid, gid)}
+//   - user string
+func (_e *MockDockerClient_Expecter) ExecuteCommand(ctx any, target any, command any, timeout any, user any) *MockDockerClient_ExecuteCommand_Call {
+	return &MockDockerClient_ExecuteCommand_Call{Call: _e.mock.On("ExecuteCommand", ctx, target, command, timeout, user)}
 }
 
-func (_c *MockDockerClient_ExecuteCommand_Call) Run(run func(ctx context.Context, target *container.Container, command string, timeout int, uid int, gid int)) *MockDockerClient_ExecuteCommand_Call {
+func (_c *MockDockerClient_ExecuteCommand_Call) Run(run func(ctx context.Context, target *container.Container, command string, timeout int, user string)) *MockDockerClient_ExecuteCommand_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -471,13 +470,9 @@ func (_c *MockDockerClient_ExecuteCommand_Call) Run(run func(ctx context.Context
 		if args[3] != nil {
 			arg3 = args[3].(int)
 		}
-		var arg4 int
+		var arg4 string
 		if args[4] != nil {
-			arg4 = args[4].(int)
-		}
-		var arg5 int
-		if args[5] != nil {
-			arg5 = args[5].(int)
+			arg4 = args[4].(string)
 		}
 		run(
 			arg0,
@@ -485,7 +480,6 @@ func (_c *MockDockerClient_ExecuteCommand_Call) Run(run func(ctx context.Context
 			arg2,
 			arg3,
 			arg4,
-			arg5,
 		)
 	})
 	return _c
@@ -496,7 +490,7 @@ func (_c *MockDockerClient_ExecuteCommand_Call) Return(b bool, err error) *MockD
 	return _c
 }
 
-func (_c *MockDockerClient_ExecuteCommand_Call) RunAndReturn(run func(ctx context.Context, target *container.Container, command string, timeout int, uid int, gid int) (bool, error)) *MockDockerClient_ExecuteCommand_Call {
+func (_c *MockDockerClient_ExecuteCommand_Call) RunAndReturn(run func(ctx context.Context, target *container.Container, command string, timeout int, user string) (bool, error)) *MockDockerClient_ExecuteCommand_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -95,8 +95,8 @@ func TestUpdate_PostChecksTargetCurrentContainers(t *testing.T) {
 			var targets []container.ContainerID
 
 			client.EXPECT().
-				ExecuteCommand(mock.Anything, mock.Anything, postCheck, mock.Anything, mock.Anything, mock.Anything).
-				Run(func(_ context.Context, c *container.Container, _ string, _, _, _ int) {
+				ExecuteCommand(mock.Anything, mock.Anything, postCheck, mock.Anything, mock.Anything).
+				Run(func(_ context.Context, c *container.Container, _ string, _ int, _ string) {
 					targets = append(targets, c.ID())
 				}).
 				Return(false, nil)

@@ -130,7 +130,7 @@ func TestExecutePreChecks(t *testing.T) {
 					})),
 					mockedContainer(),
 				}, nil)
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-check", 1, 1000, 1001).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-check", 1, "1000:1001").
 					Return(true, nil)
 			},
 			expectedLogMsg: "Listing containers for pre-checks",
@@ -184,7 +184,7 @@ func TestExecutePostChecks(t *testing.T) {
 					})),
 					mockedContainer(),
 				}, nil)
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-check", 1, 1000, 1001).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-check", 1, "1000:1001").
 					Return(true, nil)
 			},
 			expectedLogMsg: "Listing containers for post-checks",
@@ -227,7 +227,7 @@ func TestExecutePreChecks_UsesListedContainers(t *testing.T) {
 		})),
 	}
 
-	client.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-check", 1, 0, 0).
+	client.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-check", 1, "").
 		Return(true, nil)
 
 	ExecutePreChecks(log, context.Background(), client, func(filters.FilterableContainer) bool { return true }, 0, 0, listed)
@@ -245,7 +245,7 @@ func TestExecutePostChecks_UsesListedContainers(t *testing.T) {
 		})),
 	}
 
-	client.On("ExecuteCommand", mock.Anything, mock.Anything, "post-check", 1, 0, 0).
+	client.On("ExecuteCommand", mock.Anything, mock.Anything, "post-check", 1, "").
 		Return(true, nil)
 
 	ExecutePostChecks(log, context.Background(), client, func(filters.FilterableContainer) bool { return true }, 0, 0, listed)
@@ -262,7 +262,7 @@ func TestExecutePreChecks_EmptyListedDoesNotRelist(t *testing.T) {
 	ExecutePreChecks(log, context.Background(), client, func(filters.FilterableContainer) bool { return true }, 0, 0, listed)
 
 	client.AssertNotCalled(t, "ListContainers", mock.Anything, mock.Anything)
-	client.AssertNotCalled(t, "ExecuteCommand", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	client.AssertNotCalled(t, "ExecuteCommand", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 func TestExecutePostChecks_EmptyListedDoesNotRelist(t *testing.T) {
@@ -273,7 +273,7 @@ func TestExecutePostChecks_EmptyListedDoesNotRelist(t *testing.T) {
 	ExecutePostChecks(log, context.Background(), client, func(filters.FilterableContainer) bool { return true }, 0, 0, listed)
 
 	client.AssertNotCalled(t, "ListContainers", mock.Anything, mock.Anything)
-	client.AssertNotCalled(t, "ExecuteCommand", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	client.AssertNotCalled(t, "ExecuteCommand", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 // TestExecutePreCheckCommand tests the executePreCheckCommand function.
@@ -290,7 +290,7 @@ func TestExecutePreCheckCommand(t *testing.T) {
 				"com.centurylinklabs.watchtower.lifecycle.pre-check": "pre-check",
 			})),
 			setupClient: func(c *mockHooks.MockClient) {
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-check", 1, 0, 0).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-check", 1, "").
 					Return(true, nil)
 			},
 			expectedLogMsg: "Executing pre-check command",
@@ -302,7 +302,7 @@ func TestExecutePreCheckCommand(t *testing.T) {
 				"com.centurylinklabs.watchtower.lifecycle.pre-check-timeout": "5",
 			})),
 			setupClient: func(c *mockHooks.MockClient) {
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-check", 5, 0, 0).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-check", 5, "").
 					Return(true, nil)
 			},
 			expectedLogMsg: "Executing pre-check command",
@@ -314,7 +314,7 @@ func TestExecutePreCheckCommand(t *testing.T) {
 				"com.centurylinklabs.watchtower.lifecycle.pre-check-timeout": "0",
 			})),
 			setupClient: func(c *mockHooks.MockClient) {
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-check", 0, 0, 0).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-check", 0, "").
 					Return(true, nil)
 			},
 			expectedLogMsg: "Executing pre-check command",
@@ -330,7 +330,7 @@ func TestExecutePreCheckCommand(t *testing.T) {
 				"com.centurylinklabs.watchtower.lifecycle.pre-check": "pre-check",
 			})),
 			setupClient: func(c *mockHooks.MockClient) {
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-check", 1, 0, 0).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-check", 1, "").
 					Return(false, errExecFailed)
 			},
 			expectedLogMsg: "Pre-check command failed",
@@ -343,7 +343,7 @@ func TestExecutePreCheckCommand(t *testing.T) {
 				"com.centurylinklabs.watchtower.lifecycle.gid":       "1001",
 			})),
 			setupClient: func(c *mockHooks.MockClient) {
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-check", 1, 1000, 1001).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-check", 1, "1000:1001").
 					Return(true, nil)
 			},
 			expectedLogMsg: "Executing pre-check command",
@@ -381,7 +381,7 @@ func TestExecutePostCheckCommand(t *testing.T) {
 				"com.centurylinklabs.watchtower.lifecycle.post-check": "post-check",
 			})),
 			setupClient: func(c *mockHooks.MockClient) {
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-check", 1, 0, 0).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-check", 1, "").
 					Return(true, nil)
 			},
 			expectedLogMsg: "Executing post-check command",
@@ -393,7 +393,7 @@ func TestExecutePostCheckCommand(t *testing.T) {
 				"com.centurylinklabs.watchtower.lifecycle.post-check-timeout": "5",
 			})),
 			setupClient: func(c *mockHooks.MockClient) {
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-check", 5, 0, 0).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-check", 5, "").
 					Return(true, nil)
 			},
 			expectedLogMsg: "Executing post-check command",
@@ -405,7 +405,7 @@ func TestExecutePostCheckCommand(t *testing.T) {
 				"com.centurylinklabs.watchtower.lifecycle.post-check-timeout": "0",
 			})),
 			setupClient: func(c *mockHooks.MockClient) {
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-check", 0, 0, 0).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-check", 0, "").
 					Return(true, nil)
 			},
 			expectedLogMsg: "Executing post-check command",
@@ -421,7 +421,7 @@ func TestExecutePostCheckCommand(t *testing.T) {
 				"com.centurylinklabs.watchtower.lifecycle.post-check": "post-check",
 			})),
 			setupClient: func(c *mockHooks.MockClient) {
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-check", 1, 0, 0).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-check", 1, "").
 					Return(false, errExecFailed)
 			},
 			expectedLogMsg: "Post-check command failed",
@@ -434,7 +434,7 @@ func TestExecutePostCheckCommand(t *testing.T) {
 				"com.centurylinklabs.watchtower.lifecycle.gid":        "2001",
 			})),
 			setupClient: func(c *mockHooks.MockClient) {
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-check", 1, 2000, 2001).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-check", 1, "2000:2001").
 					Return(true, nil)
 			},
 			expectedLogMsg: "Executing post-check command",
@@ -591,7 +591,7 @@ func TestExecutePreUpdateCommand(t *testing.T) {
 				}),
 			),
 			setupClient: func(c *mockHooks.MockClient) {
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-update", 2, 0, 0).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-update", 2, "").
 					Return(true, nil)
 			},
 			expectedResult: true,
@@ -627,7 +627,7 @@ func TestExecutePreUpdateCommand(t *testing.T) {
 				}),
 			),
 			setupClient: func(c *mockHooks.MockClient) {
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-update", 2, 0, 0).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-update", 2, "").
 					Return(false, errExecFailed)
 			},
 			expectedResult: true,
@@ -646,7 +646,7 @@ func TestExecutePreUpdateCommand(t *testing.T) {
 				}),
 			),
 			setupClient: func(c *mockHooks.MockClient) {
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-update", 2, 3000, 3001).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "pre-update", 2, "3000:3001").
 					Return(true, nil)
 			},
 			expectedResult: true,
@@ -713,7 +713,7 @@ func TestExecutePostUpdateCommand(t *testing.T) {
 					Return(mockedContainer(withLabels(map[string]string{
 						"com.centurylinklabs.watchtower.lifecycle.post-update": "post-update",
 					})), nil)
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-update", 1, 0, 0).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-update", 1, "").
 					Return(true, nil)
 			},
 			expectedLogMsg: "Executing post-update command",
@@ -742,7 +742,7 @@ func TestExecutePostUpdateCommand(t *testing.T) {
 					Return(mockedContainer(withLabels(map[string]string{
 						"com.centurylinklabs.watchtower.lifecycle.post-update": "post-update",
 					})), nil)
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-update", 1, 0, 0).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-update", 1, "").
 					Return(false, errExecFailed)
 			},
 			expectedLogMsg: "Post-update command failed",
@@ -757,7 +757,7 @@ func TestExecutePostUpdateCommand(t *testing.T) {
 						"com.centurylinklabs.watchtower.lifecycle.uid":         "4000",
 						"com.centurylinklabs.watchtower.lifecycle.gid":         "4001",
 					})), nil)
-				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-update", 1, 4000, 4001).
+				c.On("ExecuteCommand", mock.Anything, mock.Anything, "post-update", 1, "4000:4001").
 					Return(true, nil)
 			},
 			expectedLogMsg: "Executing post-update command",

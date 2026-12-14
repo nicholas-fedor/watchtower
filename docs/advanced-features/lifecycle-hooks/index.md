@@ -125,10 +125,15 @@ By default, hook commands timeout after 1 minute. Override this with timeout lab
 By default, hooks run as the monitored container's configured user and group (`uid:gid`).
 
 Both global and individual, container-specific uid/gid configurations are supported.
+A UID or GID replaces only that part of the configured user.
+When the configured user leaves out the group, Docker picks the group of the user the hook runs as.
+A value of `0` keeps the configured user's ID.
+Watchtower runs a hook as root only in a container whose configured user is root.
 
 !!! Note
     - Container labels take precedence over global flags/variables.
     - A UID or GID label outside 0 to 2147483647 logs a warning. The hook then uses the global UID or GID. Without one, it runs as the container's configured user.
+    - Labels set in the image with `LABEL` apply like labels set on the container, so an image can choose the user its hooks run as.
 
 === "Global Configuration"
 

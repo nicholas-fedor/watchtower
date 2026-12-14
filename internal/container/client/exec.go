@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -60,8 +59,8 @@ var (
 //   - target: Container to execute command in.
 //   - command: Command to execute.
 //   - timeout: Minutes to wait before timeout (0 for no timeout).
-//   - uid: UID to run command as (-1 to use container default).
-//   - gid: GID to run command as (-1 to use container default).
+//   - user: Exec user, such as "1000:1000". An empty user runs the command as
+//     the container's configured user.
 //
 // Returns:
 //   - bool: True if updates should be skipped, false otherwise.
@@ -71,8 +70,7 @@ func (c *Client) ExecuteCommand(
 	target *container.Container,
 	command string,
 	timeout int,
-	uid int,
-	gid int,
+	user string,
 ) (bool, error) {
 	clogVal := c.logger().With().
 		Str("container_id", string(target.ID())).
@@ -87,18 +85,6 @@ func (c *Client) ExecuteCommand(
 			Msg("Failed to generate container metadata")
 
 		return false, err
-	}
-
-	// Set User if UID or GID are specified (non-zero).
-	var user string
-
-	switch {
-	case uid > 0 && gid > 0:
-		user = fmt.Sprintf("%d:%d", uid, gid)
-	case uid > 0:
-		user = strconv.Itoa(uid)
-	case gid > 0:
-		user = fmt.Sprintf(":%d", gid)
 	}
 
 	if user != "" {
