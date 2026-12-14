@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update github/codeql-action action to v4.39.7 by @renovate[bot] in [#4338](https://github.com/nicholas-fedor/watchtower/pull/4338)
+- Update golang.org/x/exp digest to c46b427 by @renovate[bot] in [#4337](https://github.com/nicholas-fedor/watchtower/pull/4337)
 - Update google.golang.org/genproto/googleapis/rpc digest to 5f09e1c by @renovate[bot] in [#4331](https://github.com/nicholas-fedor/watchtower/pull/4331)
 - Update google.golang.org/genproto/googleapis/api digest to 5f09e1c by @renovate[bot] in [#4330](https://github.com/nicholas-fedor/watchtower/pull/4330)
 - Update peter-evans/create-pull-request action to v8.1.4 by @renovate[bot] in [#4327](https://github.com/nicholas-fedor/watchtower/pull/4327)
