@@ -134,7 +134,8 @@ func (r *imageInfoStore) adds() uint64 {
 // Parameters:
 //   - listed: The listing's image info by image ID. The caller must not use
 //     the map afterwards.
-//   - inUse: IDs of the images the host's containers run.
+//   - inUse: IDs of the images the host's containers run, or nil to keep all
+//     the stored image info.
 //   - since: The add count when the listing began.
 func (r *imageInfoStore) refresh(
 	listed map[string]*dockerImage.InspectResponse,
@@ -146,7 +147,7 @@ func (r *imageInfoStore) refresh(
 
 	for imageID, info := range r.byID {
 		_, used := inUse[imageID]
-		if _, ok := listed[imageID]; !ok && (used || r.addedAt[imageID] > since) {
+		if _, ok := listed[imageID]; !ok && (inUse == nil || used || r.addedAt[imageID] > since) {
 			listed[imageID] = info
 		}
 	}
@@ -282,13 +283,14 @@ func listSourceContainers(log *zerolog.Logger,
 	}
 
 	// The status filters leave out containers that still run their images,
-	// such as stopped ones.
+	// such as stopped ones. Without the list of every container, the refresh
+	// keeps all the stored image info.
 	inUse, err := listImagesInUse(ctx, api)
 	if err != nil {
 		clog.Debug().Err(err).Msg("Failed to list the images in use")
-	} else {
-		imagesInUse.refresh(images.listed, inUse, since)
 	}
+
+	imagesInUse.refresh(images.listed, inUse, since)
 
 	// An update needs each container's image, so a missing one is worth a warning.
 	for _, c := range hostContainers {

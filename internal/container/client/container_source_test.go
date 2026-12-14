@@ -1357,7 +1357,7 @@ func TestListSourceContainers_ImageInspectFailure(t *testing.T) {
 // while a container still runs it. A canceled inspect still ends the listing.
 // A listing keeps the image info of an image a container outside the listing
 // runs and drops the image info of an unused image. A failed list of every
-// container leaves the stored image info unchanged.
+// container keeps all the stored image info and adds the listing's.
 func TestListSourceContainers_imagesInUse(t *testing.T) {
 	t.Parallel()
 
@@ -1429,24 +1429,37 @@ func TestListSourceContainers_imagesInUse(t *testing.T) {
 		assert.True(t, ok)
 	})
 
-	t.Run("a failed list of every container leaves the stored image info unchanged", func(t *testing.T) {
+	t.Run("a failed list of every container keeps the stored image info and adds the listing's", func(t *testing.T) {
 		t.Parallel()
 
 		imagesInUse := &imageInfoStore{}
-		imagesInUse.add("sha256:image", &dockerImage.InspectResponse{ID: "sha256:image"})
+		imagesInUse.add("sha256:stored", &dockerImage.InspectResponse{ID: "sha256:stored"})
 
 		api := newDockerAPI(t)
 		api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).
-			Return(dockerClient.ContainerListResult{}, notFoundError("page not found")).Once()
+			Return(dockerClient.ContainerListResult{}, daemonError("list failed")).Once()
 		api.EXPECT().ContainerList(mock.Anything, mock.Anything).
-			Return(dockerClient.ContainerListResult{}, notFoundError("page not found")).Once()
+			Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{{ID: testContainerID}}}, nil).Once()
+		api.EXPECT().ContainerInspect(mock.Anything, testContainerID, dockerClient.ContainerInspectOptions{}).
+			Return(dockerClient.ContainerInspectResult{Container: dockerContainer.InspectResponse{
+				ID:         testContainerID,
+				Name:       "/app",
+				Image:      "sha256:image",
+				State:      &dockerContainer.State{Running: true},
+				Config:     &dockerContainer.Config{Image: "app:latest"},
+				HostConfig: &dockerContainer.HostConfig{},
+			}}, nil).Once()
+		api.EXPECT().ImageInspect(mock.Anything, "sha256:image").Return(inspected("sha256:image"), nil).Once()
 
 		containers, err := listSourceContainers(newTestLogger(t), t.Context(), api, ClientOptions{}, nil, imagesInUse)
 		require.NoError(t, err)
-		assert.Empty(t, containers)
+		require.Len(t, containers, 1)
 
-		_, ok := imagesInUse.lookup("sha256:image")
-		assert.True(t, ok)
+		_, ok := imagesInUse.lookup("sha256:stored")
+		assert.True(t, ok, "the stored image info was dropped")
+
+		_, ok = imagesInUse.lookup("sha256:image")
+		assert.True(t, ok, "the listing's image info was not added")
 	})
 }
 
