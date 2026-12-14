@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/huandu/xstrings to v1.6.10 by @renovate[bot] in [#4320](https://github.com/nicholas-fedor/watchtower/pull/4320)
+- Update module github.com/valyala/fasthttp to v1.83.0 by @renovate[bot] in [#4321](https://github.com/nicholas-fedor/watchtower/pull/4321)
 - Update go-openapi packages by @renovate[bot] in [#4318](https://github.com/nicholas-fedor/watchtower/pull/4318)
 - Update vale-cli/vale-action action to v3.0.1 by @renovate[bot] in [#4316](https://github.com/nicholas-fedor/watchtower/pull/4316)
 - Update module github.com/go-openapi/jsonreference to v1.0.4 by @renovate[bot] in [#4314](https://github.com/nicholas-fedor/watchtower/pull/4314)
