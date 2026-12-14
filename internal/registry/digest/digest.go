@@ -123,9 +123,8 @@ type manifestReply struct {
 
 // Errors for digest retrieval operations.
 var (
-	// ErrLocalOnlyImage indicates that the registry does not serve an image
-	// that has no registry origin, so the image has no registry digest to
-	// compare.
+	// ErrLocalOnlyImage indicates that the registry has no digest for the
+	// image, since it is a local build.
 	ErrLocalOnlyImage = errors.New("image is local-only")
 	// ErrAccessDenied indicates that the registry denied access to an image
 	// that a repo digest shows the same repository served before.
@@ -427,21 +426,6 @@ func CompareDigestWithRemote(log *zerolog.Logger,
 	}
 
 	if err != nil {
-		// The daemon records a repo digest when it pulls or pushes an image.
-		// An image without one has no registry origin, so a registry that does
-		// not serve its reference leaves the local image as its only source.
-		// The verdict is not cached, so a tag the registry publishes later is
-		// found on the next check.
-		if len(c.ImageInfo().RepoDigests) == 0 &&
-			(errors.Is(err, errManifestNotFound) || errors.Is(err, errRepositoryDenied)) {
-			log.Debug().
-				Err(err).
-				Fields(fields).
-				Msg("Registry does not serve an image without repo digests - treating as local image")
-
-			return false, "", ErrLocalOnlyImage
-		}
-
 		// A refused local-only image has no registry digest, so callers check
 		// the local image only.
 		if isRefusedLocalImage(c, err) {
@@ -453,13 +437,31 @@ func CompareDigestWithRemote(log *zerolog.Logger,
 			return false, "", ErrLocalOnlyImage
 		}
 
+		// A repo digest for the image's repository shows that the registry
+		// served the image under this name.
+		servedBefore := DigestForRepository(c.ImageInfo().RepoDigests, c.ImageName()) != ""
+		denied := errors.Is(err, errManifestDenied) || errors.Is(err, auth.ErrTokenDenied)
+
+		// A denial means a missing image only without credentials, since GHCR
+		// also denies a wrong password. The result is not cached, so a tag
+		// published later is found on the next check.
+		notServed := errors.Is(err, errManifestNotFound) || errors.Is(err, errRepositoryDenied) ||
+			(registryAuth == "" && (denied || errors.Is(err, auth.ErrNoCredentials)))
+		if !servedBefore && notServed {
+			log.Debug().
+				Err(err).
+				Fields(fields).
+				Msg("Registry does not serve the image - treating as local image")
+
+			return false, "", ErrLocalOnlyImage
+		}
+
 		// A denial of an image the registry served before points to the
 		// credentials. A repo digest for the image's repository shows that the
 		// registry served it. On the containerd image store every tag has a
 		// repo digest, which makes a local retag under the registry's name
 		// count as served too.
-		if (errors.Is(err, errManifestDenied) || errors.Is(err, auth.ErrTokenDenied)) &&
-			DigestForRepository(c.ImageInfo().RepoDigests, c.ImageName()) != "" {
+		if servedBefore && denied {
 			return false, "", fmt.Errorf("%w: %w", ErrAccessDenied, err)
 		}
 

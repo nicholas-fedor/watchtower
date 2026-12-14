@@ -74,6 +74,9 @@ const testRepoDigest = "ghcr.io/k6io/operator@" + testDigestHash
 // is also its image ID.
 const testLocalDigest = "sha256:80f07677bee57274a48929d0688bf0cfabe5e83f06f2f152dab4076445d6ab35"
 
+// testRegistryAuth is the Docker API encoding of the credentials user:secret.
+const testRegistryAuth = "eyJ1c2VybmFtZSI6InVzZXIiLCJwYXNzd29yZCI6InNlY3JldCJ9"
+
 // testIndexBody is an OCI image index without a top-level digest field.
 const testIndexBody = `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[` +
 	`{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:` +
@@ -412,6 +415,27 @@ func refusedProbeHandlers(t *testing.T, path string) []http.HandlerFunc {
 	return []http.HandlerFunc{
 		anonymousRegistryHandler(t),
 		manifestHandler(t, http.MethodHead, path, http.StatusUnauthorized, unauthorizedChallenge("insufficient_scope")),
+	}
+}
+
+// deniedProbeHandlers returns the handlers of an anonymous registry that
+// answers the HEAD and GET manifest requests with a 401.
+//
+// Parameters:
+//   - t: Test that receives verification failures.
+//   - path: Manifest path of the probed image.
+//   - challenge: Headers of each 401 response.
+//
+// Returns:
+//   - []http.HandlerFunc: Handlers for the probe's four requests.
+func deniedProbeHandlers(t *testing.T, path string, challenge http.Header) []http.HandlerFunc {
+	t.Helper()
+
+	return []http.HandlerFunc{
+		anonymousRegistryHandler(t),
+		manifestHandler(t, http.MethodHead, path, http.StatusUnauthorized, challenge),
+		anonymousRegistryHandler(t),
+		manifestHandler(t, http.MethodGet, path, http.StatusUnauthorized, challenge),
 	}
 }
 
@@ -970,7 +994,9 @@ func TestCompareDigestWithRemote_stubRegistry(t *testing.T) {
 			server := httpstub.New(t)
 			server.AppendHandlers(tt.handlers(t, server.Addr())...)
 
-			c := newRegistryContainer(server.Addr()+"/test/image:latest", testRepoDigest)
+			// The image's repo digest is for the stub's repository, so a missing
+			// tag is not a local build.
+			c := newRegistryContainer(server.Addr()+"/test/image:latest", server.Addr()+"/test/image@"+testDigestHash)
 
 			got, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
 				c, "token", registryConfig.Registry{TLSSkip: true}, ratelimit.New())
@@ -2092,18 +2118,19 @@ func TestCompareDigestWithRemote_LocalOnlyRefused(t *testing.T) {
 	assert.Len(t, server.ReceivedRequests(), 2)
 }
 
-// TestCompareDigestWithRemote_unservedImageWithoutRepoDigests verifies that an
-// image without repo digests is local when the registry responds to its
-// manifest request with a 404 or refuses its repository, whatever its name.
-// A 404 to the GET fallback counts as a 404. The verdict is not cached, so the
-// next check probes the registry again.
-func TestCompareDigestWithRemote_unservedImageWithoutRepoDigests(t *testing.T) {
+// TestCompareDigestWithRemote_unservedImage verifies that an image the
+// registry never served under its name is a local build when the registry
+// responds with a 404 or refuses its repository, also to the GET fallback.
+// The verdict for a name with a namespace is not cached.
+func TestCompareDigestWithRemote_unservedImage(t *testing.T) {
 	const manifestPath = "/v2/local/app/manifests/latest"
 
 	tests := []struct {
 		name string
 		// probe returns the registry's handlers for one check.
 		probe func(t *testing.T) []http.HandlerFunc
+		// repoDigests holds none for the image's repository.
+		repoDigests []string
 		// wantRequests is the number of requests two checks send.
 		wantRequests int
 	}{
@@ -2142,6 +2169,19 @@ func TestCompareDigestWithRemote_unservedImageWithoutRepoDigests(t *testing.T) {
 			},
 			wantRequests: 4,
 		},
+		{
+			name: "missing manifest for a retagged image",
+			probe: func(t *testing.T) []http.HandlerFunc {
+				t.Helper()
+
+				return []http.HandlerFunc{
+					anonymousRegistryHandler(t),
+					manifestHandler(t, http.MethodHead, manifestPath, http.StatusNotFound, nil),
+				}
+			},
+			repoDigests:  []string{"busybox@" + testLocalDigest},
+			wantRequests: 4,
+		},
 	}
 
 	// The subtests share the local-only cache, so they run one at a time.
@@ -2154,7 +2194,7 @@ func TestCompareDigestWithRemote_unservedImageWithoutRepoDigests(t *testing.T) {
 			server.AppendHandlers(tt.probe(t)...)
 			server.AppendHandlers(tt.probe(t)...)
 
-			c := newRegistryContainer("local/app:latest")
+			c := newRegistryContainer("local/app:latest", tt.repoDigests...)
 
 			for range 2 {
 				match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
@@ -2210,12 +2250,7 @@ func TestCompareDigestWithRemote_FailedProbeIsNotLocalOnly(t *testing.T) {
 			probe: func(t *testing.T) []http.HandlerFunc {
 				t.Helper()
 
-				return []http.HandlerFunc{
-					anonymousRegistryHandler(t),
-					manifestHandler(t, http.MethodHead, manifestPath, http.StatusUnauthorized, rejected),
-					anonymousRegistryHandler(t),
-					manifestHandler(t, http.MethodGet, manifestPath, http.StatusUnauthorized, rejected),
-				}
+				return deniedProbeHandlers(t, manifestPath, rejected)
 			},
 			wantErr:      errInvalidRegistryResponse,
 			wantDenied:   true,
@@ -2257,10 +2292,10 @@ func TestCompareDigestWithRemote_FailedProbeIsNotLocalOnly(t *testing.T) {
 // denies access to an image it served before reports the denial.
 //
 // The registry denies access when it refuses the repository or denies the
-// token request. A denial is not reported for an image without a repo digest
-// for its repository, such as a pulled image retagged on the classic image
-// store. TestCompareDigestWithRemote_FailedProbeIsNotLocalOnly covers a
-// rejected manifest request and a missing tag.
+// token request. Without credentials, a denial of an image the registry never
+// served is a local build. With credentials, it is an ordinary failed check.
+// TestCompareDigestWithRemote_FailedProbeIsNotLocalOnly covers a rejected
+// manifest request and a missing tag.
 func TestCompareDigestWithRemote_accessDenied(t *testing.T) {
 	t.Parallel()
 
@@ -2291,17 +2326,59 @@ func TestCompareDigestWithRemote_accessDenied(t *testing.T) {
 		}
 	}
 
+	// deniedManifest returns the handlers of a registry that answers a
+	// repository it does not serve as Quay does, with a 401 and no error.
+	deniedManifest := func(t *testing.T, _ string) []http.HandlerFunc {
+		t.Helper()
+
+		challenge := http.Header{"Www-Authenticate": {`Bearer realm="https://quay.io/v2/auth",service="quay.io"`}}
+
+		return deniedProbeHandlers(t, manifestPath, challenge)
+	}
+
+	// basicAuth returns the handler of a registry that requires Basic auth.
+	basicAuth := func(t *testing.T, _ string) []http.HandlerFunc {
+		t.Helper()
+
+		return []http.HandlerFunc{
+			httpstub.CombineHandlers(
+				httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v2/")),
+				httpstub.RespondWith(http.StatusUnauthorized, "", http.Header{"Www-Authenticate": {`Basic realm="registry"`}}),
+			),
+		}
+	}
+
 	tests := []struct {
 		name string
 		// probe returns the registry's handlers for the check.
 		probe       func(t *testing.T, addr string) []http.HandlerFunc
 		repoDigests []string
-		wantDenied  bool
+		// registryAuth is the encoded credentials, empty for none.
+		registryAuth string
+		// wantErr is the expected sentinel, nil for an ordinary failed check.
+		wantErr error
 	}{
-		{name: "refused repository", probe: refused, repoDigests: served, wantDenied: true},
-		{name: "denied token request", probe: deniedToken, repoDigests: served, wantDenied: true},
-		{name: "denied token request for an image without repo digests", probe: deniedToken},
-		{name: "refused repository for a retagged image", probe: refused, repoDigests: []string{"busybox@" + testLocalDigest}},
+		{name: "refused repository", probe: refused, repoDigests: served, wantErr: ErrAccessDenied},
+		{name: "denied token request", probe: deniedToken, repoDigests: served, wantErr: ErrAccessDenied},
+		{name: "denied token request for an image without repo digests", probe: deniedToken, wantErr: ErrLocalOnlyImage},
+		{
+			name:        "refused repository for a retagged image",
+			probe:       refused,
+			repoDigests: []string{"busybox@" + testLocalDigest},
+			wantErr:     ErrLocalOnlyImage,
+		},
+		{
+			name:         "denied token request with credentials for an image without repo digests",
+			probe:        deniedToken,
+			registryAuth: testRegistryAuth,
+		},
+		{name: "denied manifest request for an image without repo digests", probe: deniedManifest, wantErr: ErrLocalOnlyImage},
+		{name: "Basic auth without credentials for an image without repo digests", probe: basicAuth, wantErr: ErrLocalOnlyImage},
+		{
+			name:         "denied manifest request with credentials for an image without repo digests",
+			probe:        deniedManifest,
+			registryAuth: testRegistryAuth,
+		},
 	}
 
 	for _, tt := range tests {
@@ -2315,16 +2392,17 @@ func TestCompareDigestWithRemote_accessDenied(t *testing.T) {
 			c := newRegistryContainer("owner/app:latest", tt.repoDigests...)
 
 			match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-				c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), server.Addr())
+				c, tt.registryAuth, registryConfig.Registry{TLSSkip: true}, ratelimit.New(), server.Addr())
 			require.Error(t, err)
-			require.NotErrorIs(t, err, ErrLocalOnlyImage)
 			assert.False(t, match)
 			assert.Empty(t, remoteDigest)
 
-			if tt.wantDenied {
-				require.ErrorIs(t, err, ErrAccessDenied)
-			} else {
-				require.NotErrorIs(t, err, ErrAccessDenied)
+			for _, sentinel := range []error{ErrAccessDenied, ErrLocalOnlyImage} {
+				if errors.Is(tt.wantErr, sentinel) {
+					require.ErrorIs(t, err, sentinel)
+				} else {
+					require.NotErrorIs(t, err, sentinel)
+				}
 			}
 
 			assert.Len(t, server.ReceivedRequests(), len(handlers))
