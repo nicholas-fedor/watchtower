@@ -181,12 +181,12 @@ func (h *Handler) serveStream(c fiber.Ctx, subCh <-chan observabilityEvents.Even
 		},
 		Handler: func(c fiber.Ctx, stream *sse.Stream) error {
 			// A stream that starts during a shutdown has already ended here,
-			// before the server has sent its opening bytes, so a write deadline
-			// would cut them.
+			// before the server has sent its opening bytes, so closing the
+			// connection would cut them.
 			select {
 			case <-stream.Done():
 			default:
-				go failWritesOnShutdown(conn, shutdown, stream.Done())
+				go closeOnShutdown(conn, shutdown, stream.Done())
 			}
 
 			return h.dispatchEvents(stream, subCh, done)
@@ -238,17 +238,17 @@ func (h *Handler) dispatchEvents(stream *sse.Stream, subCh <-chan observabilityE
 	}
 }
 
-// failWritesOnShutdown makes writes to conn fail at once when the app starts
-// shutting down.
+// closeOnShutdown closes conn when the app starts shutting down.
 //
 // A write to a client that has stopped reading would otherwise block for up to
-// 30 seconds, holding the shutdown open past its grace period.
+// 30 seconds, holding the shutdown open past its grace period. A write deadline
+// would not end it, since the middleware sets a new one before each write.
 //
 // Parameters:
 //   - conn: The stream's connection.
 //   - shutdown: The channel the app closes when its shutdown begins.
 //   - streamDone: The channel the stream closes when it ends.
-func failWritesOnShutdown(conn net.Conn, shutdown, streamDone <-chan struct{}) {
+func closeOnShutdown(conn net.Conn, shutdown, streamDone <-chan struct{}) {
 	select {
 	case <-shutdown:
 	case <-streamDone:
@@ -259,7 +259,7 @@ func failWritesOnShutdown(conn net.Conn, shutdown, streamDone <-chan struct{}) {
 	// one it picked.
 	select {
 	case <-shutdown:
-		_ = conn.SetWriteDeadline(time.Now())
+		_ = conn.Close()
 	default:
 	}
 }

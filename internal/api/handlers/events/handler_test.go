@@ -418,8 +418,8 @@ func TestHandler_Handle_OriginCheckPrecedence(t *testing.T) {
 
 // TestHandler_Handle_EndsStreamsOnShutdown verifies that an app shutdown
 // ends open event streams, whether their client is still connected, has gone,
-// or has stopped reading in the middle of an event, so the shutdown waits
-// neither for the next heartbeat nor for a write the client never reads.
+// or has stopped reading, so the shutdown waits neither for the next heartbeat
+// nor for a write the client never reads.
 func TestHandler_Handle_EndsStreamsOnShutdown(t *testing.T) {
 	t.Parallel()
 
@@ -430,10 +430,15 @@ func TestHandler_Handle_EndsStreamsOnShutdown(t *testing.T) {
 		// stall publishes an event whose write blocks, as for a client that has
 		// stopped reading, and waits for the write to start.
 		stall bool
+		// stopReading blocks every later write, as for a client that stops
+		// reading while its stream is idle. The writes that end the response
+		// then block after the middleware has given them a new write deadline.
+		stopReading bool
 	}{
 		{name: "client connected"},
 		{name: "client disconnected", disconnect: true},
 		{name: "client stopped reading during an event write", stall: true},
+		{name: "client stopped reading while the stream was idle", stopReading: true},
 	}
 
 	for _, tt := range tests {
@@ -474,6 +479,10 @@ func TestHandler_Handle_EndsStreamsOnShutdown(t *testing.T) {
 
 			if tt.disconnect {
 				require.NoError(t, resp.Body.Close())
+			}
+
+			if tt.stopReading {
+				listener.stopReading()
 			}
 
 			if tt.stall {
@@ -648,9 +657,9 @@ func TestHandler_Handle_EndsStalledStream(t *testing.T) {
 		5*time.Second, 10*time.Millisecond, "the stalled stream kept its subscriber slot")
 }
 
-// TestFailWritesOnShutdown verifies that the connection's writes fail once the
-// app shuts down, also when the shutdown has already ended the stream.
-func TestFailWritesOnShutdown(t *testing.T) {
+// TestCloseOnShutdown verifies that the connection closes once the app shuts
+// down, also when the shutdown has already ended the stream.
+func TestCloseOnShutdown(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -659,11 +668,11 @@ func TestFailWritesOnShutdown(t *testing.T) {
 		shutdown bool
 		// streamDone closes the stream's channel before the call.
 		streamDone bool
-		// writesFail expects writes after the call to pass their deadline.
-		writesFail bool
+		// closed expects the connection closed after the call.
+		closed bool
 	}{
-		{name: "app shutting down", shutdown: true, writesFail: true},
-		{name: "stream ended by the shutdown", shutdown: true, streamDone: true, writesFail: true},
+		{name: "app shutting down", shutdown: true, closed: true},
+		{name: "stream ended by the shutdown", shutdown: true, streamDone: true, closed: true},
 		{name: "stream ended on its own", streamDone: true},
 	}
 
@@ -687,15 +696,14 @@ func TestFailWritesOnShutdown(t *testing.T) {
 				conn, peer := net.Pipe()
 				go func() { _, _ = io.Copy(io.Discard, peer) }()
 
-				failWritesOnShutdown(conn, shutdown, streamDone)
+				closeOnShutdown(conn, shutdown, streamDone)
 				_, err := conn.Write([]byte("event"))
 
-				require.NoError(t, conn.Close())
-
-				if tt.writesFail {
-					require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+				if tt.closed {
+					require.ErrorIs(t, err, io.ErrClosedPipe)
 				} else {
 					require.NoError(t, err)
+					require.NoError(t, conn.Close())
 				}
 			}
 		})
@@ -705,29 +713,30 @@ func TestFailWritesOnShutdown(t *testing.T) {
 // stallEventType names the event whose write a stallingConn blocks.
 const stallEventType = "stall"
 
-// stallingListener wraps a listener so that a write of the stall event on an
-// accepted connection blocks, as a write to a client that has stopped reading
-// does, until its write deadline passes.
+// stallingListener wraps a listener so that its connection stalls writes as a
+// client that has stopped reading does. A stalled write blocks until the
+// connection's current write deadline passes or the connection closes.
 type stallingListener struct {
 	net.Listener
 
-	// writing is closed when a write of the stall event starts.
+	// deadline is the connection's write deadline. The zero time means none.
+	deadline time.Time
+	// writing is closed when a stalled write starts.
 	writing chan struct{}
-	// release is closed when the latest write deadline passes, or when the
-	// test ends.
-	release chan struct{}
-	// deadline releases the stalled write when the latest write deadline
-	// passes, and is nil without a future deadline.
-	deadline *time.Timer
+	// changed is closed and replaced when the write deadline changes or the
+	// connection closes, which wakes a stalled write.
+	changed chan struct{}
 	// writingOnce closes writing once.
 	writingOnce sync.Once
-	// releaseOnce closes release once.
-	releaseOnce sync.Once
-	// mu guards deadline.
+	// mu guards deadline, changed, closed and stallAll.
 	mu sync.Mutex
+	// closed is set once the connection closes or the test ends.
+	closed bool
+	// stallAll stalls every write, not only that of the stall event.
+	stallAll bool
 }
 
-// newStallingListener wraps inner and unblocks any stalled write when the test
+// newStallingListener wraps inner and releases any stalled write when the test
 // ends.
 //
 // Parameters:
@@ -742,15 +751,14 @@ func newStallingListener(t *testing.T, inner net.Listener) *stallingListener {
 	l := &stallingListener{
 		Listener: inner,
 		writing:  make(chan struct{}),
-		release:  make(chan struct{}),
+		changed:  make(chan struct{}),
 	}
-	t.Cleanup(l.unblock)
+	t.Cleanup(l.close)
 
 	return l
 }
 
-// Accept returns the next connection, wrapped so that it stalls the stall
-// event's write.
+// Accept returns the next connection, wrapped so that it stalls writes.
 //
 // Returns:
 //   - net.Conn: The wrapped connection.
@@ -764,13 +772,26 @@ func (l *stallingListener) Accept() (net.Conn, error) {
 	return &stallingConn{Conn: conn, listener: l}, nil
 }
 
-// unblock releases any stalled write.
-func (l *stallingListener) unblock() {
-	l.releaseOnce.Do(func() { close(l.release) })
+// stopReading stalls every later write, as for a client that stops reading
+// while its stream is idle.
+func (l *stallingListener) stopReading() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.stallAll = true
 }
 
-// setWriteDeadline releases a stalled write once deadline passes, replacing an
-// earlier deadline.
+// close marks the connection closed and releases a stalled write.
+func (l *stallingListener) close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.closed = true
+	l.wakeLocked()
+}
+
+// setWriteDeadline replaces the write deadline and wakes a stalled write to
+// wait for the new one.
 //
 // Parameters:
 //   - deadline: The write deadline. The zero time means no deadline.
@@ -778,54 +799,101 @@ func (l *stallingListener) setWriteDeadline(deadline time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if l.deadline != nil {
-		l.deadline.Stop()
-		l.deadline = nil
-	}
-
-	if deadline.IsZero() {
-		return
-	}
-
-	l.deadline = time.AfterFunc(time.Until(deadline), l.unblock)
+	l.deadline = deadline
+	l.wakeLocked()
 }
 
-// stallingConn is a connection whose write of the stall event blocks until a
-// write deadline that has passed is set.
+// wakeLocked wakes a stalled write. The caller holds mu.
+func (l *stallingListener) wakeLocked() {
+	close(l.changed)
+	l.changed = make(chan struct{})
+}
+
+// stalls reports whether a write of p stalls.
+//
+// Parameters:
+//   - p: Bytes to write.
+//
+// Returns:
+//   - bool: True when every write stalls or p carries the stall event.
+func (l *stallingListener) stalls(p []byte) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.stallAll || bytes.Contains(p, []byte("event: "+stallEventType))
+}
+
+// waitStalledWrite blocks a stalled write until the write deadline passes or
+// the connection closes.
+//
+// Returns:
+//   - error: os.ErrDeadlineExceeded once the deadline passes, or net.ErrClosed
+//     once the connection closes.
+func (l *stallingListener) waitStalledWrite() error {
+	l.writingOnce.Do(func() { close(l.writing) })
+
+	for {
+		l.mu.Lock()
+		closed, deadline, changed := l.closed, l.deadline, l.changed
+		l.mu.Unlock()
+
+		if closed {
+			return net.ErrClosed
+		}
+
+		if deadline.IsZero() {
+			<-changed
+
+			continue
+		}
+
+		wait := time.Until(deadline)
+		if wait <= 0 {
+			return os.ErrDeadlineExceeded
+		}
+
+		timer := time.NewTimer(wait)
+
+		select {
+		case <-changed:
+		case <-timer.C:
+		}
+
+		timer.Stop()
+	}
+}
+
+// stallingConn is a connection whose writes stall as the listener decides.
 type stallingConn struct {
 	net.Conn
 
-	// listener holds the channels the connection signals and waits on.
+	// listener holds the stall state the connection shares with the test.
 	listener *stallingListener
 }
 
-// Write writes p, or blocks when p carries the stall event and then fails as a
-// write past its deadline does.
+// Write writes p, or blocks when the write stalls until the write deadline
+// passes or the connection closes.
 //
 // Parameters:
 //   - p: Bytes to write.
 //
 // Returns:
 //   - int: Number of bytes written.
-//   - error: os.ErrDeadlineExceeded for the stall event, or the inner write's error.
+//   - error: The stalled write's error, or the inner write's error.
 func (c *stallingConn) Write(p []byte) (int, error) {
-	if !bytes.Contains(p, []byte("event: "+stallEventType)) {
-		n, err := c.Conn.Write(p)
-		if err != nil {
-			return n, fmt.Errorf("write: %w", err)
-		}
-
-		return n, nil
+	if c.listener.stalls(p) {
+		return 0, c.listener.waitStalledWrite()
 	}
 
-	c.listener.writingOnce.Do(func() { close(c.listener.writing) })
-	<-c.listener.release
+	n, err := c.Conn.Write(p)
+	if err != nil {
+		return n, fmt.Errorf("write: %w", err)
+	}
 
-	return 0, os.ErrDeadlineExceeded
+	return n, nil
 }
 
-// SetWriteDeadline sets the inner connection's write deadline, and releases a
-// stalled write once the deadline passes.
+// SetWriteDeadline sets the write deadline that a stalled write waits for.
 //
 // Parameters:
 //   - deadline: The write deadline. The zero time means no deadline.
@@ -838,6 +906,21 @@ func (c *stallingConn) SetWriteDeadline(deadline time.Time) error {
 	err := c.Conn.SetWriteDeadline(deadline)
 	if err != nil {
 		return fmt.Errorf("set write deadline: %w", err)
+	}
+
+	return nil
+}
+
+// Close closes the connection and releases a stalled write.
+//
+// Returns:
+//   - error: The inner connection's error.
+func (c *stallingConn) Close() error {
+	c.listener.close()
+
+	err := c.Conn.Close()
+	if err != nil {
+		return fmt.Errorf("close: %w", err)
 	}
 
 	return nil
