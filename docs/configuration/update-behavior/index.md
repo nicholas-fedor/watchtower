@@ -233,7 +233,8 @@ Environment Variable: WATCHTOWER_NO_PULL
 !!! Note "Watchtower recognizes some local builds without this option."
     Watchtower checks an image against the local image cache when the Docker daemon built it and has never pushed or pulled it.
     Docker records this only with the containerd image store and Docker Engine API version 1.53 or later.
-    On the classic image store, Watchtower recognizes a local build when the registry does not have the image or refuses access to its repository.
+    On the classic image store, Watchtower recognizes a local build when a registry that never served the image under its name reports it missing or refuses access to it.
+    With credentials for the registry, Watchtower counts only a missing image or a refusal of the repository itself, since some registries, such as GHCR, answer a rejected password the same way they answer a missing repository.
 
 !!! Warning "Rebuilding an image on the containerd image store"
     The containerd image store deletes an image when a rebuild moves its tag, even while a container still runs that image.

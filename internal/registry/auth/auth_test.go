@@ -557,7 +557,7 @@ func Test_handleBasicAuthChallenge(t *testing.T) {
 		{
 			name:         "empty registry auth returns error",
 			originalHost: "registry.example.com",
-			wantErr:      errNoCredentials,
+			wantErr:      ErrNoCredentials,
 		},
 		{
 			name:         "cross-origin redirect returns error",
@@ -709,7 +709,7 @@ func Test_processChallengeResponse(t *testing.T) {
 		{
 			name:     "401 without WWW-Authenticate returns no credentials error",
 			response: challengeResponse{statusCode: http.StatusUnauthorized},
-			wantErr:  errNoCredentials,
+			wantErr:  ErrNoCredentials,
 		},
 		{
 			name:     "non-200 without WWW-Authenticate returns unexpected status error",
@@ -1267,7 +1267,7 @@ func TestGetToken_registryChallenges(t *testing.T) {
 			name:      "basic challenge without credentials fails",
 			status:    http.StatusUnauthorized,
 			challenge: `Basic realm="test"`,
-			wantErr:   errNoCredentials,
+			wantErr:   ErrNoCredentials,
 		},
 		{
 			name:       "unsupported challenge fails",
@@ -1280,7 +1280,7 @@ func TestGetToken_registryChallenges(t *testing.T) {
 			name:      "401 without a challenge fails",
 			plainHTTP: true,
 			status:    http.StatusUnauthorized,
-			wantErr:   errNoCredentials,
+			wantErr:   ErrNoCredentials,
 		},
 		{
 			name:      "plain HTTP registry with TLS skip needs no token",

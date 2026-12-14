@@ -21,13 +21,16 @@ import (
 var (
 	errFailedCreateChallengeRequest  = errors.New("failed to create challenge request")
 	errFailedExecuteChallengeRequest = errors.New("failed to execute challenge request")
-	errNoCredentials                 = errors.New("no credentials available")
 	errUnsupportedChallenge          = errors.New("unsupported challenge type from registry")
 	errUnexpectedStatus              = errors.New("unexpected status with empty WWW-Authenticate header")
 	errCrossOriginRedirect           = errors.New("cross-origin redirect not allowed for basic auth")
 	errInsecureChallengeRedirect     = errors.New("challenge redirected from https to http, credentials not sent")
 	errInvalidEndpoint               = errors.New("invalid registry endpoint")
 )
+
+// ErrNoCredentials indicates that the registry requires authentication the
+// request cannot provide.
+var ErrNoCredentials = errors.New("no credentials available")
 
 // ErrMissingRegistryHost indicates an image reference whose name resolves to no
 // registry host, such as "a_b.example.com/repo", whose first segment is neither
@@ -295,7 +298,7 @@ func handleBasicAuthChallenge(
 	if registryAuth == "" {
 		log.Debug().Msg("No credentials provided for Basic auth")
 
-		return TokenResult{}, fmt.Errorf("%w: basic auth required", errNoCredentials)
+		return TokenResult{}, fmt.Errorf("%w: basic auth required", ErrNoCredentials)
 	}
 
 	// Reject Basic auth when the challenge follows a cross-origin redirect to prevent
@@ -391,7 +394,7 @@ func processChallengeResponse(
 	// If the header is empty, return an authentication error for 401 responses.
 	if response.wwwAuthHeader == "" {
 		if response.statusCode == http.StatusUnauthorized {
-			return TokenResult{}, fmt.Errorf("%w: no credentials available", errNoCredentials)
+			return TokenResult{}, fmt.Errorf("%w: no credentials available", ErrNoCredentials)
 		}
 
 		return TokenResult{}, fmt.Errorf(
