@@ -1259,6 +1259,18 @@ func handleManifestResponse(log *zerolog.Logger,
 		return manifestReply{}, ratelimit.FromResponse(resp, body)
 	}
 
+	// A redirect host may serve the challenge but not the manifest, so its 401
+	// or 404 is retried on the registry's own host.
+	if redirected && retriesOnOriginalHost(resp.StatusCode, currentHost, originalHost) {
+		log.Debug().
+			Fields(fields).
+			Msg("401/404 on redirected host, retrying on original host")
+
+		parsedURL.Host = originalHost
+
+		return manifestReply{digest: "", retryURL: parsedURL.String(), redirect: false}, nil
+	}
+
 	// A refused repository would refuse a GET too.
 	refused := auth.IsRepositoryRefusal(resp)
 
@@ -1314,7 +1326,7 @@ func handleManifestResponse(log *zerolog.Logger,
 		}
 	}
 
-	// Check for successful status code (only for GET requests, since HEAD is handled above).
+	// Only a 2xx response carries a digest.
 	successCondition := resp.StatusCode >= http.StatusOK &&
 		resp.StatusCode < http.StatusMultipleChoices
 	log.Debug().
@@ -1323,36 +1335,6 @@ func handleManifestResponse(log *zerolog.Logger,
 		Msg("Checking success status condition")
 
 	if !successCondition {
-		// For HEAD requests, do not retry on 404 to avoid unnecessary GET fallback
-		if method == http.MethodHead && resp.StatusCode == http.StatusNotFound {
-			log.Debug().
-				Fields(fields).
-				Str("error", "HEAD request returned 404, not retrying").
-				Msg("Response status not successful")
-
-			return manifestReply{}, fmt.Errorf(
-				"%w: %w: status %s",
-				errManifestNotFound,
-				errInvalidRegistryResponse,
-				resp.Status,
-			)
-		}
-
-		// Only a request the registry's own challenge redirected is retried. A
-		// mirror's token belongs to the mirror. The next endpoint is tried anyway.
-		// The caller passes redirected as false for a mirror.
-		if redirected && retriesOnOriginalHost(resp.StatusCode, currentHost, originalHost) {
-			log.Debug().
-				Fields(fields).
-				Msg("401/404 on redirected host, retrying on original host")
-
-			parsedURL.Host = originalHost
-
-			return manifestReply{digest: "", retryURL: parsedURL.String(), redirect: false}, nil
-		}
-
-		// Past the retry above, a GET 404 means the registry has no such
-		// manifest, as a HEAD 404 does.
 		if resp.StatusCode == http.StatusNotFound {
 			log.Debug().
 				Fields(fields).

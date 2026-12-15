@@ -1338,6 +1338,72 @@ func TestCompareDigestWithRemote_redirectedChallenge(t *testing.T) {
 	assert.True(t, got)
 }
 
+// TestCompareDigestWithRemote_redirectedChallengeHeadRetry verifies that a
+// 401 or 404 from the host the challenge redirected to is retried with HEAD on
+// the registry's own host, whose response decides the check without a GET.
+func TestCompareDigestWithRemote_redirectedChallengeHeadRetry(t *testing.T) {
+	t.Parallel()
+
+	const manifestPath = "/v2/test/image/manifests/latest"
+
+	tests := []struct {
+		name string
+		// status is the redirect host's response to the HEAD request.
+		status int
+		// originalStatus is the registry's response to the HEAD retry.
+		originalStatus int
+		// wantErr is the error the check must return, nil for a match.
+		wantErr error
+	}{
+		{name: "401 from the redirect host", status: http.StatusUnauthorized, originalStatus: http.StatusOK},
+		{name: "404 from the redirect host", status: http.StatusNotFound, originalStatus: http.StatusOK},
+		{
+			name:           "404 from both hosts",
+			status:         http.StatusNotFound,
+			originalStatus: http.StatusNotFound,
+			wantErr:        errManifestNotFound,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httpstub.New(t)
+			redirectServer := httpstub.New(t)
+
+			server.AppendHandlers(
+				challengeRedirectHandler(t, redirectServer.Addr()),
+				manifestHandler(t, http.MethodHead, manifestPath, tt.originalStatus, digestHeader(testDigestHash)),
+			)
+			redirectServer.AppendHandlers(
+				append(bearerChallengeHandlers(t, redirectServer.Addr(), "repository:test/image:pull"),
+					manifestHandler(t, http.MethodHead, manifestPath, tt.status, nil),
+				)...,
+			)
+
+			c := newRegistryContainer(server.Addr()+"/test/image:latest", server.Addr()+"/test/image@"+testDigestHash)
+
+			match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), t.Context(),
+				c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+			assert.Len(t, server.ReceivedRequests(), 2)
+			assert.Len(t, redirectServer.ReceivedRequests(), 3)
+
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				assert.False(t, match)
+				assert.Empty(t, remoteDigest)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.True(t, match)
+			assert.Equal(t, testDigestHash, remoteDigest)
+		})
+	}
+}
+
 // TestCompareDigestWithRemote verifies that a registry digest that differs from
 // the local one is a mismatch and is returned as the remote digest.
 func TestCompareDigestWithRemote(t *testing.T) {
@@ -3233,6 +3299,42 @@ func TestHandleManifestResponse(t *testing.T) {
 			parsedURL:    mustParseURL("https://registry.example.com/v2/manifests/latest"),
 			wantErr:      true,
 			wantErrIs:    errHeadFallback,
+		},
+		{
+			name:   "HEAD 401 on redirected host retries on original host",
+			method: http.MethodHead,
+			setupResponse: func() *http.Response {
+				return &http.Response{
+					StatusCode: http.StatusUnauthorized,
+					Status:     "401 Unauthorized",
+					Header:     http.Header{"Www-Authenticate": []string{"Bearer"}},
+					Body:       http.NoBody,
+					Request:    &http.Request{URL: mustParseURL("https://redirect.example.com/v2/manifests/latest")},
+				}
+			},
+			originalHost:     "registry.example.com",
+			redirected:       true,
+			parsedURL:        mustParseURL("https://redirect.example.com/v2/manifests/latest"),
+			expectedURL:      "https://registry.example.com/v2/manifests/latest",
+			expectedRedirect: false,
+		},
+		{
+			name:   "HEAD 404 on redirected host retries on original host",
+			method: http.MethodHead,
+			setupResponse: func() *http.Response {
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Status:     "404 Not Found",
+					Header:     http.Header{},
+					Body:       http.NoBody,
+					Request:    &http.Request{URL: mustParseURL("https://redirect.example.com/v2/manifests/latest")},
+				}
+			},
+			originalHost:     "registry.example.com",
+			redirected:       true,
+			parsedURL:        mustParseURL("https://redirect.example.com/v2/manifests/latest"),
+			expectedURL:      "https://registry.example.com/v2/manifests/latest",
+			expectedRedirect: false,
 		},
 		{
 			name:   "3xx redirect updates URL host",
