@@ -260,7 +260,7 @@ func getChallengeRequest(log *zerolog.Logger, ctx context.Context, challengeURL 
 // Parameters:
 //   - log: Contextual logger (typically scoped with image and related fields).
 //   - registryAuth: Base64-encoded auth string.
-//   - redirectHost: The host the challenge was redirected to, or empty.
+//   - redirectHost: The host a redirect moved the challenge to, or empty.
 //   - originalHost: The original registry host the challenge request was sent to.
 //   - downgraded: Whether an HTTPS challenge request was redirected over HTTP.
 //
@@ -591,8 +591,8 @@ func GetToken(
 		return TokenResult{}, ratelimit.FromResponse(response, body)
 	}
 
-	// A redirect that changed only the scheme or path stays on the challenged
-	// host.
+	// A redirect within the challenged host, such as one that changes the
+	// scheme or path, leaves the redirect host empty.
 	var redirectHost string
 
 	if !strings.EqualFold(response.Request.URL.Host, challengeURL.Host) {
