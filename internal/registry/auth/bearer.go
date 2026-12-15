@@ -380,7 +380,6 @@ func cachedAnonymousGHCRToken(
 	return TokenResult{
 		Token:        token,
 		RedirectHost: "",
-		Redirected:   false,
 	}, true
 }
 

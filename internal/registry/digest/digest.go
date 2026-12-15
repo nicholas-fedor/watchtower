@@ -962,7 +962,8 @@ func (dl *digestLookup) requestDigest(ctx context.Context, state *endpointState,
 // resolve returns the target of one endpoint's next manifest request.
 //
 // The request goes to the host the endpoint's challenge redirected to. Without
-// such a redirect it goes to the endpoint.
+// such a redirect it goes to the endpoint, as it does when a mirror's challenge
+// redirects to the image registry.
 //
 // Parameters:
 //   - ctx: Context for request lifecycle control.
@@ -1001,19 +1002,16 @@ func (dl *digestLookup) resolve(ctx context.Context, state *endpointState) (*man
 		dl.log.Debug().
 			Fields(dl.fields).
 			Fields(state.fields).
-			Bool("redirected", result.Redirected).
 			Str("redirect_host", result.RedirectHost).
-			Msg("Received token and redirect flag from GetToken")
+			Msg("Received token from GetToken")
 	}
 
-	// Decide which host to use for this endpoint's manifest requests.
-	// Priority:
-	// 1. The host the registry's challenge redirected to
-	// 2. Current mirror endpoint (when using registry mirrors)
-	// 3. Canonical host (empty string)
-	hostForManifest := challengeRedirectHost(result, dl.originalHost)
-	if hostForManifest == "" && state.endpoint != "" {
-		// Use the current registry mirror endpoint for the manifest request.
+	// The manifest request goes to the host the challenge redirected to. A
+	// mirror whose challenge redirects to the registry keeps its request,
+	// since the registry is tried as its own endpoint.
+	hostForManifest := result.RedirectHost
+	if state.endpoint != "" &&
+		(hostForManifest == "" || strings.EqualFold(hostForManifest, dl.originalHost)) {
 		hostForManifest = state.endpoint
 	}
 
@@ -1040,7 +1038,7 @@ func (dl *digestLookup) resolve(ctx context.Context, state *endpointState) (*man
 		parsedURL:  parsedURL,
 		url:        manifestURL,
 		token:      result.Token,
-		redirected: result.Redirected && state.endpoint == "",
+		redirected: result.RedirectHost != "" && state.endpoint == "",
 	}, nil
 }
 
@@ -1428,24 +1426,6 @@ func handleManifestResponse(log *zerolog.Logger,
 func retriesOnOriginalHost(status int, requestHost, originalHost string) bool {
 	return (status == http.StatusUnauthorized || status == http.StatusNotFound) &&
 		!strings.EqualFold(requestHost, originalHost)
-}
-
-// challengeRedirectHost returns the host a manifest request goes to first
-// after the registry's challenge redirected to another host.
-//
-// Parameters:
-//   - result: The token result of the challenge.
-//   - originalHost: The image registry's host.
-//
-// Returns:
-//   - string: The redirect host. It is empty when the challenge was not
-//     redirected or stayed on originalHost, compared case-insensitively.
-func challengeRedirectHost(result auth.TokenResult, originalHost string) string {
-	if strings.EqualFold(result.RedirectHost, originalHost) {
-		return ""
-	}
-
-	return result.RedirectHost
 }
 
 // extractHeadDigest extracts the image digest from a HEAD response's headers.
