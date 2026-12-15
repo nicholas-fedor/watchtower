@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/nicholas-fedor/shoutrrr to v0.27.0 by @renovate[bot] in [#4352](https://github.com/nicholas-fedor/watchtower/pull/4352)
 - Update go-openapi packages by @renovate[bot] in [#4347](https://github.com/nicholas-fedor/watchtower/pull/4347)
 - Update module github.com/huandu/xstrings to v1.6.11 by @renovate[bot] in [#4348](https://github.com/nicholas-fedor/watchtower/pull/4348)
 - Update nicholas-fedor/govulncheck-action action to v1.1.3 by @renovate[bot] in [#4345](https://github.com/nicholas-fedor/watchtower/pull/4345)
