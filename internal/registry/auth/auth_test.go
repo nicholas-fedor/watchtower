@@ -1413,7 +1413,7 @@ func TestGetToken_bearerChallenges(t *testing.T) {
 }
 
 // TestGetToken_sameHostRedirect verifies that a challenge redirected within
-// the challenged host reports no redirect host, so a Basic challenge still
+// the challenged host returns an empty RedirectHost, so a Basic challenge still
 // gets the credentials.
 func TestGetToken_sameHostRedirect(t *testing.T) {
 	t.Parallel()
@@ -1431,8 +1431,8 @@ func TestGetToken_sameHostRedirect(t *testing.T) {
 }
 
 // TestGetToken_redirectHostCase verifies that a challenge answered from the
-// challenged host spelled in another case reports no redirect host, so a Basic
-// challenge still gets the credentials.
+// challenged host spelled in another case returns an empty RedirectHost, so a
+// Basic challenge still gets the credentials.
 func TestGetToken_redirectHostCase(t *testing.T) {
 	t.Parallel()
 

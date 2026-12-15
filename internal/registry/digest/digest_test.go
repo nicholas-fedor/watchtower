@@ -1242,8 +1242,8 @@ func TestDigestLookup_fetch_mirrorFailure(t *testing.T) {
 
 // TestDigestLookup_fetch_mirrorSameHostRedirect verifies that a mirror whose
 // challenge redirects within the mirror gets the manifest request with the
-// mirror's own scheme. The mirror serves plain HTTP while the registry setting
-// asks for HTTPS.
+// mirror's own scheme. The mirror serves plain HTTP while the registry
+// configuration specifies HTTPS.
 func TestDigestLookup_fetch_mirrorSameHostRedirect(t *testing.T) {
 	t.Parallel()
 

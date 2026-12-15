@@ -41,7 +41,7 @@ var ErrMissingRegistryHost = errors.New("image reference names no registry host"
 type TokenResult struct {
 	// Token is the authentication token (for example "Basic ..." or "Bearer ...").
 	Token string
-	// RedirectHost is the host the challenge request was redirected to, or
+	// RedirectHost is the host a redirect moved the challenge request to, or
 	// empty when the challenge stayed on the challenged host.
 	RedirectHost string
 }
@@ -50,7 +50,7 @@ type TokenResult struct {
 type challengeResponse struct {
 	// wwwAuthHeader is the WWW-Authenticate header value.
 	wwwAuthHeader string
-	// redirectHost is the host the challenge request was redirected to, or
+	// redirectHost is the host a redirect moved the challenge request to, or
 	// empty when it stayed on the challenged host.
 	redirectHost string
 	// statusCode is the HTTP status code from the challenge response.
