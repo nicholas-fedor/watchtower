@@ -128,12 +128,14 @@ func FetchImageCreationTime(log *zerolog.Logger,
 	// Use the cached HTTP client for registry requests.
 	client := auth.NewAuthClient(log, settings)
 
-	_, originalHost, parsedURL, err := buildManifestURL(log, c, settings, "")
+	_, parsedURL, err := buildManifestURL(log, c, settings, "")
 	if err != nil {
 		return time.Time{}, fmt.Errorf("%w: %w", errFetchManifestFailed, err)
 	}
 
-	limitKey, release, holdErr := limiter.HoldAnonymous(ctx, originalHost, registryAuth != "")
+	original := url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host}
+
+	limitKey, release, holdErr := limiter.HoldAnonymous(ctx, original.Host, registryAuth != "")
 	if holdErr != nil {
 		return time.Time{}, fmt.Errorf("%w: %w", errFetchManifestFailed, holdErr)
 	}
@@ -162,10 +164,11 @@ func FetchImageCreationTime(log *zerolog.Logger,
 
 	token := result.Token
 
-	// A challenge redirected to another host sends the manifest request there
-	// first, with the original host as the fallback.
-	if result.RedirectHost != "" {
-		parsedURL.Host = result.RedirectHost
+	// When the challenge request's final redirect target is on another host,
+	// the manifest request goes to its redirect origin first, with the
+	// canonical manifest URL's scheme and host as the fallback.
+	if result.RedirectOrigin != nil {
+		moveToOrigin(parsedURL, *result.RedirectOrigin)
 	}
 
 	configDigest, manifestURL, err := fetchManifestForAge(log,
@@ -177,7 +180,7 @@ func FetchImageCreationTime(log *zerolog.Logger,
 		targetOS,
 		targetArch,
 		targetVariant,
-		originalHost,
+		original,
 		limitKey,
 		fields,
 	)
@@ -239,9 +242,9 @@ func FetchImageCreationTime(log *zerolog.Logger,
 
 // fetchManifestAcrossHosts fetches manifest bytes from the registry with host-based retry.
 //
-// It requests the manifest from the host in parsedURL. When that host is the
-// one the registry's challenge redirected to and it answers 401 or 404, it
-// retries once on originalHost, as the digest check does.
+// It requests the manifest from parsedURL. When parsedURL is on the challenge's
+// redirect target and the response status is 401 or 404, it retries once with
+// the canonical manifest URL's scheme and host, as the digest check does.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -249,7 +252,7 @@ func FetchImageCreationTime(log *zerolog.Logger,
 //   - limiter: Rate limiter shared by registry requests.
 //   - parsedURL: Parsed manifest URL, on the redirect host when there is one.
 //   - token: Authentication token for the Authorization header.
-//   - originalHost: The image registry's host.
+//   - original: The scheme and host of the canonical manifest URL.
 //   - limitKey: Rate-limit host key from [ratelimit.Scope].
 //   - fields: Logging fields for context.
 //
@@ -263,7 +266,9 @@ func fetchManifestAcrossHosts(log *zerolog.Logger,
 	client auth.Client,
 	limiter *ratelimit.Limiter,
 	parsedURL *url.URL,
-	token, originalHost, limitKey string,
+	token string,
+	original url.URL,
+	limitKey string,
 	fields map[string]any,
 ) ([]byte, *url.URL, string, error) {
 	body, contentType, status, err := fetchManifest(log, ctx, client, limiter, parsedURL, token, limitKey, fields)
@@ -271,17 +276,17 @@ func fetchManifestAcrossHosts(log *zerolog.Logger,
 		return body, parsedURL, contentType, nil
 	}
 
-	if !retriesOnOriginalHost(status, parsedURL.Host, originalHost) {
+	if !retriesOnOriginalHost(status, parsedURL.Host, original.Host) {
 		return nil, nil, "", err
 	}
 
 	log.Debug().
 		Fields(fields).
-		Str("original_host", originalHost).
+		Str("original_host", original.Host).
 		Msg("Manifest request failed on the redirect host, retrying on the original host")
 
 	originalURL := *parsedURL
-	originalURL.Host = originalHost
+	moveToOrigin(&originalURL, original)
 
 	body, contentType, _, err = fetchManifest(log, ctx, client, limiter, &originalURL, token, limitKey, fields)
 	if err != nil {
@@ -386,7 +391,7 @@ func fetchManifest(log *zerolog.Logger,
 //   - targetOS: Target OS for platform selection (empty for runtime.GOOS).
 //   - targetArch: Target architecture for platform selection (empty for runtime.GOARCH).
 //   - targetVariant: Target variant for platform selection (empty for any variant).
-//   - originalHost: The image registry's host.
+//   - original: The scheme and host of the canonical manifest URL.
 //   - limitKey: Rate-limit host key from [ratelimit.Scope].
 //   - fields: Logging fields for context.
 //
@@ -400,7 +405,9 @@ func fetchManifestForAge(log *zerolog.Logger,
 	limiter *ratelimit.Limiter,
 	token string,
 	parsedURL *url.URL,
-	targetOS, targetArch, targetVariant, originalHost, limitKey string,
+	targetOS, targetArch, targetVariant string,
+	original url.URL,
+	limitKey string,
 	fields map[string]any,
 ) (string, *url.URL, error) {
 	body, servedURL, contentType, err := fetchManifestAcrossHosts(log,
@@ -409,7 +416,7 @@ func fetchManifestForAge(log *zerolog.Logger,
 		limiter,
 		parsedURL,
 		token,
-		originalHost,
+		original,
 		limitKey,
 		fields,
 	)

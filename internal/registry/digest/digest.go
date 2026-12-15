@@ -74,8 +74,8 @@ type digestLookup struct {
 	endpoints []endpointState
 	// tag replaces the image's own tag in the manifest request when set.
 	tag string
-	// originalHost is the image registry's host.
-	originalHost string
+	// original holds the scheme and host of the canonical manifest URL.
+	original url.URL
 	// limitKey is the rate limiter key the lookup holds.
 	limitKey string
 	// settings are the registry request settings.
@@ -583,14 +583,13 @@ func FetchDigestForTag(
 //
 // Returns:
 //   - string: The final manifest URL.
-//   - string: The image registry's host, before hostOverride applies.
 //   - *url.URL: The parsed URL object.
 //   - error: Non-nil if construction or validation fails.
 func buildManifestURL(log *zerolog.Logger,
 	c *container.Container,
 	settings registryConfig.Registry,
 	hostOverride string,
-) (string, string, *url.URL, error) {
+) (string, *url.URL, error) {
 	return buildManifestURLForImage(log, c.ImageName(), c.Name(), settings, hostOverride)
 }
 
@@ -611,7 +610,6 @@ func buildManifestURL(log *zerolog.Logger,
 //
 // Returns:
 //   - string: The final manifest URL.
-//   - string: The image registry's host, before hostOverride applies.
 //   - *url.URL: The parsed URL object.
 //   - error: Non-nil if construction or validation fails.
 func buildManifestURLForTag(log *zerolog.Logger,
@@ -619,7 +617,7 @@ func buildManifestURLForTag(log *zerolog.Logger,
 	settings registryConfig.Registry,
 	hostOverride string,
 	tag string,
-) (string, string, *url.URL, error) {
+) (string, *url.URL, error) {
 	imageName, err := imageNameForTag(c.ImageName(), tag)
 	if err != nil {
 		log.Debug().
@@ -628,7 +626,7 @@ func buildManifestURLForTag(log *zerolog.Logger,
 			Str("tag", tag).
 			Msg("Failed to resolve image name for tag")
 
-		return "", "", nil, fmt.Errorf("%w: %w", errFailedBuildManifestURL, err)
+		return "", nil, fmt.Errorf("%w: %w", errFailedBuildManifestURL, err)
 	}
 
 	return buildManifestURLForImage(log, imageName, c.Name(), settings, hostOverride)
@@ -676,7 +674,6 @@ func imageNameForTag(imageName, tag string) (string, error) {
 //
 // Returns:
 //   - string: The final manifest URL.
-//   - string: The image registry's host, before hostOverride applies.
 //   - *url.URL: The parsed URL object.
 //   - error: Non-nil if construction or validation fails.
 func buildManifestURLForImage(log *zerolog.Logger,
@@ -684,7 +681,7 @@ func buildManifestURLForImage(log *zerolog.Logger,
 	containerName string,
 	settings registryConfig.Registry,
 	hostOverride string,
-) (string, string, *url.URL, error) {
+) (string, *url.URL, error) {
 	fields := map[string]any{
 		"container": containerName,
 		"image":     imageName,
@@ -701,26 +698,24 @@ func buildManifestURLForImage(log *zerolog.Logger,
 			Fields(fields).
 			Msg("Failed to build manifest URL")
 
-		return "", "", nil, fmt.Errorf("%w: %w", errFailedBuildManifestURL, err)
+		return "", nil, fmt.Errorf("%w: %w", errFailedBuildManifestURL, err)
 	}
 
 	parsedURL, parseErr := url.Parse(manifestURLStr)
 	if parseErr != nil {
-		return "", "", nil, fmt.Errorf(
+		return "", nil, fmt.Errorf(
 			"%w: failed to parse manifest URL: %w",
 			errFailedBuildManifestURL,
 			parseErr,
 		)
 	}
 
-	originalHost := parsedURL.Host
-
 	if hostOverride != "" {
 		// Resolve the override as the challenge request does, so a mirror given
 		// as a URL or as a bare host reaches the same host for both requests.
 		host, scheme, err := auth.ResolveEndpoint(hostOverride, parsedURL.Host, parsedURL.Scheme)
 		if err != nil {
-			return "", "", nil, fmt.Errorf("%w: %w", errFailedBuildManifestURL, err)
+			return "", nil, fmt.Errorf("%w: %w", errFailedBuildManifestURL, err)
 		}
 
 		parsedURL.Host = host
@@ -728,7 +723,7 @@ func buildManifestURLForImage(log *zerolog.Logger,
 		manifestURLStr = parsedURL.String()
 	}
 
-	return manifestURLStr, originalHost, parsedURL, nil
+	return manifestURLStr, parsedURL, nil
 }
 
 // newDigestLookup returns a digest lookup for the registry endpoints.
@@ -775,7 +770,7 @@ func newDigestLookup(log *zerolog.Logger,
 	// Transform the provided auth string into a usable format for registry authentication.
 	registryAuth = auth.TransformAuth(log, registryAuth)
 
-	manifestURL, originalHost, _, err := buildManifestURL(log, c, settings, "")
+	manifestURL, parsedURL, err := buildManifestURL(log, c, settings, "")
 	if err != nil {
 		log.Debug().
 			Err(err).
@@ -785,13 +780,15 @@ func newDigestLookup(log *zerolog.Logger,
 		return nil, nil, fmt.Errorf("failed to build manifest URL: %w", err)
 	}
 
+	original := url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host}
+
 	log.Debug().
 		Fields(fields).
-		Str("original_host", originalHost).
+		Str("original_host", original.Host).
 		Str("manifest_url", manifestURL).
 		Msg("Built manifest URL for container")
 
-	limitKey, release, err := limiter.HoldAnonymous(ctx, originalHost, registryAuth != "")
+	limitKey, release, err := limiter.HoldAnonymous(ctx, original.Host, registryAuth != "")
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", errFailedGetToken, err)
 	}
@@ -821,7 +818,7 @@ func newDigestLookup(log *zerolog.Logger,
 		registryAuth: registryAuth,
 		endpoints:    states,
 		tag:          tag,
-		originalHost: originalHost,
+		original:     original,
 		limitKey:     limitKey,
 		settings:     settings,
 	}, release, nil
@@ -961,9 +958,9 @@ func (dl *digestLookup) requestDigest(ctx context.Context, state *endpointState,
 
 // resolve returns the target of one endpoint's next manifest request.
 //
-// The request goes to the host the endpoint's challenge redirected to. Without
-// such a redirect it goes to the endpoint, as it does when a mirror's challenge
-// redirects to the image registry.
+// The request goes to the redirect origin of the endpoint's challenge request.
+// Without a redirect origin it goes to the endpoint, as it does when a mirror
+// redirects its challenge request to the image registry.
 //
 // Parameters:
 //   - ctx: Context for request lifecycle control.
@@ -1002,23 +999,22 @@ func (dl *digestLookup) resolve(ctx context.Context, state *endpointState) (*man
 		dl.log.Debug().
 			Fields(dl.fields).
 			Fields(state.fields).
-			Str("redirect_host", result.RedirectHost).
 			Msg("Received token from GetToken")
 	}
 
-	// The manifest request goes to the host the challenge redirected to. A
-	// mirror whose challenge redirects to the registry keeps its request,
-	// since the registry is tried as its own endpoint.
-	hostForManifest := result.RedirectHost
-	if state.endpoint != "" &&
-		(hostForManifest == "" || strings.EqualFold(hostForManifest, dl.originalHost)) {
-		hostForManifest = state.endpoint
+	// The manifest request goes to the challenge's redirect origin, unless that
+	// is the registry's own host. A mirror that redirects its challenge request
+	// to the registry keeps the manifest request, since the lookup tries the
+	// registry as its own endpoint.
+	manifestEndpoint := state.endpoint
+	if result.RedirectOrigin != nil && !strings.EqualFold(result.RedirectOrigin.Host, dl.original.Host) {
+		manifestEndpoint = result.RedirectOrigin.String()
 	}
 
-	manifestURL, _, parsedURL, err := buildManifestURLForTag(dl.log,
+	manifestURL, parsedURL, err := buildManifestURLForTag(dl.log,
 		dl.c,
 		dl.settings,
-		hostForManifest,
+		manifestEndpoint,
 		dl.tag,
 	)
 	if err != nil {
@@ -1038,7 +1034,7 @@ func (dl *digestLookup) resolve(ctx context.Context, state *endpointState) (*man
 		parsedURL:  parsedURL,
 		url:        manifestURL,
 		token:      result.Token,
-		redirected: result.RedirectHost != "" && state.endpoint == "",
+		redirected: result.RedirectOrigin != nil && state.endpoint == "",
 	}, nil
 }
 
@@ -1202,7 +1198,7 @@ func (dl *digestLookup) sendManifest(ctx context.Context, method string, target 
 	return handleManifestResponse(dl.log,
 		resp,
 		method,
-		dl.originalHost,
+		dl.original,
 		target.redirected,
 		target.parsedURL,
 	)
@@ -1216,7 +1212,7 @@ func (dl *digestLookup) sendManifest(ctx context.Context, method string, target 
 // Parameters:
 //   - resp: The HTTP response from the manifest request.
 //   - method: The HTTP method used ("HEAD" or "GET").
-//   - originalHost: The image registry's host.
+//   - original: The scheme and host of the canonical manifest URL.
 //   - redirected: Whether the canonical registry's challenge redirected the request to
 //     another host.
 //   - parsedURL: Parsed URL of the request, whose host is the host it went to.
@@ -1227,7 +1223,8 @@ func (dl *digestLookup) sendManifest(ctx context.Context, method string, target 
 //   - error: Non-nil if processing or extraction fails, nil on success.
 func handleManifestResponse(log *zerolog.Logger,
 	resp *http.Response,
-	method, originalHost string,
+	method string,
+	original url.URL,
 	redirected bool,
 	parsedURL *url.URL,
 ) (manifestReply, error) {
@@ -1237,7 +1234,7 @@ func handleManifestResponse(log *zerolog.Logger,
 		"method":        method,
 		"status_code":   resp.StatusCode,
 		"status":        resp.Status,
-		"original_host": originalHost,
+		"original_host": original.Host,
 		"redirected":    redirected,
 		"request_host":  resp.Request.URL.Host,
 		"current_host":  currentHost,
@@ -1259,12 +1256,12 @@ func handleManifestResponse(log *zerolog.Logger,
 
 	// A redirect host may serve the challenge but not the manifest, so its 401
 	// or 404 is retried on the registry's own host.
-	if redirected && retriesOnOriginalHost(resp.StatusCode, currentHost, originalHost) {
+	if redirected && retriesOnOriginalHost(resp.StatusCode, currentHost, original.Host) {
 		log.Debug().
 			Fields(fields).
 			Msg("401/404 on redirected host, retrying on original host")
 
-		parsedURL.Host = originalHost
+		moveToOrigin(parsedURL, original)
 
 		return manifestReply{digest: "", retryURL: parsedURL.String(), redirect: false}, nil
 	}
@@ -1426,6 +1423,17 @@ func handleManifestResponse(log *zerolog.Logger,
 func retriesOnOriginalHost(status int, requestHost, originalHost string) bool {
 	return (status == http.StatusUnauthorized || status == http.StatusNotFound) &&
 		!strings.EqualFold(requestHost, originalHost)
+}
+
+// moveToOrigin sets a URL's scheme and host to those of an origin and keeps its
+// path and query.
+//
+// Parameters:
+//   - u: The URL to change.
+//   - origin: The scheme and host to move the URL to.
+func moveToOrigin(u *url.URL, origin url.URL) {
+	u.Scheme = origin.Scheme
+	u.Host = origin.Host
 }
 
 // extractHeadDigest extracts the image digest from a HEAD response's headers.

@@ -265,7 +265,7 @@ func FuzzBuildManifestURLForImage(f *testing.F) {
 	f.Fuzz(func(t *testing.T, imageRef, hostOverride string, tlsSkip bool) {
 		settings := registryConfig.Registry{TLSSkip: tlsSkip}
 
-		got, _, parsed, err := buildManifestURLForImage(newNopLogger(), imageRef, "fuzz-container", settings, hostOverride)
+		got, parsed, err := buildManifestURLForImage(newNopLogger(), imageRef, "fuzz-container", settings, hostOverride)
 		if err != nil {
 			require.ErrorIs(t, err, errFailedBuildManifestURL)
 			assert.Empty(t, got)
@@ -374,7 +374,7 @@ func FuzzHandleManifestResponse(f *testing.F) {
 		}
 
 		reply, err := handleManifestResponse(newNopLogger(), resp,
-			method, originalHost, redirected, parsedURL)
+			method, url.URL{Scheme: "https", Host: originalHost}, redirected, parsedURL)
 
 		switch {
 		case reply.retryURL != "":
