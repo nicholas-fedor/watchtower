@@ -500,38 +500,6 @@ func TestGetChallengeRequest(t *testing.T) {
 	}
 }
 
-// Test_handleSuccessfulChallenge verifies that a challenge needing no
-// authentication yields no token and keeps the redirect details.
-func Test_handleSuccessfulChallenge(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name         string
-		redirected   bool
-		redirectHost string
-		want         TokenResult
-	}{
-		{
-			name: "non-redirected response",
-			want: TokenResult{},
-		},
-		{
-			name:         "redirected response",
-			redirected:   true,
-			redirectHost: "new-host.example.com",
-			want:         TokenResult{Redirected: true, RedirectHost: "new-host.example.com"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, tt.want, handleSuccessfulChallenge(tt.redirected, tt.redirectHost))
-		})
-	}
-}
-
 // Test_handleBasicAuthChallenge verifies that a Basic challenge returns the
 // credentials as a Basic token. It is rejected without credentials, after a
 // redirect to another host, or after a redirect from HTTPS to HTTP.
@@ -541,7 +509,6 @@ func Test_handleBasicAuthChallenge(t *testing.T) {
 	tests := []struct {
 		name         string
 		registryAuth string
-		redirected   bool
 		redirectHost string
 		originalHost string
 		downgraded   bool
@@ -562,24 +529,13 @@ func Test_handleBasicAuthChallenge(t *testing.T) {
 		{
 			name:         "cross-origin redirect returns error",
 			registryAuth: "dGVzdA==",
-			redirected:   true,
 			redirectHost: "evil.example.com",
 			originalHost: "registry.example.com",
 			wantErr:      errCrossOriginRedirect,
 		},
 		{
-			name:         "same-host https redirect returns token result",
-			registryAuth: "dGVzdA==",
-			redirected:   true,
-			redirectHost: "registry.example.com",
-			originalHost: "registry.example.com",
-			want:         TokenResult{Token: "Basic dGVzdA==", Redirected: true, RedirectHost: "registry.example.com"},
-		},
-		{
 			name:         "same-host https to http downgrade returns error",
 			registryAuth: "dGVzdA==",
-			redirected:   true,
-			redirectHost: "registry.example.com",
 			originalHost: "registry.example.com",
 			downgraded:   true,
 			wantErr:      errInsecureChallengeRedirect,
@@ -590,7 +546,7 @@ func Test_handleBasicAuthChallenge(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := handleBasicAuthChallenge(newTestLogger(t), tt.registryAuth, tt.redirected, tt.redirectHost, tt.originalHost, tt.downgraded)
+			got, err := handleBasicAuthChallenge(newTestLogger(t), tt.registryAuth, tt.redirectHost, tt.originalHost, tt.downgraded)
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 
@@ -672,7 +628,6 @@ func Test_processChallengeResponse(t *testing.T) {
 			response: challengeResponse{
 				statusCode:    http.StatusUnauthorized,
 				wwwAuthHeader: `Basic realm="test"`,
-				redirected:    true,
 				redirectHost:  "evil.example.com",
 			},
 			registryAuth: "dGVzdA==",
@@ -684,8 +639,6 @@ func Test_processChallengeResponse(t *testing.T) {
 			response: challengeResponse{
 				statusCode:    http.StatusUnauthorized,
 				wwwAuthHeader: `Basic realm="test"`,
-				redirected:    true,
-				redirectHost:  "registry.example.com",
 			},
 			registryAuth: "dGVzdA==",
 			originalHost: "registry.example.com",
@@ -698,8 +651,6 @@ func Test_processChallengeResponse(t *testing.T) {
 			response: challengeResponse{
 				statusCode:    http.StatusUnauthorized,
 				wwwAuthHeader: `Bearer realm="https://attacker.example.com/token",service="registry.example.com"`,
-				redirected:    true,
-				redirectHost:  "registry.example.com",
 			},
 			registryAuth: "dXNlcjpwYXNz",
 			originalHost: "registry.example.com",
@@ -739,8 +690,6 @@ func Test_processChallengeResponse(t *testing.T) {
 				tt.registryAuth,
 				client,
 				registryConfig.Registry{},
-				tt.response.redirected,
-				tt.response.redirectHost,
 				tt.originalHost,
 				tt.downgraded,
 				tt.response,
@@ -770,8 +719,6 @@ func Test_handleBearerAuth(t *testing.T) {
 		name          string
 		wwwAuthHeader string
 		registryAuth  string
-		redirected    bool
-		redirectHost  string
 		downgraded    bool
 		// setupMock sets the client's expectations. Nil expects no request.
 		setupMock func(*mockAuth.MockClient)
@@ -812,16 +759,12 @@ func Test_handleBearerAuth(t *testing.T) {
 			name:          "downgrade with credentials returns error without a token request",
 			wwwAuthHeader: `Bearer realm="https://attacker.example.com/token",service="registry.example.com"`,
 			registryAuth:  "dXNlcjpwYXNz",
-			redirected:    true,
-			redirectHost:  "registry.example.com",
 			downgraded:    true,
 			wantErr:       errInsecureChallengeRedirect,
 		},
 		{
 			name:          "downgrade without credentials fetches an anonymous token",
 			wwwAuthHeader: `Bearer realm="https://anonymous.test.com/token",service="anonymous.test.com"`,
-			redirected:    true,
-			redirectHost:  "registry.example.com",
 			downgraded:    true,
 			setupMock: func(client *mockAuth.MockClient) {
 				client.EXPECT().Do(mock.Anything).Return(&http.Response{
@@ -829,29 +772,19 @@ func Test_handleBearerAuth(t *testing.T) {
 					Body:       io.NopCloser(strings.NewReader(`{"token":"anonymous-token"}`)),
 				}, nil).Once()
 			},
-			want: TokenResult{
-				Token:        "Bearer anonymous-token",
-				Redirected:   true,
-				RedirectHost: "registry.example.com",
-			},
+			want: TokenResult{Token: "Bearer anonymous-token"},
 		},
 		{
 			name:          "cross-origin https redirect with credentials fetches a token",
 			wwwAuthHeader: `Bearer realm="https://ghcr.io/token",service="ghcr.io"`,
 			registryAuth:  "dXNlcjpwYXNz",
-			redirected:    true,
-			redirectHost:  "ghcr.io",
 			setupMock: func(client *mockAuth.MockClient) {
 				client.EXPECT().Do(mock.Anything).Return(&http.Response{
 					StatusCode: http.StatusOK,
 					Body:       io.NopCloser(strings.NewReader(`{"token":"ghcr-token"}`)),
 				}, nil).Once()
 			},
-			want: TokenResult{
-				Token:        "Bearer ghcr-token",
-				Redirected:   true,
-				RedirectHost: "ghcr.io",
-			},
+			want: TokenResult{Token: "Bearer ghcr-token"},
 		},
 	}
 
@@ -864,7 +797,7 @@ func Test_handleBearerAuth(t *testing.T) {
 
 			got, err := handleBearerAuth(newTestLogger(t), t.Context(), tt.wwwAuthHeader,
 				modelfixture.Container(containerfixture.WithImageName("test/image")), tt.registryAuth, client, registryConfig.Registry{},
-				tt.redirected, tt.redirectHost, "lscr.io", tt.downgraded)
+				"lscr.io", tt.downgraded)
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 
@@ -1472,12 +1405,58 @@ func TestGetToken_bearerChallenges(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, TokenResult{
 			Token:        "Bearer mock-token",
-			Redirected:   true,
 			RedirectHost: redirectServer.Addr(),
 		}, got)
 		assert.Len(t, server.ReceivedRequests(), 1)
 		assert.Len(t, redirectServer.ReceivedRequests(), 2)
 	})
+}
+
+// TestGetToken_sameHostRedirect verifies that a challenge redirected within
+// the challenged host returns an empty RedirectHost, so a Basic challenge still
+// gets the credentials.
+func TestGetToken_sameHostRedirect(t *testing.T) {
+	t.Parallel()
+
+	server := httpstub.NewTLS(t)
+	server.RouteToHandler(http.MethodGet, httpstub.Path("/v2/"),
+		httpstub.RespondWith(http.StatusFound, "", http.Header{"Location": {"/v2/challenge"}}))
+	server.RouteToHandler(http.MethodGet, httpstub.Path("/v2/challenge"),
+		httpstub.RespondWith(http.StatusUnauthorized, "", http.Header{challengeHeaderName: {`Basic realm="registry"`}}))
+
+	got, err := GetToken(newTestLogger(t), t.Context(), modelfixture.Container(containerfixture.WithImageName(registryImage(server))),
+		"dGVzdA==", server.Client(), registryConfig.Registry{}, "")
+	require.NoError(t, err)
+	assert.Equal(t, TokenResult{Token: "Basic dGVzdA=="}, got)
+}
+
+// TestGetToken_redirectHostCase verifies that a challenge answered from the
+// challenged host spelled in another case returns an empty RedirectHost, so a
+// Basic challenge still gets the credentials.
+func TestGetToken_redirectHostCase(t *testing.T) {
+	t.Parallel()
+
+	client := mockAuth.NewMockClient(t)
+	client.EXPECT().Do(mock.Anything).RunAndReturn(func(request *http.Request) (*http.Response, error) {
+		final := request.Clone(request.Context())
+		final.URL.Host = strings.ToUpper(request.URL.Host)
+
+		header := http.Header{}
+		header.Set(challengeHeaderName, `Basic realm="registry"`)
+
+		return &http.Response{
+			StatusCode: http.StatusUnauthorized,
+			Header:     header,
+			Body:       io.NopCloser(strings.NewReader("")),
+			Request:    final,
+		}, nil
+	}).Once()
+
+	got, err := GetToken(newTestLogger(t), t.Context(),
+		modelfixture.Container(containerfixture.WithImageName("registry.example.com/test/image:latest")),
+		"dGVzdA==", client, registryConfig.Registry{}, "")
+	require.NoError(t, err)
+	assert.Equal(t, TokenResult{Token: "Basic dGVzdA=="}, got)
 }
 
 // TestGetToken_redirectLimit verifies that the registry client follows at most

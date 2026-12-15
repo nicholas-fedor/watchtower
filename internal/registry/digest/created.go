@@ -164,8 +164,8 @@ func FetchImageCreationTime(log *zerolog.Logger,
 
 	// A challenge redirected to another host sends the manifest request there
 	// first, with the original host as the fallback.
-	if redirectHost := challengeRedirectHost(result, originalHost); redirectHost != "" {
-		parsedURL.Host = redirectHost
+	if result.RedirectHost != "" {
+		parsedURL.Host = result.RedirectHost
 	}
 
 	configDigest, manifestURL, err := fetchManifestForAge(log,

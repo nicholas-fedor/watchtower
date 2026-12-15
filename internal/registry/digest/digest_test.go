@@ -1240,6 +1240,38 @@ func TestDigestLookup_fetch_mirrorFailure(t *testing.T) {
 	}
 }
 
+// TestDigestLookup_fetch_mirrorSameHostRedirect verifies that a mirror whose
+// challenge redirects within the mirror gets the manifest request with the
+// mirror's own scheme. The mirror serves plain HTTP while the registry
+// configuration specifies HTTPS.
+func TestDigestLookup_fetch_mirrorSameHostRedirect(t *testing.T) {
+	t.Parallel()
+
+	const manifestPath = "/v2/test/image/manifests/latest"
+
+	registry := httpstub.New(t)
+	mirror := httpstub.New(t)
+	mirror.AppendHandlers(
+		httpstub.CombineHandlers(
+			httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v2/")),
+			httpstub.RespondWith(http.StatusFound, "", http.Header{"Location": {"/v2/challenge"}}),
+		),
+		httpstub.CombineHandlers(
+			httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v2/challenge")),
+			httpstub.RespondWith(http.StatusOK, "", nil),
+		),
+		manifestHandler(t, http.MethodGet, manifestPath, http.StatusOK, digestHeader(testDigestHash)),
+	)
+
+	c := newRegistryContainer(registry.Addr()+"/test/image:latest", testRepoDigest)
+
+	got, err := fetchWithGet(t.Context(), t,
+		c, "", registryConfig.Registry{}, "http://"+mirror.Addr())
+	require.NoError(t, err)
+	assert.Equal(t, NormalizeDigest(newTestLogger(t), testDigestHash), got)
+	assert.Empty(t, registry.ReceivedRequests(), "the registry received a request")
+}
+
 // TestDigestLookup_fetch_redirectHostFailure verifies that a manifest request
 // the registry's redirect host refuses is retried once on the image registry,
 // whose response determines the result.
@@ -3640,34 +3672,6 @@ func TestRetriesOnOriginalHost(t *testing.T) {
 			t.Parallel()
 
 			got := retriesOnOriginalHost(tt.status, tt.requestHost, "registry.example.com")
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
-// TestChallengeRedirectHost verifies that only a challenge redirected to a
-// host other than the image registry's sends the manifest request elsewhere.
-func TestChallengeRedirectHost(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name         string
-		redirectHost string
-		want         string
-	}{
-		{name: "challenge not redirected", redirectHost: "", want: ""},
-		{name: "challenge redirected to another host", redirectHost: "auth.example.com", want: "auth.example.com"},
-		{name: "challenge redirected on the registry's host", redirectHost: "registry.example.com", want: ""},
-		{name: "registry's host spelled in another case", redirectHost: "Registry.Example.com", want: ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			result := auth.TokenResult{Token: "", Redirected: tt.redirectHost != "", RedirectHost: tt.redirectHost}
-
-			got := challengeRedirectHost(result, "registry.example.com")
 			assert.Equal(t, tt.want, got)
 		})
 	}
