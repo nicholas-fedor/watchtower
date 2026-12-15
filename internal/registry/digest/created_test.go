@@ -133,7 +133,7 @@ func TestFetchManifestForAge_SinglePlatform(t *testing.T) {
 		"Bearer test-token",
 		parsedURL,
 		"", "", "",
-		parsedURL.Host,
+		url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host},
 		"",
 		map[string]any{"test": "single_platform"},
 	)
@@ -173,7 +173,7 @@ func TestFetchManifestForAge_RetriesSubMillisecondRateLimit(t *testing.T) {
 		"Bearer test-token",
 		parsedURL,
 		"", "", "",
-		parsedURL.Host,
+		url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host},
 		limitKey,
 		map[string]any{"test": "rate_limit_retry"},
 	)
@@ -213,7 +213,7 @@ func TestFetchManifestForAge_MultiPlatformIndex(t *testing.T) {
 		"Bearer test-token",
 		parsedURL,
 		"", "", "",
-		parsedURL.Host,
+		url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host},
 		"",
 		map[string]any{"test": "multi_platform"},
 	)
@@ -242,7 +242,7 @@ func TestFetchManifestForAge_AuthFailure(t *testing.T) {
 		"Bearer test-token",
 		parsedURL,
 		"", "", "",
-		parsedURL.Host,
+		url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host},
 		"",
 		map[string]any{"test": "auth_failure"},
 	)
@@ -271,7 +271,7 @@ func TestFetchManifestForAge_NotFound(t *testing.T) {
 		"Bearer test-token",
 		parsedURL,
 		"", "", "",
-		parsedURL.Host,
+		url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host},
 		"",
 		map[string]any{"test": "not_found"},
 	)
@@ -304,7 +304,7 @@ func TestFetchManifestForAge_MissingConfigDigest(t *testing.T) {
 		"Bearer test-token",
 		parsedURL,
 		"", "", "",
-		parsedURL.Host,
+		url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host},
 		"",
 		map[string]any{"test": "missing_digest"},
 	)
@@ -720,7 +720,7 @@ func TestPipeline_SinglePlatformManifest_ReturnsCreationTime(t *testing.T) {
 	ctx := context.Background()
 	fields := map[string]any{"test": "pipeline_single"}
 
-	digest, _, err := fetchManifestForAge(newTestLogger(t), ctx, client, ratelimit.New(), "", parsedURL, "", "", "", parsedURL.Host, "", fields)
+	digest, _, err := fetchManifestForAge(newTestLogger(t), ctx, client, ratelimit.New(), "", parsedURL, "", "", "", url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host}, "", fields)
 	require.NoError(t, err)
 	assert.Equal(t, configDigest, digest)
 
@@ -773,7 +773,7 @@ func TestPipeline_MultiPlatformIndex_ReturnsCreationTime(t *testing.T) {
 	ctx := context.Background()
 	fields := map[string]any{"test": "pipeline_multi"}
 
-	digest, _, err := fetchManifestForAge(newTestLogger(t), ctx, client, ratelimit.New(), "", parsedURL, "", "", "", parsedURL.Host, "", fields)
+	digest, _, err := fetchManifestForAge(newTestLogger(t), ctx, client, ratelimit.New(), "", parsedURL, "", "", "", url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host}, "", fields)
 	require.NoError(t, err)
 	assert.Equal(t, configDigest, digest)
 
@@ -818,7 +818,7 @@ func TestPipeline_MissingCreationTimestamp(t *testing.T) {
 	ctx := context.Background()
 	fields := map[string]any{"test": "pipeline_missing_created"}
 
-	digest, _, err := fetchManifestForAge(newTestLogger(t), ctx, client, ratelimit.New(), "", parsedURL, "", "", "", parsedURL.Host, "", fields)
+	digest, _, err := fetchManifestForAge(newTestLogger(t), ctx, client, ratelimit.New(), "", parsedURL, "", "", "", url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host}, "", fields)
 	require.NoError(t, err)
 
 	body, err := fetchConfigBlob(newTestLogger(t), ctx, client, ratelimit.New(), parsedURL, digest, "", "", fields)
@@ -862,7 +862,7 @@ func TestPipeline_ConfigBlobNotFound(t *testing.T) {
 	ctx := context.Background()
 	fields := map[string]any{"test": "pipeline_config_fail"}
 
-	digest, _, err := fetchManifestForAge(newTestLogger(t), ctx, client, ratelimit.New(), "", parsedURL, "", "", "", parsedURL.Host, "", fields)
+	digest, _, err := fetchManifestForAge(newTestLogger(t), ctx, client, ratelimit.New(), "", parsedURL, "", "", "", url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host}, "", fields)
 	require.NoError(t, err)
 
 	_, err = fetchConfigBlob(newTestLogger(t), ctx, client, ratelimit.New(), parsedURL, digest, "", "", fields)
@@ -897,7 +897,7 @@ func TestPipeline_InvalidConfigJSON(t *testing.T) {
 	ctx := context.Background()
 	fields := map[string]any{"test": "pipeline_invalid_json"}
 
-	digest, _, err := fetchManifestForAge(newTestLogger(t), ctx, client, ratelimit.New(), "", parsedURL, "", "", "", parsedURL.Host, "", fields)
+	digest, _, err := fetchManifestForAge(newTestLogger(t), ctx, client, ratelimit.New(), "", parsedURL, "", "", "", url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host}, "", fields)
 	require.NoError(t, err)
 
 	body, err := fetchConfigBlob(newTestLogger(t), ctx, client, ratelimit.New(), parsedURL, digest, "", "", fields)
@@ -945,7 +945,7 @@ func TestPipeline_RedirectOnBlob(t *testing.T) {
 	ctx := context.Background()
 	fields := map[string]any{"test": "pipeline_redirect"}
 
-	digest, _, err := fetchManifestForAge(newTestLogger(t), ctx, client, ratelimit.New(), "", parsedURL, "", "", "", parsedURL.Host, "", fields)
+	digest, _, err := fetchManifestForAge(newTestLogger(t), ctx, client, ratelimit.New(), "", parsedURL, "", "", "", url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host}, "", fields)
 	require.NoError(t, err)
 
 	body, err := fetchConfigBlob(newTestLogger(t), ctx, client, ratelimit.New(), parsedURL, digest, "", "", fields)
@@ -986,7 +986,7 @@ func TestPipeline_ManifestNotFound(t *testing.T) {
 		"",
 		parsedURL,
 		"", "", "",
-		parsedURL.Host,
+		url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host},
 		"",
 		map[string]any{"test": "pipeline_not_found"},
 	)
@@ -1018,7 +1018,7 @@ func TestPipeline_AuthFailure(t *testing.T) {
 		"Bearer invalid",
 		parsedURL,
 		"", "", "",
-		parsedURL.Host,
+		url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host},
 		"",
 		map[string]any{"test": "pipeline_auth_fail"},
 	)
@@ -1061,12 +1061,50 @@ func TestFetchManifestForAge_OversizedManifest(t *testing.T) {
 		"Bearer test-token",
 		parsedURL,
 		"", "", "",
-		parsedURL.Host,
+		url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host},
 		"",
 		map[string]any{"test": "oversized_manifest"},
 	)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errManifestTooLarge)
+}
+
+// TestFetchManifestForAge_retryOnOriginalScheme verifies that after a 404
+// response from a plain HTTP redirect target, the fetch retries the manifest
+// request with its token on the registry over HTTPS.
+func TestFetchManifestForAge_retryOnOriginalScheme(t *testing.T) {
+	t.Parallel()
+
+	const manifestPath = "/v2/test/manifests/latest"
+
+	registry := httpstub.NewTLS(t)
+	registry.AppendHandlers(
+		httpstub.CombineHandlers(
+			httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path(manifestPath)),
+			httpstub.VerifyHeader(t, http.Header{"Authorization": {"Bearer test-token"}}),
+			singlePlatformManifest(fakeConfigDigest),
+		),
+	)
+
+	redirectHost := httpstub.New(t)
+	redirectHost.AppendHandlers(manifestHandler(t, http.MethodGet, manifestPath, http.StatusNotFound, nil))
+
+	redirectURL, err := url.Parse(redirectHost.URL() + manifestPath)
+	require.NoError(t, err)
+
+	got, servedURL, err := fetchManifestForAge(newTestLogger(t), t.Context(),
+		registry.Client(),
+		ratelimit.New(),
+		"Bearer test-token",
+		redirectURL,
+		"", "", "",
+		url.URL{Scheme: "https", Host: registry.Addr()},
+		"",
+		map[string]any{"test": "retry_on_original_scheme"},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, fakeConfigDigest, got)
+	assert.Equal(t, "https://"+registry.Addr()+manifestPath, servedURL.String())
 }
 
 func TestSelectPlatformManifest_AmbiguousPlatformMatch(t *testing.T) {
@@ -1316,7 +1354,7 @@ func TestFetchManifestForAge_IndexWithoutMediaType_ContentTypeFallback(t *testin
 		"Bearer test-token",
 		parsedURL,
 		"", "", "",
-		parsedURL.Host,
+		url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host},
 		"",
 		map[string]any{"test": "index_no_mediatype"},
 	)

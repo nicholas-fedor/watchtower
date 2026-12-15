@@ -39,20 +39,20 @@ var ErrMissingRegistryHost = errors.New("image reference names no registry host"
 
 // TokenResult holds the result of a token acquisition operation.
 type TokenResult struct {
+	// RedirectOrigin is the scheme and host of the challenge request's final
+	// redirect target, or nil when the final request goes to the challenged host.
+	RedirectOrigin *url.URL
 	// Token is the authentication token (for example "Basic ..." or "Bearer ...").
 	Token string
-	// RedirectHost is the host a redirect moved the challenge request to, or
-	// empty when the challenge stayed on the challenged host.
-	RedirectHost string
 }
 
 // challengeResponse holds parsed data from a challenge HTTP response.
 type challengeResponse struct {
+	// redirectOrigin is the scheme and host of the challenge request's final
+	// redirect target, or nil when the final request goes to the challenged host.
+	redirectOrigin *url.URL
 	// wwwAuthHeader is the WWW-Authenticate header value.
 	wwwAuthHeader string
-	// redirectHost is the host a redirect moved the challenge request to, or
-	// empty when it stayed on the challenged host.
-	redirectHost string
 	// statusCode is the HTTP status code from the challenge response.
 	statusCode int
 }
@@ -260,7 +260,8 @@ func getChallengeRequest(log *zerolog.Logger, ctx context.Context, challengeURL 
 // Parameters:
 //   - log: Contextual logger (typically scoped with image and related fields).
 //   - registryAuth: Base64-encoded auth string.
-//   - redirectHost: The host a redirect moved the challenge to, or empty.
+//   - redirectOrigin: The scheme and host of the challenge request's final
+//     redirect target, or nil when the final request goes to the challenged host.
 //   - originalHost: The original registry host the challenge request was sent to.
 //   - downgraded: Whether an HTTPS challenge request was redirected over HTTP.
 //
@@ -271,7 +272,7 @@ func getChallengeRequest(log *zerolog.Logger, ctx context.Context, challengeURL 
 func handleBasicAuthChallenge(
 	log *zerolog.Logger,
 	registryAuth string,
-	redirectHost string,
+	redirectOrigin *url.URL,
 	originalHost string,
 	downgraded bool,
 ) (TokenResult, error) {
@@ -283,13 +284,13 @@ func handleBasicAuthChallenge(
 
 	// Reject Basic auth when the challenge follows a cross-origin redirect to prevent
 	// credential forwarding to an unintended host.
-	if redirectHost != "" {
+	if redirectOrigin != nil {
 		log.Debug().
 			Str("original_host", originalHost).
-			Str("redirect_host", redirectHost).
+			Str("redirect_host", redirectOrigin.Host).
 			Msg("Cross-origin redirect detected. Rejecting Basic auth challenge")
 
-		return TokenResult{}, fmt.Errorf("%w: %s -> %s", errCrossOriginRedirect, originalHost, redirectHost)
+		return TokenResult{}, fmt.Errorf("%w: %s -> %s", errCrossOriginRedirect, originalHost, redirectOrigin.Host)
 	}
 
 	// Reject Basic auth when the challenge redirects from HTTPS to HTTP to prevent
@@ -305,8 +306,8 @@ func handleBasicAuthChallenge(
 	log.Debug().Msg("Using Basic auth")
 
 	return TokenResult{
-		Token:        "Basic " + registryAuth,
-		RedirectHost: "",
+		Token:          "Basic " + registryAuth,
+		RedirectOrigin: nil,
 	}, nil
 }
 
@@ -360,7 +361,7 @@ func processChallengeResponse(
 			Str("url", response.wwwAuthHeader).
 			Msg("No authentication required (200 OK)")
 
-		return TokenResult{Token: "", RedirectHost: ""}, nil
+		return TokenResult{Token: "", RedirectOrigin: nil}, nil
 	}
 
 	// If the header is empty, return an authentication error for 401 responses.
@@ -387,7 +388,7 @@ func processChallengeResponse(
 		return handleBasicAuthChallenge(
 			log,
 			registryAuth,
-			response.redirectHost,
+			response.redirectOrigin,
 			originalHost,
 			downgraded,
 		)
@@ -489,8 +490,8 @@ func handleBearerAuth(
 	}
 
 	return TokenResult{
-		Token:        token,
-		RedirectHost: "",
+		Token:          token,
+		RedirectOrigin: nil,
 	}, nil
 }
 
@@ -592,14 +593,15 @@ func GetToken(
 	}
 
 	// A redirect within the challenged host, such as one that changes the
-	// scheme or path, leaves the redirect host empty.
-	var redirectHost string
+	// scheme or path, leaves the redirect origin nil.
+	var redirectOrigin *url.URL
 
-	if !strings.EqualFold(response.Request.URL.Host, challengeURL.Host) {
-		redirectHost = response.Request.URL.Host
+	if final := response.Request.URL; !strings.EqualFold(final.Host, challengeURL.Host) {
+		redirectOrigin = &url.URL{Scheme: final.Scheme, Host: final.Host}
 
 		clog.Debug().
-			Str("redirect_host", redirectHost).
+			Str("redirect_host", redirectOrigin.Host).
+			Str("redirect_scheme", redirectOrigin.Scheme).
 			Msg("Challenge request was redirected to another host")
 	}
 
@@ -613,9 +615,9 @@ func GetToken(
 		Msg("Received challenge response")
 
 	parsedResponse := challengeResponse{
-		statusCode:    response.StatusCode,
-		wwwAuthHeader: wwwAuthHeader,
-		redirectHost:  redirectHost,
+		statusCode:     response.StatusCode,
+		wwwAuthHeader:  wwwAuthHeader,
+		redirectOrigin: redirectOrigin,
 	}
 
 	// Route the challenge response to the appropriate auth handler.
@@ -634,7 +636,7 @@ func GetToken(
 		return TokenResult{}, err
 	}
 
-	result.RedirectHost = redirectHost
+	result.RedirectOrigin = redirectOrigin
 
 	return result, nil
 }

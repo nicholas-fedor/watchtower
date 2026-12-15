@@ -1341,6 +1341,63 @@ func TestDigestLookup_fetch_redirectHostFailure(t *testing.T) {
 	}
 }
 
+// TestDigestLookup_fetch_httpRedirectHost verifies that when an HTTPS registry
+// redirects its challenge request to a plain HTTP host, the manifest request
+// goes to that host over HTTP and a retry on the registry uses HTTPS.
+func TestDigestLookup_fetch_httpRedirectHost(t *testing.T) {
+	t.Parallel()
+
+	const manifestPath = "/v2/test/image/manifests/latest"
+
+	tests := []struct {
+		name string
+		// redirectStatus is the status code of the redirect host's response to
+		// the manifest request.
+		redirectStatus int
+		// retried reports whether the lookup retries the manifest request on
+		// the registry.
+		retried bool
+	}{
+		{name: "the redirect host serves the manifest", redirectStatus: http.StatusOK},
+		{name: "the registry serves the retry", redirectStatus: http.StatusNotFound, retried: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			registry := httpstub.NewTLS(t)
+			redirectHost := httpstub.New(t)
+
+			registry.AppendHandlers(challengeRedirectHandler(t, redirectHost.Addr()))
+			redirectHost.AppendHandlers(append(
+				bearerChallengeHandlers(t, redirectHost.Addr(), "repository:test/image:pull"),
+				manifestHandler(t, http.MethodGet, manifestPath, tt.redirectStatus, digestHeader(testDigestHash)),
+			)...)
+
+			if tt.retried {
+				registry.AppendHandlers(manifestHandler(t, http.MethodGet, manifestPath, http.StatusOK, digestHeader(testDigestHash)))
+			}
+
+			c := newRegistryContainer(registry.Addr()+"/test/image:latest", testRepoDigest)
+
+			lookup, release, err := newDigestLookup(newTestLogger(t), t.Context(), c, "",
+				registryConfig.Registry{}, ratelimit.New(), "", nil)
+			require.NoError(t, err)
+
+			defer release()
+
+			// The stub's client has the registry's test certificate in its
+			// root pool.
+			lookup.client = registry.Client()
+
+			got, err := lookup.fetch(t.Context(), http.MethodGet)
+			require.NoError(t, err)
+			assert.Equal(t, NormalizeDigest(newTestLogger(t), testDigestHash), got)
+		})
+	}
+}
+
 // TestCompareDigestWithRemote_redirectedChallenge verifies that when the
 // registry redirects the /v2/ challenge to another host, the comparison sends
 // its HEAD request to that host.
@@ -3107,9 +3164,9 @@ func TestDigestLookup_fetch_slowResponse(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
-// TestBuildManifestURL verifies the manifest URL and registry host built for an
-// image, with the TLS setting and host overrides. An lscr.io image is built on
-// ghcr.io, which hosts it.
+// TestBuildManifestURL verifies the manifest URL built for an image with the
+// TLS setting and host overrides. The URL for an lscr.io image uses ghcr.io,
+// which hosts it.
 func TestBuildManifestURL(t *testing.T) {
 	t.Parallel()
 
@@ -3119,50 +3176,43 @@ func TestBuildManifestURL(t *testing.T) {
 		image        string
 		hostOverride string
 		expectedURL  string
-		expectedHost string
 		wantErr      bool
 		// errIs is the cause the build error must also wrap, nil to skip the check.
 		errIs error
 	}{
 		{
-			name:         "builds HTTPS manifest URL with empty override",
-			image:        "nginx:latest",
-			expectedURL:  "https://index.docker.io/v2/library/nginx/manifests/latest",
-			expectedHost: "index.docker.io",
+			name:        "builds HTTPS manifest URL with empty override",
+			image:       "nginx:latest",
+			expectedURL: "https://index.docker.io/v2/library/nginx/manifests/latest",
 		},
 		{
-			name:         "builds HTTP manifest URL when TLS is skipped",
-			tlsSkip:      true,
-			image:        "nginx:latest",
-			expectedURL:  "http://index.docker.io/v2/library/nginx/manifests/latest",
-			expectedHost: "index.docker.io",
+			name:        "builds HTTP manifest URL when TLS is skipped",
+			tlsSkip:     true,
+			image:       "nginx:latest",
+			expectedURL: "http://index.docker.io/v2/library/nginx/manifests/latest",
 		},
 		{
 			name:         "overrides host with bare host string",
 			image:        "nginx:latest",
 			hostOverride: "mirror.example.com",
 			expectedURL:  "https://mirror.example.com/v2/library/nginx/manifests/latest",
-			expectedHost: "index.docker.io",
 		},
 		{
 			name:         "overrides host and scheme from full URL",
 			image:        "nginx:latest",
 			hostOverride: "http://mirror.example.com:5000",
 			expectedURL:  "http://mirror.example.com:5000/v2/library/nginx/manifests/latest",
-			expectedHost: "index.docker.io",
 		},
 		{
-			name:         "builds lscr.io images on ghcr.io, which hosts them",
-			image:        "lscr.io/linuxserver/radarr:latest",
-			expectedURL:  "https://ghcr.io/v2/linuxserver/radarr/manifests/latest",
-			expectedHost: "ghcr.io",
+			name:        "builds lscr.io images on ghcr.io, which hosts them",
+			image:       "lscr.io/linuxserver/radarr:latest",
+			expectedURL: "https://ghcr.io/v2/linuxserver/radarr/manifests/latest",
 		},
 		{
 			name:         "overrides host with a bare host and port",
 			image:        "nginx:latest",
 			hostOverride: "127.0.0.1:5000",
 			expectedURL:  "https://127.0.0.1:5000/v2/library/nginx/manifests/latest",
-			expectedHost: "index.docker.io",
 		},
 		{
 			name:    "rejects an image reference without a registry host",
@@ -3184,7 +3234,7 @@ func TestBuildManifestURL(t *testing.T) {
 
 			settings := registryConfig.Registry{TLSSkip: tt.tlsSkip}
 
-			gotURL, gotHost, _, err := buildManifestURL(newTestLogger(t), newRegistryContainer(tt.image), settings, tt.hostOverride)
+			gotURL, _, err := buildManifestURL(newTestLogger(t), newRegistryContainer(tt.image), settings, tt.hostOverride)
 			if tt.wantErr {
 				require.ErrorIs(t, err, errFailedBuildManifestURL)
 
@@ -3199,7 +3249,6 @@ func TestBuildManifestURL(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.expectedURL, gotURL)
-			assert.Equal(t, tt.expectedHost, gotHost)
 		})
 	}
 }
@@ -3594,7 +3643,7 @@ func TestHandleManifestResponse(t *testing.T) {
 
 			got, err := handleManifestResponse(newTestLogger(t), resp,
 				tt.method,
-				tt.originalHost,
+				url.URL{Scheme: "https", Host: tt.originalHost},
 				tt.redirected,
 				tt.parsedURL,
 			)
@@ -4479,7 +4528,7 @@ func TestDigestLookup_retryManifest(t *testing.T) {
 				registryAuth: "",
 				endpoints:    nil,
 				tag:          "",
-				originalHost: "registry.example.com",
+				original:     url.URL{Scheme: "https", Host: "registry.example.com"},
 				limitKey:     "registry.example.com",
 				settings:     registryConfig.Registry{},
 			}
