@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep an http mirror's scheme after a same-host challenge redirect by @nicholas-fedor in [#4350](https://github.com/nicholas-fedor/watchtower/pull/4350)
 - Retry a redirected HEAD manifest request on the registry's host by @nicholas-fedor in [#4343](https://github.com/nicholas-fedor/watchtower/pull/4343)
 - Treat images a registry never served as local builds by @nicholas-fedor in [#4340](https://github.com/nicholas-fedor/watchtower/pull/4340)
 - Keep the container's user when a lifecycle hook sets only a GID by @nicholas-fedor in [#4335](https://github.com/nicholas-fedor/watchtower/pull/4335)
