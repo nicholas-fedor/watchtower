@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Chores
+
+- Update module github.com/huandu/xstrings to v1.6.12 by @renovate[bot] in [#4376](https://github.com/nicholas-fedor/watchtower/pull/4376)
+- Update module github.com/gofiber/schema to v1.11.3 by @renovate[bot] in [#4375](https://github.com/nicholas-fedor/watchtower/pull/4375)
+
+## [1.25.1] - 2026-12-16
+
 ### Fixed
 
 - Report a reference without a registry host from the address lookup by @nicholas-fedor in [#4366](https://github.com/nicholas-fedor/watchtower/pull/4366)
@@ -4859,7 +4866,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Compare Releases
 
-- [unreleased](https://github.com/nicholas-fedor/watchtower/compare/v1.25.0...HEAD)
+- [unreleased](https://github.com/nicholas-fedor/watchtower/compare/v1.25.1...HEAD)
+- [1.25.1](https://github.com/nicholas-fedor/watchtower/compare/v1.25.0...v1.25.1)
 - [1.25.0](https://github.com/nicholas-fedor/watchtower/compare/v1.24.3...v1.25.0)
 - [1.24.3](https://github.com/nicholas-fedor/watchtower/compare/v1.24.2...v1.24.3)
 - [1.24.2](https://github.com/nicholas-fedor/watchtower/compare/v1.24.1...v1.24.2)
