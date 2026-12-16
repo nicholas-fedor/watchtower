@@ -316,7 +316,8 @@ func TestRedactEndpoint(t *testing.T) {
 // TestGetChallengeURL verifies the /v2/ challenge URL built for an image: Docker
 // Hub references use index.docker.io, lscr.io references use ghcr.io, other
 // registries pass through, and an endpoint override supplies the host and, when
-// it is a URL, the scheme.
+// it is a URL, the scheme. A reference without a registry host fails, even with
+// an endpoint override.
 func TestGetChallengeURL(t *testing.T) {
 	t.Parallel()
 
@@ -414,11 +415,11 @@ func TestGetChallengeURL(t *testing.T) {
 			errIs:    ErrMissingRegistryHost,
 		},
 		{
-			name:       "endpoint supplies the host for a reference without one",
-			imageRef:   "a_b.example.com/repo:tag",
-			endpoint:   "mirror.example.com",
-			wantHost:   "mirror.example.com",
-			wantScheme: "https",
+			name:     "endpoint does not supply the host for a reference without one",
+			imageRef: "a_b.example.com/repo:tag",
+			endpoint: "mirror.example.com",
+			wantErr:  true,
+			errIs:    ErrMissingRegistryHost,
 		},
 	}
 

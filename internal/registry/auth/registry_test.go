@@ -294,7 +294,7 @@ func Test_extractChallengeHost(t *testing.T) {
 // TestGetRegistryAddress verifies the registry host of an image reference:
 // Docker Hub references, with or without a registry, use index.docker.io,
 // lscr.io references use ghcr.io, other hosts pass through, and a reference
-// that does not parse is an error.
+// that does not parse or has no registry host is an error.
 func TestGetRegistryAddress(t *testing.T) {
 	t.Parallel()
 
@@ -302,7 +302,7 @@ func TestGetRegistryAddress(t *testing.T) {
 		name     string
 		imageRef string
 		want     string
-		wantErr  bool
+		wantErr  error
 	}{
 		{
 			name:     "docker.io maps to index.docker.io",
@@ -382,12 +382,17 @@ func TestGetRegistryAddress(t *testing.T) {
 		{
 			name:     "empty image ref returns error",
 			imageRef: "",
-			wantErr:  true,
+			wantErr:  errFailedParseImageReference,
 		},
 		{
 			name:     "invalid image ref returns error",
 			imageRef: ":::invalid:::",
-			wantErr:  true,
+			wantErr:  errFailedParseImageReference,
+		},
+		{
+			name:     "reference without a registry host returns error",
+			imageRef: "a_b.example.com/repo:tag",
+			wantErr:  ErrMissingRegistryHost,
 		},
 	}
 
@@ -396,8 +401,8 @@ func TestGetRegistryAddress(t *testing.T) {
 			t.Parallel()
 
 			got, err := GetRegistryAddress(newTestLogger(t), tt.imageRef)
-			if tt.wantErr {
-				require.ErrorIs(t, err, errFailedParseImageReference)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
 				assert.Empty(t, got)
 
 				return

@@ -42,22 +42,6 @@ func parseImageRef(imageName string) (reference.Reference, error) {
 	return normalizedRef, nil
 }
 
-// resolveRegistryHost extracts the registry host from a parsed image reference name.
-//
-// It delegates to auth.GetRegistryAddress to determine the registry host, handling
-// Docker Hub canonicalization and custom registry extraction.
-//
-// Parameters:
-//   - name: The image reference name portion (e.g., "registry.example.com/org/image").
-//
-// Returns:
-//   - string: The registry host (e.g., "registry.example.com" or "index.docker.io").
-func resolveRegistryHost(log *zerolog.Logger, name string) string {
-	host, _ := auth.GetRegistryAddress(log, name)
-
-	return host
-}
-
 // manifestPathComponents holds the extracted path and specifier (tag or digest)
 // for a manifest URL.
 type manifestPathComponents struct {
@@ -160,14 +144,11 @@ func manifestURLPath(imagePath, specifier string) string {
 
 // BuildManifestURLForImage constructs a manifest URL for an image reference.
 //
-// It accepts both tag-based references (for example "nginx:latest") and digest-only
-// references (for example "registry.example.com/org/image@sha256:abc..."). For tag-based
-// references, the tag becomes the manifest path specifier. For digest-only references,
-// the digest becomes the manifest path specifier. The registry host is derived from the
-// image reference itself.
+// The manifest reference in the URL path is the image reference's digest when it
+// has one and its tag otherwise, so repo:tag@sha256:<digest> uses the digest.
 //
-// The function does not support host overrides. Callers that need to target registry mirrors
-// apply overrides after obtaining the canonical URL, as the digest package does.
+// The function takes no host override, so callers that target a registry mirror
+// apply one to the returned URL, as the digest package does.
 //
 // Parameters:
 //   - log: Logger.
@@ -235,9 +216,9 @@ func BuildManifestURLForImage(
 //   - error: Wraps [auth.ErrMissingRegistryHost] when the reference names no
 //     registry host, nil on success.
 func buildTaggedManifestURL(log *zerolog.Logger, fields map[string]any, tagged reference.NamedTagged, scheme string) (string, error) {
-	host := resolveRegistryHost(log, tagged.Name())
-	if host == "" {
-		return "", fmt.Errorf("%w: %s", auth.ErrMissingRegistryHost, tagged.Name())
+	host, err := auth.GetRegistryAddress(log, tagged.Name())
+	if err != nil {
+		return "", err //nolint:wrapcheck // The address error already names the reference and the failure.
 	}
 
 	components := tagComponents(tagged)
@@ -275,9 +256,9 @@ func buildDigestedManifestURL(log *zerolog.Logger, fields map[string]any, digest
 
 	namePart, _, _ := strings.Cut(digested.String(), "@")
 
-	host := resolveRegistryHost(log, namePart)
-	if host == "" {
-		return "", fmt.Errorf("%w: %s", auth.ErrMissingRegistryHost, namePart)
+	host, err := auth.GetRegistryAddress(log, namePart)
+	if err != nil {
+		return "", err //nolint:wrapcheck // The address error already names the reference and the failure.
 	}
 
 	setManifestURLFields(log, fields, host, components.imagePath, scheme, "", components.specifier)

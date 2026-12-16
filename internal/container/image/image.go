@@ -834,7 +834,7 @@ func (c Client) performImagePull(
 	clog.Debug().Msg("Initiating image pull")
 
 	address, hostErr := auth.GetRegistryAddress(clog, imageName)
-	if hostErr != nil || address == "" {
+	if hostErr != nil {
 		clog.Debug().
 			Err(hostErr).
 			Msg("Failed to resolve registry host for rate limiting")

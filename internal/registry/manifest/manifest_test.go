@@ -104,48 +104,6 @@ func TestParseImageRef(t *testing.T) {
 	}
 }
 
-// TestResolveRegistryHost verifies the registry host resolved for references
-// with and without an explicit registry.
-func TestResolveRegistryHost(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{
-			name:     "fully qualified registry",
-			input:    "ghcr.io/org/image",
-			expected: "ghcr.io",
-		},
-		{
-			name:     "registry with port",
-			input:    "localhost:5000/image",
-			expected: "localhost:5000",
-		},
-		{
-			name:     "Docker Hub implicit",
-			input:    "library/nginx",
-			expected: "index.docker.io",
-		},
-		{
-			name:     "subdomain registry",
-			input:    "registry.example.com/image",
-			expected: "registry.example.com",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			result := resolveRegistryHost(newTestLogger(t), tt.input)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
 // TestManifestURLPath verifies the manifest path built from an image path and
 // a tag or digest specifier.
 func TestManifestURLPath(t *testing.T) {

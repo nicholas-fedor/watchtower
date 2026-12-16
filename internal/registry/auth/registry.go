@@ -212,7 +212,8 @@ func extractChallengeHost(log *zerolog.Logger, realm string) string {
 //
 // Returns:
 //   - string: Registry address (for example "index.docker.io") if successful.
-//   - error: Non-nil if parsing fails, nil on success.
+//   - error: Wraps [ErrMissingRegistryHost] for a reference without a registry
+//     host or errFailedParseImageReference for one that does not parse.
 func GetRegistryAddress(log *zerolog.Logger, imageRef string) (string, error) {
 	// Parse the image reference into a normalized form for consistent domain extraction.
 	normalizedRef, err := reference.ParseNormalizedNamed(imageRef)
@@ -227,6 +228,13 @@ func GetRegistryAddress(log *zerolog.Logger, imageRef string) (string, error) {
 
 	// Extract the domain from the normalized reference.
 	domain := reference.Domain(normalizedRef)
+	if domain == "" {
+		log.Debug().
+			Str("image_ref", imageRef).
+			Msg("Image reference names no registry host")
+
+		return "", fmt.Errorf("%w: %s", ErrMissingRegistryHost, imageRef)
+	}
 
 	// Map Docker Hub's default domain to its canonical host for registry requests.
 	if domain == hosts.DockerRegistryDomain {

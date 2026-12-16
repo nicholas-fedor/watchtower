@@ -85,6 +85,20 @@ func TestEncodedConfigAuth_ReturnsEmptyCredentialsWhenFileNotPresent(t *testing.
 	assert.Empty(t, credentials)
 }
 
+// TestEncodedAuth_ReferenceWithoutRegistryHost verifies that EncodedAuth
+// returns empty credentials without an error for a reference without a
+// registry host when the environment sets none, as for any reference whose
+// registry has no config entry.
+func TestEncodedAuth_ReferenceWithoutRegistryHost(t *testing.T) {
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	t.Setenv("REPO_USER", "")
+	t.Setenv("REPO_PASS", "")
+
+	credentials, err := EncodedAuth(newTestLogger(t), "a_b.example.com/repo:tag")
+	require.NoError(t, err)
+	assert.Empty(t, credentials)
+}
+
 // TestEncodedConfigCredentials_FileStoreNoUsername tests that encodedConfigCredentials
 // returns empty string and nil error when the Docker config file's auth entry has
 // no username (covers the empty-username guard added for native store compatibility).
