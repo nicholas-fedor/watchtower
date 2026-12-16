@@ -30,9 +30,8 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
 	"github.com/nicholas-fedor/watchtower/internal/container/recreate"
 	containerRuntime "github.com/nicholas-fedor/watchtower/internal/container/runtime"
-	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	dockerConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
-	registryConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 )
 
@@ -139,21 +138,16 @@ type ClientOptions struct {
 	// Fs is the filesystem rooted at "/" that holds the container runtime
 	// marker files. The host filesystem is used when it is nil.
 	Fs fs.FS
-	// RateLimiter paces image pulls, digest checks, and image age requests per
-	// registry host. NewClient creates one when it is nil.
-	RateLimiter *ratelimit.Limiter
+	// CPUCopyMode is the cpu-copy-mode configuration option.
+	CPUCopyMode string
+	// WarnOnHeadFailed is the warn-on-head-failure configuration option.
+	WarnOnHeadFailed containerImage.WarningStrategy
 	// Docker holds the settings for connecting to the Docker daemon.
 	Docker dockerConfig.Docker
 	// OrchestratorEnv holds the environment variables that pass the process's
 	// other resolved settings to the ephemeral orchestrators this client
 	// creates.
 	OrchestratorEnv []string
-	// CPUCopyMode is the cpu-copy-mode configuration option.
-	CPUCopyMode string
-	// WarnOnHeadFailed is the warn-on-head-failure configuration option.
-	WarnOnHeadFailed containerImage.WarningStrategy
-	// Registry holds the settings for registry digest and image age requests.
-	Registry registryConfig.Registry
 	// RemoveVolumes is the remove-volumes configuration option.
 	RemoveVolumes bool
 	// IncludeStopped is the include-stopped configuration option.
@@ -210,10 +204,6 @@ func NewClient(ctx context.Context, log *zerolog.Logger, opts ClientOptions) (*C
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create Docker client: %w", err)
-	}
-
-	if opts.RateLimiter == nil {
-		opts.RateLimiter = ratelimit.New()
 	}
 
 	cli, result, err := negotiateDockerAPI(ctx, log, cli, connection)
@@ -1183,6 +1173,7 @@ func (c *Client) RenameContainer(ctx context.Context, containerID container.Cont
 //   - ctx: Context for the check and the engine detection.
 //   - target: Container to check.
 //   - policy: Update policy for staleness check.
+//   - session: The registry session the check's requests share.
 //
 // Returns:
 //   - bool: True if stale, false otherwise.
@@ -1193,9 +1184,10 @@ func (c *Client) IsContainerStale(
 	ctx context.Context,
 	target *container.Container,
 	policy updateConfig.Policy,
+	session *auth.Session,
 ) (bool, container.ImageID, string, error) {
 	// Use image client to perform staleness check.
-	imgClient := containerImage.NewClient(c.api, c.logger(), c.Registry, c.RateLimiter)
+	imgClient := containerImage.NewClient(c.api, c.logger(), session)
 
 	stale, newestImage, latestDigest, err := imgClient.IsContainerStale(
 		ctx,
@@ -1233,6 +1225,7 @@ func (c *Client) IsContainerStale(
 //   - ctx: Context for cancellation and timeout control.
 //   - target: Container to check.
 //   - policy: Update policy (NoPull, LabelPrecedence).
+//   - session: The registry session the check's requests share.
 //
 // Returns:
 //   - bool: True if an update is available, false otherwise.
@@ -1243,8 +1236,9 @@ func (c *Client) CheckContainerUpdate(
 	ctx context.Context,
 	target *container.Container,
 	policy updateConfig.Policy,
+	session *auth.Session,
 ) (bool, container.ImageID, string, error) {
-	imgClient := containerImage.NewClient(c.api, c.logger(), c.Registry, c.RateLimiter)
+	imgClient := containerImage.NewClient(c.api, c.logger(), session)
 
 	available, newestImage, latestDigest, err := imgClient.CheckContainerUpdate(
 		ctx,
@@ -1281,7 +1275,7 @@ func (c *Client) CheckContainerUpdate(
 // Returns:
 //   - oci.Annotations: Annotations from the image config labels, or empty.
 func (c *Client) GetImageAnnotations(ctx context.Context, imageRef string) oci.Annotations {
-	imgClient := containerImage.NewClient(c.api, c.logger(), c.Registry, c.RateLimiter)
+	imgClient := containerImage.NewClient(c.api, c.logger(), nil)
 
 	return imgClient.GetImageAnnotations(ctx, imageRef)
 }
@@ -1300,7 +1294,7 @@ func (c *Client) RemoveImageByID(
 	imageName string,
 ) error {
 	// Use image client to remove the image.
-	imgClient := containerImage.NewClient(c.api, c.logger(), c.Registry, c.RateLimiter)
+	imgClient := containerImage.NewClient(c.api, c.logger(), nil)
 
 	err := imgClient.RemoveImageByID(ctx, imageID, imageName)
 	if err != nil {

@@ -33,6 +33,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	"github.com/nicholas-fedor/watchtower/internal/observability/events"
 	"github.com/nicholas-fedor/watchtower/internal/observability/metrics"
+	registryAuth "github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/golden"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
@@ -155,8 +156,8 @@ func newFixtureClient(t *testing.T) *mockRoutes.MockClient {
 	client.EXPECT().Ping(mock.Anything).Return(nil).Maybe()
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return(list, nil).Maybe()
 	client.EXPECT().ListContainers(mock.Anything).Return(list, nil).Maybe()
-	client.EXPECT().CheckContainerUpdate(mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(_ context.Context, c *container.Container, _ updateConfig.Policy) (bool, container.ImageID, string, error) {
+	client.EXPECT().CheckContainerUpdate(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, c *container.Container, _ updateConfig.Policy, _ *registryAuth.Session) (bool, container.ImageID, string, error) {
 			switch c.Name() {
 			case "web", "web-2":
 				return true, container.ImageID("sha256:" + fixtureID("7")), "sha256:" + fixtureID("8"), nil

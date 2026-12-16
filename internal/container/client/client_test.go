@@ -37,6 +37,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	mockContainer "github.com/nicholas-fedor/watchtower/internal/container/mocks"
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	dockerConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
 	registryConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
@@ -2179,11 +2180,9 @@ func TestClientIsContainerStale_NamesEngine(t *testing.T) {
 				Return(nil, daemonError("pull refused")).Once()
 
 			client := &Client{
-				log:         newTestLogger(t),
-				api:         api,
-				Fs:          fstest.MapFS{tt.marker: {}},
-				Registry:    registryConfig.Registry{TLSSkip: true},
-				RateLimiter: ratelimit.New(),
+				log: newTestLogger(t),
+				api: api,
+				Fs:  fstest.MapFS{tt.marker: {}},
 			}
 
 			c := modelfixture.Container(
@@ -2191,7 +2190,9 @@ func TestClientIsContainerStale_NamesEngine(t *testing.T) {
 				containerfixture.WithRepoDigests([]string{image + "@sha256:" + containerfixture.RandomID()}),
 			)
 
-			_, _, _, err := client.IsContainerStale(t.Context(), c, updateConfig.Policy{})
+			session := auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+
+			_, _, _, err := client.IsContainerStale(t.Context(), c, updateConfig.Policy{}, session)
 			require.EqualError(t, err, tt.engine+" could not pull "+image+": Error response from daemon: pull refused")
 		})
 	}
@@ -2213,7 +2214,7 @@ func TestClientWrappers(t *testing.T) {
 		api.EXPECT().ImageInspect(mock.Anything, "test-image:latest").Return(inspected(newImageID), nil).Once()
 
 		stale, latestID, _, err := (&Client{log: newTestLogger(t), api: api}).IsContainerStale(
-			t.Context(), runningImage(currentImageID), updateConfig.Policy{NoPull: true},
+			t.Context(), runningImage(currentImageID), updateConfig.Policy{NoPull: true}, auth.NewSession(registryConfig.Registry{}, ratelimit.New()),
 		)
 		require.NoError(t, err)
 		assert.True(t, stale)
@@ -2230,7 +2231,7 @@ func TestClientWrappers(t *testing.T) {
 			Return(dockerClient.ImageInspectResult{}, daemonError("inspect failed")).Once()
 
 		_, _, _, err := (&Client{log: newTestLogger(t), api: api}).IsContainerStale(
-			t.Context(), runningImage("sha256:"+containerfixture.RandomID()), updateConfig.Policy{NoPull: true},
+			t.Context(), runningImage("sha256:"+containerfixture.RandomID()), updateConfig.Policy{NoPull: true}, auth.NewSession(registryConfig.Registry{}, ratelimit.New()),
 		)
 		require.EqualError(t, err, "failed to inspect image: test-image:latest: Error response from daemon: inspect failed")
 	})
@@ -2244,7 +2245,7 @@ func TestClientWrappers(t *testing.T) {
 		api.EXPECT().ImageInspect(mock.Anything, "test-image:latest").Return(inspected(currentImageID), nil).Once()
 
 		available, latestID, _, err := (&Client{log: newTestLogger(t), api: api}).CheckContainerUpdate(
-			t.Context(), runningImage(currentImageID), updateConfig.Policy{NoPull: true},
+			t.Context(), runningImage(currentImageID), updateConfig.Policy{NoPull: true}, auth.NewSession(registryConfig.Registry{}, ratelimit.New()),
 		)
 		require.NoError(t, err)
 		assert.False(t, available)
@@ -2259,7 +2260,7 @@ func TestClientWrappers(t *testing.T) {
 			Return(dockerClient.ImageInspectResult{}, daemonError("inspect failed")).Once()
 
 		_, _, _, err := (&Client{log: newTestLogger(t), api: api}).CheckContainerUpdate(
-			t.Context(), runningImage("sha256:"+containerfixture.RandomID()), updateConfig.Policy{NoPull: true},
+			t.Context(), runningImage("sha256:"+containerfixture.RandomID()), updateConfig.Policy{NoPull: true}, auth.NewSession(registryConfig.Registry{}, ratelimit.New()),
 		)
 		require.Error(t, err)
 	})

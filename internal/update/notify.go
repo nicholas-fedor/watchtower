@@ -51,7 +51,7 @@ type RunUpdatesWithNotificationsParams struct {
 	// GitClient inspects remotes and clones repositories when the Git watcher is used.
 	GitClient *git.Client
 	// RateLimiter paces the session's registry requests. It must be the limiter
-	// Client uses, so release tag lookups share the client's registry budget.
+	// the check API uses, so both share the process's registry budget.
 	RateLimiter *ratelimit.Limiter
 	// EventBroadcaster publishes SSE events during the update session.
 	EventBroadcaster *events.Broadcaster

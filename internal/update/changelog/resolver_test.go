@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/digest"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	registryConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
@@ -592,18 +593,18 @@ func TestDigestFetcherUsesItsSettings(t *testing.T) {
 
 	c := modelfixture.ContainerWithoutImageInfo(containerfixture.WithImageName(server.Addr() + "/org/app:1.2.3"))
 
-	got, err := NewDigestFetcher(registryConfig.Registry{TLSSkip: true}, ratelimit.New()).
+	got, err := NewDigestFetcher(auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New())).
 		FetchDigestForTag(newTestLogger(t), t.Context(), c, "", "v1.2.3")
 	require.NoError(t, err)
 	assert.Equal(t, strings.TrimPrefix(testDigest, "sha256:"), got)
 
 	// The registry answers 404 for a tag it does not have, which is a miss.
-	got, err = NewDigestFetcher(registryConfig.Registry{TLSSkip: true}, ratelimit.New()).
+	got, err = NewDigestFetcher(auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New())).
 		FetchDigestForTag(newTestLogger(t), t.Context(), c, "", "v9.9.9")
 	require.NoError(t, err)
 	assert.Empty(t, got)
 
-	_, err = NewDigestFetcher(registryConfig.Registry{}, ratelimit.New()).
+	_, err = NewDigestFetcher(auth.NewSession(registryConfig.Registry{}, ratelimit.New())).
 		FetchDigestForTag(newTestLogger(t), t.Context(), c, "", "v1.2.3")
 	require.Error(t, err, "an HTTPS request reached the plain HTTP registry")
 }

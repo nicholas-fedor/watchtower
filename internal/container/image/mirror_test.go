@@ -17,6 +17,7 @@ import (
 	dockerClient "github.com/moby/moby/client"
 
 	mockContainer "github.com/nicholas-fedor/watchtower/internal/container/mocks"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	registryConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
 )
@@ -213,7 +214,7 @@ func Test_newImageClient_nilLogger_noMirrors(t *testing.T) {
 		Return(dockerClient.SystemInfoResult{}, nil).
 		Once()
 
-	c := NewClient(api, nil, registryConfig.Registry{}, ratelimit.New())
+	c := NewClient(api, nil, auth.NewSession(registryConfig.Registry{}, ratelimit.New()))
 
 	assert.NotPanics(t, func() {
 		assert.Nil(t, c.resolveRegistryMirrorConfig(context.Background()))
@@ -231,8 +232,8 @@ func TestResolveRegistryMirrorConfig_CachesInfo(t *testing.T) {
 		Return(mirrorInfoResult(), nil).
 		Once()
 
-	first := NewClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
-	second := NewClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
+	first := NewClient(api, newTestLogger(t), auth.NewSession(registryConfig.Registry{}, ratelimit.New()))
+	second := NewClient(api, newTestLogger(t), auth.NewSession(registryConfig.Registry{}, ratelimit.New()))
 
 	gotFirst := first.resolveRegistryMirrorConfig(context.Background())
 	gotSecond := second.resolveRegistryMirrorConfig(context.Background())
@@ -253,7 +254,7 @@ func TestResolveRegistryMirrorConfig_InfoErrorNotCached(t *testing.T) {
 		Return(dockerClient.SystemInfoResult{}, errors.New("daemon unavailable")).
 		Times(2)
 
-	client := NewClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
+	client := NewClient(api, newTestLogger(t), auth.NewSession(registryConfig.Registry{}, ratelimit.New()))
 
 	assert.Nil(t, client.resolveRegistryMirrorConfig(context.Background()))
 	assert.Nil(t, client.resolveRegistryMirrorConfig(context.Background()))
@@ -300,8 +301,8 @@ func TestResolveRegistryMirrorConfig_CoalescesConcurrentFetches(t *testing.T) {
 			}).
 			Once()
 
-		firstClient := NewClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
-		secondClient := NewClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
+		firstClient := NewClient(api, newTestLogger(t), auth.NewSession(registryConfig.Registry{}, ratelimit.New()))
+		secondClient := NewClient(api, newTestLogger(t), auth.NewSession(registryConfig.Registry{}, ratelimit.New()))
 
 		var (
 			wg          sync.WaitGroup

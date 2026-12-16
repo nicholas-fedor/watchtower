@@ -22,7 +22,9 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/git"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
+	registryConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 	"github.com/nicholas-fedor/watchtower/internal/update/implicitrestart"
@@ -674,7 +676,7 @@ func staleComposeServices(
 
 	session := rebuild.NewSession(git.New(newTestLogger(t), git.Options{Timeout: 5 * time.Second}), applier)
 
-	_, err := checkStaleness(newTestLogger(t), t.Context(), newMockClient(t), config, ratelimit.New(),
+	_, err := checkStaleness(newTestLogger(t), t.Context(), newMockClient(t), config, auth.NewSession(registryConfig.Registry{}, ratelimit.New()),
 		session, progress, members)
 	require.NoError(t, err)
 

@@ -14,6 +14,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/events"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/update/cleanup"
@@ -231,8 +232,8 @@ func TestUpdate_OldInstanceImageJoinsSessionCleanup(t *testing.T) {
 	client.EXPECT().ListLabeledContainers(mock.Anything, labels.Watchtower).
 		Return([]*container.Container{current, old}, nil)
 	client.EXPECT().StopAndRemoveContainer(mock.Anything, old, mock.Anything).Return(nil).Once()
-	client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(_ context.Context, c *container.Container, _ updateConfig.Policy) (bool, container.ImageID, string, error) {
+	client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, c *container.Container, _ updateConfig.Policy, _ *auth.Session) (bool, container.ImageID, string, error) {
 			return false, c.ImageID(), "", nil
 		}).Maybe()
 
@@ -291,8 +292,8 @@ func TestRunUpdatesWithNotifications_RemovesOldInstanceImageOnce(t *testing.T) {
 	client.EXPECT().ListLabeledContainers(mock.Anything, labels.Watchtower).
 		Return([]*container.Container{current, old}, nil)
 	client.EXPECT().StopAndRemoveContainer(mock.Anything, old, mock.Anything).Return(nil).Once()
-	client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(_ context.Context, c *container.Container, _ updateConfig.Policy) (bool, container.ImageID, string, error) {
+	client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, c *container.Container, _ updateConfig.Policy, _ *auth.Session) (bool, container.ImageID, string, error) {
 			return false, c.ImageID(), "", nil
 		}).Maybe()
 	client.EXPECT().RemoveImageByID(mock.Anything, container.ImageID("org/watchtower:1"), "org/watchtower:1").

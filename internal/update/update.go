@@ -25,6 +25,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/git"
 	"github.com/nicholas-fedor/watchtower/internal/git/semver"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/update/changelog"
@@ -54,6 +55,7 @@ type Client interface {
 		ctx context.Context,
 		target *container.Container,
 		policy updateConfig.Policy,
+		session *auth.Session,
 	) (bool, container.ImageID, string, error)
 	// GetImageAnnotations returns the OCI annotations of an image, or none
 	// when they cannot be read.
@@ -172,6 +174,7 @@ func update(
 	}
 
 	gitSession := rebuild.NewSession(watcher, composeApply.NewClient(config.Docker))
+	registrySession := auth.NewSession(config.Registry, rateLimiter)
 
 	// Initialize logging for the update process start.
 	log.Debug().Msg("Starting container update check")
@@ -276,7 +279,7 @@ func update(
 		ctx,
 		client,
 		config,
-		rateLimiter,
+		registrySession,
 		gitSession,
 		progress,
 		filteredContainers,
@@ -471,7 +474,7 @@ func checkDependencies(
 //   - ctx: Context for cancellation and timeouts.
 //   - client: Container client for the registry staleness checks.
 //   - config: Update parameters.
-//   - rateLimiter: Rate limiter shared by registry requests.
+//   - registrySession: The scan's registry session.
 //   - gitSession: The session's Git monitor.
 //   - progress: Session progress that receives each result.
 //   - filteredContainers: The monitored containers to check.
@@ -487,7 +490,7 @@ func checkStaleness(
 	ctx context.Context,
 	client Client,
 	config updateParams.Params,
-	rateLimiter *ratelimit.Limiter,
+	registrySession *auth.Session,
 	gitSession *rebuild.Session,
 	progress *state.Progress,
 	filteredContainers []*container.Container,
@@ -566,7 +569,7 @@ func checkStaleness(
 
 	// One resolver per session so sibling containers on the same upstream image
 	// share a single release tag lookup.
-	tagResolver := changelog.NewResolver(changelog.NewDigestFetcher(config.Registry, rateLimiter))
+	tagResolver := changelog.NewResolver(changelog.NewDigestFetcher(registrySession))
 
 	for _, sourceContainer := range candidates {
 		checkGroup.Go(func() error {
@@ -583,7 +586,7 @@ func checkStaleness(
 				Logger()
 			clog := &clogVal
 
-			result, err := checkContainerStaleness(log, clog, ctx, client, config, gitSession, tagResolver, sourceContainer)
+			result, err := checkContainerStaleness(log, clog, ctx, client, config, registrySession, gitSession, tagResolver, sourceContainer)
 			if err != nil {
 				return err
 			}
@@ -637,6 +640,7 @@ func checkStaleness(
 //   - ctx: Context for cancellation and timeouts.
 //   - client: Container client for the registry staleness check.
 //   - config: Update parameters.
+//   - registrySession: The scan's registry session.
 //   - gitSession: The session's Git monitor.
 //   - tagResolver: The session's release tag lookup.
 //   - sourceContainer: Container to check.
@@ -650,6 +654,7 @@ func checkContainerStaleness(
 	ctx context.Context,
 	client Client,
 	config updateParams.Params,
+	registrySession *auth.Session,
 	gitSession *rebuild.Session,
 	tagResolver *changelog.Resolver,
 	sourceContainer *container.Container,
@@ -681,6 +686,7 @@ func checkContainerStaleness(
 			ctx,
 			sourceContainer,
 			config.Policy,
+			registrySession,
 		)
 	}
 

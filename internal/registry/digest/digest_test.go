@@ -261,7 +261,7 @@ func fetchWithGet(
 ) (string, error) {
 	t.Helper()
 
-	lookup, release, err := newDigestLookup(newTestLogger(t), ctx, c, registryAuth, settings, ratelimit.New(), "", endpoints)
+	lookup, release, err := newDigestLookup(newTestLogger(t), ctx, c, registryAuth, auth.NewSession(settings, ratelimit.New()), "", endpoints)
 	if err != nil {
 		return "", err
 	}
@@ -792,7 +792,7 @@ func TestCompareDigestWithRemote_match(t *testing.T) {
 			}
 
 			got, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-				tt.container, "", registryConfig.Registry{}, ratelimit.New(), server.URL())
+				tt.container, "", auth.NewSession(registryConfig.Registry{}, ratelimit.New()), server.URL())
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 			} else {
@@ -999,7 +999,7 @@ func TestCompareDigestWithRemote_stubRegistry(t *testing.T) {
 			c := newRegistryContainer(server.Addr()+"/test/image:latest", server.Addr()+"/test/image@"+testDigestHash)
 
 			got, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-				c, "token", registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+				c, "token", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()))
 			if tt.errContains != "" {
 				require.ErrorContains(t, err, tt.errContains)
 			} else {
@@ -1058,7 +1058,7 @@ func TestCompareDigestWithRemote_hashesManifestWithoutDigestHeader(t *testing.T)
 			)
 
 			match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), t.Context(),
-				c, "token", registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+				c, "token", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()))
 			require.NoError(t, err)
 			assert.True(t, match)
 			assert.Equal(t, "sha256:"+sha256Hex(testManifestListBody), remoteDigest)
@@ -1381,8 +1381,7 @@ func TestDigestLookup_fetch_httpRedirectHost(t *testing.T) {
 
 			c := newRegistryContainer(registry.Addr()+"/test/image:latest", testRepoDigest)
 
-			lookup, release, err := newDigestLookup(newTestLogger(t), t.Context(), c, "",
-				registryConfig.Registry{}, ratelimit.New(), "", nil)
+			lookup, release, err := newDigestLookup(newTestLogger(t), t.Context(), c, "", auth.NewSession(registryConfig.Registry{}, ratelimit.New()), "", nil)
 			require.NoError(t, err)
 
 			defer release()
@@ -1422,7 +1421,7 @@ func TestCompareDigestWithRemote_redirectedChallenge(t *testing.T) {
 	c := newRegistryContainer(server.Addr()+"/test/image:latest", testRepoDigest)
 
 	got, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-		c, "token", registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+		c, "token", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()))
 	require.NoError(t, err)
 	assert.True(t, got)
 }
@@ -1474,7 +1473,7 @@ func TestCompareDigestWithRemote_redirectedChallengeHeadRetry(t *testing.T) {
 			c := newRegistryContainer(server.Addr()+"/test/image:latest", server.Addr()+"/test/image@"+testDigestHash)
 
 			match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), t.Context(),
-				c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+				c, "", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()))
 			assert.Len(t, server.ReceivedRequests(), 2)
 			assert.Len(t, redirectServer.ReceivedRequests(), 3)
 
@@ -1510,7 +1509,7 @@ func TestCompareDigestWithRemote(t *testing.T) {
 		"registry.example.com/myapp@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 
 	match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-		c, "", registryConfig.Registry{}, ratelimit.New(), server.URL())
+		c, "", auth.NewSession(registryConfig.Registry{}, ratelimit.New()), server.URL())
 	require.NoError(t, err)
 	assert.False(t, match)
 	assert.Equal(t, "sha256:"+remoteHash, remoteDigest)
@@ -1699,7 +1698,7 @@ func TestCompareDigestWithRemote_MirrorHeadFailure(t *testing.T) {
 			c := newRegistryContainer(registryAddr+"/test/image:latest", testRepoDigest)
 
 			match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-				c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), mirror.Addr(), "")
+				c, "", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()), mirror.Addr(), "")
 			require.NoError(t, err)
 			assert.True(t, match)
 			assert.Equal(t, testDigestHash, remoteDigest)
@@ -1781,7 +1780,7 @@ func TestCompareDigestWithRemote_tokenFailure(t *testing.T) {
 			c := newRegistryContainer(registry.Addr()+"/test/image:latest", testRepoDigest)
 
 			match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), t.Context(),
-				c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), mirror.Addr(), "")
+				c, "", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()), mirror.Addr(), "")
 			require.NoError(t, err)
 			assert.True(t, match)
 			assert.Equal(t, testDigestHash, remoteDigest)
@@ -1799,7 +1798,7 @@ func TestCompareDigestWithRemote_noRegistryHost(t *testing.T) {
 	c := newRegistryContainer("a_b.example.com/repo:tag", testRepoDigest)
 
 	_, _, err := CompareDigestWithRemote(newTestLogger(t), t.Context(),
-		c, "", registryConfig.Registry{}, ratelimit.New())
+		c, "", auth.NewSession(registryConfig.Registry{}, ratelimit.New()))
 	require.ErrorIs(t, err, auth.ErrMissingRegistryHost)
 }
 
@@ -1812,7 +1811,7 @@ func TestFetchDigestForTag_noRegistryHost(t *testing.T) {
 	c := newRegistryContainer("a_b.example.com/repo:tag", testRepoDigest)
 
 	_, err := FetchDigestForTag(newTestLogger(t), t.Context(),
-		c, "", "v1.0.0", registryConfig.Registry{}, ratelimit.New())
+		c, "", "v1.0.0", auth.NewSession(registryConfig.Registry{}, ratelimit.New()))
 	require.ErrorIs(t, err, auth.ErrMissingRegistryHost)
 }
 
@@ -1850,7 +1849,7 @@ func TestCompareDigestWithRemote_unreachableEndpoint(t *testing.T) {
 	c := newRegistryContainer(listener.Addr().String()+"/test/image:latest", testRepoDigest)
 
 	match, _, err := CompareDigestWithRemote(newTestLogger(t), t.Context(),
-		c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), mirror.Addr(), "")
+		c, "", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()), mirror.Addr(), "")
 	require.ErrorIs(t, err, auth.ErrRequestFailed, "the error is the registry's failed connection")
 	assert.False(t, match)
 	assert.Equal(t, int32(1), accepted.Load())
@@ -1902,7 +1901,7 @@ func TestCompareDigestWithRemote_mirrorNotFoundOrRefused(t *testing.T) {
 			c := newRegistryContainer(registry.Addr()+"/test/image:latest", testRepoDigest)
 
 			match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), t.Context(),
-				c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), mirror.Addr(), "")
+				c, "", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()), mirror.Addr(), "")
 			require.NoError(t, err)
 			assert.True(t, match)
 			assert.Equal(t, testDigestHash, remoteDigest)
@@ -1928,7 +1927,7 @@ func TestCompareDigestWithRemote_SkipsInvalidEndpoint(t *testing.T) {
 	c := newRegistryContainer(server.Addr()+"/myapp:latest", "registry.example.com/myapp@"+remoteHash)
 
 	match, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-		c, "", registryConfig.Registry{}, ratelimit.New(), "bad host", server.URL())
+		c, "", auth.NewSession(registryConfig.Registry{}, ratelimit.New()), "bad host", server.URL())
 	require.NoError(t, err)
 	assert.True(t, match)
 	assert.Len(t, server.ReceivedRequests(), 2)
@@ -1955,7 +1954,7 @@ func TestCompareDigestWithRemote_Head429DoesNotFallBackToGET(t *testing.T) {
 		"lscr.io/linuxserver/radarr@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 
 	match, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-		c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), server.URL())
+		c, "", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()), server.URL())
 	require.ErrorIs(t, err, ratelimit.ErrRateLimited)
 	assert.False(t, match)
 }
@@ -1987,7 +1986,7 @@ func TestCompareDigestWithRemote_429DoesNotContinueToNextEndpoint(t *testing.T) 
 		"lscr.io/linuxserver/radarr@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 
 	match, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-		c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), primary.URL(), mirror.URL())
+		c, "", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()), primary.URL(), mirror.URL())
 	require.ErrorIs(t, err, ratelimit.ErrRateLimited)
 	assert.False(t, match)
 	assert.Len(t, primary.ReceivedRequests(), 3)
@@ -2023,7 +2022,7 @@ func TestTokenService_SeparatesTestsSharingATokenURL(t *testing.T) {
 			c := newRegistryContainer(registry.Addr()+"/test/image:latest", testRepoDigest)
 
 			match, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-				c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+				c, "", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()))
 			require.NoError(t, err)
 			assert.True(t, match)
 		})
@@ -2071,7 +2070,7 @@ func TestCompareDigestWithRemote_UnauthorizedIsError(t *testing.T) {
 		registry.Addr()+"/linuxserver/radarr@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 
 	match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-		c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+		c, "", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()))
 	require.ErrorIs(t, err, errInvalidRegistryResponse)
 	assert.False(t, match)
 	assert.Empty(t, remoteDigest)
@@ -2108,7 +2107,7 @@ func TestCompareDigestWithRemote_HeadRejectedFallsBackToGet(t *testing.T) {
 		registry.Addr()+"/linuxserver/radarr@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 
 	match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-		c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+		c, "", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()))
 	require.NoError(t, err)
 	assert.False(t, match)
 	assert.Equal(t, remote, remoteDigest)
@@ -2170,7 +2169,7 @@ func TestFetchDigestForTag(t *testing.T) {
 			c := newRegistryContainer(registry.Addr()+"/test/image:latest", testRepoDigest)
 
 			got, err := FetchDigestForTag(newTestLogger(t), t.Context(),
-				c, "", "v1.2.3", registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+				c, "", "v1.2.3", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()))
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 				assert.Empty(t, got)
@@ -2210,7 +2209,7 @@ func TestFetchDigestForTag_MirrorHeadFailure(t *testing.T) {
 	c := newRegistryContainer(registry.Addr()+"/test/image:latest", testRepoDigest)
 
 	got, err := FetchDigestForTag(newTestLogger(t), t.Context(),
-		c, "", "v1.2.3", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), mirror.Addr(), "")
+		c, "", "v1.2.3", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()), mirror.Addr(), "")
 	require.NoError(t, err)
 	assert.Empty(t, got)
 }
@@ -2240,7 +2239,7 @@ func TestCompareDigestWithRemote_MirrorRefusalIsNotLocalOnly(t *testing.T) {
 
 	for range 2 {
 		match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-			newLocalOnlyContainer(""), "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(),
+			newLocalOnlyContainer(""), "", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()),
 			mirror.Addr(), registry.Addr())
 		require.NoError(t, err)
 		assert.True(t, match)
@@ -2266,7 +2265,7 @@ func TestCompareDigestWithRemote_LocalOnlyRefused(t *testing.T) {
 	server.AppendHandlers(refusedProbeHandlers(t, "/v2/library/atlas-badgerdb/manifests/latest")...)
 
 	match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-		newLocalOnlyContainer(""), "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), server.Addr())
+		newLocalOnlyContainer(""), "", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()), server.Addr())
 	require.ErrorIs(t, err, ErrLocalOnlyImage)
 	assert.False(t, match)
 	assert.Empty(t, remoteDigest)
@@ -2369,7 +2368,7 @@ func TestCompareDigestWithRemote_unservedImage(t *testing.T) {
 
 			for range 2 {
 				match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-					c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), server.Addr())
+					c, "", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()), server.Addr())
 				require.ErrorIs(t, err, ErrLocalOnlyImage)
 				assert.False(t, match)
 				assert.Empty(t, remoteDigest)
@@ -2443,7 +2442,7 @@ func TestCompareDigestWithRemote_FailedProbeIsNotLocalOnly(t *testing.T) {
 
 			for range 2 {
 				match, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-					c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), server.Addr())
+					c, "", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()), server.Addr())
 				require.ErrorIs(t, err, tt.wantErr)
 				assert.False(t, match)
 
@@ -2563,7 +2562,7 @@ func TestCompareDigestWithRemote_accessDenied(t *testing.T) {
 			c := newRegistryContainer("owner/app:latest", tt.repoDigests...)
 
 			match, remoteDigest, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-				c, tt.registryAuth, registryConfig.Registry{TLSSkip: true}, ratelimit.New(), server.Addr())
+				c, tt.registryAuth, auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()), server.Addr())
 			require.Error(t, err)
 			assert.False(t, match)
 			assert.Empty(t, remoteDigest)
@@ -2621,7 +2620,7 @@ func TestCompareDigestWithRemote_accessDeniedWithMirror(t *testing.T) {
 		c := newRegistryContainer("owner/app:latest", "owner/app@"+testLocalDigest)
 
 		match, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-			c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), mirror.Addr(), registry.Addr())
+			c, "", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()), mirror.Addr(), registry.Addr())
 		require.ErrorIs(t, err, ErrAccessDenied)
 		assert.False(t, match)
 		assert.Len(t, mirror.ReceivedRequests(), 4)
@@ -2643,7 +2642,7 @@ func TestCompareDigestWithRemote_accessDeniedWithMirror(t *testing.T) {
 		c := newRegistryContainer("owner/app:latest", "owner/app@"+testLocalDigest)
 
 		match, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-			c, "", registryConfig.Registry{TLSSkip: true}, ratelimit.New(), mirror.Addr(), registry.Addr())
+			c, "", auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()), mirror.Addr(), registry.Addr())
 		require.ErrorIs(t, err, errManifestNotFound)
 		require.NotErrorIs(t, err, ErrAccessDenied)
 		assert.False(t, match)
@@ -2842,7 +2841,7 @@ func TestLocalOnlyImageCache(t *testing.T) {
 		t.Helper()
 
 		match, _, err := CompareDigestWithRemote(newTestLogger(t), context.Background(),
-			c, "", settings, ratelimit.New(), server.Addr())
+			c, "", auth.NewSession(settings, ratelimit.New()), server.Addr())
 		require.ErrorIs(t, err, ErrLocalOnlyImage)
 		assert.False(t, match)
 	}
@@ -3098,7 +3097,7 @@ func TestFetchDigestForTag_localImages(t *testing.T) {
 			)
 
 			got, err := FetchDigestForTag(newTestLogger(t), t.Context(),
-				c, "", "v1.0.0", registryConfig.Registry{}, ratelimit.New())
+				c, "", "v1.0.0", auth.NewSession(registryConfig.Registry{}, ratelimit.New()))
 			require.ErrorIs(t, err, errInvalidRegistryResponse)
 			assert.Empty(t, got)
 		})
@@ -3264,8 +3263,7 @@ func TestNewDigestLookup_errors(t *testing.T) {
 
 		c := newRegistryContainer("http://invalid url with spaces/test/image:latest", testRepoDigest)
 
-		_, _, err := newDigestLookup(newTestLogger(t), t.Context(), c, "",
-			registryConfig.Registry{}, ratelimit.New(), "", nil)
+		_, _, err := newDigestLookup(newTestLogger(t), t.Context(), c, "", auth.NewSession(registryConfig.Registry{}, ratelimit.New()), "", nil)
 		require.ErrorIs(t, err, errFailedBuildManifestURL)
 		assert.Equal(t, 1, strings.Count(err.Error(), errFailedBuildManifestURL.Error()))
 	})
@@ -3278,8 +3276,7 @@ func TestNewDigestLookup_errors(t *testing.T) {
 
 		c := newRegistryContainer("ghcr.io/test/image:latest", testRepoDigest)
 
-		_, _, err := newDigestLookup(newTestLogger(t), ctx, c, "",
-			registryConfig.Registry{}, ratelimit.New(), "", nil)
+		_, _, err := newDigestLookup(newTestLogger(t), ctx, c, "", auth.NewSession(registryConfig.Registry{}, ratelimit.New()), "", nil)
 		require.ErrorIs(t, err, context.Canceled)
 		assert.NotErrorIs(t, err, errFailedGetToken)
 	})
@@ -4555,14 +4552,13 @@ func TestDigestLookup_retryManifest(t *testing.T) {
 				log:          newTestLogger(t),
 				c:            nil,
 				client:       client,
-				limiter:      ratelimit.New(),
+				session:      auth.NewSession(registryConfig.Registry{}, ratelimit.New()),
 				fields:       nil,
 				registryAuth: "",
 				endpoints:    nil,
 				tag:          "",
 				original:     url.URL{Scheme: "https", Host: "registry.example.com"},
 				limitKey:     "registry.example.com",
-				settings:     registryConfig.Registry{},
 			}
 
 			retry := &manifestTarget{

@@ -37,6 +37,7 @@ func registerCheckRoute(app *fiber.App, auth fiber.Handler, opts Options) {
 				opts.Client,
 				combinedFilter,
 				params,
+				opts.RateLimiter,
 				opts.GitClient,
 			)
 		},

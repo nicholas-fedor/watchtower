@@ -28,6 +28,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/git"
 	"github.com/nicholas-fedor/watchtower/internal/git/semver"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	gitConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/git"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
@@ -77,7 +78,7 @@ func TestUpdate_PreUpdateExitCode75IsSkipped(t *testing.T) {
 			client := newMockClient(t)
 			// The post-check hooks list the containers again after the update.
 			client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{app}, nil).Times(2)
-			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
+			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 				Return(true, container.ImageID("sha256:new"), "", nil)
 			client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
 			client.EXPECT().
@@ -116,7 +117,7 @@ func TestUpdate_CanceledContainersAreSkipped(t *testing.T) {
 			client := newMockClient(t)
 			client.EXPECT().ListContainers(mock.Anything, mock.Anything).
 				Return([]*container.Container{first, second}, nil).Once()
-			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
+			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 				Return(true, container.ImageID("sha256:new"), "", nil)
 			client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
 
@@ -217,8 +218,8 @@ func TestUpdate_CanceledScanSkipsUncheckedContainers(t *testing.T) {
 
 		// The first check cancels the scan. A check that starts after it
 		// stops at the cancellation without calling Docker.
-		client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, _ *container.Container, _ updateConfig.Policy) (bool, container.ImageID, string, error) {
+		client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			RunAndReturn(func(ctx context.Context, _ *container.Container, _ updateConfig.Policy, _ *auth.Session) (bool, container.ImageID, string, error) {
 				cancel()
 
 				return false, "", "", ctx.Err()
@@ -251,8 +252,8 @@ func TestUpdate_CheckTimeoutSkipsOnlyItsContainer(t *testing.T) {
 	client := newMockClient(t)
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).
 		Return([]*container.Container{slow, fresh}, nil).Once()
-	client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(_ context.Context, c *container.Container, _ updateConfig.Policy) (bool, container.ImageID, string, error) {
+	client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, c *container.Container, _ updateConfig.Policy, _ *auth.Session) (bool, container.ImageID, string, error) {
 			if c.Name() == slow.Name() {
 				return false, "", "", fmt.Errorf("could not determine image age: %w", context.DeadlineExceeded)
 			}
@@ -287,7 +288,7 @@ func TestUpdate_CanceledRecreateFailureIsFailed(t *testing.T) {
 	client := newMockClient(t)
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).
 		Return([]*container.Container{first, second}, nil).Once()
-	client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
+	client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return(true, container.ImageID("sha256:new"), "", nil)
 	client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
 
@@ -360,7 +361,7 @@ func TestUpdate_StopFailureStaysFailedWhenCanceled(t *testing.T) {
 
 	client := newMockClient(t)
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{app}, nil).Once()
-	client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
+	client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return(true, container.ImageID("sha256:new"), "", nil)
 	client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
 
@@ -409,7 +410,7 @@ func TestUpdate_ContainerGoneBeforeStopIsSkipped(t *testing.T) {
 			// The mock fails the test on any rename or start.
 			client := newMockClient(t)
 			client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{app}, nil).Once()
-			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
+			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 				Return(true, container.ImageID("sha256:new"), "", nil)
 			client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
 			client.EXPECT().CreateContainer(mock.Anything, app, app.ReplacementName()).Return(newID, nil).Once()
@@ -468,8 +469,8 @@ func TestUpdate_LeavesDependentWatchtowerRunning(t *testing.T) {
 			// the containers that an expectation names while it matches a call.
 			// One expectation that names neither keeps it from reading one
 			// container while another check marks that container stale.
-			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
-				RunAndReturn(func(_ context.Context, c *container.Container, _ updateConfig.Policy) (bool, container.ImageID, string, error) {
+			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+				RunAndReturn(func(_ context.Context, c *container.Container, _ updateConfig.Policy, _ *auth.Session) (bool, container.ImageID, string, error) {
 					if c.ID() == app.ID() {
 						return true, container.ImageID("sha256:new"), "", nil
 					}
@@ -545,7 +546,7 @@ func TestUpdate_WatchtowerImageChecks(t *testing.T) {
 				Return([]*container.Container{watchtower}, nil).Maybe()
 
 			if tt.checked {
-				client.EXPECT().IsContainerStale(mock.Anything, watchtower, mock.Anything).
+				client.EXPECT().IsContainerStale(mock.Anything, watchtower, mock.Anything, mock.Anything).
 					Return(true, container.ImageID("sha256:new"), "", nil).Once()
 			}
 
@@ -625,7 +626,7 @@ func TestUpdate_DependencyProblemsWarnOnce(t *testing.T) {
 
 			client := newMockClient(t)
 			client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return(tt.containers, nil)
-			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
+			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 				Return(false, container.ImageID(""), "", nil).Maybe()
 
 			scanLevels := make([][]string, 0, 2)
@@ -765,7 +766,7 @@ func TestUpdate_FailedCheckWarnsOnce(t *testing.T) {
 			for _, checkErr := range tt.checkErrs {
 				client := newMockClient(t)
 				client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{app}, nil).Once()
-				client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
+				client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 					Return(false, app.ImageID(), "", checkErr).Once()
 
 				var out bytes.Buffer
@@ -814,7 +815,7 @@ func TestUpdate_FailedPullWarnsOnce(t *testing.T) {
 	for scan := range 2 {
 		client := newMockClient(t)
 		client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{app}, nil).Once()
-		client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
+		client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return(false, app.ImageID(), "", pullErr).Once()
 
 		var out bytes.Buffer
@@ -900,7 +901,7 @@ func TestUpdate_UnrecreatableConfigWarnsOnce(t *testing.T) {
 	for range 2 {
 		client := newMockClient(t)
 		client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{app}, nil).Once()
-		client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
+		client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return(true, container.ImageID("sha256:new"), "", nil).Once()
 
 		var out bytes.Buffer

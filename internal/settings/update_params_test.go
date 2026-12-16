@@ -202,7 +202,6 @@ func TestClientOptionsMapsClientAndCompat(t *testing.T) {
 			DisableMemorySwappiness: true,
 			CPUCopyMode:             "auto",
 		},
-		Registry: registry.Registry{TLSMinVersion: "TLS1.3", TLSSkip: true},
 	}
 
 	opts := cfg.ClientOptions()
@@ -212,5 +211,4 @@ func TestClientOptionsMapsClientAndCompat(t *testing.T) {
 	assert.True(t, opts.DisableMemorySwappiness)
 	assert.Equal(t, "auto", opts.CPUCopyMode)
 	assert.Equal(t, "always", string(opts.WarnOnHeadFailed))
-	assert.Equal(t, cfg.Registry, opts.Registry)
 }

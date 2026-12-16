@@ -121,7 +121,7 @@ type process struct {
 	client DockerClient
 	// rateLimiter paces every registry request, so image pulls, digest checks,
 	// image age lookups and release tag lookups share one budget per registry
-	// host. preRun creates it with the client.
+	// host. preRun creates it.
 	rateLimiter *ratelimit.Limiter
 	// notifier sends notifications. preRun creates it from the notification
 	// settings. A health check and a subcommand leave it unset. The exit path
@@ -386,14 +386,12 @@ func (p *process) preRun(cmd *cobra.Command, args []string) error {
 		Str("scheduleSpec", p.cfg.Schedule.Spec).
 		Msg("Retrieved cron schedule specification from configuration")
 
-	// Initialize the Docker client from the resolved ClientOptions projection,
-	// with the rate limiter that update sessions also use for release tag lookups.
+	// The rate limiter paces every registry request of the update sessions and
+	// the check API.
 	p.rateLimiter = ratelimit.New()
 
-	clientOpts := p.cfg.ClientOptions()
-	clientOpts.RateLimiter = p.rateLimiter
-
-	p.client, err = p.newClient(ctx, p.log, clientOpts)
+	// Initialize the Docker client from the resolved ClientOptions projection.
+	p.client, err = p.newClient(ctx, p.log, p.cfg.ClientOptions())
 	if err != nil {
 		p.clientErr = err
 
@@ -841,6 +839,7 @@ func (p *process) runMain(processCtx context.Context, runCfg settings.RunConfig)
 			LabelEnable:                 p.cfg.Filter.LabelEnable,
 			Client:                      p.client,
 			GitClient:                   gitClient,
+			RateLimiter:                 p.rateLimiter,
 			Notifier:                    p.notifier,
 			Scope:                       p.cfg.Filter.Scope,
 			Version:                     meta.Version,

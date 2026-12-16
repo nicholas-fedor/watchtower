@@ -15,6 +15,7 @@ import (
 	containerClient "github.com/nicholas-fedor/watchtower/internal/container/client"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 )
 
@@ -506,6 +507,7 @@ func (client FakeClient) IsContainerStale(
 	ctx context.Context,
 	c *container.Container,
 	_ updateConfig.Policy,
+	_ *auth.Session,
 ) (bool, container.ImageID, string, error) {
 	client.TestData.IsContainerStaleCount.Add(1)
 
@@ -531,8 +533,9 @@ func (client FakeClient) CheckContainerUpdate(
 	ctx context.Context,
 	c *container.Container,
 	policy updateConfig.Policy,
+	session *auth.Session,
 ) (bool, container.ImageID, string, error) {
-	return client.IsContainerStale(ctx, c, policy)
+	return client.IsContainerStale(ctx, c, policy, session)
 }
 
 // GetImageAnnotations returns the annotations configured for an image reference.

@@ -33,6 +33,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/observability/notify"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	"github.com/nicholas-fedor/watchtower/internal/settings"
 	notifyConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/notify"
@@ -709,7 +710,7 @@ func TestRun_PublishedPortsBlockSelfUpdates(t *testing.T) {
 			mockClient.EXPECT().GetVersion().Return("1.47")
 
 			if tt.wantCheck {
-				mockClient.EXPECT().IsContainerStale(mock.Anything, current, mock.Anything).
+				mockClient.EXPECT().IsContainerStale(mock.Anything, current, mock.Anything, mock.Anything).
 					Return(false, current.ImageID(), "", nil).Once()
 			}
 
@@ -736,8 +737,8 @@ func TestRun_ScheduledUpdate(t *testing.T) {
 	mockClient.EXPECT().ListLabeledContainers(mock.Anything, orchestratorLabelKey).Return(nil, nil)
 	mockClient.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).Return([]*container.Container{current}, nil)
 	mockClient.EXPECT().GetVersion().Return("1.47")
-	mockClient.EXPECT().IsContainerStale(mock.Anything, current, mock.Anything).
-		RunAndReturn(func(context.Context, *container.Container, updateConfig.Policy) (bool, container.ImageID, string, error) {
+	mockClient.EXPECT().IsContainerStale(mock.Anything, current, mock.Anything, mock.Anything).
+		RunAndReturn(func(context.Context, *container.Container, updateConfig.Policy, *auth.Session) (bool, container.ImageID, string, error) {
 			checks.Add(1)
 
 			return false, current.ImageID(), "", nil
@@ -934,14 +935,14 @@ func TestRun_APISharesUpdateLock(t *testing.T) {
 	mockClient.EXPECT().GetVersion().Return("1.47").Maybe()
 	// The update at startup's staleness check waits for the test. A second
 	// update, which a separate lock would let run, finds the container fresh.
-	mockClient.EXPECT().IsContainerStale(mock.Anything, current, mock.Anything).
-		RunAndReturn(func(context.Context, *container.Container, updateConfig.Policy) (bool, container.ImageID, string, error) {
+	mockClient.EXPECT().IsContainerStale(mock.Anything, current, mock.Anything, mock.Anything).
+		RunAndReturn(func(context.Context, *container.Container, updateConfig.Policy, *auth.Session) (bool, container.ImageID, string, error) {
 			close(entered)
 			<-release
 
 			return false, current.ImageID(), "", nil
 		}).Once()
-	mockClient.EXPECT().IsContainerStale(mock.Anything, current, mock.Anything).
+	mockClient.EXPECT().IsContainerStale(mock.Anything, current, mock.Anything, mock.Anything).
 		Return(false, current.ImageID(), "", nil).Maybe()
 
 	proc := newRunProcess(t, runTestState{client: mockClient, current: current, currentID: current.ID()})
