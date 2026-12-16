@@ -112,76 +112,37 @@ func FetchImageCreationTime(log *zerolog.Logger,
 	settings registryConfig.Registry,
 	limiter *ratelimit.Limiter,
 ) (time.Time, error) {
-	fields := map[string]any{
-		"container": c.Name(),
-		"image":     c.ImageName(),
-	}
-
 	// Determine target platform (supports cross-platform monitoring overrides).
 	targetOS := settings.CooldownPlatform.OS
 	targetArch := settings.CooldownPlatform.Architecture
 	targetVariant := settings.CooldownPlatform.Variant
 
-	// Transform auth credentials into usable format.
-	registryAuth = auth.TransformAuth(log, registryAuth)
+	// Without a tag or mirror endpoints, the lookup requests the container's own
+	// image reference from the canonical registry.
+	lookup, release, err := newDigestLookup(log, ctx, c, registryAuth, settings, limiter, "", nil)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%w: %w", errFetchManifestFailed, err)
+	}
+	defer release()
 
-	// Use the cached HTTP client for registry requests.
-	client := auth.NewAuthClient(log, settings)
-
-	_, parsedURL, err := buildManifestURL(log, c, settings, "")
+	target, err := lookup.resolve(ctx, &lookup.endpoints[0])
 	if err != nil {
 		return time.Time{}, fmt.Errorf("%w: %w", errFetchManifestFailed, err)
 	}
 
-	original := url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host}
-
-	limitKey, release, holdErr := limiter.HoldAnonymous(ctx, original.Host, registryAuth != "")
-	if holdErr != nil {
-		return time.Time{}, fmt.Errorf("%w: %w", errFetchManifestFailed, holdErr)
-	}
-	defer release()
-
-	// Obtain an authentication token for the registry.
-	result, err := limiter.DoValue(ctx, log, limitKey, func() (auth.TokenResult, error) {
-		return auth.GetToken(log,
-			ctx,
-			c,
-			registryAuth,
-			client,
-			settings,
-			"",
-		)
-	})
-	if err != nil {
-		log.Debug().
-			Err(err).
-			Fields(fields).
-			Msg("Failed to get auth token for image age check")
-
-		return time.Time{},
-			fmt.Errorf("%w: %w", errFetchManifestFailed, err)
-	}
-
-	token := result.Token
-
-	// When the challenge request's final redirect target is on another host,
-	// the manifest request goes to its redirect origin first, with the
-	// canonical manifest URL's scheme and host as the fallback.
-	if result.RedirectOrigin != nil {
-		moveToOrigin(parsedURL, *result.RedirectOrigin)
-	}
+	fields := lookup.fields
 
 	configDigest, manifestURL, err := fetchManifestForAge(log,
 		ctx,
-		client,
+		lookup.client,
 		limiter,
-		token,
-		parsedURL,
+		target.token,
+		target.parsedURL,
 		targetOS,
 		targetArch,
 		targetVariant,
-		original,
-		limitKey,
+		lookup.original,
+		lookup.limitKey,
 		fields,
 	)
 	if err != nil {
@@ -196,12 +157,12 @@ func FetchImageCreationTime(log *zerolog.Logger,
 	// The config blob comes from the host that served the manifest.
 	configBody, err := fetchConfigBlob(log,
 		ctx,
-		client,
+		lookup.client,
 		limiter,
 		manifestURL,
 		configDigest,
-		token,
-		limitKey,
+		target.token,
+		lookup.limitKey,
 		fields,
 	)
 	if err != nil {
