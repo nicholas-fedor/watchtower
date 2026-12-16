@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/go-openapi/go-yaml to v0.0.7 by @renovate[bot] in [#4365](https://github.com/nicholas-fedor/watchtower/pull/4365)
+- Update golang:1.27.5-alpine docker digest to e721a25 by @renovate[bot] in [#4364](https://github.com/nicholas-fedor/watchtower/pull/4364)
+- Update alpine docker tag to v3.25.1 by @renovate[bot] in [#4361](https://github.com/nicholas-fedor/watchtower/pull/4361)
 - Update github.com/planetscale/vtprotobuf digest to fc08dde by @renovate[bot] in [#4360](https://github.com/nicholas-fedor/watchtower/pull/4360)
 - Update module golang.org/x/crypto to v0.62.0 by @renovate[bot] in [#4355](https://github.com/nicholas-fedor/watchtower/pull/4355)
 - Update module github.com/stretchr/objx to v0.9.0 by @renovate[bot] in [#4353](https://github.com/nicholas-fedor/watchtower/pull/4353)
