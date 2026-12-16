@@ -93,7 +93,7 @@ func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) 
 				client := newMockClient(t)
 				client.EXPECT().ListContainers(mock.Anything, mock.Anything).
 					Return([]*container.Container{first, second}, nil).Once()
-				client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
+				client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 					Return(true, container.ImageID("sha256:new"), "", nil).Times(2)
 				client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{})
 

@@ -68,7 +68,7 @@ func TestUpdate_PostChecksTargetCurrentContainers(t *testing.T) {
 			afterUpdate := scanned
 
 			client := newMockClient(t)
-			client.EXPECT().IsContainerStale(mock.Anything, scanned, mock.Anything).
+			client.EXPECT().IsContainerStale(mock.Anything, scanned, mock.Anything, mock.Anything).
 				Return(tt.stale, container.ImageID("sha256:new"), "", nil).Once()
 
 			if tt.stale {

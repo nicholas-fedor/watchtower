@@ -18,7 +18,6 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/meta"
 	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
-	registryConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
 )
 
 // Errors for image age retrieval operations.
@@ -87,10 +86,10 @@ type imageConfig struct {
 // It handles multi-platform images by selecting the correct platform manifest
 // and follows redirects for blob requests.
 //
-// The cooldown platform in settings selects the platform manifest. Its OS and
-// architecture default to the runtime platform, which allows cross-platform
-// monitoring, and its variant (e.g., "v7", "v8") disambiguates ARM images with
-// multiple variants.
+// The cooldown platform in the session's settings selects the platform
+// manifest. Its OS and architecture default to the runtime platform to allow
+// cross-platform monitoring, while its variant (for example "v7" or "v8")
+// disambiguates ARM images with multiple variants.
 //
 // This function does NOT download the image layers — only the manifest and config
 // blob (typically <15KB total) are fetched.
@@ -99,8 +98,7 @@ type imageConfig struct {
 //   - ctx: Context for cancellation and timeout control.
 //   - c: Container whose image creation time to fetch.
 //   - registryAuth: Base64-encoded registry credentials.
-//   - settings: Registry request settings.
-//   - limiter: Rate limiter shared by registry requests. Must not be nil.
+//   - session: The scan's registry session. Must not be nil.
 //
 // Returns:
 //   - time.Time: The image creation timestamp from the registry config.
@@ -109,17 +107,16 @@ func FetchImageCreationTime(log *zerolog.Logger,
 	ctx context.Context,
 	c *container.Container,
 	registryAuth string,
-	settings registryConfig.Registry,
-	limiter *ratelimit.Limiter,
+	session *auth.Session,
 ) (time.Time, error) {
 	// Determine target platform (supports cross-platform monitoring overrides).
-	targetOS := settings.CooldownPlatform.OS
-	targetArch := settings.CooldownPlatform.Architecture
-	targetVariant := settings.CooldownPlatform.Variant
+	targetOS := session.Settings.CooldownPlatform.OS
+	targetArch := session.Settings.CooldownPlatform.Architecture
+	targetVariant := session.Settings.CooldownPlatform.Variant
 
 	// Without a tag or mirror endpoints, the lookup requests the container's own
 	// image reference from the canonical registry.
-	lookup, release, err := newDigestLookup(log, ctx, c, registryAuth, settings, limiter, "", nil)
+	lookup, release, err := newDigestLookup(log, ctx, c, registryAuth, session, "", nil)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("%w: %w", errFetchManifestFailed, err)
 	}
@@ -135,7 +132,7 @@ func FetchImageCreationTime(log *zerolog.Logger,
 	configDigest, manifestURL, err := fetchManifestForAge(log,
 		ctx,
 		lookup.client,
-		limiter,
+		session.Limiter,
 		target.token,
 		target.parsedURL,
 		targetOS,
@@ -158,7 +155,7 @@ func FetchImageCreationTime(log *zerolog.Logger,
 	configBody, err := fetchConfigBlob(log,
 		ctx,
 		lookup.client,
-		limiter,
+		session.Limiter,
 		manifestURL,
 		configDigest,
 		target.token,

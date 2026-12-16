@@ -24,6 +24,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/observability/events"
 	"github.com/nicholas-fedor/watchtower/internal/observability/metrics"
 	"github.com/nicholas-fedor/watchtower/internal/observability/notify/format"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
@@ -236,8 +237,8 @@ func TestRunUpdatesWithNotifications_StopDuringSessionIsNoFailure(t *testing.T) 
 				app := skipTestContainer("app-id", "app", nil)
 
 				client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{app}, nil).Once()
-				client.EXPECT().IsContainerStale(mock.Anything, app, mock.Anything).RunAndReturn(
-					func(ctx context.Context, _ *container.Container, _ updateConfig.Policy) (bool, container.ImageID, string, error) {
+				client.EXPECT().IsContainerStale(mock.Anything, app, mock.Anything, mock.Anything).RunAndReturn(
+					func(ctx context.Context, _ *container.Container, _ updateConfig.Policy, _ *auth.Session) (bool, container.ImageID, string, error) {
 						stop()
 
 						return false, "", "", ctx.Err()

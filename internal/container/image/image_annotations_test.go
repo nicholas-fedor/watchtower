@@ -13,6 +13,7 @@ import (
 
 	mockContainer "github.com/nicholas-fedor/watchtower/internal/container/mocks"
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	registryConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
 )
@@ -56,7 +57,7 @@ func TestImageClientImageAnnotations(t *testing.T) {
 			},
 		})
 
-		got := NewClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New()).
+		got := NewClient(api, newTestLogger(t), auth.NewSession(registryConfig.Registry{}, ratelimit.New())).
 			GetImageAnnotations(t.Context(), "app:latest")
 
 		assert.Equal(t, "https://github.com/org/app.git", got.Source)
@@ -73,7 +74,7 @@ func TestImageClientImageAnnotations(t *testing.T) {
 			Labels: map[string]string{"com.centurylinklabs.watchtower": "true"},
 		})
 
-		got := NewClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New()).
+		got := NewClient(api, newTestLogger(t), auth.NewSession(registryConfig.Registry{}, ratelimit.New())).
 			GetImageAnnotations(t.Context(), "app:latest")
 
 		assert.Equal(t, oci.Annotations{}, got)
@@ -84,7 +85,7 @@ func TestImageClientImageAnnotations(t *testing.T) {
 
 		api := newAnnotationsAPI(t, nil)
 
-		got := NewClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New()).
+		got := NewClient(api, newTestLogger(t), auth.NewSession(registryConfig.Registry{}, ratelimit.New())).
 			GetImageAnnotations(t.Context(), "app:latest")
 
 		assert.Equal(t, oci.Annotations{}, got)
@@ -96,7 +97,7 @@ func TestImageClientImageAnnotations(t *testing.T) {
 		// The mock has no expectations, so an inspect fails the test.
 		api := mockContainer.NewMockAPIClient(t)
 
-		got := NewClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New()).
+		got := NewClient(api, newTestLogger(t), auth.NewSession(registryConfig.Registry{}, ratelimit.New())).
 			GetImageAnnotations(t.Context(), "")
 
 		assert.Equal(t, oci.Annotations{}, got)
@@ -109,7 +110,7 @@ func TestImageClientImageAnnotations(t *testing.T) {
 		api.EXPECT().ImageInspect(mock.Anything, "missing:latest").
 			Return(dockerClient.ImageInspectResult{}, fmt.Errorf("no such image: %w", cerrdefs.ErrNotFound)).Once()
 
-		got := NewClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New()).
+		got := NewClient(api, newTestLogger(t), auth.NewSession(registryConfig.Registry{}, ratelimit.New())).
 			GetImageAnnotations(t.Context(), "missing:latest")
 
 		assert.Equal(t, oci.Annotations{}, got)

@@ -24,7 +24,6 @@ func (c Config) ClientOptions() containerClient.ClientOptions {
 		DisableMemorySwappiness: c.Compatibility.DisableMemorySwappiness,
 		CPUCopyMode:             c.Compatibility.CPUCopyMode,
 		WarnOnHeadFailed:        containerImage.WarningStrategy(c.Client.WarnOnHeadFailure),
-		Registry:                c.Registry,
 	}
 }
 

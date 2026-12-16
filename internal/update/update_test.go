@@ -21,9 +21,11 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/git"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	dockerConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
 	gitConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/git"
+	registryConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
@@ -94,7 +96,7 @@ func staleGitTestContainer(
 	app, gitClient, commit := gitWatchedTestContainer(t, nil)
 	session := rebuild.NewSession(gitClient, composeApply.NewClient(dockerConfig.Docker{}))
 
-	_, err := checkStaleness(newTestLogger(t), t.Context(), newMockClient(t), config, ratelimit.New(),
+	_, err := checkStaleness(newTestLogger(t), t.Context(), newMockClient(t), config, auth.NewSession(registryConfig.Registry{}, ratelimit.New()),
 		session, progress, []*container.Container{app})
 	require.NoError(t, err)
 	require.True(t, app.IsStale())
@@ -166,7 +168,7 @@ func TestUpdate_RecoversContainersLeftRenamed(t *testing.T) {
 		client.EXPECT().ListContainersNamed(mock.Anything, container.NamePattern("vpn")).Return(nil, nil).Once(),
 		client.EXPECT().RenameContainer(mock.Anything, renamed.ID(), "vpn").Return(nil).Once(),
 		client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{restored}, nil).Once(),
-		client.EXPECT().IsContainerStale(mock.Anything, restored, mock.Anything).
+		client.EXPECT().IsContainerStale(mock.Anything, restored, mock.Anything, mock.Anything).
 			Return(false, container.ImageID(""), "", nil).Once(),
 	)
 

@@ -333,7 +333,7 @@ func TestUpdate_PreUpdateFailureNamesItOnce(t *testing.T) {
 			client := newMockClient(t)
 			// The post-check hooks list the containers again after the update.
 			client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{app}, nil).Times(2)
-			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything).
+			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 				Return(true, container.ImageID("sha256:new"), "", nil)
 			client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
 			client.EXPECT().

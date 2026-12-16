@@ -57,29 +57,28 @@ type manifestBody struct {
 // digestLookup holds what one digest lookup shares across the registry
 // endpoints it tries.
 type digestLookup struct {
+	// client sends the token and manifest requests.
+	client auth.Client
 	// log is the process logger.
 	log *zerolog.Logger
 	// c is the container whose image digest is looked up.
 	c *container.Container
-	// client sends the token and manifest requests.
-	client auth.Client
-	// limiter paces registry requests.
-	limiter *ratelimit.Limiter
+	// session is the scan's registry session, whose settings and limiter serve
+	// the lookup's requests.
+	session *auth.Session
 	// fields name the container and its image in debug logs.
 	fields map[string]any
 	// registryAuth is the transformed registry credential, or empty.
 	registryAuth string
+	// tag replaces the image's own tag in the manifest request when set.
+	tag string
+	// limitKey is the rate limiter key the lookup holds.
+	limitKey string
+	// original holds the scheme and host of the canonical manifest URL.
+	original url.URL
 	// endpoints are the registry endpoints in the order requests are sent to
 	// them, with the outcome of the requests sent to each.
 	endpoints []endpointState
-	// tag replaces the image's own tag in the manifest request when set.
-	tag string
-	// original holds the scheme and host of the canonical manifest URL.
-	original url.URL
-	// limitKey is the rate limiter key the lookup holds.
-	limitKey string
-	// settings are the registry request settings.
-	settings registryConfig.Registry
 }
 
 // endpointState records the outcome of a digest lookup's requests to one
@@ -364,8 +363,7 @@ func repoPartHasRegistryHost(repoPart string) bool {
 //   - ctx: Context for request lifecycle control.
 //   - c: Container whose digest is being compared.
 //   - registryAuth: Base64-encoded auth string.
-//   - settings: Registry request settings.
-//   - limiter: Rate limiter shared by registry requests. Must not be nil.
+//   - session: The scan's registry session. Must not be nil.
 //   - endpoints: Optional list of registry mirror host overrides to try before the canonical host.
 //
 // Returns:
@@ -378,8 +376,7 @@ func CompareDigestWithRemote(log *zerolog.Logger,
 	ctx context.Context,
 	c *container.Container,
 	registryAuth string,
-	settings registryConfig.Registry,
-	limiter *ratelimit.Limiter,
+	session *auth.Session,
 	endpoints ...string,
 ) (bool, string, error) {
 	fields := map[string]any{
@@ -407,7 +404,7 @@ func CompareDigestWithRemote(log *zerolog.Logger,
 		return false, "", ErrLocalOnlyImage
 	}
 
-	lookup, release, err := newDigestLookup(log, ctx, c, registryAuth, settings, limiter, "", endpoints)
+	lookup, release, err := newDigestLookup(log, ctx, c, registryAuth, session, "", endpoints)
 	if err != nil {
 		return false, "", err
 	}
@@ -521,8 +518,7 @@ func formatDigest(digest string) string {
 //   - c: Container whose image supplies the repository and registry host.
 //   - authToken: A base64-encoded authentication string for registry access.
 //   - tag: Exact tag to fetch the digest for.
-//   - settings: Registry request settings.
-//   - limiter: Rate limiter shared by registry requests. Must not be nil.
+//   - session: The scan's registry session. Must not be nil.
 //   - endpoints: Optional list of registry mirror host overrides to try before the canonical host.
 //
 // Returns:
@@ -536,8 +532,7 @@ func FetchDigestForTag(
 	c *container.Container,
 	authToken string,
 	tag string,
-	settings registryConfig.Registry,
-	limiter *ratelimit.Limiter,
+	session *auth.Session,
 	endpoints ...string,
 ) (string, error) {
 	// The registry has no tags for an image the daemon built and never pushed.
@@ -545,7 +540,7 @@ func FetchDigestForTag(
 		return "", fmt.Errorf("%w: no digest for tag %s", errInvalidRegistryResponse, tag)
 	}
 
-	lookup, release, err := newDigestLookup(log, ctx, c, authToken, settings, limiter, tag, endpoints)
+	lookup, release, err := newDigestLookup(log, ctx, c, authToken, session, tag, endpoints)
 	if err != nil {
 		return "", err
 	}
@@ -724,8 +719,7 @@ func buildManifestURLForImage(log *zerolog.Logger,
 //   - ctx: Context for the rate-limit hold.
 //   - c: Container whose digest is looked up.
 //   - registryAuth: Base64-encoded auth string.
-//   - settings: Registry request settings.
-//   - limiter: Rate limiter shared by registry requests.
+//   - session: The scan's registry session.
 //   - tag: Optional tag override for the manifest specifier.
 //   - endpoints: Registry mirror host overrides to try before the canonical
 //     host. Empty means the canonical host alone.
@@ -739,8 +733,7 @@ func newDigestLookup(log *zerolog.Logger,
 	ctx context.Context,
 	c *container.Container,
 	registryAuth string,
-	settings registryConfig.Registry,
-	limiter *ratelimit.Limiter,
+	session *auth.Session,
 	tag string,
 	endpoints []string,
 ) (*digestLookup, func(), error) {
@@ -752,7 +745,7 @@ func newDigestLookup(log *zerolog.Logger,
 	// Transform the provided auth string into a usable format for registry authentication.
 	registryAuth = auth.TransformAuth(log, registryAuth)
 
-	manifestURL, parsedURL, err := buildManifestURLForImage(log, c.ImageName(), c.Name(), settings, "")
+	manifestURL, parsedURL, err := buildManifestURLForImage(log, c.ImageName(), c.Name(), session.Settings, "")
 	if err != nil {
 		log.Debug().
 			Err(err).
@@ -770,7 +763,7 @@ func newDigestLookup(log *zerolog.Logger,
 		Str("manifest_url", manifestURL).
 		Msg("Built manifest URL for container")
 
-	limitKey, release, err := limiter.HoldAnonymous(ctx, original.Host, registryAuth != "")
+	limitKey, release, err := session.Limiter.HoldAnonymous(ctx, original.Host, registryAuth != "")
 	if err != nil {
 		return nil, nil, err //nolint:wrapcheck // The hold's error already names the canceled serial wait.
 	}
@@ -794,15 +787,14 @@ func newDigestLookup(log *zerolog.Logger,
 	return &digestLookup{
 		log:          log,
 		c:            c,
-		client:       auth.NewAuthClient(log, settings),
-		limiter:      limiter,
+		client:       auth.NewAuthClient(log, session.Settings),
+		session:      session,
 		fields:       fields,
 		registryAuth: registryAuth,
 		endpoints:    states,
 		tag:          tag,
 		original:     original,
 		limitKey:     limitKey,
-		settings:     settings,
 	}, release, nil
 }
 
@@ -952,13 +944,13 @@ func (dl *digestLookup) requestDigest(ctx context.Context, state *endpointState,
 //   - *manifestTarget: The manifest URL, token and redirect flag.
 //   - error: Non-nil if the token request or the manifest URL fails.
 func (dl *digestLookup) resolve(ctx context.Context, state *endpointState) (*manifestTarget, error) {
-	result, err := dl.limiter.DoValue(ctx, dl.log, dl.limitKey, func() (auth.TokenResult, error) {
+	result, err := dl.session.Limiter.DoValue(ctx, dl.log, dl.limitKey, func() (auth.TokenResult, error) {
 		return auth.GetToken(dl.log,
 			ctx,
 			dl.c,
 			dl.registryAuth,
 			dl.client,
-			dl.settings,
+			dl.session.Settings,
 			state.endpoint,
 		)
 	})
@@ -995,7 +987,7 @@ func (dl *digestLookup) resolve(ctx context.Context, state *endpointState) (*man
 
 	manifestURL, parsedURL, err := buildManifestURLForTag(dl.log,
 		dl.c,
-		dl.settings,
+		dl.session.Settings,
 		manifestEndpoint,
 		dl.tag,
 	)
@@ -1050,7 +1042,7 @@ func (dl *digestLookup) requestManifest(
 
 	var reply manifestReply
 
-	err := dl.limiter.Do(ctx, dl.log, dl.limitKey, func() error {
+	err := dl.session.Limiter.Do(ctx, dl.log, dl.limitKey, func() error {
 		var sendErr error
 
 		reply, sendErr = dl.sendManifest(ctx, method, target)
@@ -1130,7 +1122,7 @@ func (dl *digestLookup) requestManifest(
 func (dl *digestLookup) retryManifest(ctx context.Context, method string, retry *manifestTarget) (string, error) {
 	var digest string
 
-	err := dl.limiter.Do(ctx, dl.log, dl.limitKey, func() error {
+	err := dl.session.Limiter.Do(ctx, dl.log, dl.limitKey, func() error {
 		reply, sendErr := dl.sendManifest(ctx, method, retry)
 		if sendErr != nil {
 			return sendErr

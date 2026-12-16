@@ -19,6 +19,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/observability/events"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	mt "github.com/nicholas-fedor/watchtower/internal/observability/metrics"
+	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 	"github.com/nicholas-fedor/watchtower/internal/update/schedule"
 )
@@ -91,6 +92,9 @@ type Options struct {
 	UpdateLock *schedule.UpdateLock
 	// GitClient inspects remotes for Git-watched containers on /v1/check.
 	GitClient *git.Client
+	// RateLimiter paces the registry requests of /v1/check. It must be the
+	// limiter the update sessions use and is required whenever Client is set.
+	RateLimiter *ratelimit.Limiter
 	// RunUpdatesWithNotifications runs the scan-and-update pipeline for HTTP update requests.
 	RunUpdatesWithNotifications func(context.Context, filters.Filter, updateParams.Params) *mt.Metric
 	// FilterByImage builds an image-scoped filter for update and check requests.

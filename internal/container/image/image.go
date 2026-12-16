@@ -22,7 +22,6 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/digest"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
-	registryConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 )
 
@@ -127,10 +126,10 @@ type Client struct {
 	log *zerolog.Logger
 	// daemonInfo shares Docker Info and mirrors across check and pull paths.
 	daemonInfo *daemonInfoCache
-	// rateLimiter paces pulls, digest checks, and image age requests per registry host.
-	rateLimiter *ratelimit.Limiter
-	// registrySettings holds the settings for registry requests.
-	registrySettings registryConfig.Registry
+	// session is the registry session whose settings and limiter serve pulls,
+	// digest checks and image age requests. It is nil for a client that makes
+	// no registry requests.
+	session *auth.Session
 }
 
 // PullError reports that the container engine could not pull an image.
@@ -180,23 +179,21 @@ func (e *PullError) Unwrap() error { return e.Err }
 // Parameters:
 //   - api: Docker API used for image operations.
 //   - log: Logger for debug output.
-//   - registrySettings: Settings for registry requests.
-//   - rateLimiter: Rate limiter shared by registry requests. Must not be nil.
+//   - session: Registry session for the client's registry requests, or nil
+//     for a client that makes none.
 //
 // Returns:
 //   - Client: Initialized client for image operations.
 func NewClient(
 	api dockerClient.APIClient,
 	log *zerolog.Logger,
-	registrySettings registryConfig.Registry,
-	rateLimiter *ratelimit.Limiter,
+	session *auth.Session,
 ) Client {
 	return Client{
-		api:              api,
-		log:              log,
-		daemonInfo:       sharedDaemonInfoCache,
-		registrySettings: registrySettings,
-		rateLimiter:      rateLimiter,
+		api:        api,
+		log:        log,
+		daemonInfo: sharedDaemonInfoCache,
+		session:    session,
 	}
 }
 
@@ -803,8 +800,7 @@ func (c Client) compareRegistryDigest(
 		ctx,
 		sourceContainer,
 		registryAuth,
-		c.registrySettings,
-		c.rateLimiter,
+		c.session,
 		endpoints...,
 	)
 }
@@ -842,7 +838,7 @@ func (c Client) performImagePull(
 
 	pullHost := ratelimit.Scope(address, opts.RegistryAuth != "")
 
-	pullErr := c.rateLimiter.Do(ctx, clog, pullHost, func() error {
+	pullErr := c.session.Limiter.Do(ctx, clog, pullHost, func() error {
 		err := acquirePullSlot(ctx, pullHost)
 		if err != nil {
 			return err
@@ -852,7 +848,7 @@ func (c Client) performImagePull(
 		// A sibling pull may have recorded a 429 after this attempt passed Wait
 		// and while it was queued on the slot. Recheck cooldown without taking
 		// another quota token.
-		cooldownErr := c.rateLimiter.WaitCooldown(ctx, pullHost)
+		cooldownErr := c.session.Limiter.WaitCooldown(ctx, pullHost)
 		if cooldownErr != nil {
 			return fmt.Errorf("rate-limit cooldown wait: %w", cooldownErr)
 		}
@@ -861,7 +857,7 @@ func (c Client) performImagePull(
 		if err != nil {
 			info := ratelimit.FromError(err)
 			if info != nil {
-				c.rateLimiter.Observe(pullHost, info)
+				c.session.Limiter.Observe(pullHost, info)
 
 				return info
 			}
@@ -879,7 +875,7 @@ func (c Client) performImagePull(
 		if waitErr != nil {
 			info := ratelimit.FromError(waitErr)
 			if info != nil {
-				c.rateLimiter.Observe(pullHost, info)
+				c.session.Limiter.Observe(pullHost, info)
 				clog.Debug().
 					Err(info).
 					Msg("Registry rate limited image pull")

@@ -13,6 +13,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/client"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	mock "github.com/stretchr/testify/mock"
 )
@@ -132,8 +133,8 @@ func (_c *MockDockerClient_BuildRemoteImage_Call) RunAndReturn(run func(ctx cont
 }
 
 // CheckContainerUpdate provides a mock function for the type MockDockerClient
-func (_mock *MockDockerClient) CheckContainerUpdate(ctx context.Context, target *container.Container, policy update.Policy) (bool, container.ImageID, string, error) {
-	ret := _mock.Called(ctx, target, policy)
+func (_mock *MockDockerClient) CheckContainerUpdate(ctx context.Context, target *container.Container, policy update.Policy, session *auth.Session) (bool, container.ImageID, string, error) {
+	ret := _mock.Called(ctx, target, policy, session)
 
 	if len(ret) == 0 {
 		panic("no return value specified for CheckContainerUpdate")
@@ -143,26 +144,26 @@ func (_mock *MockDockerClient) CheckContainerUpdate(ctx context.Context, target 
 	var r1 container.ImageID
 	var r2 string
 	var r3 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, update.Policy) (bool, container.ImageID, string, error)); ok {
-		return returnFunc(ctx, target, policy)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, update.Policy, *auth.Session) (bool, container.ImageID, string, error)); ok {
+		return returnFunc(ctx, target, policy, session)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, update.Policy) bool); ok {
-		r0 = returnFunc(ctx, target, policy)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, update.Policy, *auth.Session) bool); ok {
+		r0 = returnFunc(ctx, target, policy, session)
 	} else {
 		r0 = ret.Get(0).(bool)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, *container.Container, update.Policy) container.ImageID); ok {
-		r1 = returnFunc(ctx, target, policy)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, *container.Container, update.Policy, *auth.Session) container.ImageID); ok {
+		r1 = returnFunc(ctx, target, policy, session)
 	} else {
 		r1 = ret.Get(1).(container.ImageID)
 	}
-	if returnFunc, ok := ret.Get(2).(func(context.Context, *container.Container, update.Policy) string); ok {
-		r2 = returnFunc(ctx, target, policy)
+	if returnFunc, ok := ret.Get(2).(func(context.Context, *container.Container, update.Policy, *auth.Session) string); ok {
+		r2 = returnFunc(ctx, target, policy, session)
 	} else {
 		r2 = ret.Get(2).(string)
 	}
-	if returnFunc, ok := ret.Get(3).(func(context.Context, *container.Container, update.Policy) error); ok {
-		r3 = returnFunc(ctx, target, policy)
+	if returnFunc, ok := ret.Get(3).(func(context.Context, *container.Container, update.Policy, *auth.Session) error); ok {
+		r3 = returnFunc(ctx, target, policy, session)
 	} else {
 		r3 = ret.Error(3)
 	}
@@ -178,11 +179,12 @@ type MockDockerClient_CheckContainerUpdate_Call struct {
 //   - ctx context.Context
 //   - target *container.Container
 //   - policy update.Policy
-func (_e *MockDockerClient_Expecter) CheckContainerUpdate(ctx any, target any, policy any) *MockDockerClient_CheckContainerUpdate_Call {
-	return &MockDockerClient_CheckContainerUpdate_Call{Call: _e.mock.On("CheckContainerUpdate", ctx, target, policy)}
+//   - session *auth.Session
+func (_e *MockDockerClient_Expecter) CheckContainerUpdate(ctx any, target any, policy any, session any) *MockDockerClient_CheckContainerUpdate_Call {
+	return &MockDockerClient_CheckContainerUpdate_Call{Call: _e.mock.On("CheckContainerUpdate", ctx, target, policy, session)}
 }
 
-func (_c *MockDockerClient_CheckContainerUpdate_Call) Run(run func(ctx context.Context, target *container.Container, policy update.Policy)) *MockDockerClient_CheckContainerUpdate_Call {
+func (_c *MockDockerClient_CheckContainerUpdate_Call) Run(run func(ctx context.Context, target *container.Container, policy update.Policy, session *auth.Session)) *MockDockerClient_CheckContainerUpdate_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -196,10 +198,15 @@ func (_c *MockDockerClient_CheckContainerUpdate_Call) Run(run func(ctx context.C
 		if args[2] != nil {
 			arg2 = args[2].(update.Policy)
 		}
+		var arg3 *auth.Session
+		if args[3] != nil {
+			arg3 = args[3].(*auth.Session)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -210,7 +217,7 @@ func (_c *MockDockerClient_CheckContainerUpdate_Call) Return(b bool, imageID con
 	return _c
 }
 
-func (_c *MockDockerClient_CheckContainerUpdate_Call) RunAndReturn(run func(ctx context.Context, target *container.Container, policy update.Policy) (bool, container.ImageID, string, error)) *MockDockerClient_CheckContainerUpdate_Call {
+func (_c *MockDockerClient_CheckContainerUpdate_Call) RunAndReturn(run func(ctx context.Context, target *container.Container, policy update.Policy, session *auth.Session) (bool, container.ImageID, string, error)) *MockDockerClient_CheckContainerUpdate_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -793,8 +800,8 @@ func (_c *MockDockerClient_GetVersion_Call) RunAndReturn(run func() string) *Moc
 }
 
 // IsContainerStale provides a mock function for the type MockDockerClient
-func (_mock *MockDockerClient) IsContainerStale(ctx context.Context, target *container.Container, policy update.Policy) (bool, container.ImageID, string, error) {
-	ret := _mock.Called(ctx, target, policy)
+func (_mock *MockDockerClient) IsContainerStale(ctx context.Context, target *container.Container, policy update.Policy, session *auth.Session) (bool, container.ImageID, string, error) {
+	ret := _mock.Called(ctx, target, policy, session)
 
 	if len(ret) == 0 {
 		panic("no return value specified for IsContainerStale")
@@ -804,26 +811,26 @@ func (_mock *MockDockerClient) IsContainerStale(ctx context.Context, target *con
 	var r1 container.ImageID
 	var r2 string
 	var r3 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, update.Policy) (bool, container.ImageID, string, error)); ok {
-		return returnFunc(ctx, target, policy)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, update.Policy, *auth.Session) (bool, container.ImageID, string, error)); ok {
+		return returnFunc(ctx, target, policy, session)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, update.Policy) bool); ok {
-		r0 = returnFunc(ctx, target, policy)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, update.Policy, *auth.Session) bool); ok {
+		r0 = returnFunc(ctx, target, policy, session)
 	} else {
 		r0 = ret.Get(0).(bool)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, *container.Container, update.Policy) container.ImageID); ok {
-		r1 = returnFunc(ctx, target, policy)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, *container.Container, update.Policy, *auth.Session) container.ImageID); ok {
+		r1 = returnFunc(ctx, target, policy, session)
 	} else {
 		r1 = ret.Get(1).(container.ImageID)
 	}
-	if returnFunc, ok := ret.Get(2).(func(context.Context, *container.Container, update.Policy) string); ok {
-		r2 = returnFunc(ctx, target, policy)
+	if returnFunc, ok := ret.Get(2).(func(context.Context, *container.Container, update.Policy, *auth.Session) string); ok {
+		r2 = returnFunc(ctx, target, policy, session)
 	} else {
 		r2 = ret.Get(2).(string)
 	}
-	if returnFunc, ok := ret.Get(3).(func(context.Context, *container.Container, update.Policy) error); ok {
-		r3 = returnFunc(ctx, target, policy)
+	if returnFunc, ok := ret.Get(3).(func(context.Context, *container.Container, update.Policy, *auth.Session) error); ok {
+		r3 = returnFunc(ctx, target, policy, session)
 	} else {
 		r3 = ret.Error(3)
 	}
@@ -839,11 +846,12 @@ type MockDockerClient_IsContainerStale_Call struct {
 //   - ctx context.Context
 //   - target *container.Container
 //   - policy update.Policy
-func (_e *MockDockerClient_Expecter) IsContainerStale(ctx any, target any, policy any) *MockDockerClient_IsContainerStale_Call {
-	return &MockDockerClient_IsContainerStale_Call{Call: _e.mock.On("IsContainerStale", ctx, target, policy)}
+//   - session *auth.Session
+func (_e *MockDockerClient_Expecter) IsContainerStale(ctx any, target any, policy any, session any) *MockDockerClient_IsContainerStale_Call {
+	return &MockDockerClient_IsContainerStale_Call{Call: _e.mock.On("IsContainerStale", ctx, target, policy, session)}
 }
 
-func (_c *MockDockerClient_IsContainerStale_Call) Run(run func(ctx context.Context, target *container.Container, policy update.Policy)) *MockDockerClient_IsContainerStale_Call {
+func (_c *MockDockerClient_IsContainerStale_Call) Run(run func(ctx context.Context, target *container.Container, policy update.Policy, session *auth.Session)) *MockDockerClient_IsContainerStale_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -857,10 +865,15 @@ func (_c *MockDockerClient_IsContainerStale_Call) Run(run func(ctx context.Conte
 		if args[2] != nil {
 			arg2 = args[2].(update.Policy)
 		}
+		var arg3 *auth.Session
+		if args[3] != nil {
+			arg3 = args[3].(*auth.Session)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -871,7 +884,7 @@ func (_c *MockDockerClient_IsContainerStale_Call) Return(b bool, imageID contain
 	return _c
 }
 
-func (_c *MockDockerClient_IsContainerStale_Call) RunAndReturn(run func(ctx context.Context, target *container.Container, policy update.Policy) (bool, container.ImageID, string, error)) *MockDockerClient_IsContainerStale_Call {
+func (_c *MockDockerClient_IsContainerStale_Call) RunAndReturn(run func(ctx context.Context, target *container.Container, policy update.Policy, session *auth.Session) (bool, container.ImageID, string, error)) *MockDockerClient_IsContainerStale_Call {
 	_c.Call.Return(run)
 	return _c
 }

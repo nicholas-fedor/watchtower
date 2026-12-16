@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	registryConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
 )
@@ -173,7 +174,7 @@ func fetchCreatedFor(
 
 	settings := registryConfig.Registry{CooldownPlatform: platform, TLSSkip: true}
 
-	return FetchImageCreationTime(newTestLogger(t), t.Context(), newRegistryContainer(registry.host()+"/"+image), "", settings, ratelimit.New())
+	return FetchImageCreationTime(newTestLogger(t), t.Context(), newRegistryContainer(registry.host()+"/"+image), "", auth.NewSession(settings, ratelimit.New()))
 }
 
 // mustParseTime parses an RFC 3339 timestamp.

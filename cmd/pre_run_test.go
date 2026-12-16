@@ -463,9 +463,9 @@ func TestPreRun_scopeLabel(t *testing.T) {
 	assert.False(t, proc.cfg.Filter.Predicate(unscoped), "a container without a scope is not selected")
 }
 
-// TestPreRun_RegistryTLSSettings verifies that the container client and the
-// update parameters receive registry TLS settings that follow the
-// registry-tls-skip and registry-tls-min-version configuration options,
+// TestPreRun_RegistryTLSSettings verifies that the update parameters receive
+// registry TLS settings that follow the registry-tls-skip and
+// registry-tls-min-version configuration options,
 // whether set by flag or by environment variable, with a flag taking
 // precedence over its environment variable.
 func TestPreRun_RegistryTLSSettings(t *testing.T) {
@@ -514,14 +514,6 @@ func TestPreRun_RegistryTLSSettings(t *testing.T) {
 			mockClient := mockCmd.NewMockDockerClient(t)
 			proc := newPreRunProcess(t, mockClient, selfDetection{})
 
-			var clientOptions containerClient.ClientOptions
-
-			proc.newClient = func(_ context.Context, _ *zerolog.Logger, opts containerClient.ClientOptions) (DockerClient, error) {
-				clientOptions = opts
-
-				return mockClient, nil
-			}
-
 			cmd := newTestRootCommand(t, tt.args...)
 
 			for key, value := range tt.env {
@@ -530,9 +522,9 @@ func TestPreRun_RegistryTLSSettings(t *testing.T) {
 
 			require.NoError(t, proc.preRun(cmd, nil))
 
-			assert.Equal(t, tt.wantSkip, clientOptions.Registry.TLSSkip)
-			assert.Equal(t, tt.wantMinVersion, clientOptions.Registry.TLSMinVersion)
-			assert.Equal(t, clientOptions.Registry, proc.cfg.UpdateParams(settings.RunOverrides{}).Registry)
+			registry := proc.cfg.UpdateParams(settings.RunOverrides{}).Registry
+			assert.Equal(t, tt.wantSkip, registry.TLSSkip)
+			assert.Equal(t, tt.wantMinVersion, registry.TLSMinVersion)
 		})
 	}
 }

@@ -27,7 +27,10 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
 	"github.com/nicholas-fedor/watchtower/internal/git"
 	"github.com/nicholas-fedor/watchtower/internal/git/semver"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
+	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	gitConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/git"
+	registryConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
@@ -55,10 +58,10 @@ func TestCheckForUpdates_DigestExtraction(t *testing.T) {
 	client := mockCheck.NewMockUpdateChecker(t)
 	running := imageContainer("my-app", "nginx:latest", "sha256:abc", "nginx@sha256:digest123")
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{running}, nil)
-	client.EXPECT().CheckContainerUpdate(mock.Anything, mock.Anything, mock.Anything).
+	client.EXPECT().CheckContainerUpdate(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return(false, container.ImageID("sha256:abc"), "", nil)
 
-	results, err := CheckForUpdates(newTestLogger(t), t.Context(), client, nil, updateParams.Params{}, nil)
+	results, err := CheckForUpdates(newTestLogger(t), t.Context(), client, nil, updateParams.Params{}, ratelimit.New(), nil)
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	assert.Equal(t, "sha256:digest123", results[0].Digest)
@@ -74,7 +77,7 @@ func TestCheckForUpdates_ListingFailure(t *testing.T) {
 	client := mockCheck.NewMockUpdateChecker(t)
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return(nil, listErr)
 
-	results, err := CheckForUpdates(newTestLogger(t), t.Context(), client, nil, updateParams.Params{}, nil)
+	results, err := CheckForUpdates(newTestLogger(t), t.Context(), client, nil, updateParams.Params{}, ratelimit.New(), nil)
 	require.ErrorIs(t, err, listErr)
 	require.EqualError(t, err, listErr.Error())
 	assert.Nil(t, results)
@@ -84,10 +87,10 @@ func TestCheckForUpdates_CheckContainerUpdateError(t *testing.T) {
 	client := mockCheck.NewMockUpdateChecker(t)
 	running := imageContainer("my-app", "nginx:latest", "sha256:abc")
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{running}, nil)
-	client.EXPECT().CheckContainerUpdate(mock.Anything, mock.Anything, mock.Anything).
+	client.EXPECT().CheckContainerUpdate(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return(false, container.ImageID(""), "", errors.New("registry unavailable"))
 
-	results, err := CheckForUpdates(newTestLogger(t), t.Context(), client, nil, updateParams.Params{}, nil)
+	results, err := CheckForUpdates(newTestLogger(t), t.Context(), client, nil, updateParams.Params{}, ratelimit.New(), nil)
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	assert.Equal(t, "registry unavailable", results[0].Error)
@@ -100,7 +103,7 @@ func TestCheckForUpdates_ParamsPropagation(t *testing.T) {
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{running}, nil)
 	client.EXPECT().CheckContainerUpdate(mock.Anything, mock.Anything, mock.MatchedBy(func(p updateConfig.Policy) bool {
 		return p.MonitorOnly && p.NoPull && p.EnableChangelog && p.LabelPrecedence && p.CooldownDelay == 5*time.Minute
-	})).Return(true, container.ImageID("sha256:new"), "sha256:newdigest", nil)
+	}), mock.Anything).Return(true, container.ImageID("sha256:new"), "sha256:newdigest", nil)
 
 	params := updateParams.Params{
 		MonitorOnly:     true,
@@ -109,7 +112,7 @@ func TestCheckForUpdates_ParamsPropagation(t *testing.T) {
 		LabelPrecedence: true,
 		CooldownDelay:   5 * time.Minute,
 	}
-	results, err := CheckForUpdates(newTestLogger(t), t.Context(), client, nil, params, nil)
+	results, err := CheckForUpdates(newTestLogger(t), t.Context(), client, nil, params, ratelimit.New(), nil)
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	assert.True(t, results[0].UpdateAvailable)
@@ -123,12 +126,12 @@ func TestCheckForUpdates_MixedStaleResults(t *testing.T) {
 	container2 := imageContainer("app2", "redis:latest", "sha256:def")
 
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{container1, container2}, nil)
-	client.EXPECT().CheckContainerUpdate(mock.Anything, container1, mock.Anything).
+	client.EXPECT().CheckContainerUpdate(mock.Anything, container1, mock.Anything, mock.Anything).
 		Return(true, container.ImageID("sha256:new1"), "sha256:digest1", nil)
-	client.EXPECT().CheckContainerUpdate(mock.Anything, container2, mock.Anything).
+	client.EXPECT().CheckContainerUpdate(mock.Anything, container2, mock.Anything, mock.Anything).
 		Return(false, container.ImageID("sha256:def"), "", nil)
 
-	results, err := CheckForUpdates(newTestLogger(t), t.Context(), client, nil, updateParams.Params{}, nil)
+	results, err := CheckForUpdates(newTestLogger(t), t.Context(), client, nil, updateParams.Params{}, ratelimit.New(), nil)
 	require.NoError(t, err)
 	require.Len(t, results, 2)
 	assert.True(t, results[0].UpdateAvailable)
@@ -156,7 +159,7 @@ func TestCheckForUpdates_GitNoPullSkipsCheck(t *testing.T) {
 		Git: gitConfig.Defaults{
 			Enable: true,
 		},
-	}, gitClient)
+	}, ratelimit.New(), gitClient)
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	assert.Equal(t, "git", results[0].UpdateSource)
@@ -184,7 +187,7 @@ func TestCheckForUpdates_GitCommitField(t *testing.T) {
 		Git: gitConfig.Defaults{
 			Enable: true,
 		},
-	}, git.New(newTestLogger(t), git.Options{Timeout: time.Second}))
+	}, ratelimit.New(), git.New(newTestLogger(t), git.Options{Timeout: time.Second}))
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	assert.Equal(t, "git", results[0].UpdateSource)
@@ -541,13 +544,13 @@ func TestCheckRegistrySource(t *testing.T) {
 		t.Parallel()
 
 		client := mockCheck.NewMockUpdateChecker(t)
-		client.EXPECT().CheckContainerUpdate(mock.Anything, mock.Anything, mock.Anything).
+		client.EXPECT().CheckContainerUpdate(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return(false, container.ImageID(""), "", errors.New("registry unreachable"))
 
 		c := imageContainer("/app", "app:latest", "sha256:abc")
 
 		var result ContainerCheck
-		checkRegistrySource(t.Context(), newTestLogger(t), client, c, updateParams.Params{}, &result)
+		checkRegistrySource(t.Context(), newTestLogger(t), client, c, updateParams.Params{}, auth.NewSession(registryConfig.Registry{}, ratelimit.New()), &result)
 
 		assert.Equal(t, "registry", result.UpdateSource)
 		assert.Equal(t, "registry unreachable", result.Error)
@@ -560,13 +563,13 @@ func TestCheckRegistrySource(t *testing.T) {
 		t.Parallel()
 
 		client := mockCheck.NewMockUpdateChecker(t)
-		client.EXPECT().CheckContainerUpdate(mock.Anything, mock.Anything, mock.Anything).
+		client.EXPECT().CheckContainerUpdate(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return(true, container.ImageID("sha256:def"), "sha256:def", nil)
 
 		c := imageContainer("/app", "app:latest", "sha256:abc")
 
 		var result ContainerCheck
-		checkRegistrySource(t.Context(), newTestLogger(t), client, c, updateParams.Params{}, &result)
+		checkRegistrySource(t.Context(), newTestLogger(t), client, c, updateParams.Params{}, auth.NewSession(registryConfig.Registry{}, ratelimit.New()), &result)
 
 		assert.Equal(t, "registry", result.UpdateSource)
 		assert.True(t, result.UpdateAvailable)
@@ -579,13 +582,13 @@ func TestCheckRegistrySource(t *testing.T) {
 		t.Parallel()
 
 		client := mockCheck.NewMockUpdateChecker(t)
-		client.EXPECT().CheckContainerUpdate(mock.Anything, mock.Anything, mock.Anything).
+		client.EXPECT().CheckContainerUpdate(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return(false, container.ImageID(""), "", nil)
 
 		c := imageContainer("/app", "app:latest", "sha256:abc")
 
 		var result ContainerCheck
-		checkRegistrySource(t.Context(), newTestLogger(t), client, c, updateParams.Params{}, &result)
+		checkRegistrySource(t.Context(), newTestLogger(t), client, c, updateParams.Params{}, auth.NewSession(registryConfig.Registry{}, ratelimit.New()), &result)
 
 		assert.Equal(t, "registry", result.UpdateSource)
 		assert.False(t, result.UpdateAvailable)

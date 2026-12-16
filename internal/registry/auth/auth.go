@@ -37,6 +37,15 @@ var ErrNoCredentials = errors.New("no credentials available")
 // a valid domain nor a Docker Hub path.
 var ErrMissingRegistryHost = errors.New("image reference names no registry host")
 
+// Session holds the registry state that the requests of one scan share.
+type Session struct {
+	// Limiter paces the session's registry requests. It outlives the session,
+	// since a registry's rate limit spans scans.
+	Limiter *ratelimit.Limiter
+	// Settings are the registry request settings.
+	Settings registryConfig.Registry
+}
+
 // TokenResult holds the result of a token acquisition operation.
 type TokenResult struct {
 	// RedirectOrigin is the scheme and host of the challenge request's final
@@ -491,6 +500,18 @@ func handleBearerAuth(
 		Token:          token,
 		RedirectOrigin: nil,
 	}, nil
+}
+
+// NewSession returns a registry session for one scan.
+//
+// Parameters:
+//   - settings: Registry request settings.
+//   - limiter: Rate limiter shared by the process's registry requests.
+//
+// Returns:
+//   - *Session: The session.
+func NewSession(settings registryConfig.Registry, limiter *ratelimit.Limiter) *Session {
+	return &Session{Limiter: limiter, Settings: settings}
 }
 
 // GetToken fetches a token for the registry hosting the provided image.

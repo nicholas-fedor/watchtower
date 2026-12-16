@@ -12,9 +12,9 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/digest"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
-	registryConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
 )
 
 // rateLimitCacheTTL is how long a rate-limited lookup is remembered.
@@ -107,10 +107,9 @@ type cachedAnswer struct {
 //
 // Construct one with NewDigestFetcher.
 type DigestFetcher struct {
-	// rateLimiter paces the requests with the rest of the process's registry traffic.
-	rateLimiter *ratelimit.Limiter
-	// settings holds the settings for registry requests.
-	settings registryConfig.Registry
+	// session is the scan's registry session, whose limiter paces the requests
+	// with the rest of the process's registry traffic.
+	session *auth.Session
 }
 
 // probeOutcome is how a candidate sweep ended.
@@ -137,18 +136,16 @@ func NewResolver(fetcher Fetcher) *Resolver {
 	return &Resolver{fetcher: fetcher, now: time.Now, cache: map[string]cachedAnswer{}}
 }
 
-// NewDigestFetcher returns a DigestFetcher that makes registry requests with
-// settings, paced by rateLimiter.
+// NewDigestFetcher returns a DigestFetcher that makes registry requests through
+// the scan's registry session.
 //
 // Parameters:
-//   - settings: Registry request settings.
-//   - rateLimiter: Rate limiter shared with the process's other registry
-//     requests. Must not be nil.
+//   - session: The scan's registry session. Must not be nil.
 //
 // Returns:
 //   - DigestFetcher: Fetcher ready for use.
-func NewDigestFetcher(settings registryConfig.Registry, rateLimiter *ratelimit.Limiter) DigestFetcher {
-	return DigestFetcher{settings: settings, rateLimiter: rateLimiter}
+func NewDigestFetcher(session *auth.Session) DigestFetcher {
+	return DigestFetcher{session: session}
 }
 
 // ResolveTag returns the release tag whose manifest matches newDigest, or empty
@@ -373,7 +370,7 @@ func (f DigestFetcher) FetchDigestForTag(
 	tag string,
 	endpoints ...string,
 ) (string, error) {
-	remote, err := digest.FetchDigestForTag(log, ctx, c, authToken, tag, f.settings, f.rateLimiter, endpoints...)
+	remote, err := digest.FetchDigestForTag(log, ctx, c, authToken, tag, f.session, endpoints...)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errFetchTagDigest, err)
 	}

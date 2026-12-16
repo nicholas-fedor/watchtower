@@ -11,9 +11,8 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/registry"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/digest"
-	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
-	registryConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/settings/units"
 )
@@ -97,8 +96,7 @@ func (c Client) isOutsideCooldown(
 		ctx,
 		sourceContainer,
 		delay,
-		c.registrySettings,
-		c.rateLimiter,
+		c.session,
 		clog,
 	)
 	if cdErr != nil {
@@ -134,8 +132,7 @@ func shouldCheckCooldown(sourceContainer *container.Container, policy updateConf
 //   - ctx: Context for cancellation and timeouts.
 //   - sourceContainer: Container whose image creation time to fetch.
 //   - delay: Cooldown delay for error formatting.
-//   - settings: Registry request settings.
-//   - rateLimiter: Rate limiter shared by registry requests.
+//   - session: The scan's registry session.
 //   - clog: Logger entry with container/image fields.
 //
 // Returns:
@@ -145,8 +142,7 @@ func fetchImageCreationTime(
 	ctx context.Context,
 	sourceContainer *container.Container,
 	delay time.Duration,
-	settings registryConfig.Registry,
-	rateLimiter *ratelimit.Limiter,
+	session *auth.Session,
 	clog *zerolog.Logger,
 ) (time.Time, error) {
 	pullOpts, err := registry.GetPullOptions(clog, sourceContainer.ImageName())
@@ -170,8 +166,7 @@ func fetchImageCreationTime(
 		ctx,
 		sourceContainer,
 		pullOpts.RegistryAuth,
-		settings,
-		rateLimiter,
+		session,
 	)
 	if err != nil {
 		clog.Info().

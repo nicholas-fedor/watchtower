@@ -21,6 +21,7 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	mockContainer "github.com/nicholas-fedor/watchtower/internal/container/mocks"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/digest"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	registryConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
@@ -76,7 +77,7 @@ var (
 // Returns:
 //   - Client: Client ready for the test.
 func newTestImageClient(api dockerClient.APIClient, log *zerolog.Logger, settings registryConfig.Registry, limiter *ratelimit.Limiter) Client {
-	client := NewClient(api, log, settings, limiter)
+	client := NewClient(api, log, auth.NewSession(settings, limiter))
 	client.daemonInfo = &daemonInfoCache{}
 
 	return client
