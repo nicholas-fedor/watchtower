@@ -31,8 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pass a per-scan registry session to registry checks by @nicholas-fedor in [#4369](https://github.com/nicholas-fedor/watchtower/pull/4369)
 - Replace joiner terminology with join and dependent wording by @nicholas-fedor in [#4265](https://github.com/nicholas-fedor/watchtower/pull/4265)
 
+### Continuous Integration
+
+- Run the prose lint only for Markdown that Vale checks by @nicholas-fedor in [#4373](https://github.com/nicholas-fedor/watchtower/pull/4373)
+
 ### Chores
 
+- Update golang:1.27.5-alpine docker digest to cf40e1b by @renovate[bot] in [#4372](https://github.com/nicholas-fedor/watchtower/pull/4372)
+- Update alpine:3.25.1 docker digest to deacde4 by @renovate[bot] in [#4371](https://github.com/nicholas-fedor/watchtower/pull/4371)
 - Update module github.com/go-openapi/go-yaml to v0.0.7 by @renovate[bot] in [#4365](https://github.com/nicholas-fedor/watchtower/pull/4365)
 - Update golang:1.27.5-alpine docker digest to e721a25 by @renovate[bot] in [#4364](https://github.com/nicholas-fedor/watchtower/pull/4364)
 - Update alpine docker tag to v3.25.1 by @renovate[bot] in [#4361](https://github.com/nicholas-fedor/watchtower/pull/4361)
