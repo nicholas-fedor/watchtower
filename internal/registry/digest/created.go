@@ -88,7 +88,7 @@ type imageConfig struct {
 //
 // The cooldown platform in the session's settings selects the platform
 // manifest. Its OS and architecture default to the runtime platform to allow
-// cross-platform monitoring, while its variant (e.g., "v7" or "v8")
+// cross-platform monitoring, while its variant (for example "v7" or "v8")
 // disambiguates ARM images with multiple variants.
 //
 // This function does NOT download the image layers — only the manifest and config
