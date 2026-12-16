@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Pass a per-scan registry session to registry checks by @nicholas-fedor in [#4369](https://github.com/nicholas-fedor/watchtower/pull/4369)
 - Replace joiner terminology with join and dependent wording by @nicholas-fedor in [#4265](https://github.com/nicholas-fedor/watchtower/pull/4265)
 
 ### Chores
