@@ -3164,10 +3164,10 @@ func TestDigestLookup_fetch_slowResponse(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
-// TestBuildManifestURL verifies the manifest URL built for an image with the
-// TLS setting and host overrides. The URL for an lscr.io image uses ghcr.io,
-// which hosts it.
-func TestBuildManifestURL(t *testing.T) {
+// TestBuildManifestURLForImage verifies the manifest URL built for an image
+// with the TLS setting and host overrides. The URL for an lscr.io image uses
+// ghcr.io, which hosts it.
+func TestBuildManifestURLForImage(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -3234,7 +3234,7 @@ func TestBuildManifestURL(t *testing.T) {
 
 			settings := registryConfig.Registry{TLSSkip: tt.tlsSkip}
 
-			gotURL, _, err := buildManifestURL(newTestLogger(t), newRegistryContainer(tt.image), settings, tt.hostOverride)
+			gotURL, _, err := buildManifestURLForImage(newTestLogger(t), tt.image, "", settings, tt.hostOverride)
 			if tt.wantErr {
 				require.ErrorIs(t, err, errFailedBuildManifestURL)
 
@@ -3251,6 +3251,38 @@ func TestBuildManifestURL(t *testing.T) {
 			assert.Equal(t, tt.expectedURL, gotURL)
 		})
 	}
+}
+
+// TestNewDigestLookup_errors covers two errors of a lookup that cannot start:
+// a manifest URL failure that names itself once and a canceled wait for the
+// anonymous GHCR serial slot that does not read as a token failure.
+func TestNewDigestLookup_errors(t *testing.T) {
+	t.Parallel()
+
+	t.Run("manifest URL failure", func(t *testing.T) {
+		t.Parallel()
+
+		c := newRegistryContainer("http://invalid url with spaces/test/image:latest", testRepoDigest)
+
+		_, _, err := newDigestLookup(newTestLogger(t), t.Context(), c, "",
+			registryConfig.Registry{}, ratelimit.New(), "", nil)
+		require.ErrorIs(t, err, errFailedBuildManifestURL)
+		assert.Equal(t, 1, strings.Count(err.Error(), errFailedBuildManifestURL.Error()))
+	})
+
+	t.Run("canceled serial slot wait", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		c := newRegistryContainer("ghcr.io/test/image:latest", testRepoDigest)
+
+		_, _, err := newDigestLookup(newTestLogger(t), ctx, c, "",
+			registryConfig.Registry{}, ratelimit.New(), "", nil)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.NotErrorIs(t, err, errFailedGetToken)
+	})
 }
 
 // TestHandleManifestResponse verifies how manifest responses are turned into a

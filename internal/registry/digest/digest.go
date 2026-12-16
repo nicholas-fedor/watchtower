@@ -568,31 +568,6 @@ func FetchDigestForTag(
 	}
 }
 
-// buildManifestURL constructs and validates a manifest URL for a container.
-//
-// The URL names the image's tag. A digest-only reference names its digest
-// instead. Its host is the image registry's host unless hostOverride is a bare
-// host or an endpoint URL such as "https://mirror.example.com". An endpoint
-// URL's scheme takes precedence over the registry settings.
-//
-// Parameters:
-//   - c: Container whose manifest URL is being built.
-//   - settings: Registry request settings.
-//   - hostOverride: Optional host or endpoint URL to use instead of the canonical host.
-//     An empty string uses the canonical host.
-//
-// Returns:
-//   - string: The final manifest URL.
-//   - *url.URL: The parsed URL object.
-//   - error: Non-nil if construction or validation fails.
-func buildManifestURL(log *zerolog.Logger,
-	c *container.Container,
-	settings registryConfig.Registry,
-	hostOverride string,
-) (string, *url.URL, error) {
-	return buildManifestURLForImage(log, c.ImageName(), c.Name(), settings, hostOverride)
-}
-
 // buildManifestURLForTag constructs a manifest URL for a specific tag of an
 // image, leaving the repository and registry host unchanged.
 //
@@ -665,12 +640,18 @@ func imageNameForTag(imageName, tag string) (string, error) {
 // buildManifestURLForImage constructs and validates a manifest URL for an image
 // reference.
 //
+// The URL names the image's tag. A digest-only reference names its digest
+// instead. Its host is the image registry's host unless hostOverride is a bare
+// host or an endpoint URL such as "https://mirror.example.com". An endpoint
+// URL's scheme takes precedence over the registry settings.
+//
 // Parameters:
 //   - log: Logger.
 //   - imageName: Image reference supplying the registry host and repository.
 //   - containerName: Container name used only for log context.
 //   - settings: Registry request settings.
 //   - hostOverride: Optional host or endpoint URL to use instead of the canonical host.
+//     An empty string uses the canonical host.
 //
 // Returns:
 //   - string: The final manifest URL.
@@ -770,14 +751,14 @@ func newDigestLookup(log *zerolog.Logger,
 	// Transform the provided auth string into a usable format for registry authentication.
 	registryAuth = auth.TransformAuth(log, registryAuth)
 
-	manifestURL, parsedURL, err := buildManifestURL(log, c, settings, "")
+	manifestURL, parsedURL, err := buildManifestURLForImage(log, c.ImageName(), c.Name(), settings, "")
 	if err != nil {
 		log.Debug().
 			Err(err).
 			Fields(fields).
 			Msg("Failed to build manifest URL")
 
-		return nil, nil, fmt.Errorf("failed to build manifest URL: %w", err)
+		return nil, nil, err
 	}
 
 	original := url.URL{Scheme: parsedURL.Scheme, Host: parsedURL.Host}
@@ -790,7 +771,7 @@ func newDigestLookup(log *zerolog.Logger,
 
 	limitKey, release, err := limiter.HoldAnonymous(ctx, original.Host, registryAuth != "")
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", errFailedGetToken, err)
+		return nil, nil, err //nolint:wrapcheck // The hold's error already names the canceled serial wait.
 	}
 
 	// If no endpoints specified, use a single empty endpoint (canonical host).
