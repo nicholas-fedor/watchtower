@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update github.com/planetscale/vtprotobuf digest to fc08dde by @renovate[bot] in [#4360](https://github.com/nicholas-fedor/watchtower/pull/4360)
 - Update module golang.org/x/crypto to v0.62.0 by @renovate[bot] in [#4355](https://github.com/nicholas-fedor/watchtower/pull/4355)
 - Update module github.com/stretchr/objx to v0.9.0 by @renovate[bot] in [#4353](https://github.com/nicholas-fedor/watchtower/pull/4353)
 - Update module github.com/nicholas-fedor/shoutrrr to v0.27.0 by @renovate[bot] in [#4352](https://github.com/nicholas-fedor/watchtower/pull/4352)
