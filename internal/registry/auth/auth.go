@@ -177,16 +177,18 @@ func isRequestHost(host, scheme string) bool {
 //
 // Returns:
 //   - url.URL: Generated challenge URL.
-//   - error: Wraps errInvalidEndpoint when endpoint is not a valid registry
-//     endpoint, or ErrMissingRegistryHost when neither the reference nor the
-//     endpoint names a registry host.
+//   - error: Wraps ErrMissingRegistryHost for a reference without a registry
+//     host or errInvalidEndpoint for an invalid endpoint.
 func getChallengeURL(
 	log *zerolog.Logger,
 	imageRef reference.Named,
 	settings registryConfig.Registry,
 	endpoint string,
 ) (url.URL, error) {
-	host, _ := GetRegistryAddress(log, imageRef.Name())
+	host, err := GetRegistryAddress(log, imageRef.Name())
+	if err != nil {
+		return url.URL{}, err
+	}
 
 	scheme := resolveChallengeScheme(log, host, settings)
 
@@ -198,10 +200,6 @@ func getChallengeURL(
 
 		host = endpointHost
 		scheme = endpointScheme
-	}
-
-	if host == "" {
-		return url.URL{}, fmt.Errorf("%w: %s", ErrMissingRegistryHost, imageRef.Name())
 	}
 
 	challengeURL := url.URL{

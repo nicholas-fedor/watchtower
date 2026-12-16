@@ -33,7 +33,8 @@ func newTestLogger(t *testing.T) *zerolog.Logger {
 }
 
 // TestWarnOnAPIConsumption verifies that WarnOnAPIConsumption returns true for
-// registries that support HEAD requests (Docker Hub, GHCR) and false otherwise.
+// registries that support HEAD requests (Docker Hub, GHCR) and false otherwise,
+// including for a reference without a registry host.
 func TestWarnOnAPIConsumption(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -73,6 +74,11 @@ func TestWarnOnAPIConsumption(t *testing.T) {
 		{
 			name:      "other registry gitlab.com",
 			imageName: "gitlab.com/docker:latest",
+			want:      false,
+		},
+		{
+			name:      "reference without a registry host",
+			imageName: "a_b.example.com/repo:tag",
 			want:      false,
 		},
 	}

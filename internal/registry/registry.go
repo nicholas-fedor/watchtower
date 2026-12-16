@@ -90,6 +90,7 @@ func defaultAuthHandler(log *zerolog.Logger, _ context.Context) (string, error) 
 // WarnOnAPIConsumption determines whether to warn about API consumption for a container's registry.
 //
 // It returns true for registries supporting HEAD requests (e.g., Docker Hub, GHCR) or if parsing fails.
+// A reference without a registry host never warns, since no registry serves it.
 //
 // Parameters:
 //   - c: Container with image info for registry check.
@@ -113,6 +114,14 @@ func WarnOnAPIConsumption(log *zerolog.Logger, c *container.Container) bool {
 	}
 
 	containerHost, err := auth.GetRegistryAddress(log, normalizedRef.Name())
+	if errors.Is(err, auth.ErrMissingRegistryHost) {
+		clog.Debug().
+			Err(err).
+			Msg("No registry host to check, no API consumption warning")
+
+		return false
+	}
+
 	if err != nil {
 		clog.Debug().
 			Err(err).

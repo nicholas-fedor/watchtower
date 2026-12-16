@@ -248,6 +248,17 @@ func encodedEnvAuth(log *zerolog.Logger) (string, error) {
 func encodedConfigCredentials(log *zerolog.Logger, imageRef string) (string, error) {
 	// Get the registry server address from the image reference.
 	server, err := GetRegistryAddress(log, imageRef)
+
+	// The config holds credentials per registry, so a reference without a
+	// registry host has none there.
+	if errors.Is(err, ErrMissingRegistryHost) {
+		log.Debug().
+			Str("image_ref", imageRef).
+			Msg("Image reference names no registry host, no config credentials")
+
+		return "", nil
+	}
+
 	if err != nil {
 		log.Debug().
 			Err(err).
