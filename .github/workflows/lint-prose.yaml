@@ -7,7 +7,15 @@ on:
     branches:
       - main
     paths:
-      - "**/*.md"
+      - "docs/**/*.md"
+      - "examples/**/*.md"
+      - "internal/**/*.md"
+      - "build/mkdocs/**/*.md"
+      - ".github/**/*.md"
+      - "README.md"
+      - "CONTRIBUTING.md"
+      - "SECURITY.md"
+      - "code_of_conduct.md"
       - "**/*.go"
       - ".vale.ini"
       - "build/vale/**"
