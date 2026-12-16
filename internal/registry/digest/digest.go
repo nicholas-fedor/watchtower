@@ -640,10 +640,11 @@ func imageNameForTag(imageName, tag string) (string, error) {
 // buildManifestURLForImage constructs and validates a manifest URL for an image
 // reference.
 //
-// The URL names the image's tag. A digest-only reference names its digest
-// instead. Its host is the image registry's host unless hostOverride is a bare
-// host or an endpoint URL such as "https://mirror.example.com". An endpoint
-// URL's scheme takes precedence over the registry settings.
+// The URL's manifest reference is the image's tag, or the digest of a
+// digest-only image reference. Its host is the image registry's host unless the
+// host override is a bare host or an endpoint URL, such as
+// https://mirror.example.com. An endpoint URL's scheme takes precedence over the
+// registry settings.
 //
 // Parameters:
 //   - log: Logger.
