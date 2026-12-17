@@ -67,6 +67,7 @@ type ContainerStatus struct {
 	latestImageRevision  string                // OCI revision annotation of the new image.
 	state                State                 // Current state.
 	monitorOnly          bool                  // Monitor-only flag.
+	unchecked            bool                  // Whether the session left the container's image unchecked.
 }
 
 // ID returns the container ID.
@@ -284,7 +285,17 @@ func (u *ContainerStatus) mapText(mapping func(string) string) *ContainerStatus 
 		latestImageRevision:  mapping(u.latestImageRevision),
 		state:                u.state,
 		monitorOnly:          u.monitorOnly,
+		unchecked:            u.unchecked,
 	}
+}
+
+// unreported reports whether the session neither checked the container's
+// image nor gave the container an outcome, such as a restart.
+//
+// Returns:
+//   - bool: True when the report leaves the container out.
+func (u *ContainerStatus) unreported() bool {
+	return u.unchecked && u.state == ScannedState && u.newImage == u.oldImage && u.newContainerID == ""
 }
 
 // assignReportMeta sets Git and OCI report fields for this container.

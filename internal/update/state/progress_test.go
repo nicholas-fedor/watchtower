@@ -1633,6 +1633,87 @@ func TestProgressRecordRestart(t *testing.T) {
 	})
 }
 
+// TestProgress_AddUnchecked verifies how the report treats a container whose
+// image the session did not check. The report leaves it out until a later
+// phase gives it an outcome. It then lists the container under that outcome
+// and never as scanned.
+func TestProgress_AddUnchecked(t *testing.T) {
+	t.Parallel()
+
+	// names returns the container name of each status.
+	names := func(statuses []*ContainerStatus) []string {
+		list := make([]string, 0, len(statuses))
+		for _, status := range statuses {
+			list = append(list, status.Name())
+		}
+
+		return list
+	}
+
+	tests := []struct {
+		name string
+		// outcome gives the unchecked container its outcome, if any.
+		outcome func(log *zerolog.Logger, progress Progress, c *container.Container)
+		// category returns the report list the container must appear in.
+		// Nil means the report leaves the container out.
+		category func(report *Report) []*ContainerStatus
+	}{
+		{name: "no outcome"},
+		{
+			name: "restarted",
+			outcome: func(log *zerolog.Logger, progress Progress, c *container.Container) {
+				progress.RecordRestart(log, c, "replacement")
+			},
+			category: (*Report).Restarted,
+		},
+		{
+			name: "failed",
+			outcome: func(log *zerolog.Logger, progress Progress, c *container.Container) {
+				progress.UpdateFailed(log, map[container.ContainerID]error{c.ID(): assert.AnError})
+			},
+			category: (*Report).Failed,
+		},
+		{
+			name: "skipped",
+			outcome: func(log *zerolog.Logger, progress Progress, c *container.Container) {
+				progress.UpdateSkipped(log, map[container.ContainerID]error{c.ID(): assert.AnError})
+			},
+			category: (*Report).Skipped,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			log := newTestLogger(t)
+			progress := Progress{}
+			checked := modelfixture.Container(containerfixture.WithID("checked"), containerfixture.WithName("/checked"))
+			unchecked := modelfixture.Container(containerfixture.WithID("unchecked"), containerfixture.WithName("/unchecked"))
+
+			progress.AddScanned(log, checked, checked.ImageID(), updateParams.Params{})
+			progress.AddUnchecked(log, unchecked, updateParams.Params{})
+
+			if tt.outcome != nil {
+				tt.outcome(log, progress, unchecked)
+			}
+
+			report := progress.Report(log)
+
+			assert.Equal(t, []string{"checked"}, names(report.Scanned()))
+
+			if tt.category == nil {
+				assert.Equal(t, []string{"checked"}, names(report.All()))
+
+				return
+			}
+
+			assert.Equal(t, []string{"unchecked"}, names(tt.category(report)))
+			assert.ElementsMatch(t, []string{"checked", "unchecked"}, names(report.All()))
+		})
+	}
+}
+
 func TestProgressSetLatestImageMeta(t *testing.T) {
 	t.Parallel()
 

@@ -40,6 +40,7 @@ func updateFromContainer(log *zerolog.Logger,
 		state:          state,
 		monitorOnly:    c.IsMonitorOnly(params.Policy),
 		newContainerID: "",
+		unchecked:      false,
 	}
 	applyReportMeta(update, c, params)
 	log.Debug().
@@ -103,6 +104,26 @@ func (m Progress) AddScanned(log *zerolog.Logger,
 		Str("name", c.Name()).
 		Str("new_image", newImage.ShortID()).
 		Msg("Added container as scanned")
+}
+
+// AddUnchecked adds a monitored container whose image the session does not
+// check.
+//
+// The report leaves the container out unless a later phase gives it an
+// outcome, such as a restart with a container it depends on. The report never
+// lists it as scanned.
+//
+// Parameters:
+//   - c: Container to add.
+//   - params: Update parameters for monitor-only check.
+func (m Progress) AddUnchecked(log *zerolog.Logger, c *container.Container, params updateParams.Params) {
+	update := updateFromContainer(log, c, c.ImageID(), ScannedState, params)
+	update.unchecked = true
+	m.Add(log, update)
+	log.Debug().
+		Str("container_id", c.ID().ShortID()).
+		Str("name", c.Name()).
+		Msg("Added container as unchecked")
 }
 
 // StatusOf returns the status of the container with the given ID, or of the

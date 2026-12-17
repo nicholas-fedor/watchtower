@@ -764,6 +764,100 @@ func TestRun_ScheduledUpdate(t *testing.T) {
 	})
 }
 
+// TestRun_updateOnContainerStart verifies that the update-on-container-start
+// option makes continuous mode follow the containers the daemon starts and
+// check a new one soon after it starts, long before the next scheduled run.
+// The client mock fails the test if Watchtower's own container is checked,
+// because the session targets the new container alone.
+func TestRun_updateOnContainerStart(t *testing.T) {
+	current := currentWatchtower()
+	app := runFixtureContainer("a99", "/app", "2026-10-08T12:00:00Z", nil)
+
+	var (
+		// stream holds the stream of started containers once it is open.
+		stream atomic.Pointer[chan container.ContainerID]
+		// appExists reports whether the host has the new container yet.
+		appExists atomic.Bool
+		// checks counts the staleness checks of the new container.
+		checks atomic.Int32
+	)
+
+	// host returns the containers the host has.
+	host := func() []*container.Container {
+		if appExists.Load() {
+			return []*container.Container{current, app}
+		}
+
+		return []*container.Container{current}
+	}
+
+	mockClient := mockCmd.NewMockDockerClient(t)
+	mockClient.EXPECT().ListContainers(mock.Anything, withFilter).
+		RunAndReturn(func(context.Context, ...filters.Filter) ([]*container.Container, error) {
+			return host(), nil
+		})
+	mockClient.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil)
+	mockClient.EXPECT().ListLabeledContainers(mock.Anything, orchestratorLabelKey).Return(nil, nil)
+	mockClient.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).Return([]*container.Container{current}, nil)
+	mockClient.EXPECT().GetVersion().Return("1.47")
+	mockClient.EXPECT().WatchContainerStarts(mock.Anything).
+		RunAndReturn(func(ctx context.Context) (<-chan container.ContainerID, <-chan error) {
+			started := make(chan container.ContainerID)
+			ended := make(chan error, 1)
+
+			stream.Store(&started)
+
+			go func() {
+				<-ctx.Done()
+
+				ended <- ctx.Err()
+			}()
+
+			return started, ended
+		}).Once()
+	mockClient.EXPECT().ListContainerIDs(mock.Anything).
+		RunAndReturn(func(context.Context) ([]container.ContainerID, error) {
+			ids := make([]container.ContainerID, 0, len(host()))
+			for _, c := range host() {
+				ids = append(ids, c.ID())
+			}
+
+			return ids, nil
+		})
+	mockClient.EXPECT().GetContainer(mock.Anything, app.ID()).Return(app, nil)
+	mockClient.EXPECT().IsContainerStale(mock.Anything, app, mock.Anything, mock.Anything).
+		RunAndReturn(func(context.Context, *container.Container, updateConfig.Policy, *auth.Session) (bool, container.ImageID, string, error) {
+			checks.Add(1)
+
+			return false, app.ImageID(), "", nil
+		}).Maybe()
+
+	proc := newRunProcess(t, runTestState{client: mockClient, current: current, currentID: current.ID()})
+
+	cmd := newRunCommand(t, proc, "--update-on-container-start", "--schedule", "@every 1h")
+
+	synctest.Test(t, func(t *testing.T) {
+		cancel, done := runInBackground(t, proc, cmd)
+
+		// The first read of the host takes the containers that exist as known.
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		require.NotNil(t, stream.Load(), "the stream of started containers was not opened")
+		assert.Zero(t, checks.Load(), "a container that existed at startup was checked")
+
+		appExists.Store(true)
+
+		*stream.Load() <- app.ID()
+
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		assert.Equal(t, int32(1), checks.Load(), "the started container was not checked once")
+
+		cancel()
+		<-done
+	})
+}
+
 // TestRun_UpdatesAfterCleanup verifies that once startup has removed an older
 // Watchtower instance, continuous mode runs no update at startup and its first
 // scheduled run leaves Watchtower's own container alone. This instance is the

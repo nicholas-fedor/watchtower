@@ -83,6 +83,32 @@ Environment Variable: WATCHTOWER_UPDATE_ON_START
 !!! Note
     If used with [`run-once`](#run_once), a warning is logged and [`run-once`](#run_once) takes precedence.
 
+## Update on Container Start
+
+Updates each monitored container when it first starts, without waiting for the next scheduled run.
+A container counts as new when it didn't exist when Watchtower started and no update created it.
+
+```text
+            Argument: --update-on-container-start
+Environment Variable: WATCHTOWER_UPDATE_ON_CONTAINER_START
+                Type: Boolean
+             Default: false
+```
+
+Watchtower follows the Docker daemon's container events and runs one update session for the new containers.
+That session checks only those containers and runs its pre-check and post-check [lifecycle hooks](../../advanced-features/lifecycle-hooks/index.md) only in them.
+A container that depends on an updated container still restarts with it.
+
+!!! Note
+    - Watchtower waits until no further container has started for 10 seconds, for at most a minute. Containers started together, such as a Compose project, then share one session.
+    - Only a container's first start counts. Watchtower doesn't act when a container restarts or when one that existed at Watchtower's startup starts.
+    - Watchtower never updates its own containers this way.
+    - To leave one container out, set its `com.centurylinklabs.watchtower.update-on-container-start` label to `false`. The container still updates on the schedule and still restarts with a container it depends on. The label can't turn the option on for a container.
+    - Each session sends its notifications and counts as a scan in the [metrics](../../http-api/endpoints/metrics/index.md), as a scheduled run does.
+    - The option doesn't need [`http-api-periodic-polls`](#http_api_periodic_polls) when the HTTP API update endpoint is active.
+    - A socket proxy must allow the events endpoint. Without it, Watchtower looks for new containers once a minute.
+    - Watchtower logs a warning when the option is combined with [`run-once`](#run_once), where it has no effect.
+
 ## HTTP API Periodic Polls
 
 Enables periodic updates when the HTTP API update endpoint is active.

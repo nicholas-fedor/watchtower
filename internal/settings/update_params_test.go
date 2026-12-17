@@ -143,6 +143,7 @@ func TestUpdateParamsAssignsEveryField(t *testing.T) {
 
 	// Exhaustiveness: every exported field must be non-zero in this fixture
 	// (Filter is a func; RunOnce and SkipSelfUpdate come from overrides).
+	// Target is the exception, since each session chooses its own targets.
 	val := reflect.ValueOf(params)
 	typ := val.Type()
 
@@ -153,6 +154,8 @@ func TestUpdateParamsAssignsEveryField(t *testing.T) {
 		switch field.Name {
 		case "Filter":
 			assert.False(t, fv.IsNil(), "Filter must be assigned")
+		case "Target":
+			assert.True(t, fv.IsNil(), "Target must be left for the session to set")
 		default:
 			assert.False(t, fv.IsZero(), "field %s must be assigned by UpdateParams", field.Name)
 		}

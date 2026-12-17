@@ -8,4 +8,7 @@ type Schedule struct {
 	IntervalSeconds int
 	// UpdateOnStart runs an update check immediately on startup.
 	UpdateOnStart bool
+	// UpdateOnContainerStart updates each monitored container when it first
+	// starts, without waiting for the next scheduled run.
+	UpdateOnContainerStart bool
 }

@@ -278,8 +278,15 @@ func categorizeContainer(log *zerolog.Logger, report *Report, update *ContainerS
 		return
 	}
 
-	// Add non-skipped to scanned list.
-	report.scanned = append(report.scanned, update)
+	if update.unreported() {
+		return
+	}
+
+	// Add non-skipped to scanned list, unless the session left the
+	// container's image unchecked.
+	if !update.unchecked {
+		report.scanned = append(report.scanned, update)
+	}
 
 	log.Debug().
 		Str("container", update.containerName).

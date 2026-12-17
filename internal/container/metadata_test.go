@@ -544,6 +544,40 @@ func TestContainer_IsNoPull(t *testing.T) {
 	}
 }
 
+// TestContainer_AllowsUpdateOnStart verifies that only a false
+// update-on-container-start label opts a container out of updates on its
+// first start. An invalid value counts as unset.
+func TestContainer_AllowsUpdateOnStart(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// containerLabels holds the container's labels.
+		containerLabels map[string]string
+		want            bool
+	}{
+		{name: "label not set", containerLabels: map[string]string{}, want: true},
+		{name: "false", containerLabels: map[string]string{labels.UpdateOnContainerStart: "false"}, want: false},
+		{name: "true", containerLabels: map[string]string{labels.UpdateOnContainerStart: "true"}, want: true},
+		{name: "invalid value", containerLabels: map[string]string{labels.UpdateOnContainerStart: "never"}, want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := &Container{
+				containerInfo: &dockerContainer.InspectResponse{
+					Name:   "/test-container",
+					Config: &dockerContainer.Config{Labels: tt.containerLabels},
+				},
+			}
+
+			assert.Equal(t, tt.want, c.AllowsUpdateOnStart())
+		})
+	}
+}
+
 func TestContainer_Scope(t *testing.T) {
 	tests := []struct {
 		name  string
