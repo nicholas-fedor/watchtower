@@ -1063,3 +1063,59 @@ func TestInspectUnlisted(t *testing.T) {
 		assert.Empty(t, got)
 	})
 }
+
+// TestUpdate_warnsOnIgnoredScheduleLabel verifies that a session warns once
+// about a container whose schedule label has no effect because the
+// container-schedules option is off. Later sessions log it at debug. With the
+// option on, the label is in use, while a run-once session follows no
+// schedule either way.
+func TestUpdate_warnsOnIgnoredScheduleLabel(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		params updateParams.Params
+		// wantWarn is true when the first session warns.
+		wantWarn bool
+	}{
+		{name: "option off", params: updateParams.Params{}, wantWarn: true},
+		{name: "option on", params: updateParams.Params{ContainerSchedules: true}, wantWarn: false},
+		{name: "run-once", params: updateParams.Params{RunOnce: true}, wantWarn: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// The session warns about a problem once per process. A fresh ID
+			// keeps an earlier run from hiding this warning.
+			containers := []*container.Container{
+				skipTestContainer(containerfixture.RandomID(), "app", map[string]string{labels.Schedule: "0 0 4 * * *"}),
+				skipTestContainer(containerfixture.RandomID(), "db", map[string]string{labels.Schedule: ""}),
+				skipTestContainer(containerfixture.RandomID(), "cache", nil),
+			}
+
+			client := newMockClient(t)
+			client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return(containers, nil)
+			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+				Return(false, container.ImageID(""), "", nil)
+
+			session := func() []string {
+				log, buf := logcapture.NewJSON(zerolog.DebugLevel)
+
+				_, _, err := update(log, t.Context(), client, tt.params, ratelimit.New())
+				require.NoError(t, err)
+
+				return logcapture.Messages(t, buf.String(), "warn")
+			}
+
+			if tt.wantWarn {
+				assert.Equal(t, []string{logging.IgnoredScheduleLabel}, session())
+			} else {
+				assert.Empty(t, session())
+			}
+
+			assert.Empty(t, session(), "the label was warned about again")
+		})
+	}
+}

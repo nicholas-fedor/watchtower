@@ -144,6 +144,10 @@ var Templates = map[string]string{
     Invalid pre-update timeout{{with (index $e.Data "value")}} "{{.}}"{{end}} for {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}. Using the default of 1 minute
 {{- else if eq $msg "Invalid post-update timeout value, using default" -}}
     Invalid post-update timeout{{with (index $e.Data "value")}} "{{.}}"{{end}} for {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}. Using the default of 1 minute
+{{- else if eq $msg "Ignoring invalid schedule label" -}}
+    Ignoring the invalid schedule{{with (index $e.Data "value")}} "{{.}}"{{end}} of {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}
+{{- else if eq $msg "Ignoring schedule label. The container-schedules option is off" -}}
+    Ignoring the schedule{{with (index $e.Data "value")}} "{{.}}"{{end}} of {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}. The container-schedules option is off
 {{- else if eq $msg "Could not update container. Its configuration cannot be recreated" -}}
     Could not update {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}{{with (index $e.Data "error")}}: {{.}}{{end}}
 {{- else if eq $msg "Recovered orphaned Watchtower container" -}}

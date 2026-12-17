@@ -47,6 +47,13 @@ func Specs() []spec.FlagSpec {
 			EnvKeys: []string{"WATCHTOWER_UPDATE_ON_CONTAINER_START"},
 			Help:    "Update each monitored container when it first starts, without waiting for the next scheduled run",
 		},
+		{
+			Name:    "container-schedules",
+			Kind:    spec.KindBool,
+			Default: false,
+			EnvKeys: []string{"WATCHTOWER_CONTAINER_SCHEDULES"},
+			Help:    "Let a container's schedule label replace the schedule for that container",
+		},
 	}
 }
 

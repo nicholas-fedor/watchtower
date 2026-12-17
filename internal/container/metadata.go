@@ -17,6 +17,7 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
+	scheduleConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/schedule"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/settings/units"
 )
@@ -457,6 +458,35 @@ func (c *Container) IsNoPull(policy updateConfig.Policy) bool {
 func (c *Container) AllowsUpdateOnStart() bool {
 	// The label decides alone, since it can only opt a container out.
 	return c.getContainerOrGlobalBool(true, labels.UpdateOnContainerStart, true)
+}
+
+// Schedule returns the cron expression of the container's schedule label.
+//
+// An invalid expression counts as unset. The first read of one warns, while
+// later reads log it at debug.
+//
+// Returns:
+//   - string: The expression without the spaces and quotes around it. Empty
+//     when the label is unset, empty, or invalid.
+func (c *Container) Schedule() string {
+	value := scheduleConfig.Normalize(c.getLabelValueOrEmpty(labels.Schedule))
+	if value == "" {
+		return ""
+	}
+
+	_, err := scheduleConfig.Parse(value)
+	if err != nil {
+		c.Logger().WithLevel(invalidLabels.Level(string(c.ID()), labels.Schedule)).
+			Err(err).
+			Str("container", c.Name()).
+			Str("label", labels.Schedule).
+			Str("value", value).
+			Msg(logging.InvalidScheduleLabel)
+
+		return ""
+	}
+
+	return value
 }
 
 // IsChangelogEnabled reports whether the changelog notification line and the

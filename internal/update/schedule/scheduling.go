@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
-	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -16,6 +16,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/observability/metrics"
+	scheduleConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/schedule"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 )
 
@@ -132,24 +133,21 @@ func recoverPanics(log *zerolog.Logger) cron.JobWrapper {
 // Parameters:
 //   - ctx: Context that ends the wait for the lock.
 //   - lock: Update lock shared with every caller that starts updates.
-//   - scheduler: Cron scheduler that holds the update schedule.
+//   - entries: The cron entries of the update schedules in use.
 //   - deps: Schedule dependencies. Startup holds the message's fields.
 //     WriteStartupMessage writes it.
 //
 // Returns:
 //   - bool: True when another update held the lock and the message waited for
 //     it.
-func writeStartupMessage(ctx context.Context, lock *UpdateLock, scheduler *cron.Cron, deps ScheduleDeps) bool {
+func writeStartupMessage(ctx context.Context, lock *UpdateLock, entries *scheduleEntries, deps ScheduleDeps) bool {
 	waited := !lock.TryLock()
 	if waited && lock.Lock(ctx) != nil {
 		return waited
 	}
 	defer lock.Unlock()
 
-	var nextRun time.Time
-	if entries := scheduler.Entries(); len(entries) > 0 {
-		nextRun = entries[0].Schedule.Next(time.Now())
-	}
+	nextRun := entries.next()
 
 	// The update at startup is skipped after a wait, so the message does not
 	// announce it.
@@ -160,6 +158,7 @@ func writeStartupMessage(ctx context.Context, lock *UpdateLock, scheduler *cron.
 	startup := deps.Startup
 	startup.Sched = nextRun
 	startup.UpdateOnStart = &updateOnStart
+	startup.ContainerSchedules = deps.ContainerSchedules != nil
 	deps.WriteStartupMessage(ctx, startup)
 
 	return waited
@@ -188,9 +187,14 @@ type ScheduleDeps struct {
 	RunUpdate func(context.Context, filters.Filter, updateParams.Params) *metrics.Metric
 	// ScheduleSpec is the cron-formatted schedule string for periodic updates.
 	ScheduleSpec string
+	// ContainerSchedules reads the schedule labels of the monitored
+	// containers. A container with a valid label then follows it in place of
+	// ScheduleSpec. Nil leaves the labels out.
+	ContainerSchedules *ContainerSchedules
 	// Startup holds resolved values for startup messaging (no flag reads).
 	// Callers must set Filtering, Scope, Client, Notifier, and Version on Startup.
-	// RunUpgradesOnSchedule only applies Sched and UpdateOnStart at send time.
+	// RunUpgradesOnSchedule applies the next run, the update at startup, and
+	// the use of schedule labels at send time.
 	Startup logging.StartupParams
 	// BaseParams is the complete update policy snapshot for every scheduled tick.
 	// Must include Cleanup, MonitorOnly, UseComposeDependsOn, ReviveStopped, and
@@ -200,8 +204,296 @@ type ScheduleDeps struct {
 	UpdateOnStart bool
 	// ReplacedOlderInstance reports that startup cleanup removed another
 	// Watchtower instance in this process's scope. The scheduler then makes no
-	// update at startup. Its first scheduled run also skips self-updates.
+	// update at startup. Its first scheduled run that checks this process's
+	// own container also skips self-updates.
 	ReplacedOlderInstance bool
+}
+
+// scheduleEntries holds a cron entry for each update schedule in use and
+// tracks the scheduled runs that an update has yet to cover.
+//
+// The schedule configuration option keeps its entry for as long as the
+// scheduler runs. A schedule label that [ContainerSchedules] reads keeps one
+// while a monitored container has that label. The entries share one update,
+// which covers each schedule with a pending run. Schedules with a run at the
+// same moment get one update session between them.
+type scheduleEntries struct {
+	// cron calls update at each run of an entry's schedule.
+	cron *cron.Cron
+	// update is the scheduled update, shared by the entries.
+	update func()
+	// labels reads the schedule labels of the monitored containers. With
+	// nil, the containers all follow the schedule configuration option.
+	labels *ContainerSchedules
+	// filter selects the monitored containers.
+	filter filters.Filter
+	// log is the scheduler's logger.
+	log *zerolog.Logger
+	// entries holds the entry of each schedule in use, by expression.
+	entries map[string]scheduleEntry
+	// global is the expression of the schedule configuration option, or
+	// empty when the option has no value.
+	global string
+	// mu guards entries.
+	mu sync.Mutex
+}
+
+// scheduleEntry is the cron entry of one update schedule.
+type scheduleEntry struct {
+	// covered is the latest run of the schedule that an update covered.
+	covered time.Time
+	// id identifies the entry to the cron scheduler.
+	id cron.EntryID
+}
+
+// add gives a schedule its cron entry, unless it has one.
+//
+// Parameters:
+//   - spec: The schedule's cron expression.
+//
+// Returns:
+//   - error: Non-nil if spec is not a valid cron expression.
+func (e *scheduleEntries) add(spec string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if _, exists := e.entries[spec]; exists {
+		return nil
+	}
+
+	schedule, err := scheduleConfig.Parse(spec)
+	if err != nil {
+		return err //nolint:wrapcheck // Parse names the schedule in its error.
+	}
+
+	e.entries[spec] = scheduleEntry{
+		covered: time.Time{},
+		id:      e.cron.Schedule(schedule, cron.FuncJob(e.update)),
+	}
+
+	return nil
+}
+
+// followLabels reads the schedule labels of the monitored containers and
+// then reads them again after each change to the daemon's containers, until
+// ctx ends.
+//
+// It returns after the first read. It skips the reads without a reader of the
+// labels and when ctx has already ended.
+//
+// Parameters:
+//   - ctx: Context that ends the reads.
+//   - following: Counts the goroutine of the later reads, for the caller to
+//     wait for.
+func (e *scheduleEntries) followLabels(ctx context.Context, following *sync.WaitGroup) {
+	if e.labels == nil || ctx.Err() != nil {
+		return
+	}
+
+	read := func(ctx context.Context) bool {
+		_, read := e.discover(ctx)
+
+		return read
+	}
+
+	// A failed first read repeats like a read after a change.
+	if !read(ctx) {
+		e.labels.changes.trigger()
+	}
+
+	following.Go(func() { e.labels.changes.run(ctx, read) })
+}
+
+// discover reads the schedule labels of the monitored containers and gives
+// each new schedule its cron entry.
+//
+// It leaves existing entries in place, which makes it safe without the update
+// lock. A container that an update is replacing can be missing from this read
+// while its schedule is still in use.
+//
+// Parameters:
+//   - ctx: Context of the read.
+//
+// Returns:
+//   - map[string]struct{}: The cron expressions found in the labels.
+//   - bool: False when the read of the containers failed.
+func (e *scheduleEntries) discover(ctx context.Context) (map[string]struct{}, bool) {
+	inUse, err := e.labels.inUse(ctx, e.filter)
+	if err != nil {
+		e.log.Debug().Err(err).Msg("Could not read the schedule labels of the monitored containers")
+
+		return nil, false
+	}
+
+	for spec := range inUse {
+		err = e.add(spec)
+		if err != nil {
+			e.log.Debug().Err(err).Msg("Could not add the schedule of a container")
+		}
+	}
+
+	return inUse, true
+}
+
+// claim returns the schedules with a run that an update has yet to cover and
+// records those runs as covered.
+//
+// Returns:
+//   - map[string]struct{}: The cron expressions of those schedules.
+func (e *scheduleEntries) claim() map[string]struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	// Cron records the run of each schedule with a run at this moment before
+	// it answers. The first update to ask then claims those runs together.
+	latest := make(map[cron.EntryID]time.Time)
+	for _, entry := range e.cron.Entries() {
+		latest[entry.ID] = entry.Prev
+	}
+
+	pending := make(map[string]struct{})
+
+	for spec, entry := range e.entries {
+		if run := latest[entry.id]; run.After(entry.covered) {
+			pending[spec] = struct{}{}
+			entry.covered = run
+			e.entries[spec] = entry
+		}
+	}
+
+	return pending
+}
+
+// target returns the selector of the containers that follow the schedules
+// with a pending run. The caller holds the update lock.
+//
+// With schedule labels in use, it first reads them again and removes the
+// entry of a label's schedule once the monitored containers have dropped
+// that label. This read alone removes entries, because the caller's update
+// lock keeps any update from replacing a container during it.
+//
+// Parameters:
+//   - ctx: Context of the read.
+//   - pending: The cron expressions of the schedules with a pending run.
+//
+// Returns:
+//   - func(*container.Container) bool: The selector. Nil selects every
+//     monitored container.
+//   - bool: False when the monitored containers have dropped every pending
+//     schedule, which makes the update pointless.
+func (e *scheduleEntries) target(
+	ctx context.Context,
+	pending map[string]struct{},
+) (func(*container.Container) bool, bool) {
+	if e.labels == nil {
+		return nil, true
+	}
+
+	// A failed read leaves the entries as they are. The update that follows
+	// reports a daemon that does not answer.
+	inUse, read := e.discover(ctx)
+	if read && !e.prune(inUse, pending) {
+		return nil, false
+	}
+
+	return func(c *container.Container) bool {
+		spec := c.Schedule()
+		if spec == "" {
+			spec = e.global
+		}
+
+		_, follows := pending[spec]
+
+		return follows
+	}, true
+}
+
+// checks reports whether an update checks one container.
+//
+// Parameters:
+//   - ctx: Context of the read.
+//   - target: The update's selector. Nil selects every monitored container.
+//   - containerID: The container's ID. Empty when it is unknown.
+//
+// Returns:
+//   - bool: True when the selector selects the container. Also true when the
+//     container is unknown or cannot be read.
+func (e *scheduleEntries) checks(
+	ctx context.Context,
+	target func(*container.Container) bool,
+	containerID container.ContainerID,
+) bool {
+	if target == nil || containerID == "" {
+		return true
+	}
+
+	c, err := e.labels.client.GetContainer(ctx, containerID)
+	if err != nil {
+		e.log.Debug().Err(err).Msg("Could not read the schedule label of Watchtower's own container")
+
+		return true
+	}
+
+	return target(c)
+}
+
+// prune removes the entry of each label's schedule that is no longer in use.
+// The schedule configuration option keeps its entry.
+//
+// Parameters:
+//   - inUse: The cron expressions found in the labels.
+//   - pending: The cron expressions of the schedules with a pending run.
+//
+// Returns:
+//   - bool: True when a pending schedule still has its entry.
+func (e *scheduleEntries) prune(inUse, pending map[string]struct{}) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	for spec, entry := range e.entries {
+		if _, used := inUse[spec]; used || spec == e.global {
+			continue
+		}
+
+		e.cron.Remove(entry.id)
+		delete(e.entries, spec)
+	}
+
+	for spec := range pending {
+		if _, kept := e.entries[spec]; kept {
+			return true
+		}
+	}
+
+	return false
+}
+
+// next returns the time of the earliest coming scheduled run.
+//
+// Returns:
+//   - time.Time: The time. Zero when the schedules in use have no coming
+//     run.
+func (e *scheduleEntries) next() time.Time {
+	var earliest time.Time
+
+	for _, entry := range e.cron.Entries() {
+		// An entry has no next run until the cron scheduler starts.
+		next := entry.Next
+		if next.IsZero() {
+			next = entry.Schedule.Next(time.Now())
+		}
+
+		// A schedule without a possible date, such as February 30, never runs.
+		if next.IsZero() {
+			continue
+		}
+
+		if earliest.IsZero() || next.Before(earliest) {
+			earliest = next
+		}
+	}
+
+	return earliest
 }
 
 // updatesOnStart reports whether the scheduler makes an update at startup.
@@ -275,6 +567,11 @@ func (d ScheduleDeps) update(ctx context.Context, skipSelfUpdate bool, target fu
 // [ScheduleDeps.ReplacedOlderInstance] describes how replacing an older
 // instance changes startup and the first scheduled run.
 //
+// With [ScheduleDeps.ContainerSchedules] set, it also follows the schedule
+// labels of the monitored containers. A scheduled update then checks the
+// containers that follow the schedule it runs for and leaves the rest
+// unchecked. Schedules with a run at the same moment share one update.
+//
 // Parameters:
 //   - ctx: The context controlling the scheduler's lifecycle. Canceling it, for example on SIGINT or SIGTERM, shuts
 //     the scheduler down.
@@ -291,33 +588,78 @@ func RunUpgradesOnSchedule(ctx context.Context, deps ScheduleDeps) error {
 		lock = NewUpdateLock()
 	}
 
-	// Create a new cron scheduler for managing periodic updates.
-	// Configured with optional seconds, skip overlapping runs, and panic recovery.
-	scheduler := cron.New(
-		cron.WithParser(
-			cron.NewParser(
-				cron.SecondOptional|cron.Minute|cron.Hour|cron.Dom|cron.Month|cron.Dow|cron.Descriptor,
-			),
-		),
-		cron.WithChain(
+	// The cron scheduler skips a schedule's run while its previous one is
+	// still going and recovers a run that panics.
+	entries := &scheduleEntries{
+		cron: cron.New(cron.WithChain(
 			skipIfStillRunning(log),
 			recoverPanics(log),
-		),
-	)
+		)),
+		update:  nil,
+		labels:  deps.ContainerSchedules,
+		filter:  deps.filter(),
+		log:     log,
+		entries: make(map[string]scheduleEntry),
+		global:  scheduleConfig.Normalize(deps.ScheduleSpec),
+		mu:      sync.Mutex{},
+	}
 
-	// Define the update function to be used both for scheduled runs and immediate execution.
-	// skipWatchtowerSelfUpdate: whether to skip updating the Watchtower container itself
-	// blocking: whether to wait for the lock (true for scheduled runs, false for immediate runs)
-	updateFunc := func(skipWatchtowerSelfUpdate, blocking bool) {
-		// Acquire the update lock: blocking waits until shutdown, non-blocking returns if unavailable
-		if blocking {
-			err := lock.Lock(ctx)
-			if err != nil {
-				log.Debug().Err(err).Msg("Update skipped: shutting down while waiting for the update lock")
+	logNextRun := func() {
+		// A scheduler that is shutting down has no next run to announce.
+		if ctx.Err() != nil {
+			return
+		}
 
-				return
-			}
-		} else if !lock.TryLock() {
+		if nextRun := entries.next(); !nextRun.IsZero() {
+			log.Debug().Msg("Scheduled next run: " + nextRun.String())
+		}
+	}
+
+	// A process that replaced an older instance does not update itself again
+	// during its first scheduled run that checks its own container.
+	var ranOnce atomic.Bool
+
+	// The scheduled update waits for an update that holds the lock, until
+	// shutdown.
+	entries.update = func() {
+		err := lock.Lock(ctx)
+		if err != nil {
+			log.Debug().Err(err).Msg("Update skipped: shutting down while waiting for the update lock")
+
+			return
+		}
+
+		defer lock.Unlock()
+
+		// An update for another schedule has already covered this run. That
+		// happens when two schedules run at the same moment and when this
+		// update waited for the lock.
+		pending := entries.claim()
+		if len(pending) == 0 {
+			return
+		}
+
+		target, needed := entries.target(ctx, pending)
+		if !needed {
+			log.Debug().Msg("Update skipped: no monitored container follows the schedule any longer")
+
+			return
+		}
+
+		skipWatchtowerSelfUpdate := deps.ReplacedOlderInstance && !ranOnce.Load() &&
+			entries.checks(ctx, target, deps.BaseParams.CurrentContainerID)
+		if skipWatchtowerSelfUpdate {
+			ranOnce.Store(true)
+			log.Debug().Msg("Skipping Watchtower self-update on first scheduled run due to cleanup")
+		}
+
+		deps.update(ctx, skipWatchtowerSelfUpdate, target)
+		logNextRun()
+	}
+
+	// The update at startup checks every container, whatever its schedule.
+	startupUpdate := func() {
+		if !lock.TryLock() {
 			log.Debug().Msg("Update skipped: another update is currently running")
 			metrics.Default().RegisterSkippedScan()
 
@@ -326,51 +668,30 @@ func RunUpgradesOnSchedule(ctx context.Context, deps ScheduleDeps) error {
 
 		defer lock.Unlock()
 
-		deps.update(ctx, skipWatchtowerSelfUpdate, nil)
-
-		// A scheduler that is shutting down has no next run to announce.
-		if ctx.Err() != nil {
-			return
-		}
-
-		nextRuns := scheduler.Entries()
-		if len(nextRuns) > 0 {
-			log.Debug().Msg("Scheduled next run: " + nextRuns[0].Schedule.Next(time.Now()).String())
-		}
+		deps.update(ctx, false, nil)
+		logNextRun()
 	}
 
-	// A process that replaced an older instance does not update itself again
-	// during its first scheduled run.
-	var ranOnce atomic.Bool
-
-	scheduledUpdateFunc := func() {
-		skipWatchtowerSelfUpdate := deps.ReplacedOlderInstance && !ranOnce.Swap(true)
-		if skipWatchtowerSelfUpdate {
-			log.Debug().Msg("Skipping Watchtower self-update on first scheduled run due to cleanup")
-		}
-
-		updateFunc(skipWatchtowerSelfUpdate, true)
-	}
-
-	// Add the update function to the cron schedule, handling concurrency and metrics.
-	scheduleSpec := strings.Trim(deps.ScheduleSpec, `"'`)
-	if scheduleSpec != "" {
-		_, err := scheduler.AddFunc(
-			scheduleSpec,
-			scheduledUpdateFunc,
-		)
+	if entries.global != "" {
+		err := entries.add(entries.global)
 		if err != nil {
 			// The process ends on this error. An update that the HTTP API or
 			// a container's start began finishes first, as at shutdown.
 			waitForRunningUpdate(log, context.WithoutCancel(ctx), lock)
 
-			return fmt.Errorf("invalid schedule %q: %w", scheduleSpec, err)
+			return err
 		}
 	}
 
+	// The scheduler reads the labels before the startup message, which
+	// announces the next run.
+	var following sync.WaitGroup
+
+	entries.followLabels(ctx, &following)
+
 	waitedForUpdate := false
 	if deps.WriteStartupMessage != nil {
-		waitedForUpdate = writeStartupMessage(ctx, lock, scheduler, deps)
+		waitedForUpdate = writeStartupMessage(ctx, lock, entries, deps)
 	}
 
 	if deps.UpdateOnStart && !deps.updatesOnStart() {
@@ -387,14 +708,14 @@ func RunUpgradesOnSchedule(ctx context.Context, deps ScheduleDeps) error {
 			log.Debug().Msg("Update skipped: another update was running at startup")
 			metrics.Default().RegisterSkippedScan()
 		} else {
-			updateFunc(false, false)
+			startupUpdate()
 		}
 	}
 
-	// Start the scheduler to begin periodic execution if scheduling is enabled.
-	// Only start if a schedule spec was provided (empty string means no scheduling).
-	if scheduleSpec != "" {
-		scheduler.Start()
+	// Without a schedule and without labels that can add one, the scheduler
+	// has no run to wait for.
+	if entries.global != "" || entries.labels != nil {
+		entries.cron.Start()
 	}
 
 	// Wait for cancellation. The caller's context carries shutdown signals.
@@ -402,7 +723,8 @@ func RunUpgradesOnSchedule(ctx context.Context, deps ScheduleDeps) error {
 	log.Debug().Msg("Context canceled, stopping scheduler...")
 
 	// Stop the scheduler and wait for any running update to complete.
-	scheduler.Stop()
+	entries.cron.Stop()
+	following.Wait()
 	log.Debug().Msg("Waiting for running update to be finished...")
 
 	// Original ctx is often already canceled at shutdown. Detach cancel and

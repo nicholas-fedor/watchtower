@@ -52,6 +52,15 @@ type Container struct {
 	Stale bool
 }
 
+// Change is a change to a container that the Docker daemon reported.
+type Change struct {
+	// ID is the ID of the container.
+	ID ContainerID
+	// Started is true when the container started and false for every other
+	// change.
+	Started bool
+}
+
 // Constants for container operations.
 const (
 	// watchtowerOldPrefix starts the name a self-update gives the Watchtower

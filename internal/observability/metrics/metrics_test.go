@@ -503,8 +503,8 @@ func TestNewWithRegistry(t *testing.T) {
 				t.Fatalf("Failed to gather metrics: %v", err)
 			}
 
-			if len(metricFamilies) != 14 {
-				t.Errorf("Expected 14 metric families registered, got %d", len(metricFamilies))
+			if len(metricFamilies) != 18 {
+				t.Errorf("Expected 18 metric families registered, got %d", len(metricFamilies))
 			}
 
 			expectedNames := map[string]bool{
@@ -513,6 +513,10 @@ func TestNewWithRegistry(t *testing.T) {
 				"watchtower_containers_failed":               true,
 				"watchtower_containers_restarted":            true,
 				"watchtower_containers_skipped":              true,
+				"watchtower_containers_scanned_total":        true,
+				"watchtower_containers_updated_total":        true,
+				"watchtower_containers_failed_total":         true,
+				"watchtower_containers_skipped_total":        true,
 				"watchtower_containers_restarted_total":      true,
 				"watchtower_scans_total":                     true,
 				"watchtower_scans_skipped_total":             true,
@@ -849,6 +853,14 @@ func TestMetrics_HandleUpdate(t *testing.T) {
 					NewGauge(prometheus.GaugeOpts{Name: "test_restarted"}),
 				skipped: promauto.With(reg).
 					NewGauge(prometheus.GaugeOpts{Name: "test_skipped"}),
+				scannedTotal: promauto.With(reg).
+					NewCounter(prometheus.CounterOpts{Name: "test_scanned_total"}),
+				updatedTotal: promauto.With(reg).
+					NewCounter(prometheus.CounterOpts{Name: "test_updated_total"}),
+				failedTotal: promauto.With(reg).
+					NewCounter(prometheus.CounterOpts{Name: "test_failed_total"}),
+				skippedTotal: promauto.With(reg).
+					NewCounter(prometheus.CounterOpts{Name: "test_skipped_total"}),
 				restartedTotal: promauto.With(reg).
 					NewCounter(prometheus.CounterOpts{Name: "test_restarted_total"}),
 				total: promauto.With(reg).
@@ -995,6 +1007,14 @@ func TestMetrics_HandleUpdate_ContextCancellation(t *testing.T) {
 					NewGauge(prometheus.GaugeOpts{Name: "test_restarted_ctx"}),
 				skipped: promauto.With(reg).
 					NewGauge(prometheus.GaugeOpts{Name: "test_skipped_ctx"}),
+				scannedTotal: promauto.With(reg).
+					NewCounter(prometheus.CounterOpts{Name: "test_scanned_total_ctx"}),
+				updatedTotal: promauto.With(reg).
+					NewCounter(prometheus.CounterOpts{Name: "test_updated_total_ctx"}),
+				failedTotal: promauto.With(reg).
+					NewCounter(prometheus.CounterOpts{Name: "test_failed_total_ctx"}),
+				skippedTotal: promauto.With(reg).
+					NewCounter(prometheus.CounterOpts{Name: "test_skipped_total_ctx"}),
 				restartedTotal: promauto.With(reg).
 					NewCounter(prometheus.CounterOpts{Name: "test_restarted_total_ctx"}),
 				total: promauto.With(reg).
@@ -1160,6 +1180,33 @@ func TestMetrics_FailedScans(t *testing.T) {
 		require.Len(t, history, 2)
 		assert.False(t, history[0].ScanFailed)
 		assert.True(t, history[1].ScanFailed)
+	})
+}
+
+// TestMetrics_ContainerTotals verifies that the container counters add up the
+// outcomes of each scan, while the gauges show the last scan alone. The
+// counters still show an earlier failure after a scan that checked other
+// containers.
+func TestMetrics_ContainerTotals(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, err := NewWithRegistry(prometheus.NewRegistry())
+		require.NoError(t, err)
+
+		defer m.Shutdown()
+
+		m.Register(&Metric{Scanned: 4, Updated: 1, Failed: 1, Skipped: 2, Restarted: 1})
+		m.Register(&Metric{Scanned: 1, Updated: 1})
+		synctest.Wait()
+
+		assert.InDelta(t, 5, collectorValue(t, m.scannedTotal), 0)
+		assert.InDelta(t, 2, collectorValue(t, m.updatedTotal), 0)
+		assert.InDelta(t, 1, collectorValue(t, m.failedTotal), 0)
+		assert.InDelta(t, 2, collectorValue(t, m.skippedTotal), 0)
+		assert.InDelta(t, 1, collectorValue(t, m.restartedTotal), 0)
+
+		assert.InDelta(t, 1, collectorValue(t, m.scanned), 0)
+		assert.InDelta(t, 0, collectorValue(t, m.failed), 0)
+		assert.InDelta(t, 0, collectorValue(t, m.skipped), 0)
 	})
 }
 

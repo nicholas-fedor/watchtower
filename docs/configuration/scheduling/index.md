@@ -56,7 +56,7 @@ Environment Variable: WATCHTOWER_RUN_ONCE
 
 ## Time Zone
 
-Sets the time zone for Watchtower's logs and the `--schedule` flag's cron expressions.
+Sets the time zone for Watchtower's logs and for the cron expressions of the `--schedule` flag and of [schedule labels](#container_schedules).
 
 ```text
             Argument: None
@@ -108,6 +108,51 @@ A container that depends on an updated container still restarts with it.
     - The option doesn't need [`http-api-periodic-polls`](#http_api_periodic_polls) when the HTTP API update endpoint is active.
     - A socket proxy must allow the events endpoint. Without it, Watchtower looks for new containers once a minute.
     - Watchtower logs a warning when the option is combined with [`run-once`](#run_once), where it has no effect.
+
+## Container Schedules
+
+Lets a container follow a schedule of its own in place of the [`schedule`](#schedule) or the [`interval`](#interval).
+The container's `com.centurylinklabs.watchtower.schedule` label holds that schedule, in any form the [`schedule`](#schedule) configuration option accepts.
+
+```text
+            Argument: --container-schedules
+Environment Variable: WATCHTOWER_CONTAINER_SCHEDULES
+                Type: Boolean
+             Default: false
+```
+
+This example turns the option on and checks `app` for a new image every Saturday at 4 AM, while the other containers keep the schedule Watchtower runs with:
+
+```yaml
+services:
+  watchtower:
+    image: nickfedor/watchtower
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      WATCHTOWER_CONTAINER_SCHEDULES: "true"
+  app:
+    image: example/app
+    labels:
+      com.centurylinklabs.watchtower.schedule: "0 0 4 * * 6"
+```
+
+A scheduled run checks only the containers that follow the schedule it runs for and runs its pre-check and post-check [lifecycle hooks](../../advanced-features/lifecycle-hooks/index.md) only in them.
+The run still takes all monitored containers into account.
+That lets a container restart with a container it depends on, even when the two follow different schedules.
+
+!!! Note
+    - Schedules with a run at the same moment share that run. A run that comes while another update is in progress waits for it.
+    - Watchtower reads the label of a new or recreated container about 10 seconds after the Docker daemon reports it. A socket proxy must allow the events endpoint. Without it, Watchtower reads the labels once a minute.
+    - An `@every` interval in a label counts from the moment Watchtower first finds a container with it. It starts over when Watchtower restarts and when a container has the label again after a run found none with it.
+    - To update the labeled containers alone, pass `--schedule ""` on the command line. An empty `WATCHTOWER_SCHEDULE` environment variable counts as unset, which leaves the default [`interval`](#interval).
+    - The [`update-on-start`](#update_on_start) run, the [`update-on-container-start`](#update_on_container_start) runs and the HTTP API [`update`](../../http-api/endpoints/update/index.md) endpoint check their containers whatever their schedule.
+    - Containers that depend on each other are best given the same schedule. Otherwise the dependent container restarts when its dependency updates and again at its own update.
+    - Each run sends its notifications, which means frequent reports for a frequent schedule. The [`notification-report-skip-unchanged`](../notifications/index.md#notification_report_skip_unchanged) configuration option skips the report of a run in which nothing happened.
+    - Each run counts as a scan in the [metrics](../../http-api/endpoints/metrics/index.md). The gauges there describe the last run alone, so use the `_total` counters to follow containers across schedules.
+    - An empty label counts as unset. Watchtower ignores a label that is no cron expression and logs a warning about it.
+    - Without this option, Watchtower logs a warning about a container that has the label and ignores it.
+    - The label has no effect with [`run-once`](#run_once) or while the HTTP API update endpoint is active without [`http-api-periodic-polls`](#http_api_periodic_polls).
 
 ## HTTP API Periodic Polls
 

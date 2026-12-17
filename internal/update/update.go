@@ -20,6 +20,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	"github.com/nicholas-fedor/watchtower/internal/container/hooks"
 	containerImage "github.com/nicholas-fedor/watchtower/internal/container/image"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
 	"github.com/nicholas-fedor/watchtower/internal/container/provenance"
 	"github.com/nicholas-fedor/watchtower/internal/git"
@@ -27,6 +28,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
+	scheduleConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/schedule"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/update/changelog"
 	"github.com/nicholas-fedor/watchtower/internal/update/cleanup"
@@ -277,6 +279,8 @@ func update(
 		}
 	}
 
+	reportIgnoredSchedules(log, config, filteredContainers)
+
 	// Run the pre-check lifecycle hooks just before the containers are
 	// checked. A session that ends earlier runs neither these hooks nor the
 	// post-checks.
@@ -373,6 +377,39 @@ func update(
 
 	// Return the final report summarizing the session and the cleanup image infos.
 	return progress.Report(log), cleanupImageInfos, nil
+}
+
+// reportIgnoredSchedules warns about each monitored container whose schedule
+// label has no effect because the container-schedules configuration option is
+// off. It warns about a container once and logs it at debug after that.
+//
+// A run-once session skips the report, because run-once ignores schedules
+// whether the option is on or off.
+//
+// Parameters:
+//   - log: Process logger.
+//   - config: Session parameters.
+//   - monitored: The monitored containers.
+func reportIgnoredSchedules(log *zerolog.Logger, config updateParams.Params, monitored []*container.Container) {
+	if config.ContainerSchedules || config.RunOnce {
+		return
+	}
+
+	for _, c := range monitored {
+		// An empty label counts as unset, as it does with the option on.
+		value, _ := c.GetLabel(labels.Schedule)
+
+		schedule := scheduleConfig.Normalize(value)
+		if schedule == "" {
+			continue
+		}
+
+		log.WithLevel(scanProblems.Level("ignored schedule", string(c.ID()))).
+			Str("container", c.Name()).
+			Str("label", labels.Schedule).
+			Str("value", schedule).
+			Msg(logging.IgnoredScheduleLabel)
+	}
 }
 
 // postCheckFilter returns the filter that selects the containers for the

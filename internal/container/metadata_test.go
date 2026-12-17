@@ -578,6 +578,49 @@ func TestContainer_AllowsUpdateOnStart(t *testing.T) {
 	}
 }
 
+// TestContainer_Schedule verifies that Schedule returns the label's cron
+// expression without the spaces and quotes around it and that an empty or
+// invalid expression counts as unset.
+func TestContainer_Schedule(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// containerLabels holds the container's labels.
+		containerLabels map[string]string
+		want            string
+	}{
+		{name: "label not set", containerLabels: map[string]string{}, want: ""},
+		{name: "six fields", containerLabels: map[string]string{labels.Schedule: "0 0 4 * * *"}, want: "0 0 4 * * *"},
+		{name: "five fields", containerLabels: map[string]string{labels.Schedule: "0 4 * * 1"}, want: "0 4 * * 1"},
+		{name: "descriptor", containerLabels: map[string]string{labels.Schedule: "@every 6h"}, want: "@every 6h"},
+		{
+			// Compose keeps the quotes of a label written in list form.
+			name:            "quotes and spaces around it",
+			containerLabels: map[string]string{labels.Schedule: ` "0 0 4 * * *" `},
+			want:            "0 0 4 * * *",
+		},
+		{name: "empty", containerLabels: map[string]string{labels.Schedule: ""}, want: ""},
+		{name: "only quotes", containerLabels: map[string]string{labels.Schedule: `""`}, want: ""},
+		{name: "not a cron expression", containerLabels: map[string]string{labels.Schedule: "every day"}, want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := &Container{
+				containerInfo: &dockerContainer.InspectResponse{
+					Name:   "/test-container",
+					Config: &dockerContainer.Config{Labels: tt.containerLabels},
+				},
+			}
+
+			assert.Equal(t, tt.want, c.Schedule())
+		})
+	}
+}
+
 func TestContainer_Scope(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -1369,6 +1412,12 @@ func TestContainer_InvalidLabelsWarnOnce(t *testing.T) {
 			labels:  map[string]string{labels.CooldownDelay: "soon"},
 			message: "Failed to parse cooldown-delay label, using global value",
 			read:    func(c *Container) { c.CooldownDelay(updateConfig.Policy{}) },
+		},
+		{
+			name:    "schedule",
+			labels:  map[string]string{labels.Schedule: "every day"},
+			message: "Ignoring invalid schedule label",
+			read:    func(c *Container) { c.Schedule() },
 		},
 		{
 			name:    "boolean label",

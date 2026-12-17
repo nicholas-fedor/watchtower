@@ -19,8 +19,8 @@ var errStreamEnded = errors.New("stream ended")
 
 // stream is one stream the fake client opened.
 type stream struct {
-	// started carries the container IDs the test reports as started.
-	started chan container.ContainerID
+	// changes carries the changes the test reports.
+	changes chan container.Change
 	// ended carries the error the test ends the stream with.
 	ended chan error
 }
@@ -35,20 +35,20 @@ type fakeClient struct {
 	openedAt []time.Time
 }
 
-// WatchContainerStarts records the call and hands a new stream to the test.
-func (f *fakeClient) WatchContainerStarts(ctx context.Context) (<-chan container.ContainerID, <-chan error) {
+// WatchContainerChanges records the call and hands a new stream to the test.
+func (f *fakeClient) WatchContainerChanges(ctx context.Context) (<-chan container.Change, <-chan error) {
 	f.mu.Lock()
 	f.openedAt = append(f.openedAt, time.Now())
 	f.mu.Unlock()
 
-	s := stream{started: make(chan container.ContainerID), ended: make(chan error, 1)}
+	s := stream{changes: make(chan container.Change), ended: make(chan error, 1)}
 
 	select {
 	case f.opened <- s:
 	case <-ctx.Done():
 	}
 
-	return s.started, s.ended
+	return s.changes, s.ended
 }
 
 // gaps returns the wait between each two consecutive calls.
@@ -68,16 +68,22 @@ func (f *fakeClient) gaps() []time.Duration {
 type recorder struct {
 	// mu guards calls.
 	mu sync.Mutex
-	// calls holds "resync" for each resync and the container ID for each start.
+	// calls holds "resync" for each resync and the container ID for each
+	// change, with "started " before the ID of a start.
 	calls []string
 }
 
-// ContainerStarted records the container ID.
-func (r *recorder) ContainerStarted(id container.ContainerID) {
+// ContainerChanged records the change.
+func (r *recorder) ContainerChanged(change container.Change) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	r.calls = append(r.calls, string(id))
+	call := string(change.ID)
+	if change.Started {
+		call = "started " + call
+	}
+
+	r.calls = append(r.calls, call)
 }
 
 // Resync records the resync.
@@ -97,7 +103,7 @@ func (r *recorder) recorded() []string {
 }
 
 // TestRun_tellsEverySubscriber verifies that each subscriber is told to resync
-// when a stream opens and then about each container the stream reports, in
+// when a stream opens and then about each change the stream reports, in
 // order.
 func TestRun_tellsEverySubscriber(t *testing.T) {
 	t.Parallel()
@@ -110,9 +116,9 @@ func TestRun_tellsEverySubscriber(t *testing.T) {
 		go Run(new(zerolog.Nop()), ctx, client, first, second)
 
 		s := <-client.opened
-		s.started <- "app"
+		s.changes <- container.Change{ID: "app", Started: true}
 
-		s.started <- "db"
+		s.changes <- container.Change{ID: "db", Started: false}
 
 		synctest.Wait()
 		cancel()
@@ -121,7 +127,7 @@ func TestRun_tellsEverySubscriber(t *testing.T) {
 
 		synctest.Wait()
 
-		want := []string{"resync", "app", "db"}
+		want := []string{"resync", "started app", "db"}
 		assert.Equal(t, want, first.recorded())
 		assert.Equal(t, want, second.recorded())
 	})

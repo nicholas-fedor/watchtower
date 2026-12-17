@@ -510,6 +510,7 @@ func TestLoadSchedule(t *testing.T) {
 		"--schedule", "0 0 * * *",
 		"--update-on-start",
 		"--update-on-container-start",
+		"--container-schedules",
 	)
 
 	got := loadSchedule(values)
@@ -517,6 +518,7 @@ func TestLoadSchedule(t *testing.T) {
 	assert.Equal(t, "0 0 * * *", got.Spec)
 	assert.True(t, got.UpdateOnStart)
 	assert.True(t, got.UpdateOnContainerStart)
+	assert.True(t, got.ContainerSchedules)
 }
 
 func TestLoadMode(t *testing.T) {
@@ -1025,6 +1027,18 @@ func TestValidate(t *testing.T) {
 		{
 			name: "update-on-container-start alone",
 			cfg:  Config{Schedule: schedule.Schedule{UpdateOnContainerStart: true}},
+		},
+		{
+			name: "container-schedules with run-once warns",
+			cfg: Config{
+				Schedule: schedule.Schedule{ContainerSchedules: true},
+				Mode:     mode.Mode{RunOnce: true},
+			},
+			warns: []string{"Container-schedules has no effect with run-once"},
+		},
+		{
+			name: "container-schedules alone",
+			cfg:  Config{Schedule: schedule.Schedule{ContainerSchedules: true}},
 		},
 	}
 

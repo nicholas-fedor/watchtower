@@ -174,6 +174,8 @@ type ScheduleInfo struct {
 	HTTPAPIUpdate bool
 	// HTTPAPIPeriodicPolls is true when scheduled polls run with the HTTP API.
 	HTTPAPIPeriodicPolls bool
+	// ContainerSchedules is true when containers follow their schedule labels.
+	ContainerSchedules bool
 }
 
 // logScheduleInfo logs information about the scheduling or run mode configuration.
@@ -231,8 +233,18 @@ func logScheduleInfo(log *zerolog.Logger, info ScheduleInfo) {
 		)
 	}
 
-	// Default periodic updates are enabled.
-	if !updateOnStartVal && !info.HTTPAPIUpdate && info.Sched.IsZero() {
-		log.Info().Msg("Periodic updates are enabled with default schedule")
+	if updateOnStartVal || info.HTTPAPIUpdate || !info.Sched.IsZero() {
+		return
 	}
+
+	// Watchtower runs without a schedule of its own here and waits for a
+	// monitored container with a schedule label.
+	if info.ContainerSchedules {
+		log.Info().Msg("Container schedules enabled: Waiting for a container with a schedule label")
+
+		return
+	}
+
+	// Default periodic updates are enabled.
+	log.Info().Msg("Periodic updates are enabled with default schedule")
 }

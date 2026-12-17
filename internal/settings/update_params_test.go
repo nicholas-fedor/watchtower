@@ -19,6 +19,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/lifecycle"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/mode"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
+	"github.com/nicholas-fedor/watchtower/internal/settings/config/schedule"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 )
 
@@ -37,6 +38,9 @@ func TestUpdateParamsAssignsEveryField(t *testing.T) {
 		},
 		Mode: mode.Mode{
 			RunOnce: false,
+		},
+		Schedule: schedule.Schedule{
+			ContainerSchedules: true,
 		},
 		Update: update.Update{
 			Cleanup:             true,
@@ -139,6 +143,7 @@ func TestUpdateParamsAssignsEveryField(t *testing.T) {
 	assert.Equal(t, cfg.Registry, params.Registry)
 	assert.Equal(t, cfg.Docker, params.Docker)
 	assert.True(t, params.GitComposeStash)
+	assert.True(t, params.ContainerSchedules)
 	assert.Equal(t, "/compose/demo", params.ComposeProjects["demo"])
 
 	// Exhaustiveness: every exported field must be non-zero in this fixture

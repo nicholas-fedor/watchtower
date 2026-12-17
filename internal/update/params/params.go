@@ -42,6 +42,7 @@ type Params struct {
 	EphemeralSelfUpdate bool                            // Use ephemeral container for self-update if true.
 	LabelEnable         bool                            // Require enable label for monitoring.
 	GitComposeStash     bool                            // Save and restore local Compose project files around checkout.
+	ContainerSchedules  bool                            // Schedule labels replace the schedule if true.
 }
 
 // Bounds for Docker calls that run detached from the update's cancellation.

@@ -509,19 +509,40 @@
     },
     {
       "data": {
-        "error": "runtime error: invalid memory address or nil pointer dereference"
+        "container": "app",
+        "error": "invalid schedule \"every day\": expected 5 to 6 fields, found 2: [every day]",
+        "label": "com.centurylinklabs.watchtower.schedule",
+        "value": "every day"
       },
       "level": "error",
-      "message": "Update panicked",
+      "message": "Ignoring invalid schedule label",
       "time": "2026-10-07T12:00:54Z"
+    },
+    {
+      "data": {
+        "container": "app",
+        "label": "com.centurylinklabs.watchtower.schedule",
+        "value": "0 0 4 * * *"
+      },
+      "level": "debug",
+      "message": "Ignoring schedule label. The container-schedules option is off",
+      "time": "2026-10-07T12:00:55Z"
+    },
+    {
+      "data": {
+        "error": "runtime error: invalid memory address or nil pointer dereference"
+      },
+      "level": "info",
+      "message": "Update panicked",
+      "time": "2026-10-07T12:00:56Z"
     },
     {
       "data": {
         "error": "failed to list containers: context deadline exceeded"
       },
-      "level": "debug",
+      "level": "warning",
       "message": "Update execution failed",
-      "time": "2026-10-07T12:00:55Z"
+      "time": "2026-10-07T12:00:57Z"
     },
     {
       "data": {
@@ -529,9 +550,9 @@
         "error": "failed to inspect image: org/app:latest: Error response from daemon: No such image: org/app:latest",
         "image": "org/app:latest"
       },
-      "level": "info",
+      "level": "error",
       "message": "Could not check container for updates",
-      "time": "2026-10-07T12:00:56Z"
+      "time": "2026-10-07T12:00:58Z"
     },
     {
       "data": {
@@ -540,9 +561,9 @@
         "error": "Get \"https://registry.example.com/v2/org/app/manifests/latest\": net/http: timeout awaiting response headers",
         "image": "org/app:latest"
       },
-      "level": "warning",
+      "level": "debug",
       "message": "Could not pull image",
-      "time": "2026-10-07T12:00:57Z"
+      "time": "2026-10-07T12:00:59Z"
     },
     {
       "data": {
@@ -551,18 +572,18 @@
         "image": "org/torrent:latest",
         "network_container": "vpn"
       },
-      "level": "error",
+      "level": "info",
       "message": "Could not reconnect container to a recreated container",
-      "time": "2026-10-07T12:00:58Z"
+      "time": "2026-10-07T12:01:00Z"
     },
     {
       "data": {
         "container": "watchtower",
         "orchestrator_id": "0dd0dd000000"
       },
-      "level": "debug",
+      "level": "warning",
       "message": "Starting Watchtower ephemeral self-update",
-      "time": "2026-10-07T12:00:59Z"
+      "time": "2026-10-07T12:01:01Z"
     },
     {
       "data": {
@@ -572,9 +593,9 @@
         "source_container": "watchtower",
         "source_id": "c0ffee000000"
       },
-      "level": "info",
+      "level": "error",
       "message": "Failed to clean up ephemeral orchestrator after start failure",
-      "time": "2026-10-07T12:01:00Z"
+      "time": "2026-10-07T12:01:02Z"
     },
     {
       "data": {
@@ -582,27 +603,27 @@
         "error": "no image info available",
         "image": "org/app:latest"
       },
-      "level": "warning",
+      "level": "debug",
       "message": "Could not update container. Its configuration cannot be recreated",
-      "time": "2026-10-07T12:01:01Z"
+      "time": "2026-10-07T12:01:03Z"
     },
     {
       "data": {
         "container_id": "abcdef123456",
         "error": "failed to inspect container: daemon unavailable"
       },
-      "level": "error",
+      "level": "info",
       "message": "Could not inspect a container Compose created. It may lose its network if it joins a recreated container",
-      "time": "2026-10-07T12:01:02Z"
+      "time": "2026-10-07T12:01:04Z"
     },
     {
       "data": {
         "container": "vpn",
         "id": "abcdef123456"
       },
-      "level": "debug",
+      "level": "warning",
       "message": "Restored container name after an interrupted update",
-      "time": "2026-10-07T12:01:03Z"
+      "time": "2026-10-07T12:01:05Z"
     },
     {
       "data": {
@@ -610,9 +631,9 @@
         "error": "failed to rename container: Conflict. The container name \"/vpn\" is already in use",
         "id": "abcdef123456"
       },
-      "level": "info",
+      "level": "error",
       "message": "Could not restore container name after an interrupted update",
-      "time": "2026-10-07T12:01:04Z"
+      "time": "2026-10-07T12:01:06Z"
     },
     {
       "data": {
@@ -620,18 +641,18 @@
         "error": "failed to start container abcdef123456: driver failed programming external connectivity",
         "id": "abcdef123456"
       },
-      "level": "warning",
+      "level": "debug",
       "message": "Could not start container after an interrupted update",
-      "time": "2026-10-07T12:01:05Z"
+      "time": "2026-10-07T12:01:07Z"
     },
     {
       "data": {
         "container": "vpn",
         "dependent": "backup-job"
       },
-      "level": "error",
+      "level": "info",
       "message": "Skipping container update (a container that depends on it is not recreated)",
-      "time": "2026-10-07T12:01:06Z"
+      "time": "2026-10-07T12:01:08Z"
     },
     {
       "data": {

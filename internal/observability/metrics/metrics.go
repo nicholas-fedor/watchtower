@@ -34,6 +34,10 @@ type Metrics struct {
 	failed             prometheus.Gauge   // Gauge for failed containers.
 	restarted          prometheus.Gauge   // Gauge for restarted containers.
 	skipped            prometheus.Gauge   // Gauge for skipped containers.
+	scannedTotal       prometheus.Counter // Counter for total scanned containers.
+	updatedTotal       prometheus.Counter // Counter for total updated containers.
+	failedTotal        prometheus.Counter // Counter for total failed containers.
+	skippedTotal       prometheus.Counter // Counter for total skipped containers.
 	restartedTotal     prometheus.Counter // Counter for total restarted containers.
 	total              prometheus.Counter // Counter for total scans.
 	skippedScans       prometheus.Counter // Counter for skipped scans.
@@ -90,6 +94,22 @@ func NewWithRegistry(registry prometheus.Registerer) (*Metrics, error) {
 		skipped: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "watchtower_containers_skipped",
 			Help: "Number of containers skipped during the last scan",
+		}),
+		scannedTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "watchtower_containers_scanned_total",
+			Help: "Total number of containers scanned for changes since watchtower started",
+		}),
+		updatedTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "watchtower_containers_updated_total",
+			Help: "Total number of containers updated since watchtower started",
+		}),
+		failedTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "watchtower_containers_failed_total",
+			Help: "Total number of containers where update failed since watchtower started",
+		}),
+		skippedTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "watchtower_containers_skipped_total",
+			Help: "Total number of containers skipped since watchtower started",
 		}),
 		restartedTotal: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "watchtower_containers_restarted_total",
@@ -159,6 +179,10 @@ func NewWithRegistry(registry prometheus.Registerer) (*Metrics, error) {
 	}
 
 	counters := []*prometheus.Counter{
+		&metrics.scannedTotal,
+		&metrics.updatedTotal,
+		&metrics.failedTotal,
+		&metrics.skippedTotal,
 		&metrics.restartedTotal,
 		&metrics.total,
 		&metrics.skippedScans,
@@ -433,6 +457,13 @@ func (m *Metrics) HandleUpdate() {
 			m.failed.Set(float64(change.Failed))
 			m.restarted.Set(float64(change.Restarted))
 			m.skipped.Set(float64(change.Skipped))
+
+			// The gauges describe the last scan alone. The counters keep
+			// the outcomes of every scan, whichever containers it checked.
+			m.scannedTotal.Add(float64(change.Scanned))
+			m.updatedTotal.Add(float64(change.Updated))
+			m.failedTotal.Add(float64(change.Failed))
+			m.skippedTotal.Add(float64(change.Skipped))
 			m.restartedTotal.Add(float64(change.Restarted))
 
 			m.RecordHistory(change)
