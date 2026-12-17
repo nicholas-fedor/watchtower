@@ -1,6 +1,8 @@
 package history
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -229,4 +231,78 @@ func TestHandler_Handle_NegativeTimezone(t *testing.T) {
 
 	_, offset := capturedSince.Zone()
 	assert.Equal(t, -8*3600, offset, "should preserve negative timezone offset")
+}
+
+// TestHandler_Handle_containers verifies that an entry lists the containers
+// its scan changed under their JSON names, and has no containers field when
+// the scan changed none.
+func TestHandler_Handle_containers(t *testing.T) {
+	entries := []metrics.HistoryEntry{
+		{Scanned: 5},
+		{
+			Scanned: 5,
+			Updated: 1,
+			Failed:  1,
+			Containers: []metrics.ContainerOutcome{
+				{
+					Name:                "web",
+					Image:               "nginx:latest",
+					ImageID:             "aaa",
+					LatestImageID:       "bbb",
+					State:               "Updated",
+					CurrentImageVersion: "1.0.0",
+					LatestImageVersion:  "1.1.0",
+				},
+				{
+					Name:          "db",
+					Image:         "postgres:17",
+					ImageID:       "ccc",
+					LatestImageID: "ddd",
+					State:         "Failed",
+					Error:         "stop timed out",
+				},
+			},
+		},
+	}
+
+	h := New(newTestLogger(t), func(_, _ *time.Time, _ int) []metrics.HistoryEntry { return entries })
+
+	app := fiber.New(fiber.Config{})
+	app.Get("/v1/history", h.Handle)
+
+	resp, err := app.Test(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/history", nil))
+	require.NoError(t, err)
+
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	var got struct {
+		Entries []map[string]any `json:"entries"`
+	}
+
+	require.NoError(t, json.Unmarshal(body, &got))
+	require.Len(t, got.Entries, 2)
+
+	assert.NotContains(t, got.Entries[0], "containers")
+	assert.Equal(t, []any{
+		map[string]any{
+			"name":                  "web",
+			"image":                 "nginx:latest",
+			"image_id":              "aaa",
+			"latest_image_id":       "bbb",
+			"state":                 "Updated",
+			"current_image_version": "1.0.0",
+			"latest_image_version":  "1.1.0",
+		},
+		map[string]any{
+			"name":            "db",
+			"image":           "postgres:17",
+			"image_id":        "ccc",
+			"latest_image_id": "ddd",
+			"state":           "Failed",
+			"error":           "stop timed out",
+		},
+	}, got.Entries[1]["containers"])
 }

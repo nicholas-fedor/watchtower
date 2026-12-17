@@ -52,7 +52,7 @@ func Test_handleUpdateResult(t *testing.T) {
 		assert.Equal(t, &metrics.Metric{ScanFailed: true}, result)
 	})
 
-	t.Run("should return the partial report's counts, marked failed, when error is not nil", func(t *testing.T) {
+	t.Run("should return the partial report's counts and containers, marked failed, when error is not nil", func(t *testing.T) {
 		t.Parallel()
 
 		// The updated and failed containers are each also scanned.
@@ -60,6 +60,9 @@ func Test_handleUpdateResult(t *testing.T) {
 
 		err := errors.New("rolling restart canceled")
 		result := handleUpdateResult(newTestLogger(t), report, err, nil)
+		assert.Len(t, result.Containers, 3, "the metric lists the updated and failed containers")
+
+		result.Containers = nil
 		assert.Equal(t, &metrics.Metric{Scanned: 3, Updated: 1, Failed: 2, ScanFailed: true}, result)
 	})
 

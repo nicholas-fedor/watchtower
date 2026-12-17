@@ -80,17 +80,16 @@ func New(
 // targets from query parameters and dispatching to async or sync execution.
 //
 //	@Summary		Trigger container update scan
-//	@Description	Scans watched containers for image updates and applies them. Supports both full scans and targeted updates filtered by image name or container name. Container patterns support Go
-//
-// regex syntax.
-//
+//	@Description	Scans watched containers for image updates and applies them.
+//	@Description	Supports both full scans and targeted updates filtered by image name or container name.
+//	@Description	Container patterns support Go regex syntax.
 //	@Tags			update
 //	@Accept			json
 //	@Produce		json
 //	@Param			image		query		string					false	"Comma-separated image names to update (repeatable)"
 //	@Param			container	query		string					false	"Container name patterns to update (repeatable, supports Go regex)"
 //	@Param			async		query		string					false	"When 'true', runs update asynchronously and returns 202 Accepted"
-//	@Success		200			{object}	map[string]interface{}	"Synchronous update results with summary and timing"
+//	@Success		200			{object}	map[string]interface{}	"Synchronous update results with summary, changed containers, and timing"
 //	@Success		202			{string}	string					"Asynchronous update accepted"
 //	@Failure		429			{string}	string					"Another update is already running"
 //	@Header			429			{string}	Retry-After				"Seconds to wait before retrying"
@@ -325,7 +324,7 @@ func (h *Handler) handleSync(c fiber.Ctx, images, containers []string, updateCtx
 		summary["scan_failed"] = true
 	}
 
-	err := c.Status(fiber.StatusOK).JSON(fiber.Map{
+	response := fiber.Map{
 		"summary": summary,
 		"timing": fiber.Map{
 			"duration_ms": duration.Milliseconds(),
@@ -333,7 +332,15 @@ func (h *Handler) handleSync(c fiber.Ctx, images, containers []string, updateCtx
 		},
 		"timestamp":   time.Now().UTC().Format(time.RFC3339),
 		"api_version": "v1",
-	})
+	}
+
+	// List the containers the update changed and leave the field out when it
+	// changed none.
+	if len(metric.Containers) > 0 {
+		response["containers"] = metric.Containers
+	}
+
+	err := c.Status(fiber.StatusOK).JSON(response)
 	if err != nil {
 		return fmt.Errorf("failed to send JSON response: %w", err)
 	}

@@ -41,6 +41,9 @@ To use this feature, set an [API token](../../../configuration/http-api/index.md
 | `watchtower_disk_space_max_bytes`            | Gauge   | Configured Docker image-usage maximum in bytes (0 if unset)                        |
 | `watchtower_disk_space_warn_bytes`           | Gauge   | Configured Docker image-usage warning threshold in bytes (0 if unset)              |
 
+The metrics count containers without naming them.
+The [`/v1/history`](../history/index.md#containers) endpoint names the containers behind the updated, restarted, and failed counts of each scan.
+
 A scan is skipped when a scheduled run starts while the previous one is still running, or when the update at startup finds another update already running.
 A skipped scan does not change the scan total or the last-scan gauges.
 

@@ -37,8 +37,9 @@ func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) 
 		// newContext returns the session's context and the wait for the
 		// replacement to become healthy, which ends the session.
 		newContext func(t *testing.T) (context.Context, func())
-		// wantMetric is the metric the session returns. A failed scan ends
-		// with scan_failed for subscribers, any other with scan_completed.
+		// wantMetric holds the counts of the metric the session returns. A
+		// failed scan ends with scan_failed for subscribers, any other with
+		// scan_completed.
 		wantMetric *metrics.Metric
 	}{
 		{
@@ -135,6 +136,9 @@ func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) 
 					Update:           updateParams.Params{RollingRestart: true, Cleanup: true},
 				})
 
+				assert.Len(t, metric.Containers, 1, "the metric lists the replaced container")
+
+				metric.Containers = nil
 				assert.Equal(t, tt.wantMetric, metric)
 
 				require.Len(t, batch.sent, 1, "one notification is sent")

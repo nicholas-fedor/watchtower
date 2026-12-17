@@ -25,6 +25,19 @@ const (
 // lineSeparator joins the lines of text that [PrintableLine] puts on one line.
 const lineSeparator = " | "
 
+// Limits of the line that [BoundedLine] returns.
+const (
+	// maxLineLength is the most characters the line has.
+	maxLineLength = 1024
+	// keptStart is how many characters a shortened line keeps from its start.
+	keptStart = 511
+	// keptEnd is how many characters a shortened line keeps from its end,
+	// which leaves one character for the elision.
+	keptEnd = maxLineLength - keptStart - 1
+	// elision marks where a shortened line was cut.
+	elision = "…"
+)
+
 // PrintableLine returns text as one line that cannot change how a terminal or
 // notification shows it.
 //
@@ -65,6 +78,43 @@ func PrintableLine(text string) string {
 	}
 
 	return strings.Join(lines, lineSeparator)
+}
+
+// BoundedLine returns text as [PrintableLine] does, shortened to at most 1,024
+// characters.
+//
+// Longer text keeps its first 511 and last 512 characters with an ellipsis
+// between them.
+//
+// Parameters:
+//   - text: Text as its source wrote it.
+//
+// Returns:
+//   - string: The printable line of at most 1,024 characters.
+func BoundedLine(text string) string {
+	line := PrintableLine(text)
+
+	// The character count is at most the byte count, which settles most lines
+	// without counting.
+	if len(line) <= maxLineLength || utf8.RuneCountInString(line) <= maxLineLength {
+		return line
+	}
+
+	// The cut drops the middle, because an error starts with the failure and
+	// command output ends with its result.
+	start := 0
+	for range keptStart {
+		_, size := utf8.DecodeRuneInString(line[start:])
+		start += size
+	}
+
+	end := len(line)
+	for range keptEnd {
+		_, size := utf8.DecodeLastRuneInString(line[:end])
+		end -= size
+	}
+
+	return line[:start] + elision + line[end:]
 }
 
 // printable returns text without what [PrintableLine] removes, with each line

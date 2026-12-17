@@ -186,6 +186,11 @@ The `/v1/update` endpoint returns a JSON response containing the results of the 
 - `stale`: Number of containers with a newer image that were not updated. A container whose update failed or was skipped counts as `failed` or `skipped` instead
 - `scan_failed`: `true` when the update ended in an error. The counts are then those the update reached. Omitted otherwise
 
+### Containers Section
+
+The `containers` field names the containers behind the `updated`, `restarted`, and `failed` counts of the summary.
+It has the fields of the [containers of a history entry](../history/index.md#containers), and it is omitted when all three counts are 0.
+
 ### Timing Section
 
 - `duration_ms`: Execution time in milliseconds

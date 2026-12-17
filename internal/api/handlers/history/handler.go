@@ -42,7 +42,9 @@ func New(log *zerolog.Logger, getHist func(*time.Time, *time.Time, int) []metric
 // time range and limited to the most recent N entries.
 //
 //	@Summary		Scan history
-//	@Description	Returns historical scan results from the in-memory ring buffer (up to 500 entries). Optionally filter by time range and limit the number of results.
+//	@Description	Returns historical scan results from the in-memory ring buffer (up to 500 entries).
+//	@Description	Each entry has the scan's counts and the containers it updated, restarted, or failed to update.
+//	@Description	Optionally filter by time range and limit the number of results.
 //	@Tags			history
 //	@Accept			json
 //	@Produce		json
