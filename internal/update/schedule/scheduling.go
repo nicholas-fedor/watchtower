@@ -436,24 +436,25 @@ func (e *scheduleEntries) target(
 //
 // Returns:
 //   - bool: True when the selector selects the container. Also true when the
-//     container is unknown or cannot be read.
+//     container is unknown.
+//   - bool: False when the read of the container failed.
 func (e *scheduleEntries) checks(
 	ctx context.Context,
 	target func(*container.Container) bool,
 	containerID container.ContainerID,
-) bool {
+) (bool, bool) {
 	if target == nil || containerID == "" {
-		return true
+		return true, true
 	}
 
 	c, err := e.labels.client.GetContainer(ctx, containerID)
 	if err != nil {
 		e.log.Debug().Err(err).Msg("Could not read the schedule label of Watchtower's own container")
 
-		return true
+		return false, false
 	}
 
-	return target(c)
+	return target(c), true
 }
 
 // prune removes the entry of each label's schedule that a read of the labels
@@ -667,10 +668,18 @@ func RunUpgradesOnSchedule(ctx context.Context, deps ScheduleDeps) error {
 			return
 		}
 
-		skipWatchtowerSelfUpdate := deps.ReplacedOlderInstance && !ranOnce.Load() &&
-			entries.checks(ctx, target, deps.BaseParams.CurrentContainerID)
+		skipWatchtowerSelfUpdate := false
+
+		if deps.ReplacedOlderInstance && !ranOnce.Load() {
+			// After a failed read, this update skips the self-update too
+			// and leaves the one skip for a later run.
+			checked, read := entries.checks(ctx, target, deps.BaseParams.CurrentContainerID)
+			ranOnce.Store(checked && read)
+
+			skipWatchtowerSelfUpdate = checked || !read
+		}
+
 		if skipWatchtowerSelfUpdate {
-			ranOnce.Store(true)
 			log.Debug().Msg("Skipping Watchtower self-update on first scheduled run due to cleanup")
 		}
 

@@ -410,6 +410,44 @@ func TestRunUpgradesOnSchedule_selfUpdateSkipWaitsForOwnContainer(t *testing.T) 
 	})
 }
 
+// TestRunUpgradesOnSchedule_selfUpdateSkipOutlastsFailedRead verifies that a
+// run that cannot read the process's own container skips the self-update
+// without using up the one skip. The first later run that checks that
+// container still skips it.
+func TestRunUpgradesOnSchedule_selfUpdateSkipOutlastsFailedRead(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		host := &fakeHost{}
+		host.set(scheduled("app", "@every 1h"), running("watchtower"))
+		host.failInspects(assert.AnError)
+
+		var skipped []bool
+
+		runScheduler(t, host, "@every 3h", func(deps *ScheduleDeps) {
+			deps.ReplacedOlderInstance = true
+			deps.BaseParams.CurrentContainerID = "watchtower"
+			deps.RunUpdate = func(_ context.Context, _ filters.Filter, params updateParams.Params) *metrics.Metric {
+				skipped = append(skipped, params.SkipSelfUpdate)
+
+				return nil
+			}
+		})
+
+		// The read fails during the first run alone.
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		host.failInspects(nil)
+
+		// The third run is the first one for the schedule configuration
+		// option, which the process's own container follows.
+		time.Sleep(3 * time.Hour)
+		synctest.Wait()
+
+		assert.Equal(t, []bool{true, false, true, false}, skipped)
+	})
+}
+
 // TestRunUpgradesOnSchedule_readsNoLabelsAtShutdown verifies that a scheduler
 // that starts during shutdown doesn't read the host. Beside a blocking HTTP
 // API the scheduler starts then, to wait for a running update.
