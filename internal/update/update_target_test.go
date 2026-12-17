@@ -83,6 +83,59 @@ func TestUpdate_restartsUntargetedDependent(t *testing.T) {
 	assert.Empty(t, report.Failed())
 }
 
+// TestUpdate_restartsChainOfUntargetedDependents verifies that a restart
+// passes through a chain of containers the session does not target. Each one
+// restarts with the container it depends on, and none has its image checked.
+func TestUpdate_restartsChainOfUntargetedDependents(t *testing.T) {
+	t.Parallel()
+
+	db := skipTestContainer("d000000000000000000000000000000000000000000000000000000000000000", "db", nil)
+	api := skipTestContainer("a000000000000000000000000000000000000000000000000000000000000000", "api",
+		map[string]string{labels.DependsOn: "db"})
+	web := skipTestContainer("e000000000000000000000000000000000000000000000000000000000000000", "web",
+		map[string]string{labels.DependsOn: "api"})
+
+	data := &mockUpdate.TestData{
+		Containers: []*container.Container{db, api, web},
+		Staleness:  map[string]bool{"db": true, "api": true, "web": true},
+	}
+	client := mockUpdate.CreateFakeClient(data, false, false)
+
+	report, _, err := update(newTestLogger(t), t.Context(), client,
+		updateParams.Params{Target: targetNamed("db")}, ratelimit.New())
+	require.NoError(t, err)
+
+	assert.Equal(t, int32(1), data.IsContainerStaleCount.Load())
+	assert.ElementsMatch(t, []string{"db", "api", "web"}, data.CreateOrder)
+	assert.Equal(t, []string{"db"}, reportNames(report.Updated()))
+	assert.ElementsMatch(t, []string{"api", "web"}, reportNames(report.Restarted()))
+}
+
+// TestUpdate_leavesUntargetedDependencyAlone verifies that a stale container
+// the session does not target is neither checked nor updated for a targeted
+// container that depends on it.
+func TestUpdate_leavesUntargetedDependencyAlone(t *testing.T) {
+	t.Parallel()
+
+	db := skipTestContainer("d000000000000000000000000000000000000000000000000000000000000000", "db", nil)
+	app := skipTestContainer("a000000000000000000000000000000000000000000000000000000000000000", "app",
+		map[string]string{labels.DependsOn: "db"})
+
+	data := &mockUpdate.TestData{
+		Containers: []*container.Container{db, app},
+		Staleness:  map[string]bool{"db": true, "app": false},
+	}
+	client := mockUpdate.CreateFakeClient(data, false, false)
+
+	report, _, err := update(newTestLogger(t), t.Context(), client,
+		updateParams.Params{Target: targetNamed("app")}, ratelimit.New())
+	require.NoError(t, err)
+
+	assert.Equal(t, int32(1), data.IsContainerStaleCount.Load())
+	assert.Empty(t, data.CreateOrder)
+	assert.Equal(t, []string{"app"}, reportNames(report.All()))
+}
+
 // TestUpdate_reportsFailedRestartOfUntargetedDependent verifies that the
 // report lists a container the session does not target as failed when its
 // restart with the container it depends on fails. The dependent stops first, so the one
