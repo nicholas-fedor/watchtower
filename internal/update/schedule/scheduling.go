@@ -234,7 +234,9 @@ type scheduleEntries struct {
 	// global is the expression of the schedule configuration option, or
 	// empty when the option has no value.
 	global string
-	// mu guards entries.
+	// reads counts the reads of the schedule labels.
+	reads uint64
+	// mu guards entries and reads.
 	mu sync.Mutex
 }
 
@@ -242,22 +244,31 @@ type scheduleEntries struct {
 type scheduleEntry struct {
 	// covered is the latest run of the schedule that an update covered.
 	covered time.Time
+	// found is the number of the latest read of the labels that found the
+	// schedule in use.
+	found uint64
 	// id identifies the entry to the cron scheduler.
 	id cron.EntryID
 }
 
-// add gives a schedule its cron entry, unless it has one.
+// add records the read of the labels that found a schedule in use and gives
+// the schedule a cron entry if it has none.
 //
 // Parameters:
 //   - spec: The schedule's cron expression.
+//   - read: The number of that read. Zero for the schedule configuration
+//     option.
 //
 // Returns:
 //   - error: Non-nil if spec is not a valid cron expression.
-func (e *scheduleEntries) add(spec string) error {
+func (e *scheduleEntries) add(spec string, read uint64) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	if _, exists := e.entries[spec]; exists {
+	if entry, exists := e.entries[spec]; exists {
+		entry.found = max(entry.found, read)
+		e.entries[spec] = entry
+
 		return nil
 	}
 
@@ -268,6 +279,7 @@ func (e *scheduleEntries) add(spec string) error {
 
 	e.entries[spec] = scheduleEntry{
 		covered: time.Time{},
+		found:   read,
 		id:      e.cron.Schedule(schedule, cron.FuncJob(e.update)),
 	}
 
@@ -291,9 +303,9 @@ func (e *scheduleEntries) followLabels(ctx context.Context, following *sync.Wait
 	}
 
 	read := func(ctx context.Context) bool {
-		_, read := e.discover(ctx)
+		_, ok := e.discover(ctx)
 
-		return read
+		return ok
 	}
 
 	// A failed first read repeats like a read after a change.
@@ -315,24 +327,30 @@ func (e *scheduleEntries) followLabels(ctx context.Context, following *sync.Wait
 //   - ctx: Context of the read.
 //
 // Returns:
-//   - map[string]struct{}: The cron expressions found in the labels.
+//   - uint64: The number of this read. The reads are numbered in the order
+//     they begin.
 //   - bool: False when the read of the containers failed.
-func (e *scheduleEntries) discover(ctx context.Context) (map[string]struct{}, bool) {
+func (e *scheduleEntries) discover(ctx context.Context) (uint64, bool) {
+	e.mu.Lock()
+	e.reads++
+	read := e.reads
+	e.mu.Unlock()
+
 	inUse, err := e.labels.inUse(ctx, e.filter)
 	if err != nil {
 		e.log.Debug().Err(err).Msg("Could not read the schedule labels of the monitored containers")
 
-		return nil, false
+		return read, false
 	}
 
 	for spec := range inUse {
-		err = e.add(spec)
+		err = e.add(spec, read)
 		if err != nil {
 			e.log.Debug().Err(err).Msg("Could not add the schedule of a container")
 		}
 	}
 
-	return inUse, true
+	return read, true
 }
 
 // claim returns the schedules with a run that an update has yet to cover and
@@ -370,7 +388,8 @@ func (e *scheduleEntries) claim() map[string]struct{} {
 // With schedule labels in use, it first reads them again and removes the
 // entry of a label's schedule once the monitored containers have dropped
 // that label. This read alone removes entries, because the caller's update
-// lock keeps any update from replacing a container during it.
+// lock keeps any update from replacing a container during it. It keeps an
+// entry that a read after its own found in use.
 //
 // Parameters:
 //   - ctx: Context of the read.
@@ -391,8 +410,8 @@ func (e *scheduleEntries) target(
 
 	// A failed read leaves the entries as they are. The update that follows
 	// reports a daemon that does not answer.
-	inUse, read := e.discover(ctx)
-	if read && !e.prune(inUse, pending) {
+	read, ok := e.discover(ctx)
+	if ok && !e.prune(read, pending) {
 		return nil, false
 	}
 
@@ -437,21 +456,22 @@ func (e *scheduleEntries) checks(
 	return target(c)
 }
 
-// prune removes the entry of each label's schedule that is no longer in use.
-// The schedule configuration option keeps its entry.
+// prune removes the entry of each label's schedule that a read of the labels
+// did not find in use. The schedule configuration option keeps its entry, and
+// so does a schedule that a later read found.
 //
 // Parameters:
-//   - inUse: The cron expressions found in the labels.
+//   - read: The number of the read.
 //   - pending: The cron expressions of the schedules with a pending run.
 //
 // Returns:
 //   - bool: True when a pending schedule still has its entry.
-func (e *scheduleEntries) prune(inUse, pending map[string]struct{}) bool {
+func (e *scheduleEntries) prune(read uint64, pending map[string]struct{}) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	for spec, entry := range e.entries {
-		if _, used := inUse[spec]; used || spec == e.global {
+		if entry.found >= read || spec == e.global {
 			continue
 		}
 
@@ -601,6 +621,7 @@ func RunUpgradesOnSchedule(ctx context.Context, deps ScheduleDeps) error {
 		log:     log,
 		entries: make(map[string]scheduleEntry),
 		global:  scheduleConfig.Normalize(deps.ScheduleSpec),
+		reads:   0,
 		mu:      sync.Mutex{},
 	}
 
@@ -673,7 +694,7 @@ func RunUpgradesOnSchedule(ctx context.Context, deps ScheduleDeps) error {
 	}
 
 	if entries.global != "" {
-		err := entries.add(entries.global)
+		err := entries.add(entries.global, 0)
 		if err != nil {
 			// The process ends on this error. An update that the HTTP API or
 			// a container's start began finishes first, as at shutdown.

@@ -3563,6 +3563,19 @@ func TestClient_ListContainersWithLabel(t *testing.T) {
 		_, err := (&Client{log: newTestLogger(t), api: api}).ListContainersWithLabel(t.Context(), label, nil)
 		require.ErrorIs(t, err, errListContainersFailed)
 	})
+
+	// A caller that drops what the listing leaves out must not take a
+	// missing endpoint for a host without labeled containers.
+	t.Run("returns a not-found listing as a failure", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		api.EXPECT().ContainerList(mock.Anything, mock.Anything).
+			Return(dockerClient.ContainerListResult{}, fmt.Errorf("list: %w", cerrdefs.ErrNotFound)).Once()
+
+		_, err := (&Client{log: newTestLogger(t), api: api}).ListContainersWithLabel(t.Context(), label, nil)
+		require.ErrorIs(t, err, errListContainersFailed)
+	})
 }
 
 // TestClient_WatchContainerChanges verifies that the stream's filter lists

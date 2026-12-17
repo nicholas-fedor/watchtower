@@ -142,9 +142,9 @@ The run still takes all monitored containers into account.
 That lets a container restart with a container it depends on, even when the two follow different schedules.
 
 !!! Note
-    - Schedules with a run at the same moment share that run. A run that comes while another update is in progress waits for it.
+    - Schedules with a run at the same moment share that run. A run that comes while another update is in progress waits for it. Watchtower skips a run of a schedule whose previous run hasn't finished.
     - Watchtower reads the label of a new or recreated container about 10 seconds after the Docker daemon reports it. A socket proxy must allow the events endpoint. Without it, Watchtower reads the labels once a minute.
-    - An `@every` interval in a label counts from the moment Watchtower first finds a container with it. It starts over when Watchtower restarts and when a container has the label again after a run found none with it.
+    - An `@every` interval in a label counts from when Watchtower starts if a container has the label by then and otherwise from the moment Watchtower first finds one with it. It starts over when Watchtower restarts and when a container has the label again after a run found none with it.
     - To update the labeled containers alone, pass `--schedule ""` on the command line. An empty `WATCHTOWER_SCHEDULE` environment variable counts as unset, which leaves the default [`interval`](#interval).
     - The [`update-on-start`](#update_on_start) run, the [`update-on-container-start`](#update_on_container_start) runs and the HTTP API [`update`](../../http-api/endpoints/update/index.md) endpoint check their containers whatever their schedule.
     - Containers that depend on each other are best given the same schedule. Otherwise the dependent container restarts when its dependency updates and again at its own update.

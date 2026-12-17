@@ -252,6 +252,39 @@ func TestRunUpgradesOnSchedule_dropsUnfollowedSchedule(t *testing.T) {
 	}
 }
 
+// TestRunUpgradesOnSchedule_keepsScheduleFoundDuringRun verifies that a
+// scheduled run doesn't drop a schedule that a later read of the labels found.
+// The run reads the labels before a container with a new schedule exists, and
+// the read after that container's start finds it while the run still works
+// with its own older read.
+func TestRunUpgradesOnSchedule_keepsScheduleFoundDuringRun(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		host := &fakeHost{}
+		host.set(scheduled("app", "@every 1h"))
+
+		running := runScheduler(t, host, "")
+
+		// The first run's read of the labels misses the new container. It
+		// returns only after the read for that container's start has ended.
+		host.mu.Lock()
+		host.afterLabelList = func() {
+			host.set(scheduled("app", "@every 1h"), scheduled("db", "@every 2h"))
+			running.labels.ContainerChanged(container.Change{ID: "db", Started: true})
+			time.Sleep(debounceQuietPeriod + time.Second)
+		}
+		host.mu.Unlock()
+
+		// The new schedule counts from the read that found it, 10 seconds
+		// after the first run began.
+		time.Sleep(3*time.Hour + debounceQuietPeriod)
+		synctest.Wait()
+
+		assert.Contains(t, running.ran.recorded(), []string{"db"})
+	})
+}
+
 // TestRunUpgradesOnSchedule_keepsOptionScheduleWithoutFollowers verifies that
 // the schedule configuration option keeps its runs when every monitored
 // container follows a label. Such a run doesn't check any container.

@@ -34,6 +34,8 @@ type fakeHost struct {
 	// afterList runs once, when the next listing has read the containers and
 	// before it returns.
 	afterList func()
+	// afterLabelList does the same for the next listing by label.
+	afterLabelList func()
 	// containers holds the host's containers.
 	containers []*container.Container
 	// mu guards every field.
@@ -80,13 +82,12 @@ func (h *fakeHost) ListContainersWithLabel(
 	filter filters.Filter,
 ) ([]*container.Container, error) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 
 	h.labelLists++
 
-	if h.listErr != nil {
-		return nil, h.listErr
-	}
+	err := h.listErr
+	afterLabelList := h.afterLabelList
+	h.afterLabelList = nil
 
 	var listed []*container.Container
 
@@ -94,6 +95,16 @@ func (h *fakeHost) ListContainersWithLabel(
 		if _, labeled := c.GetLabel(label); labeled && c.IsRunning() && (filter == nil || filter(c)) {
 			listed = append(listed, c)
 		}
+	}
+
+	h.mu.Unlock()
+
+	if err != nil {
+		return nil, err
+	}
+
+	if afterLabelList != nil {
+		afterLabelList()
 	}
 
 	return listed, nil

@@ -57,6 +57,7 @@ func TestParse(t *testing.T) {
 		{name: "predefined schedule", spec: "@daily", want: from.Add(12 * time.Hour)},
 		{name: "interval", spec: "@every 90m", want: from.Add(90 * time.Minute)},
 		{name: "quoted", spec: `"@every 90m"`, want: from.Add(90 * time.Minute)},
+		{name: "time zone before the fields", spec: "TZ=UTC 30 4 * * *", want: from.Add(16*time.Hour + 30*time.Minute)},
 	}
 
 	for _, tt := range tests {
@@ -78,6 +79,9 @@ func TestParse(t *testing.T) {
 		{name: "empty", spec: "", wantErr: `invalid schedule "": `},
 		{name: "too few fields", spec: "every day", wantErr: `invalid schedule "every day": `},
 		{name: "quoted and out of range", spec: `"61 * * * *"`, wantErr: `invalid schedule "61 * * * *": `},
+		{name: "time zone alone", spec: "TZ=UTC", wantErr: `invalid schedule "TZ=UTC": `},
+		{name: "cron time zone alone", spec: "CRON_TZ=UTC ", wantErr: `invalid schedule "CRON_TZ=UTC": `},
+		{name: "time zone and a tab", spec: "TZ=UTC\t@daily", wantErr: `invalid schedule "TZ=UTC\t@daily": `},
 	}
 
 	for _, tt := range invalid {

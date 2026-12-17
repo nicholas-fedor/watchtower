@@ -1,6 +1,7 @@
 package schedule
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
@@ -31,6 +32,9 @@ var parser = cron.NewParser(
 	cron.SecondOptional | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor,
 )
 
+// errTimeZoneOnly is returned for an expression that is a time zone alone.
+var errTimeZoneOnly = errors.New("time zone without a schedule after it")
+
 // Normalize returns a cron expression without the spaces and quotes around it.
 //
 // Docker Compose passes the quotes of a quoted environment value or label
@@ -57,6 +61,11 @@ func Normalize(spec string) string {
 //   - error: Non-nil if spec is empty or not a valid expression.
 func Parse(spec string) (cron.Schedule, error) {
 	spec = Normalize(spec)
+
+	// The cron parser panics on a time zone prefix without a space after it.
+	if (strings.HasPrefix(spec, "TZ=") || strings.HasPrefix(spec, "CRON_TZ=")) && !strings.Contains(spec, " ") {
+		return nil, fmt.Errorf("invalid schedule %q: %w", spec, errTimeZoneOnly)
+	}
 
 	schedule, err := parser.Parse(spec)
 	if err != nil {

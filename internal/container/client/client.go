@@ -593,7 +593,8 @@ func (c *Client) ListLabeledContainers(ctx context.Context, label string) ([]*co
 // have a label and pass the filter.
 //
 // The daemon selects the containers with the label, whatever its value, so
-// the others are not inspected. A failed listing is not retried.
+// the others are not inspected. A failed listing is not retried. A not-found
+// answer for the listing is an error too.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -612,11 +613,14 @@ func (c *Client) ListContainersWithLabel(
 	// includes restarting containers.
 	isPodmanRuntime := c.IncludeRestarting && c.isPodmanRuntime(ctx)
 
-	listOptions := dockerClient.ContainerListOptions{
+	listed, err := c.api.ContainerList(ctx, dockerClient.ContainerListOptions{
 		Filters: buildListFilterArgs(c.ClientOptions, isPodmanRuntime).Add("label", label),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errListContainersFailed, err)
 	}
 
-	return inspectListedContainers(c.logger(), ctx, c.api, listOptions, filter, newImageLookup(&c.imagesInUse))
+	return inspectSummaries(c.logger(), ctx, c.api, listed.Items, filter, newImageLookup(&c.imagesInUse))
 }
 
 // ListContainersNamed returns the containers whose name matches a pattern, in
