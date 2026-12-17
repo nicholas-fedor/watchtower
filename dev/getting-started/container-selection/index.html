@@ -24,7 +24,7 @@
       
       
       <link rel="icon" href="../../assets/media/favicon.ico">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -60,7 +60,7 @@
     
       <link rel="stylesheet" href="../../assets/styles/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -4280,7 +4280,7 @@ Each instance manages the containers within its scope. It also recreates a conta
 </tr>
 </tbody>
 </table>
-<p>This applies to the <a href="../../configuration/update-behavior/#monitor_only"><code>monitor-only</code></a> and <a href="../../configuration/update-behavior/#disable_image_pulling"><code>no-pull</code></a> configuration options.</p>
+<p>This applies to the <a href="../../configuration/update-behavior/#monitor_only"><code>monitor-only</code></a>, <a href="../../configuration/update-behavior/#disable_image_pulling"><code>no-pull</code></a>, <a href="../../configuration/update-behavior/#changelog_links"><code>enable-changelog</code></a>, and <a href="../../configuration/update-behavior/#cleanup_old_images"><code>cleanup</code></a> configuration options.</p>
 <h2 id="complete_configuration_reference">Complete Configuration Reference<a class="headerlink" href="#complete_configuration_reference" title="Permanent link">&para;</a></h2>
 <h3 id="cli_flags_and_environment_variables">CLI Flags and Environment Variables<a class="headerlink" href="#cli_flags_and_environment_variables" title="Permanent link">&para;</a></h3>
 <table>
@@ -4397,6 +4397,11 @@ Each instance manages the containers within its scope. It also recreates a conta
 <td><code>com.centurylinklabs.watchtower.no-pull</code></td>
 <td>true / false</td>
 <td>Skip image pulls</td>
+</tr>
+<tr>
+<td><code>com.centurylinklabs.watchtower.cleanup</code></td>
+<td>true / false</td>
+<td>Remove the container's old image after an update</td>
 </tr>
 <tr>
 <td><code>com.centurylinklabs.watchtower.update-on-container-start</code></td>
@@ -4677,7 +4682,7 @@ Each instance manages the containers within its scope. It also recreates a conta
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 14:29:33 UTC"><span class="timeago" datetime="2026-12-17T14:29:33+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 14:29:33 UTC">2026-12-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 20:09:23 UTC"><span class="timeago" datetime="2026-12-17T20:09:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 20:09:23 UTC">2026-12-17</span>
   </span>
 
     
