@@ -15,32 +15,33 @@ import (
 
 // Params holds the settings that one update run applies to the containers it checks.
 type Params struct {
-	Filter              filters.Filter          // Container filter.
-	ComposeProjects     map[string]string       // Compose project name to directory inside Watchtower.
-	CurrentContainerID  container.ContainerID   // ID of the current container being updated.
-	Scope               string                  // Scope this instance runs in, empty for no scope.
-	Git                 gitConfig.Defaults      // Credential-free Git association settings.
-	Registry            registryConfig.Registry // Settings for registry requests.
-	Docker              dockerConfig.Docker     // Docker connection settings.
-	updateConfig.Policy                         // Settings that a container's labels can override.
-	Timeout             time.Duration           // Container stop timeout before a forced kill.
-	PullFailureDelay    time.Duration           // Delay after a failed self-update pull in run-once mode.
-	LifecycleUID        int                     // Default UID for lifecycle hooks.
-	LifecycleGID        int                     // Default GID for lifecycle hooks.
-	DiskSpaceMax        int64                   // Block session when Docker image usage reaches this many bytes. Zero disables the block gate.
-	DiskSpaceWarn       int64                   // Warn when Docker image usage reaches this many bytes. Zero disables the warning.
-	GitTimeout          time.Duration           // Git network timeout.
-	Cleanup             bool                    // Remove old images if true.
-	NoRestart           bool                    // Skip restarts if true.
-	ReviveStopped       bool                    // Start stopped containers after update if true.
-	LifecycleHooks      bool                    // Enable lifecycle hooks if true.
-	RollingRestart      bool                    // Use rolling restart if true.
-	RunOnce             bool                    // Run once mode if true.
-	UseComposeDependsOn bool                    // Enable Docker Compose depends_on label processing.
-	SkipSelfUpdate      bool                    // Skip Watchtower self-update if true.
-	EphemeralSelfUpdate bool                    // Use ephemeral container for self-update if true.
-	LabelEnable         bool                    // Require enable label for monitoring.
-	GitComposeStash     bool                    // Save and restore local Compose project files around checkout.
+	Filter              filters.Filter                  // Container filter.
+	Target              func(*container.Container) bool // Selects the monitored containers to check. Nil checks them all.
+	ComposeProjects     map[string]string               // Compose project name to directory inside Watchtower.
+	CurrentContainerID  container.ContainerID           // ID of the current container being updated.
+	Scope               string                          // Scope this instance runs in, empty for no scope.
+	Git                 gitConfig.Defaults              // Credential-free Git association settings.
+	Registry            registryConfig.Registry         // Settings for registry requests.
+	Docker              dockerConfig.Docker             // Docker connection settings.
+	updateConfig.Policy                                 // Settings that a container's labels can override.
+	Timeout             time.Duration                   // Container stop timeout before a forced kill.
+	PullFailureDelay    time.Duration                   // Delay after a failed self-update pull in run-once mode.
+	LifecycleUID        int                             // Default UID for lifecycle hooks.
+	LifecycleGID        int                             // Default GID for lifecycle hooks.
+	DiskSpaceMax        int64                           // Block session when Docker image usage reaches this many bytes. Zero disables the block gate.
+	DiskSpaceWarn       int64                           // Warn when Docker image usage reaches this many bytes. Zero disables the warning.
+	GitTimeout          time.Duration                   // Git network timeout.
+	Cleanup             bool                            // Remove old images if true.
+	NoRestart           bool                            // Skip restarts if true.
+	ReviveStopped       bool                            // Start stopped containers after update if true.
+	LifecycleHooks      bool                            // Enable lifecycle hooks if true.
+	RollingRestart      bool                            // Use rolling restart if true.
+	RunOnce             bool                            // Run once mode if true.
+	UseComposeDependsOn bool                            // Enable Docker Compose depends_on label processing.
+	SkipSelfUpdate      bool                            // Skip Watchtower self-update if true.
+	EphemeralSelfUpdate bool                            // Use ephemeral container for self-update if true.
+	LabelEnable         bool                            // Require enable label for monitoring.
+	GitComposeStash     bool                            // Save and restore local Compose project files around checkout.
 }
 
 // Bounds for Docker calls that run detached from the update's cancellation.
@@ -135,6 +136,21 @@ func (p Params) AllowsRecreate(c *container.Container) bool {
 //   - bool: True when the session checks the container's image.
 func (p Params) ChecksImage(c *container.Container) bool {
 	return p.AllowsRecreate(c) || (p.RunOnce && !p.SkipSelfUpdate && p.IsOwnWatchtower(c))
+}
+
+// Targets reports whether the session checks the monitored container for an
+// update.
+//
+// A monitored container that the session does not target keeps its place in
+// the session. It still restarts when a container it depends on does.
+//
+// Parameters:
+//   - c: The monitored container.
+//
+// Returns:
+//   - bool: True when the session checks the container.
+func (p Params) Targets(c *container.Container) bool {
+	return p.Target == nil || p.Target(c)
 }
 
 // IsOwnWatchtower reports whether the container runs this instance and has the

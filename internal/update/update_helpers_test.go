@@ -1,9 +1,11 @@
 package update
 
 import (
+	"context"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -20,6 +22,7 @@ import (
 
 	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/git"
 	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
@@ -88,6 +91,31 @@ func newMockClient(t *testing.T) *mockUpdate.MockClient {
 	client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil).Maybe()
 
 	return client
+}
+
+// listContainers returns a container listing for a client mock. It applies the
+// filters it receives, as the client does.
+//
+// Parameters:
+//   - containers: Every container on the host.
+//
+// Returns:
+//   - func(context.Context, ...filters.Filter) ([]*container.Container, error):
+//     The listing, which returns the containers every filter accepts.
+func listContainers(
+	containers ...*container.Container,
+) func(context.Context, ...filters.Filter) ([]*container.Container, error) {
+	return func(_ context.Context, filter ...filters.Filter) ([]*container.Container, error) {
+		listed := make([]*container.Container, 0, len(containers))
+
+		for _, c := range containers {
+			if !slices.ContainsFunc(filter, func(f filters.Filter) bool { return f != nil && !f(c) }) {
+				listed = append(listed, c)
+			}
+		}
+
+		return listed, nil
+	}
 }
 
 // updateImplicitRestart marks the containers that depend on a restarting

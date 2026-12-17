@@ -446,6 +446,19 @@ func (c *Container) IsNoPull(policy updateConfig.Policy) bool {
 	return c.getContainerOrGlobalBool(policy.NoPull, labels.NoPull, policy.LabelPrecedence)
 }
 
+// AllowsUpdateOnStart reports whether Watchtower may update the container
+// when it first starts.
+//
+// It may unless the container's update-on-container-start label is false. An
+// invalid label value counts as unset.
+//
+// Returns:
+//   - bool: False when the label opts the container out.
+func (c *Container) AllowsUpdateOnStart() bool {
+	// The label decides alone, since it can only opt a container out.
+	return c.getContainerOrGlobalBool(true, labels.UpdateOnContainerStart, true)
+}
+
 // IsChangelogEnabled reports whether the changelog notification line and the
 // versioned release link are enabled for this container.
 //

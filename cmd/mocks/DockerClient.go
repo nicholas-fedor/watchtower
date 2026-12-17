@@ -889,6 +889,68 @@ func (_c *MockDockerClient_IsContainerStale_Call) RunAndReturn(run func(ctx cont
 	return _c
 }
 
+// ListContainerIDs provides a mock function for the type MockDockerClient
+func (_mock *MockDockerClient) ListContainerIDs(ctx context.Context) ([]container.ContainerID, error) {
+	ret := _mock.Called(ctx)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListContainerIDs")
+	}
+
+	var r0 []container.ContainerID
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context) ([]container.ContainerID, error)); ok {
+		return returnFunc(ctx)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context) []container.ContainerID); ok {
+		r0 = returnFunc(ctx)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]container.ContainerID)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context) error); ok {
+		r1 = returnFunc(ctx)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockDockerClient_ListContainerIDs_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListContainerIDs'
+type MockDockerClient_ListContainerIDs_Call struct {
+	*mock.Call
+}
+
+// ListContainerIDs is a helper method to define mock.On call
+//   - ctx context.Context
+func (_e *MockDockerClient_Expecter) ListContainerIDs(ctx any) *MockDockerClient_ListContainerIDs_Call {
+	return &MockDockerClient_ListContainerIDs_Call{Call: _e.mock.On("ListContainerIDs", ctx)}
+}
+
+func (_c *MockDockerClient_ListContainerIDs_Call) Run(run func(ctx context.Context)) *MockDockerClient_ListContainerIDs_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockDockerClient_ListContainerIDs_Call) Return(containerIDs []container.ContainerID, err error) *MockDockerClient_ListContainerIDs_Call {
+	_c.Call.Return(containerIDs, err)
+	return _c
+}
+
+func (_c *MockDockerClient_ListContainerIDs_Call) RunAndReturn(run func(ctx context.Context) ([]container.ContainerID, error)) *MockDockerClient_ListContainerIDs_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListContainers provides a mock function for the type MockDockerClient
 func (_mock *MockDockerClient) ListContainers(ctx context.Context, filter ...filters.Filter) ([]*container.Container, error) {
 	var tmpRet mock.Arguments
@@ -1823,6 +1885,70 @@ func (_c *MockDockerClient_WaitForContainerHealthy_Call) Return(err error) *Mock
 }
 
 func (_c *MockDockerClient_WaitForContainerHealthy_Call) RunAndReturn(run func(ctx context.Context, containerID container.ContainerID, timeout time.Duration) error) *MockDockerClient_WaitForContainerHealthy_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// WatchContainerStarts provides a mock function for the type MockDockerClient
+func (_mock *MockDockerClient) WatchContainerStarts(ctx context.Context) (<-chan container.ContainerID, <-chan error) {
+	ret := _mock.Called(ctx)
+
+	if len(ret) == 0 {
+		panic("no return value specified for WatchContainerStarts")
+	}
+
+	var r0 <-chan container.ContainerID
+	var r1 <-chan error
+	if returnFunc, ok := ret.Get(0).(func(context.Context) (<-chan container.ContainerID, <-chan error)); ok {
+		return returnFunc(ctx)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context) <-chan container.ContainerID); ok {
+		r0 = returnFunc(ctx)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(<-chan container.ContainerID)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context) <-chan error); ok {
+		r1 = returnFunc(ctx)
+	} else {
+		if ret.Get(1) != nil {
+			r1 = ret.Get(1).(<-chan error)
+		}
+	}
+	return r0, r1
+}
+
+// MockDockerClient_WatchContainerStarts_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'WatchContainerStarts'
+type MockDockerClient_WatchContainerStarts_Call struct {
+	*mock.Call
+}
+
+// WatchContainerStarts is a helper method to define mock.On call
+//   - ctx context.Context
+func (_e *MockDockerClient_Expecter) WatchContainerStarts(ctx any) *MockDockerClient_WatchContainerStarts_Call {
+	return &MockDockerClient_WatchContainerStarts_Call{Call: _e.mock.On("WatchContainerStarts", ctx)}
+}
+
+func (_c *MockDockerClient_WatchContainerStarts_Call) Run(run func(ctx context.Context)) *MockDockerClient_WatchContainerStarts_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockDockerClient_WatchContainerStarts_Call) Return(containerIDCh <-chan container.ContainerID, errCh <-chan error) *MockDockerClient_WatchContainerStarts_Call {
+	_c.Call.Return(containerIDCh, errCh)
+	return _c
+}
+
+func (_c *MockDockerClient_WatchContainerStarts_Call) RunAndReturn(run func(ctx context.Context) (<-chan container.ContainerID, <-chan error)) *MockDockerClient_WatchContainerStarts_Call {
 	_c.Call.Return(run)
 	return _c
 }

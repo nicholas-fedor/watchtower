@@ -11,6 +11,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/git"
 	"github.com/nicholas-fedor/watchtower/internal/observability/events"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
@@ -59,6 +60,10 @@ type RunUpdatesWithNotificationsParams struct {
 	// instance's container, after that container's restart policy is disabled.
 	// The caller should stop the process. Nil means the session simply ends.
 	OnOldSelfDetected func()
+	// OnContainerHandled is called with the ID of each container the session
+	// creates, when it creates the container, and of each container in the
+	// session's report, when the session ends. Nil means nobody is told.
+	OnContainerHandled func(containerID container.ContainerID)
 	// Update is the complete update policy for this invocation (filter, cleanup, timeouts, etc.).
 	Update updateParams.Params
 	// NotificationSplitByContainer enables a separate notification for each container.
@@ -68,6 +73,15 @@ type RunUpdatesWithNotificationsParams struct {
 	// NotificationReportSkipUnchanged skips the grouped report of a session
 	// in which no container needs a notification of its own.
 	NotificationReportSkipUnchanged bool
+}
+
+// creationReporter is a session's Docker client that reports each container
+// it creates, whether or not the session's report lists the container.
+type creationReporter struct {
+	Client
+
+	// report receives the ID of each container the client creates.
+	report func(containerID container.ContainerID)
 }
 
 // reportedError marks an update error whose cause a phase has already logged
@@ -189,10 +203,18 @@ func RunUpdatesWithNotifications(
 		})
 	}
 
+	// The caller also learns of the containers the session creates outside
+	// its report, such as an unmonitored container it recreates to reconnect
+	// it to a replacement.
+	client := params.Client
+	if params.OnContainerHandled != nil {
+		client = creationReporter{Client: client, report: params.OnContainerHandled}
+	}
+
 	// Execute the container update operation
 	result, cleanupImageInfosPtr, err := executeUpdate(log,
 		ctx,
-		params.Client,
+		client,
 		updateConfig,
 		params.RateLimiter,
 		params.GitClient,
@@ -212,6 +234,18 @@ func RunUpdatesWithNotifications(
 		}
 
 		return &metrics.Metric{}
+	}
+
+	// A session that ends in an error still reports the containers it got to.
+	// A replacement that Compose created is known only from the report.
+	if params.OnContainerHandled != nil && result != nil {
+		for _, status := range result.All() {
+			params.OnContainerHandled(status.ID())
+
+			if replacement := status.NewContainerID(); replacement != "" {
+				params.OnContainerHandled(replacement)
+			}
+		}
 	}
 
 	// Perform image cleanup if enabled. This runs before the result is checked,
@@ -448,6 +482,30 @@ func publishScanCompleted(broadcaster *events.Broadcaster, data events.ScanCompl
 		Timestamp: time.Now().UTC(),
 		Data:      data,
 	})
+}
+
+// CreateContainer creates a container through the wrapped client and reports
+// the ID of the container it created.
+//
+// Parameters:
+//   - ctx: Context for the create call.
+//   - target: The container to create a copy of.
+//   - name: Name of the new container.
+//
+// Returns:
+//   - container.ContainerID: ID of the new container.
+//   - error: The wrapped client's error.
+func (r creationReporter) CreateContainer(
+	ctx context.Context,
+	target *container.Container,
+	name string,
+) (container.ContainerID, error) {
+	containerID, err := r.Client.CreateContainer(ctx, target, name)
+	if err == nil {
+		r.report(containerID)
+	}
+
+	return containerID, err //nolint:wrapcheck // The reporter adds nothing to the client's error.
 }
 
 // executeUpdate performs the container update operation and handles errors.

@@ -40,6 +40,13 @@ func Specs() []spec.FlagSpec {
 			EnvKeys: []string{"WATCHTOWER_UPDATE_ON_START"},
 			Help:    "Perform an update check on startup, then continue with periodic updates",
 		},
+		{
+			Name:    "update-on-container-start",
+			Kind:    spec.KindBool,
+			Default: false,
+			EnvKeys: []string{"WATCHTOWER_UPDATE_ON_CONTAINER_START"},
+			Help:    "Update each monitored container when it first starts, without waiting for the next scheduled run",
+		},
 	}
 }
 

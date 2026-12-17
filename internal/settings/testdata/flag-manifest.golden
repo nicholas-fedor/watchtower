@@ -95,6 +95,14 @@
   list-parse: none
   hidden: false
   deprecated: ""
+--update-on-container-start
+  shorthand: ""
+  kind: bool
+  default: false
+  env: WATCHTOWER_UPDATE_ON_CONTAINER_START
+  list-parse: none
+  hidden: false
+  deprecated: ""
 --run-once
   shorthand: "R"
   kind: bool

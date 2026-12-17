@@ -278,8 +278,15 @@ func categorizeContainer(log *zerolog.Logger, report *Report, update *ContainerS
 		return
 	}
 
-	// Add non-skipped to scanned list.
-	report.scanned = append(report.scanned, update)
+	if update.unreported() {
+		return
+	}
+
+	// Add non-skipped to scanned list, unless the session left the
+	// container's image unchecked.
+	if !update.unchecked {
+		report.scanned = append(report.scanned, update)
+	}
 
 	log.Debug().
 		Str("container", update.containerName).
@@ -289,8 +296,11 @@ func categorizeContainer(log *zerolog.Logger, report *Report, update *ContainerS
 		Bool("images_equal", update.newImage == update.oldImage).
 		Msg("Categorizing container status")
 
-	// Categorize based on image or state.
-	if update.newImage == update.oldImage &&
+	// Categorize based on image or state. An unchecked container's latest
+	// image is a copy of the image it runs, so equal images say nothing about
+	// it and its state decides.
+	if !update.unchecked &&
+		update.newImage == update.oldImage &&
 		update.state != RestartedState &&
 		update.state != FailedState {
 		log.Debug().

@@ -14,6 +14,9 @@ const (
 	MonitorOnly = "com.centurylinklabs.watchtower.monitor-only"
 	// NoPull prevents Watchtower from pulling a new image for this container (true/false).
 	NoPull = "com.centurylinklabs.watchtower.no-pull"
+	// UpdateOnContainerStart set to false keeps Watchtower from updating this
+	// container when it first starts (true/false).
+	UpdateOnContainerStart = "com.centurylinklabs.watchtower.update-on-container-start"
 	// DependsOn lists container names this container depends on, comma-separated.
 	DependsOn = "com.centurylinklabs.watchtower.depends-on"
 	// ContainerChain accumulates container IDs across Watchtower self-updates, comma-separated.

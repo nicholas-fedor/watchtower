@@ -26,6 +26,7 @@ import (
 	cerrdefs "github.com/containerd/errdefs"
 	dockerspec "github.com/moby/docker-image-spec/specs-go/v1"
 	dockerContainer "github.com/moby/moby/api/types/container"
+	dockerEvents "github.com/moby/moby/api/types/events"
 	dockerImage "github.com/moby/moby/api/types/image"
 	dockerMount "github.com/moby/moby/api/types/mount"
 	dockerSystem "github.com/moby/moby/api/types/system"
@@ -3467,5 +3468,95 @@ func TestClient_ListContainersNamed(t *testing.T) {
 		_, err := (&Client{log: newTestLogger(t), api: api}).
 			ListContainersNamed(t.Context(), container.TemporaryNamePattern)
 		require.Error(t, err)
+	})
+}
+
+// TestClient_ListContainerIDs verifies that the listing covers the containers
+// in every state and returns each ID.
+func TestClient_ListContainerIDs(t *testing.T) {
+	t.Parallel()
+
+	wantOptions := dockerClient.ContainerListOptions{All: true}
+
+	t.Run("returns the ID of every container", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		api.EXPECT().ContainerList(mock.Anything, wantOptions).
+			Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
+				{ID: "running", State: dockerContainer.StateRunning},
+				{ID: "exited", State: dockerContainer.StateExited},
+			}}, nil).Once()
+
+		ids, err := (&Client{log: newTestLogger(t), api: api}).ListContainerIDs(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, []container.ContainerID{"running", "exited"}, ids)
+	})
+
+	t.Run("returns a failed listing", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		api.EXPECT().ContainerList(mock.Anything, wantOptions).
+			Return(dockerClient.ContainerListResult{}, daemonError("server error")).Once()
+
+		_, err := (&Client{log: newTestLogger(t), api: api}).ListContainerIDs(t.Context())
+		require.ErrorIs(t, err, errListContainersFailed)
+	})
+}
+
+// TestClient_WatchContainerStarts verifies that the stream is limited to
+// container start events and that it passes on each container's ID until the
+// daemon's stream ends, with that stream's error.
+func TestClient_WatchContainerStarts(t *testing.T) {
+	t.Parallel()
+
+	wantOptions := dockerClient.EventsListOptions{
+		Filters: make(dockerClient.Filters).Add("type", "container").Add("event", "start"),
+	}
+
+	t.Run("passes on each started container until the stream ends", func(t *testing.T) {
+		t.Parallel()
+
+		messages := make(chan dockerEvents.Message)
+		errs := make(chan error, 1)
+
+		api := newDockerAPI(t)
+		api.EXPECT().Events(mock.Anything, wantOptions).
+			Return(dockerClient.EventsResult{Messages: messages, Err: errs}).Once()
+
+		started, ended := (&Client{log: newTestLogger(t), api: api}).WatchContainerStarts(t.Context())
+
+		messages <- dockerEvents.Message{Actor: dockerEvents.Actor{ID: "first"}}
+
+		assert.Equal(t, container.ContainerID("first"), <-started)
+
+		messages <- dockerEvents.Message{Actor: dockerEvents.Actor{ID: "second"}}
+
+		assert.Equal(t, container.ContainerID("second"), <-started)
+
+		errs <- io.EOF
+
+		require.ErrorIs(t, <-ended, io.EOF)
+	})
+
+	t.Run("ends when the context ends before a start is read", func(t *testing.T) {
+		t.Parallel()
+
+		messages := make(chan dockerEvents.Message)
+
+		api := newDockerAPI(t)
+		api.EXPECT().Events(mock.Anything, wantOptions).
+			Return(dockerClient.EventsResult{Messages: messages, Err: make(chan error)}).Once()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		_, ended := (&Client{log: newTestLogger(t), api: api}).WatchContainerStarts(ctx)
+
+		// Nobody reads the start, so only the context can end the stream.
+		messages <- dockerEvents.Message{Actor: dockerEvents.Actor{ID: "unread"}}
+
+		cancel()
+
+		require.ErrorIs(t, <-ended, context.Canceled)
 	})
 }

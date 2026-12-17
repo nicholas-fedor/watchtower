@@ -162,6 +162,23 @@ func TestParams_AllowsRecreate(t *testing.T) {
 	}
 }
 
+// TestParams_Targets checks that the session targets every container unless it
+// has a selector, which then decides.
+func TestParams_Targets(t *testing.T) {
+	t.Parallel()
+
+	app := modelfixture.Container(containerfixture.WithID("app-id"))
+	other := modelfixture.Container(containerfixture.WithID("other-id"))
+
+	onlyApp := Params{Target: func(c *container.Container) bool {
+		return c.ID() == "app-id"
+	}}
+
+	assert.True(t, Params{}.Targets(app), "no selector")
+	assert.True(t, onlyApp.Targets(app), "selected")
+	assert.False(t, onlyApp.Targets(other), "not selected")
+}
+
 // TestParams_SelfUpdates checks that the session counts a Watchtower container
 // as its own when its ID matches the session's known current ID and that it
 // self-updates that container alone. Turning self-updates off or running once

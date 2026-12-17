@@ -264,12 +264,25 @@ func update(
 		return nil, cleanupImageInfos, err
 	}
 
+	// The session checks its targets alone. The other containers are still
+	// monitored, which lets them restart with a container they depend on, and
+	// their status lets the report show such an outcome.
+	targets := make([]*container.Container, 0, len(filteredContainers))
+
+	for _, c := range filteredContainers {
+		if config.Targets(c) {
+			targets = append(targets, c)
+		} else {
+			progress.AddUnchecked(log, c, config)
+		}
+	}
+
 	// Run the pre-check lifecycle hooks just before the containers are
 	// checked. A session that ends earlier runs neither these hooks nor the
 	// post-checks.
 	if config.LifecycleHooks {
 		log.Debug().Msg("Executing pre-check lifecycle hooks")
-		hooks.ExecutePreChecks(log, ctx, client, config.Filter, config.LifecycleUID, config.LifecycleGID, filteredContainers)
+		hooks.ExecutePreChecks(log, ctx, client, config.Filter, config.LifecycleUID, config.LifecycleGID, targets)
 	}
 
 	// A failed check of Watchtower's own image delays the end of a run-once
@@ -282,7 +295,7 @@ func update(
 		registrySession,
 		gitSession,
 		progress,
-		filteredContainers,
+		targets,
 	)
 	if err != nil {
 		return progress.Report(log), cleanupImageInfos, err
@@ -328,7 +341,7 @@ func update(
 			log,
 			ctx,
 			client,
-			config.Filter,
+			postCheckFilter(config, targets),
 			config.LifecycleUID,
 			config.LifecycleGID,
 			nil,
@@ -362,6 +375,36 @@ func update(
 	return progress.Report(log), cleanupImageInfos, nil
 }
 
+// postCheckFilter returns the filter that selects the containers for the
+// post-check hooks from a new listing.
+//
+// The hooks run in the session's targets. The filter selects them by name,
+// because a replacement keeps its container's name under a new ID.
+//
+// Parameters:
+//   - config: Update parameters.
+//   - targets: The monitored containers the session targets.
+//
+// Returns:
+//   - filters.Filter: The session's filter, limited to the targets when the
+//     session checks only some containers.
+func postCheckFilter(config updateParams.Params, targets []*container.Container) filters.Filter {
+	if config.Target == nil {
+		return config.Filter
+	}
+
+	names := make(map[string]struct{}, len(targets))
+	for _, c := range targets {
+		names[c.Name()] = struct{}{}
+	}
+
+	return func(c filters.FilterableContainer) bool {
+		_, targeted := names[c.Name()]
+
+		return targeted && (config.Filter == nil || config.Filter(c))
+	}
+}
+
 // currentOldInstance returns the session's own Watchtower container when its
 // name has an old instance's watchtower-old- prefix.
 //
@@ -386,7 +429,8 @@ func currentOldInstance(containers []*container.Container, config updateParams.P
 //
 // A container with a dependency that names the container itself is skipped,
 // and so is every member of a circular dependency. A cycle member that also
-// names itself is reported once, as a cycle member. Each problem, and each
+// names itself is reported once, as a cycle member. Only a target's skip
+// joins the progress. Each problem, and each
 // depends-on entry that names no container, warns once and then logs at
 // debug. Unmonitored containers join the graph so that a link naming one
 // resolves to it, and is left alone, rather than to a monitored container.
@@ -434,7 +478,10 @@ func checkDependencies(
 	for _, c := range graph.CycleMembers() {
 		skipped[c.ID()] = struct{}{}
 
-		progress.AddSkipped(log, c, errCircularDependency, config)
+		if config.Targets(c) {
+			progress.AddSkipped(log, c, errCircularDependency, config)
+		}
+
 		log.WithLevel(scanProblems.Level("circular dependency", string(c.ID()))).
 			Str("container", c.Name()).
 			Str("id", c.ID().ShortID()).
@@ -450,7 +497,10 @@ func checkDependencies(
 
 		skipped[c.ID()] = struct{}{}
 
-		progress.AddSkipped(log, c, errSelfDependency, config)
+		if config.Targets(c) {
+			progress.AddSkipped(log, c, errSelfDependency, config)
+		}
+
 		log.WithLevel(scanProblems.Level("self-dependency", string(c.ID()))).
 			Str("container", c.Name()).
 			Str("id", c.ID().ShortID()).
@@ -460,8 +510,8 @@ func checkDependencies(
 	return graph, skipped, nil
 }
 
-// checkStaleness checks which monitored containers are stale and records each
-// result in the session's progress.
+// checkStaleness checks which of the session's targets are stale and records
+// each result in the session's progress.
 //
 // It skips a container already in progress, such as one the dependency phase
 // skipped. It also skips a container pinned by digest. The others are checked
@@ -477,7 +527,7 @@ func checkDependencies(
 //   - registrySession: The scan's registry session.
 //   - gitSession: The session's Git monitor.
 //   - progress: Session progress that receives each result.
-//   - filteredContainers: The monitored containers to check.
+//   - targets: The monitored containers the session targets.
 //
 // Returns:
 //   - bool: True when a check of Watchtower's own image failed. A cooldown
@@ -493,7 +543,7 @@ func checkStaleness(
 	registrySession *auth.Session,
 	gitSession *rebuild.Session,
 	progress *state.Progress,
-	filteredContainers []*container.Container,
+	targets []*container.Container,
 ) (bool, error) {
 	// Count the session's results for the summary. Workers update it under
 	// resultMu, and the candidate loop runs before any worker starts.
@@ -506,7 +556,7 @@ func checkStaleness(
 	// The containers not yet checked are reported as skipped. The partial
 	// report then does not read as a complete scan.
 	canceled := func() (bool, error) {
-		progress.SkipUnrecorded(log, filteredContainers, fmt.Errorf("update skipped: %w", ctx.Err()), config)
+		progress.SkipUnrecorded(log, targets, fmt.Errorf("update skipped: %w", ctx.Err()), config)
 
 		return false, fmt.Errorf("update canceled: %w", ctx.Err())
 	}
@@ -514,7 +564,7 @@ func checkStaleness(
 	// Prepare containers for staleness checks, skipping already-processed ones.
 	var candidates []*container.Container
 
-	for _, sourceContainer := range filteredContainers {
+	for _, sourceContainer := range targets {
 		// Check for context cancellation to enable faster shutdown during long update cycles.
 		if ctx.Err() != nil {
 			return canceled()
@@ -617,7 +667,7 @@ func checkStaleness(
 
 	// Log the summary of staleness checks, including total, stale, and failed counts.
 	log.Debug().
-		Int("total", len(filteredContainers)).
+		Int("total", len(targets)).
 		Int("stale", tally.stale).
 		Int("failed", tally.failed).
 		Msg("Completed container staleness check")

@@ -19,6 +19,7 @@ import (
 
 	cerrdefs "github.com/containerd/errdefs"
 	dockerContainer "github.com/moby/moby/api/types/container"
+	dockerEvents "github.com/moby/moby/api/types/events"
 	dockerClient "github.com/moby/moby/client"
 	dockerAPIVersion "github.com/moby/moby/client/pkg/versions"
 
@@ -707,6 +708,81 @@ func (c *Client) ListDependents(
 	return slices.DeleteFunc(dependents, func(dependent *container.Container) bool {
 		return !dependent.NeedsOthersRunning()
 	}), nil
+}
+
+// ListContainerIDs returns the ID of every container on the host, in every
+// state.
+//
+// Parameters:
+//   - ctx: Context for cancellation and timeout control.
+//
+// Returns:
+//   - []container.ContainerID: The container IDs.
+//   - error: Non-nil if the container list fails.
+func (c *Client) ListContainerIDs(ctx context.Context) ([]container.ContainerID, error) {
+	containers, err := c.api.ContainerList(ctx, dockerClient.ContainerListOptions{All: true})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errListContainersFailed, err)
+	}
+
+	ids := make([]container.ContainerID, len(containers.Items))
+	for i, summary := range containers.Items {
+		ids[i] = container.ContainerID(summary.ID)
+	}
+
+	return ids, nil
+}
+
+// WatchContainerStarts opens a stream of the containers the daemon starts.
+//
+// The stream reports the containers that start after the call. It ends when
+// ctx ends or the daemon closes it, and the caller then opens a new one.
+//
+// Parameters:
+//   - ctx: Context that ends the stream.
+//
+// Returns:
+//   - <-chan container.ContainerID: Receives the ID of each container as it
+//     starts.
+//   - <-chan error: Receives the error that ended the stream, such as ctx's
+//     error or [io.EOF] when the daemon closes it.
+func (c *Client) WatchContainerStarts(ctx context.Context) (<-chan container.ContainerID, <-chan error) {
+	stream := c.api.Events(ctx, dockerClient.EventsListOptions{
+		Since: "",
+		Until: "",
+		Filters: make(dockerClient.Filters).
+			Add("type", string(dockerEvents.ContainerEventType)).
+			Add("event", string(dockerEvents.ActionStart)),
+	})
+
+	started := make(chan container.ContainerID)
+	ended := make(chan error, 1)
+
+	go func() {
+		for {
+			var containerID container.ContainerID
+
+			select {
+			case message := <-stream.Messages:
+				containerID = container.ContainerID(message.Actor.ID)
+			case err := <-stream.Err:
+				ended <- err
+
+				return
+			}
+
+			// The caller may have stopped reading.
+			select {
+			case started <- containerID:
+			case <-ctx.Done():
+				ended <- ctx.Err()
+
+				return
+			}
+		}
+	}()
+
+	return started, ended
 }
 
 // GetContainer fetches detailed information about a specific container by its ID.

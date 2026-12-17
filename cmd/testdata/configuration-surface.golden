@@ -112,6 +112,7 @@ environment variables:
   WATCHTOWER_SKIP_IMAGE_NAMES
   WATCHTOWER_TIMEOUT
   WATCHTOWER_TRACE
+  WATCHTOWER_UPDATE_ON_CONTAINER_START
   WATCHTOWER_UPDATE_ON_START
   WATCHTOWER_USE_COMPOSE_DEPENDS_ON
   WATCHTOWER_WARN_ON_HEAD_FAILURE
@@ -156,3 +157,4 @@ container labels:
   com.centurylinklabs.watchtower.no-pull
   com.centurylinklabs.watchtower.scope
   com.centurylinklabs.watchtower.stop-signal
+  com.centurylinklabs.watchtower.update-on-container-start

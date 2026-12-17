@@ -12,6 +12,7 @@ import (
 	"github.com/robfig/cron/v3"
 	"github.com/rs/zerolog"
 
+	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/observability/metrics"
@@ -215,6 +216,57 @@ func (d ScheduleDeps) updatesOnStart() bool {
 	return d.UpdateOnStart && !d.ReplacedOlderInstance
 }
 
+// filter returns the filter that selects the containers to update, which is
+// the schedule's own filter when set and the one in BaseParams otherwise.
+//
+// Returns:
+//   - filters.Filter: The filter of every update the scheduler starts.
+func (d ScheduleDeps) filter() filters.Filter {
+	if d.Filter != nil {
+		return d.Filter
+	}
+
+	return d.BaseParams.Filter
+}
+
+// update runs one update session and registers its metric. The caller holds
+// the update lock.
+//
+// It does nothing once ctx has ended, which covers a shutdown that begins just
+// after the caller took the lock.
+//
+// Parameters:
+//   - ctx: Context of the session.
+//   - skipSelfUpdate: Whether this session leaves Watchtower's own container
+//     alone even when BaseParams allows its update.
+//   - target: Selects the monitored containers the session checks. Nil
+//     checks them all.
+func (d ScheduleDeps) update(ctx context.Context, skipSelfUpdate bool, target func(*container.Container) bool) {
+	if ctx.Err() != nil {
+		d.Logger.Debug().Err(ctx.Err()).Msg("Update skipped: shutting down")
+
+		return
+	}
+
+	if d.RunUpdate == nil {
+		d.Logger.Debug().Msg("Update skipped: RunUpdate hook is not configured")
+
+		return
+	}
+
+	// The filter is the same in the parameters and in the positional
+	// argument, so the session cannot prefer a different one.
+	params := d.BaseParams
+	params.RunOnce = false
+	params.SkipSelfUpdate = skipSelfUpdate || d.BaseParams.SkipSelfUpdate
+	params.Filter = d.filter()
+	params.Target = target
+
+	metrics.Default().RegisterScan(d.RunUpdate(ctx, params.Filter, params))
+
+	d.Logger.Debug().Msg("Update operation completed")
+}
+
 // RunUpgradesOnSchedule schedules and executes periodic container updates according to the cron specification.
 //
 // It sets up a cron scheduler, runs updates at specified intervals, and shuts down gracefully when ctx is
@@ -274,37 +326,12 @@ func RunUpgradesOnSchedule(ctx context.Context, deps ScheduleDeps) error {
 
 		defer lock.Unlock()
 
-		// Shutdown can begin just after the lock is taken. The tick then does
-		// nothing, as a tick that is still waiting for the lock does.
+		deps.update(ctx, skipWatchtowerSelfUpdate, nil)
+
+		// A scheduler that is shutting down has no next run to announce.
 		if ctx.Err() != nil {
-			log.Debug().Err(ctx.Err()).Msg("Update skipped: shutting down")
-
 			return
 		}
-
-		params := deps.BaseParams
-		params.RunOnce = false
-		params.SkipSelfUpdate = skipWatchtowerSelfUpdate || deps.BaseParams.SkipSelfUpdate
-
-		// One filter for this tick: schedule filter when set, else BaseParams.
-		// Keep params.Filter and the positional argument identical so
-		// runUpdatesWithNotifications cannot prefer a divergent source.
-		updateFilter := deps.Filter
-		if updateFilter == nil {
-			updateFilter = params.Filter
-		}
-
-		params.Filter = updateFilter
-
-		if deps.RunUpdate == nil {
-			log.Debug().Msg("Update skipped: RunUpdate hook is not configured")
-
-			return
-		}
-
-		metrics.Default().RegisterScan(deps.RunUpdate(ctx, updateFilter, params))
-
-		log.Debug().Msg("Update operation completed")
 
 		nextRuns := scheduler.Entries()
 		if len(nextRuns) > 0 {
@@ -333,6 +360,10 @@ func RunUpgradesOnSchedule(ctx context.Context, deps ScheduleDeps) error {
 			scheduledUpdateFunc,
 		)
 		if err != nil {
+			// The process ends on this error. An update that the HTTP API or
+			// a container's start began finishes first, as at shutdown.
+			waitForRunningUpdate(log, context.WithoutCancel(ctx), lock)
+
 			return fmt.Errorf("invalid schedule %q: %w", scheduleSpec, err)
 		}
 	}

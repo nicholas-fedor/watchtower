@@ -23,6 +23,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	containerClient "github.com/nicholas-fedor/watchtower/internal/container/client"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
+	"github.com/nicholas-fedor/watchtower/internal/container/watch"
 	"github.com/nicholas-fedor/watchtower/internal/git"
 	"github.com/nicholas-fedor/watchtower/internal/meta"
 	"github.com/nicholas-fedor/watchtower/internal/observability/events"
@@ -78,12 +79,14 @@ var (
 var rootCmd = NewRootCommand()
 
 // DockerClient is what the commands need from the Docker client. It covers what
-// the update session, the HTTP API and the self-update handoff use. It also
-// looks up Watchtower's own container.
+// the update session, the HTTP API, the self-update handoff, and the updates of
+// started containers use. It also looks up Watchtower's own container.
 type DockerClient interface {
 	update.Client
 	routes.Client
 	selfupdate.HandoffClient
+	schedule.Client
+	watch.Client
 
 	// GetCurrentWatchtowerContainer returns the container with the given ID
 	// without inspecting its image.
@@ -669,6 +672,14 @@ func (p *process) runMain(processCtx context.Context, runCfg settings.RunConfig)
 	ctx, stop := context.WithCancel(processCtx)
 	defer stop()
 
+	// The start trigger exists before the sessions that report to it the
+	// containers they check or create. A run-once Watchtower exits before any
+	// container starts.
+	var startTrigger *schedule.StartTrigger
+	if p.cfg.Schedule.UpdateOnContainerStart && !runCfg.RunOnce {
+		startTrigger = schedule.NewStartTrigger(p.client)
+	}
+
 	// runUpdatesWithNotifications runs one update session for run-once, the
 	// scheduler and the HTTP API, and returns its metric. A nil filter keeps
 	// the one in params. The session notifies its outcome and publishes events.
@@ -678,7 +689,7 @@ func (p *process) runMain(processCtx context.Context, runCfg settings.RunConfig)
 			runParams.Filter = filter
 		}
 
-		return update.RunUpdatesWithNotifications(ctx, update.RunUpdatesWithNotificationsParams{
+		sessionParams := update.RunUpdatesWithNotificationsParams{
 			Logger:                          p.log,
 			Client:                          p.client,
 			GitClient:                       gitClient,
@@ -690,8 +701,14 @@ func (p *process) runMain(processCtx context.Context, runCfg settings.RunConfig)
 			EventBroadcaster:                eventsBroadcaster,
 			Update:                          runParams,
 			// Stop the process, as a signal would, when this is an old instance.
-			OnOldSelfDetected: stop,
-		})
+			OnOldSelfDetected:  stop,
+			OnContainerHandled: nil,
+		}
+		if startTrigger != nil {
+			sessionParams.OnContainerHandled = startTrigger.ContainerHandled
+		}
+
+		return update.RunUpdatesWithNotifications(ctx, sessionParams)
 	}
 
 	// With rolling restarts, check that no monitored container has a
@@ -799,10 +816,30 @@ func (p *process) runMain(processCtx context.Context, runCfg settings.RunConfig)
 		sharedBase.SkipSelfUpdate = true
 	}
 
+	scheduleDeps := schedule.ScheduleDeps{
+		Logger:                p.log,
+		Filter:                runCfg.Filter,
+		Lock:                  updateLock,
+		ScheduleSpec:          p.cfg.Schedule.Spec,
+		Startup:               startupBase,
+		WriteStartupMessage:   logging.WriteStartupMessage,
+		RunUpdate:             runUpdatesWithNotifications,
+		UpdateOnStart:         runCfg.UpdateOnStart,
+		ReplacedOlderInstance: totalRemovedInstances > 0,
+		BaseParams:            sharedBase,
+	}
+
+	// The trigger starts before the HTTP API, which blocks until shutdown when
+	// it replaces the periodic updates.
+	if startTrigger != nil {
+		go watch.Run(p.log, ctx, p.client, startTrigger)
+		go startTrigger.Run(ctx, scheduleDeps)
+	}
+
 	// API request/auth logs must not fan into notification hooks.
 	apiLog := p.log.With().Str("notify", "no").Logger()
 
-	apiStopped, err := api.SetupAndStartAPI(
+	apiStopped, apiErr := api.SetupAndStartAPI(
 		ctx,
 		routes.Options{
 			Logger:                      &apiLog,
@@ -859,28 +896,24 @@ func (p *process) runMain(processCtx context.Context, runCfg settings.RunConfig)
 			},
 		},
 	)
-	if err != nil {
-		p.disableRestarts(processCtx)
-		p.log.Error().Err(err).Msg(logging.APISetupFailed)
-
-		return &exitError{err: err, msg: "", code: 1}
+	// A server that fails after serving for a while can leave an update
+	// running, such as one that a container's start began. Stopping here
+	// limits the scheduler below to waiting for that update, as at shutdown.
+	if apiErr != nil {
+		stop()
 	}
 
 	// Schedule and execute periodic updates, handling errors or shutdown. In
 	// API-only mode the HTTP API returns only at shutdown. The scheduler then
 	// only waits for an update the API started and announces nothing.
-	err = schedule.RunUpgradesOnSchedule(ctx, schedule.ScheduleDeps{
-		Logger:                p.log,
-		Filter:                runCfg.Filter,
-		Lock:                  updateLock,
-		ScheduleSpec:          p.cfg.Schedule.Spec,
-		Startup:               startupBase,
-		WriteStartupMessage:   logging.WriteStartupMessage,
-		RunUpdate:             runUpdatesWithNotifications,
-		UpdateOnStart:         runCfg.UpdateOnStart,
-		ReplacedOlderInstance: totalRemovedInstances > 0,
-		BaseParams:            sharedBase,
-	})
+	err = schedule.RunUpgradesOnSchedule(ctx, scheduleDeps)
+
+	if apiErr != nil {
+		p.disableRestarts(processCtx)
+		p.log.Error().Err(apiErr).Msg(logging.APISetupFailed)
+
+		return &exitError{err: apiErr, msg: "", code: 1}
+	}
 
 	// Stop the HTTP API and give it its shutdown grace period to finish the
 	// requests it is serving before the process exits.

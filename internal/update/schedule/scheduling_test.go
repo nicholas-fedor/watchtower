@@ -793,6 +793,44 @@ func TestRunUpgradesOnSchedule_InvalidCronSpec(t *testing.T) {
 	require.ErrorContains(t, err, `invalid schedule "invalid cron spec": `)
 }
 
+// TestRunUpgradesOnSchedule_invalidScheduleWaitsForRunningUpdate verifies that
+// the scheduler lets a running update finish before it returns the error of a
+// schedule it cannot register. In API-only mode the scheduler first runs at
+// shutdown, when such an update can be running.
+func TestRunUpgradesOnSchedule_invalidScheduleWaitsForRunningUpdate(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		deps := testDeps(t, nil, nil)
+		deps.ScheduleSpec = "invalid cron spec"
+		deps.Lock = NewUpdateLock()
+
+		// A running update holds the lock, and the process is stopping.
+		require.True(t, deps.Lock.TryLock())
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		returned := make(chan error, 1)
+
+		go func() {
+			returned <- RunUpgradesOnSchedule(ctx, deps)
+		}()
+
+		synctest.Wait()
+
+		select {
+		case err := <-returned:
+			require.FailNow(t, "the scheduler returned while an update was running", "error: %v", err)
+		default:
+		}
+
+		deps.Lock.Unlock()
+
+		require.ErrorContains(t, <-returned, `invalid schedule "invalid cron spec": `)
+	})
+}
+
 func TestRunUpgradesOnSchedule_QuotedScheduleSpec(t *testing.T) {
 	tests := []struct {
 		name         string

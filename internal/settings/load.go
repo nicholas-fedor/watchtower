@@ -313,9 +313,10 @@ func loadCompat(values *flagValues) compatibility.Compatibility {
 // loadSchedule reads schedule settings.
 func loadSchedule(values *flagValues) schedule.Schedule {
 	return schedule.Schedule{
-		IntervalSeconds: values.Int("interval"),
-		Spec:            values.String("schedule"),
-		UpdateOnStart:   values.Bool("update-on-start"),
+		IntervalSeconds:        values.Int("interval"),
+		Spec:                   values.String("schedule"),
+		UpdateOnStart:          values.Bool("update-on-start"),
+		UpdateOnContainerStart: values.Bool("update-on-container-start"),
 	}
 }
 
@@ -835,6 +836,15 @@ func validate(log *zerolog.Logger, cfg Config) error {
 			Bool("notification_report_skip_unchanged", cfg.Notify.ReportSkipUnchanged).
 			Bool("notification_split_by_container", cfg.Notify.SplitByContainer).
 			Msg("Notification-report-skip-unchanged has no effect with notification-split-by-container")
+	}
+
+	// A run-once Watchtower exits after its one update, so it is not there
+	// when a container starts.
+	if cfg.Schedule.UpdateOnContainerStart && cfg.Mode.RunOnce {
+		log.Warn().
+			Bool("update_on_container_start", cfg.Schedule.UpdateOnContainerStart).
+			Bool("run_once", cfg.Mode.RunOnce).
+			Msg("Update-on-container-start has no effect with run-once")
 	}
 
 	return nil

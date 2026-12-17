@@ -19,8 +19,10 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/client"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/git"
+	"github.com/nicholas-fedor/watchtower/internal/settings/config/mode"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/notify"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
+	"github.com/nicholas-fedor/watchtower/internal/settings/config/schedule"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/settings/flags/spec"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
@@ -503,12 +505,18 @@ func TestLoadCompat(t *testing.T) {
 }
 
 func TestLoadSchedule(t *testing.T) {
-	values := parsedValues(t, "--interval", "120", "--schedule", "0 0 * * *", "--update-on-start")
+	values := parsedValues(t,
+		"--interval", "120",
+		"--schedule", "0 0 * * *",
+		"--update-on-start",
+		"--update-on-container-start",
+	)
 
 	got := loadSchedule(values)
 	assert.Equal(t, 120, got.IntervalSeconds)
 	assert.Equal(t, "0 0 * * *", got.Spec)
 	assert.True(t, got.UpdateOnStart)
+	assert.True(t, got.UpdateOnContainerStart)
 }
 
 func TestLoadMode(t *testing.T) {
@@ -1005,6 +1013,18 @@ func TestValidate(t *testing.T) {
 			name:  "report-skip-unchanged with split-by-container warns",
 			cfg:   Config{Notify: notify.Notify{Report: true, ReportSkipUnchanged: true, SplitByContainer: true}},
 			warns: []string{"Notification-report-skip-unchanged has no effect with notification-split-by-container"},
+		},
+		{
+			name: "update-on-container-start with run-once warns",
+			cfg: Config{
+				Schedule: schedule.Schedule{UpdateOnContainerStart: true},
+				Mode:     mode.Mode{RunOnce: true},
+			},
+			warns: []string{"Update-on-container-start has no effect with run-once"},
+		},
+		{
+			name: "update-on-container-start alone",
+			cfg:  Config{Schedule: schedule.Schedule{UpdateOnContainerStart: true}},
 		},
 	}
 
