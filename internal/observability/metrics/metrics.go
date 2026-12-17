@@ -17,17 +17,42 @@ var metricsOnce sync.Once
 
 // Metric holds data points from a Watchtower scan.
 type Metric struct {
-	Scanned   int `json:"scanned"`
-	Updated   int `json:"updated"`
-	Failed    int `json:"failed"`
-	Restarted int `json:"restarted"`
-	Skipped   int `json:"skipped"`
+	// Containers lists the containers the scan updated, restarted, or failed
+	// to update.
+	Containers []ContainerOutcome `json:"containers,omitempty"`
+	Scanned    int                `json:"scanned"`
+	Updated    int                `json:"updated"`
+	Failed     int                `json:"failed"`
+	Restarted  int                `json:"restarted"`
+	Skipped    int                `json:"skipped"`
 	// Stale counts the containers with a newer image that the scan did not
 	// update, such as those of a monitor-only instance.
 	Stale int `json:"stale"`
 	// ScanFailed reports that the scan ended in an error. The counts are then
 	// those the scan reached before it failed.
 	ScanFailed bool `json:"scan_failed,omitempty"`
+}
+
+// ContainerOutcome describes what a scan did to one container.
+type ContainerOutcome struct {
+	Name string `json:"name"`
+	// Image is the name of the image the container runs, with its tag.
+	Image string `json:"image"`
+	// ImageID is the ID of the image the container ran before the scan.
+	ImageID string `json:"image_id"`
+	// LatestImageID is the ID of the newest image the scan found. It equals
+	// ImageID unless the scan found a newer image.
+	LatestImageID string `json:"latest_image_id"`
+	// State is the container's outcome: Updated, Restarted, or Failed.
+	State string `json:"state"`
+	// Error is the reason a failed container was not updated.
+	Error string `json:"error,omitempty"`
+	// CurrentImageVersion is the OCI version annotation of the image the
+	// container ran before the scan, when the image has one.
+	CurrentImageVersion string `json:"current_image_version,omitempty"`
+	// LatestImageVersion is the OCI version annotation of the newest image,
+	// when the image has one.
+	LatestImageVersion string `json:"latest_image_version,omitempty"`
 }
 
 // Metrics handles processing and exposing scan metrics.
@@ -367,6 +392,7 @@ func (m *Metrics) GetLastScan() *HistoryEntry {
 	// The newest entry sits just before the next write position, which stays
 	// at 0 until the buffer is full.
 	last := m.history[(m.historyIdx+len(m.history)-1)%len(m.history)]
+	last.Containers = slices.Clone(last.Containers)
 
 	return &last
 }
@@ -378,12 +404,15 @@ const historyBufferSize = 500
 // HistoryEntry represents a single scan record in the history ring buffer.
 type HistoryEntry struct {
 	Timestamp time.Time `json:"timestamp"`
-	Scanned   int       `json:"scanned"`
-	Updated   int       `json:"updated"`
-	Failed    int       `json:"failed"`
-	Restarted int       `json:"restarted"`
-	Skipped   int       `json:"skipped"`
-	Stale     int       `json:"stale"`
+	// Containers lists the containers the scan updated, restarted, or failed
+	// to update.
+	Containers []ContainerOutcome `json:"containers,omitempty"`
+	Scanned    int                `json:"scanned"`
+	Updated    int                `json:"updated"`
+	Failed     int                `json:"failed"`
+	Restarted  int                `json:"restarted"`
+	Skipped    int                `json:"skipped"`
+	Stale      int                `json:"stale"`
 	// ScanFailed reports that the scan ended in an error.
 	ScanFailed bool `json:"scan_failed,omitempty"`
 }
@@ -402,6 +431,7 @@ func (m *Metrics) RecordHistory(metric *Metric) {
 		Restarted:  metric.Restarted,
 		Skipped:    metric.Skipped,
 		Stale:      metric.Stale,
+		Containers: slices.Clone(metric.Containers),
 		ScanFailed: metric.ScanFailed,
 	}
 
@@ -440,6 +470,10 @@ func (m *Metrics) GetHistory(since, until *time.Time, limit int) []HistoryEntry 
 
 	if limit > 0 && limit < len(result) {
 		result = result[len(result)-limit:]
+	}
+
+	for i := range result {
+		result[i].Containers = slices.Clone(result[i].Containers)
 	}
 
 	return result

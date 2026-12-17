@@ -338,7 +338,7 @@ const docTemplate = `{
         },
         "/v1/history": {
             "get": {
-                "description": "Returns historical scan results from the in-memory ring buffer (up to 500 entries). Optionally filter by time range and limit the number of results.",
+                "description": "Returns historical scan results from the in-memory ring buffer (up to 500 entries).\nEach entry has the scan's counts and the containers it updated, restarted, or failed to update.\nOptionally filter by time range and limit the number of results.",
                 "consumes": [
                     "application/json"
                 ],
@@ -523,7 +523,7 @@ const docTemplate = `{
         },
         "/v1/update": {
             "post": {
-                "description": "Scans watched containers for image updates and applies them. Supports both full scans and targeted updates filtered by image name or container name. Container patterns support Go",
+                "description": "Scans watched containers for image updates and applies them.\nSupports both full scans and targeted updates filtered by image name or container name.\nContainer patterns support Go regex syntax.",
                 "consumes": [
                     "application/json"
                 ],
@@ -556,7 +556,7 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "200": {
-                        "description": "Synchronous update results with summary and timing",
+                        "description": "Synchronous update results with summary, changed containers, and timing",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true

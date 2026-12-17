@@ -1115,3 +1115,60 @@ func TestHandler_Handle_SyncScanFailed(t *testing.T) {
 		})
 	}
 }
+
+// TestHandler_Handle_syncContainers verifies that a synchronous update lists
+// the containers it changed, and has no containers field when it changed none.
+func TestHandler_Handle_syncContainers(t *testing.T) {
+	tests := []struct {
+		name   string
+		metric *metrics.Metric
+		// want is the decoded containers field, or nil when the field is absent.
+		want any
+	}{
+		{
+			name: "changed container",
+			metric: &metrics.Metric{
+				Scanned: 3,
+				Updated: 1,
+				Containers: []metrics.ContainerOutcome{
+					{Name: "web", Image: "nginx:latest", ImageID: "aaa", LatestImageID: "bbb", State: "Updated"},
+				},
+			},
+			want: []any{map[string]any{
+				"name":            "web",
+				"image":           "nginx:latest",
+				"image_id":        "aaa",
+				"latest_image_id": "bbb",
+				"state":           "Updated",
+			}},
+		},
+		{name: "no changed container", metric: &metrics.Metric{Scanned: 3}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lock := schedule.NewUpdateLock()
+
+			h := New(newTestLogger(t), func(context.Context, []string, []string) *metrics.Metric { return tt.metric }, lock, testMaxTimeout)
+			app := fiber.New(fiber.Config{})
+			app.Post("/v1/update", h.Handle)
+
+			resp, err := app.Test(httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update", nil))
+			require.NoError(t, err)
+
+			defer resp.Body.Close()
+
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+
+			var got map[string]any
+
+			require.NoError(t, json.Unmarshal(body, &got))
+
+			// A null field and an absent one both decode to nil.
+			_, listed := got["containers"]
+			assert.Equal(t, tt.want != nil, listed)
+			assert.Equal(t, tt.want, got["containers"])
+		})
+	}
+}

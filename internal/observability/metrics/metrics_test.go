@@ -3,6 +3,7 @@ package metrics
 import (
 	"context"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -1305,6 +1306,36 @@ func TestGetLastScan(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestRecordHistory_containers verifies that a history entry stays as it was
+// recorded when the scan's list of changed containers changes afterward, or
+// when a caller changes the list that the last scan or the history returns.
+func TestRecordHistory_containers(t *testing.T) {
+	t.Parallel()
+
+	want := []ContainerOutcome{
+		{Name: "web", Image: "nginx:latest", ImageID: "aaa", LatestImageID: "bbb", State: "Updated"},
+	}
+	changed := slices.Clone(want)
+
+	m := &Metrics{}
+	m.RecordHistory(&Metric{Scanned: 2, Updated: 1, Containers: changed})
+
+	changed[0].Name = "changed by the scan"
+
+	last := m.GetLastScan()
+	require.NotNil(t, last)
+	assert.Equal(t, want, last.Containers)
+
+	history := m.GetHistory(nil, nil, 0)
+	require.Len(t, history, 1)
+	assert.Equal(t, want, history[0].Containers)
+
+	last.Containers[0].Name = "changed by a reader"
+	history[0].Containers[0].Name = "changed by a reader"
+
+	assert.Equal(t, want, m.GetLastScan().Containers)
 }
 
 // collectorValue returns the current value of a counter or gauge.

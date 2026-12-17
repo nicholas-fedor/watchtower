@@ -152,8 +152,8 @@ func (p notificationPass) notifies(status *state.ContainerStatus) bool {
 //   - params: The session's dependencies and update policy. params.Logger must be non-nil.
 //
 // Returns:
-//   - *metrics.Metric: The session's counts. Nil when ctx is canceled before
-//     the session has a report.
+//   - *metrics.Metric: The session's counts and changed containers. Nil when
+//     ctx is canceled before the session has a report.
 //
 //nolint:nonamedreturns // The deferred recover sets the result.
 func RunUpdatesWithNotifications(
@@ -355,8 +355,8 @@ func RunUpdatesWithNotifications(
 //   - send: Sends a report through the session's notification batch. Nil without a notifier.
 //
 // Returns:
-//   - *metrics.Metric: A metric marked as a failed scan, with the counts of the partial report
-//     on error, or zero counts when there is no report. Nil on success.
+//   - *metrics.Metric: Nil on success. On error, a metric marked as a failed scan that holds the
+//     partial report's counts and changed containers, or zero counts without a report.
 func handleUpdateResult(log *zerolog.Logger, result *state.Report, err error, send func(*state.Report)) *metrics.Metric {
 	// Check for errors during update execution
 	if err != nil {
@@ -811,15 +811,16 @@ func generateAndLogMetric(log *zerolog.Logger, result *state.Report) *metrics.Me
 	return metricResults
 }
 
-// newScanMetric counts the containers in each category of a session report.
+// newScanMetric counts the containers in each category of a session report
+// and lists the ones the session updated, restarted, or failed to update.
 //
 // Parameters:
 //   - report: The session report. It must not be nil.
 //
 // Returns:
-//   - *metrics.Metric: The session's counts, with ScanFailed unset.
+//   - *metrics.Metric: The session's counts and containers, with ScanFailed unset.
 func newScanMetric(report *state.Report) *metrics.Metric {
-	return &metrics.Metric{
+	metric := &metrics.Metric{
 		Scanned:   len(report.Scanned()),
 		Updated:   len(report.Updated()),
 		Failed:    len(report.Failed()),
@@ -827,4 +828,28 @@ func newScanMetric(report *state.Report) *metrics.Metric {
 		Skipped:   len(report.Skipped()),
 		Stale:     len(report.Stale()),
 	}
+
+	changed := slices.Concat(report.Updated(), report.Restarted(), report.Failed())
+	if len(changed) == 0 {
+		return metric
+	}
+
+	metric.Containers = make([]metrics.ContainerOutcome, 0, len(changed))
+
+	for _, status := range changed {
+		// The history keeps this text for up to 500 scans, while errors and
+		// image annotations can have any length.
+		metric.Containers = append(metric.Containers, metrics.ContainerOutcome{
+			Name:                status.Name(),
+			Image:               status.ImageName(),
+			ImageID:             string(status.CurrentImageID()),
+			LatestImageID:       string(status.LatestImageID()),
+			State:               status.State(),
+			Error:               logging.BoundedLine(status.Error()),
+			CurrentImageVersion: logging.BoundedLine(status.CurrentImageVersion()),
+			LatestImageVersion:  logging.BoundedLine(status.LatestImageVersion()),
+		})
+	}
+
+	return metric
 }

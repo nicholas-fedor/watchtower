@@ -1814,7 +1814,107 @@ func Test_newScanMetric(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, tt.want, newScanMetric(reportfixture.Report(tt.states...)))
+			got := newScanMetric(reportfixture.Report(tt.states...))
+			got.Containers = nil
+
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// Test_newScanMetric_containers checks which containers the metric lists and
+// what it records for each. Of a report with one container in every category,
+// it lists the updated one, then the restarted one, then the failed one. An
+// updated container also has the version labels of its images. A version
+// label or an error longer than 1,024 characters is shortened.
+func Test_newScanMetric_containers(t *testing.T) {
+	t.Parallel()
+
+	// imageID returns a fixture image ID, which is a prefix padded with zeros
+	// to 64 characters.
+	imageID := func(prefix string) string {
+		return prefix + strings.Repeat("0", 64-len(prefix))
+	}
+
+	updated, newImage := reportfixture.Container(0, state.UpdatedState)
+	versions := provenance.ReportMeta{CurrentVersion: strings.Repeat("c", 3000), LatestVersion: strings.Repeat("x", 3000)}
+
+	// A container whose update failed with an error of 3,000 characters.
+	log := newTestLogger(t)
+	failed, failedImage := reportfixture.Container(0, state.FailedState)
+	longError := state.Progress{}
+	longError.AddScanned(log, failed, failedImage, updateParams.Params{})
+	longError.UpdateFailed(log, map[container.ContainerID]error{failed.ID(): errors.New(strings.Repeat("e", 3000))})
+
+	tests := []struct {
+		name   string
+		report *state.Report
+		want   []metrics.ContainerOutcome
+	}{
+		{
+			name: "one container in every category",
+			report: reportfixture.Report(
+				state.FailedState, state.SkippedState, state.RestartedState,
+				state.FreshState, state.UpdatedState, state.StaleState,
+			),
+			want: []metrics.ContainerOutcome{
+				{
+					Name:          "updt1",
+					Image:         "mock/updt1:latest",
+					ImageID:       imageID("01d11"),
+					LatestImageID: imageID("d0a11"),
+					State:         "Updated",
+				},
+				{
+					Name:          "rstr1",
+					Image:         "mock/rstr1:latest",
+					ImageID:       imageID("01d51"),
+					LatestImageID: imageID("01d51"),
+					State:         "Restarted",
+				},
+				{
+					Name:          "fail1",
+					Image:         "mock/fail1:latest",
+					ImageID:       imageID("01d21"),
+					LatestImageID: imageID("d0a21"),
+					State:         "Failed",
+					Error:         "accidentally the whole container",
+				},
+			},
+		},
+		{
+			name:   "updated container with long version labels",
+			report: reportfixture.UpdatedReport(updated, newImage, versions),
+			want: []metrics.ContainerOutcome{{
+				Name:                "updt1",
+				Image:               "mock/updt1:latest",
+				ImageID:             imageID("01d11"),
+				LatestImageID:       imageID("d0a11"),
+				State:               "Updated",
+				CurrentImageVersion: strings.Repeat("c", 511) + "\u2026" + strings.Repeat("c", 512),
+				LatestImageVersion:  strings.Repeat("x", 511) + "\u2026" + strings.Repeat("x", 512),
+			}},
+		},
+		{
+			name:   "failed container with a long error",
+			report: longError.Report(log),
+			want: []metrics.ContainerOutcome{{
+				Name:          "fail1",
+				Image:         "mock/fail1:latest",
+				ImageID:       imageID("01d21"),
+				LatestImageID: imageID("d0a21"),
+				State:         "Failed",
+				Error:         strings.Repeat("e", 511) + "\u2026" + strings.Repeat("e", 512),
+			}},
+		},
+		{name: "no changed container", report: reportfixture.Report(state.FreshState, state.StaleState), want: nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, newScanMetric(tt.report).Containers)
 		})
 	}
 }
