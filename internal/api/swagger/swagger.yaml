@@ -387,7 +387,7 @@ paths:
       consumes:
       - application/json
       description: Returns the summary of the most recent Watchtower scan, including
-        counts of scanned, updated, failed, restarted, and skipped containers.
+        counts of scanned, updated, failed, restarted, skipped, and stale containers.
       produces:
       - application/json
       responses:

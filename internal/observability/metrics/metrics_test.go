@@ -503,8 +503,8 @@ func TestNewWithRegistry(t *testing.T) {
 				t.Fatalf("Failed to gather metrics: %v", err)
 			}
 
-			if len(metricFamilies) != 18 {
-				t.Errorf("Expected 18 metric families registered, got %d", len(metricFamilies))
+			if len(metricFamilies) != 19 {
+				t.Errorf("Expected 19 metric families registered, got %d", len(metricFamilies))
 			}
 
 			expectedNames := map[string]bool{
@@ -513,6 +513,7 @@ func TestNewWithRegistry(t *testing.T) {
 				"watchtower_containers_failed":               true,
 				"watchtower_containers_restarted":            true,
 				"watchtower_containers_skipped":              true,
+				"watchtower_containers_stale":                true,
 				"watchtower_containers_scanned_total":        true,
 				"watchtower_containers_updated_total":        true,
 				"watchtower_containers_failed_total":         true,
@@ -853,6 +854,8 @@ func TestMetrics_HandleUpdate(t *testing.T) {
 					NewGauge(prometheus.GaugeOpts{Name: "test_restarted"}),
 				skipped: promauto.With(reg).
 					NewGauge(prometheus.GaugeOpts{Name: "test_skipped"}),
+				stale: promauto.With(reg).
+					NewGauge(prometheus.GaugeOpts{Name: "test_stale"}),
 				scannedTotal: promauto.With(reg).
 					NewCounter(prometheus.CounterOpts{Name: "test_scanned_total"}),
 				updatedTotal: promauto.With(reg).
@@ -1007,6 +1010,8 @@ func TestMetrics_HandleUpdate_ContextCancellation(t *testing.T) {
 					NewGauge(prometheus.GaugeOpts{Name: "test_restarted_ctx"}),
 				skipped: promauto.With(reg).
 					NewGauge(prometheus.GaugeOpts{Name: "test_skipped_ctx"}),
+				stale: promauto.With(reg).
+					NewGauge(prometheus.GaugeOpts{Name: "test_stale_ctx"}),
 				scannedTotal: promauto.With(reg).
 					NewCounter(prometheus.CounterOpts{Name: "test_scanned_total_ctx"}),
 				updatedTotal: promauto.With(reg).
@@ -1207,6 +1212,23 @@ func TestMetrics_ContainerTotals(t *testing.T) {
 		assert.InDelta(t, 1, collectorValue(t, m.scanned), 0)
 		assert.InDelta(t, 0, collectorValue(t, m.failed), 0)
 		assert.InDelta(t, 0, collectorValue(t, m.skipped), 0)
+	})
+}
+
+// TestMetrics_staleGauge verifies that the stale gauge and the last scan in
+// the history show the stale count of the scan.
+func TestMetrics_staleGauge(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, err := NewWithRegistry(prometheus.NewRegistry())
+		require.NoError(t, err)
+
+		defer m.Shutdown()
+
+		m.Register(&Metric{Scanned: 4, Stale: 3})
+		synctest.Wait()
+
+		assert.InDelta(t, 3, collectorValue(t, m.stale), 0)
+		assert.Equal(t, 3, m.GetLastScan().Stale)
 	})
 }
 

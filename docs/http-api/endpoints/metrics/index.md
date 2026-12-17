@@ -26,6 +26,7 @@ To use this feature, set an [API token](../../../configuration/http-api/index.md
 | `watchtower_containers_failed`               | Gauge   | Number of containers where update failed during the last scan                      |
 | `watchtower_containers_restarted`            | Gauge   | Number of containers restarted due to linked dependencies during the last scan     |
 | `watchtower_containers_skipped`              | Gauge   | Number of containers skipped during the last scan                                  |
+| `watchtower_containers_stale`                | Gauge   | Number of containers with a newer image that were not updated during the last scan |
 | `watchtower_containers_scanned_total`        | Counter | Number of containers scanned for changes since watchtower started                  |
 | `watchtower_containers_updated_total`        | Counter | Number of containers updated since watchtower started                              |
 | `watchtower_containers_failed_total`         | Counter | Number of containers where update failed since watchtower started                  |
@@ -43,9 +44,14 @@ To use this feature, set an [API token](../../../configuration/http-api/index.md
 A scan is skipped when a scheduled run starts while the previous one is still running, or when the update at startup finds another update already running.
 A skipped scan does not change the scan total or the last-scan gauges.
 
+On a [`monitor-only`](../../../configuration/update-behavior/index.md#monitor_only) instance, `watchtower_containers_stale` is the number of updates available among the containers the last scan checked.
+A container with a newer image whose update failed or was skipped counts as failed or skipped instead of stale.
+
 The gauges describe the last scan alone, which can check a subset of the monitored containers.
-[Container schedules](../../../configuration/scheduling/index.md#container_schedules) and [`update-on-container-start`](../../../configuration/scheduling/index.md#update_on_container_start) run such scans.
+[Container schedules](../../../configuration/scheduling/index.md#container_schedules), [`update-on-container-start`](../../../configuration/scheduling/index.md#update_on_container_start), and targeted [`/v1/update`](../update/index.md#parameters) requests run such scans.
 The next scan then replaces a failure in the gauges, while the `_total` counters keep it.
+A scan of a subset counts the stale containers of that subset alone, which can lower `watchtower_containers_stale` while other containers still have a newer image.
+A scan that ends in an error before it checks any container sets the last-scan gauges to 0, which leaves `watchtower_containers_stale` at 0 while containers can still have a newer image.
 
 The four image-usage gauges are updated when [`disk-space-max`](../../../configuration/update-behavior/index.md#disk_space_max) or [`disk-space-warn`](../../../configuration/update-behavior/index.md#disk_space_warn) are set.
 See [Disk Usage Monitor](../../../advanced-features/disk-usage-monitor/index.md#metrics).

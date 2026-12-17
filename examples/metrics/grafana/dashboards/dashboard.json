@@ -115,6 +115,18 @@
                 "value": "Updated"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "watchtower_containers_stale{instance=\"watchtower:8080\", job=\"watchtower\"}"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Stale"
+              }
+            ]
           }
         ]
       },
@@ -170,6 +182,12 @@
           "interval": "",
           "legendFormat": "",
           "refId": "C"
+        },
+        {
+          "expr": "watchtower_containers_stale",
+          "interval": "",
+          "legendFormat": "",
+          "refId": "D"
         }
       ],
       "thresholds": [],

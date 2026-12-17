@@ -218,6 +218,8 @@ Environment Variable: WATCHTOWER_MONITOR_ONLY
 
     See [Label Precedence](../container-selection/index.md#label_precedence).
 
+    The `watchtower_containers_stale` [metric](../../http-api/endpoints/metrics/index.md) counts the containers that the last scan found with a newer image and did not update, apart from those it counts as failed or skipped.
+
 ## Disable Image Pulling
 
 Prevents pulling new images from registries, monitoring only local image cache changes.

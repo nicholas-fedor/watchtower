@@ -1813,8 +1813,9 @@ func Test_newScanMetric(t *testing.T) {
 				state.RestartedState, state.RestartedState, state.RestartedState, state.RestartedState,
 				state.SkippedState,
 				state.FreshState,
+				state.StaleState, state.StaleState, state.StaleState, state.StaleState, state.StaleState,
 			},
-			want: &metrics.Metric{Scanned: 10, Updated: 3, Failed: 2, Restarted: 4, Skipped: 1},
+			want: &metrics.Metric{Scanned: 15, Updated: 3, Failed: 2, Restarted: 4, Skipped: 1, Stale: 5},
 		},
 	}
 

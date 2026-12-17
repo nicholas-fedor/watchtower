@@ -164,7 +164,8 @@ The `/v1/update` endpoint returns a JSON response containing the results of the 
     "updated": 0,
     "failed": 0,
     "restarted": 0,
-    "skipped": 2
+    "skipped": 2,
+    "stale": 0
   },
   "timing": {
     "duration_ms": 1250,
@@ -182,6 +183,7 @@ The `/v1/update` endpoint returns a JSON response containing the results of the 
 - `failed`: Number of containers where the update failed
 - `restarted`: Number of containers that were restarted due to linked dependencies
 - `skipped`: Number of containers that were skipped during the update
+- `stale`: Number of containers with a newer image that were not updated. A container whose update failed or was skipped counts as `failed` or `skipped` instead
 - `scan_failed`: `true` when the update ended in an error. The counts are then those the update reached. Omitted otherwise
 
 ### Timing Section
