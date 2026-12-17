@@ -102,6 +102,12 @@ const (
 	// UnresolvedDependsOn is logged when a depends-on label entry names no
 	// container.
 	UnresolvedDependsOn = "Ignoring depends-on entry that names no container"
+	// InvalidScheduleLabel is logged when a container's schedule label is not
+	// a valid cron expression.
+	InvalidScheduleLabel = "Ignoring invalid schedule label"
+	// IgnoredScheduleLabel is logged when a container has a schedule label
+	// while the container-schedules configuration option is off.
+	IgnoredScheduleLabel = "Ignoring schedule label. The container-schedules option is off"
 	// ExcessInstancesRemoved is logged after Watchtower removes the other
 	// Watchtower containers in its scope.
 	ExcessInstancesRemoved = "Successfully removed all excess Watchtower containers"

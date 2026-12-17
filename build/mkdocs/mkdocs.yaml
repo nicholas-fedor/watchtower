@@ -228,6 +228,7 @@ nav:
       - Disk Usage Monitor: advanced-features/disk-usage-monitor/index.md
       - Copy Files: advanced-features/copy-files/index.md
       - Compose Jobs: advanced-features/compose-jobs/index.md
+      - Container Schedules: advanced-features/container-schedules/index.md
       - Lifecycle Hooks: advanced-features/lifecycle-hooks/index.md
       - Linked Containers: advanced-features/linked-containers/index.md
       - Private Registries: advanced-features/private-registries/index.md
@@ -236,6 +237,7 @@ nav:
       - Running Multiple Instances: advanced-features/running-multiple-instances/index.md
       - Secure Connections: advanced-features/secure-connections/index.md
       - Stop Signals: advanced-features/stop-signals/index.md
+      - Update on Container Start: advanced-features/update-on-container-start/index.md
 
 # Plugins: https://www.mkdocs.org/user-guide/configuration/#plugins
 # Additional functionality for the site build.

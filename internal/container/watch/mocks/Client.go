@@ -47,24 +47,24 @@ func (_m *MockClient) EXPECT() *MockClient_Expecter {
 	return &MockClient_Expecter{mock: &_m.Mock}
 }
 
-// WatchContainerStarts provides a mock function for the type MockClient
-func (_mock *MockClient) WatchContainerStarts(ctx context.Context) (<-chan container.ContainerID, <-chan error) {
+// WatchContainerChanges provides a mock function for the type MockClient
+func (_mock *MockClient) WatchContainerChanges(ctx context.Context) (<-chan container.Change, <-chan error) {
 	ret := _mock.Called(ctx)
 
 	if len(ret) == 0 {
-		panic("no return value specified for WatchContainerStarts")
+		panic("no return value specified for WatchContainerChanges")
 	}
 
-	var r0 <-chan container.ContainerID
+	var r0 <-chan container.Change
 	var r1 <-chan error
-	if returnFunc, ok := ret.Get(0).(func(context.Context) (<-chan container.ContainerID, <-chan error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context) (<-chan container.Change, <-chan error)); ok {
 		return returnFunc(ctx)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context) <-chan container.ContainerID); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context) <-chan container.Change); ok {
 		r0 = returnFunc(ctx)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(<-chan container.ContainerID)
+			r0 = ret.Get(0).(<-chan container.Change)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context) <-chan error); ok {
@@ -77,18 +77,18 @@ func (_mock *MockClient) WatchContainerStarts(ctx context.Context) (<-chan conta
 	return r0, r1
 }
 
-// MockClient_WatchContainerStarts_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'WatchContainerStarts'
-type MockClient_WatchContainerStarts_Call struct {
+// MockClient_WatchContainerChanges_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'WatchContainerChanges'
+type MockClient_WatchContainerChanges_Call struct {
 	*mock.Call
 }
 
-// WatchContainerStarts is a helper method to define mock.On call
+// WatchContainerChanges is a helper method to define mock.On call
 //   - ctx context.Context
-func (_e *MockClient_Expecter) WatchContainerStarts(ctx any) *MockClient_WatchContainerStarts_Call {
-	return &MockClient_WatchContainerStarts_Call{Call: _e.mock.On("WatchContainerStarts", ctx)}
+func (_e *MockClient_Expecter) WatchContainerChanges(ctx any) *MockClient_WatchContainerChanges_Call {
+	return &MockClient_WatchContainerChanges_Call{Call: _e.mock.On("WatchContainerChanges", ctx)}
 }
 
-func (_c *MockClient_WatchContainerStarts_Call) Run(run func(ctx context.Context)) *MockClient_WatchContainerStarts_Call {
+func (_c *MockClient_WatchContainerChanges_Call) Run(run func(ctx context.Context)) *MockClient_WatchContainerChanges_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -101,12 +101,12 @@ func (_c *MockClient_WatchContainerStarts_Call) Run(run func(ctx context.Context
 	return _c
 }
 
-func (_c *MockClient_WatchContainerStarts_Call) Return(containerIDCh <-chan container.ContainerID, errCh <-chan error) *MockClient_WatchContainerStarts_Call {
-	_c.Call.Return(containerIDCh, errCh)
+func (_c *MockClient_WatchContainerChanges_Call) Return(changeCh <-chan container.Change, errCh <-chan error) *MockClient_WatchContainerChanges_Call {
+	_c.Call.Return(changeCh, errCh)
 	return _c
 }
 
-func (_c *MockClient_WatchContainerStarts_Call) RunAndReturn(run func(ctx context.Context) (<-chan container.ContainerID, <-chan error)) *MockClient_WatchContainerStarts_Call {
+func (_c *MockClient_WatchContainerChanges_Call) RunAndReturn(run func(ctx context.Context) (<-chan container.Change, <-chan error)) *MockClient_WatchContainerChanges_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -317,6 +317,7 @@ func loadSchedule(values *flagValues) schedule.Schedule {
 		Spec:                   values.String("schedule"),
 		UpdateOnStart:          values.Bool("update-on-start"),
 		UpdateOnContainerStart: values.Bool("update-on-container-start"),
+		ContainerSchedules:     values.Bool("container-schedules"),
 	}
 }
 
@@ -845,6 +846,15 @@ func validate(log *zerolog.Logger, cfg Config) error {
 			Bool("update_on_container_start", cfg.Schedule.UpdateOnContainerStart).
 			Bool("run_once", cfg.Mode.RunOnce).
 			Msg("Update-on-container-start has no effect with run-once")
+	}
+
+	// A run-once Watchtower makes one update of every container and follows
+	// no schedule.
+	if cfg.Schedule.ContainerSchedules && cfg.Mode.RunOnce {
+		log.Warn().
+			Bool("container_schedules", cfg.Schedule.ContainerSchedules).
+			Bool("run_once", cfg.Mode.RunOnce).
+			Msg("Container-schedules has no effect with run-once")
 	}
 
 	return nil

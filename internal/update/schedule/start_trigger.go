@@ -5,18 +5,20 @@ import (
 	"maps"
 	"slices"
 	"sync"
-	"time"
-
-	"github.com/cenkalti/backoff/v7"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 )
 
-// Client is what the start trigger needs from the Docker client.
+// Client is what the start trigger and the container schedules need from the
+// Docker client.
 type Client interface {
 	// ListContainerIDs returns the ID of every container on the host, in
 	// every state.
 	ListContainerIDs(ctx context.Context) ([]container.ContainerID, error)
+	// ListContainersWithLabel returns the containers of an update's listing
+	// that have the label and pass the filter.
+	ListContainersWithLabel(ctx context.Context, label string, filter filters.Filter) ([]*container.Container, error)
 	// GetContainer returns a container by its ID.
 	GetContainer(ctx context.Context, containerID container.ContainerID) (*container.Container, error)
 }
@@ -30,8 +32,9 @@ type Client interface {
 type StartTrigger struct {
 	// client lists and inspects containers.
 	client Client
-	// wake tells Run to read the host's containers.
-	wake chan struct{}
+	// changes makes Run read the host's containers once a burst of changes
+	// has ended.
+	changes debouncer
 	// seen holds the containers that are not new:
 	//   - those that existed when the trigger began to run
 	//   - those an update session checked or created
@@ -40,22 +43,6 @@ type StartTrigger struct {
 	// mu guards seen.
 	mu sync.Mutex
 }
-
-// Waits of the trigger.
-const (
-	// startQuietPeriod is how long no further container may start before the
-	// trigger acts, so containers started together share one update session.
-	startQuietPeriod = 10 * time.Second
-	// startMaxWait is the longest the trigger waits for the starts to stop.
-	startMaxWait = time.Minute
-	// minReadRetryDelay is the wait before the first retry of a failed read of
-	// the host's containers.
-	minReadRetryDelay = time.Second
-	// readRetryBackoff multiplies the wait after each failed read.
-	readRetryBackoff = 2
-	// maxReadRetryDelay is the longest wait between retries.
-	maxReadRetryDelay = time.Minute
-)
 
 // NewStartTrigger returns a trigger that updates the containers that start.
 //
@@ -68,33 +55,35 @@ const (
 //   - *StartTrigger: The trigger.
 func NewStartTrigger(client Client) *StartTrigger {
 	return &StartTrigger{
-		client: client,
-		wake:   make(chan struct{}, 1),
-		seen:   make(map[container.ContainerID]struct{}),
-		mu:     sync.Mutex{},
+		client:  client,
+		changes: newDebouncer(),
+		seen:    make(map[container.ContainerID]struct{}),
+		mu:      sync.Mutex{},
 	}
 }
 
-// ContainerStarted notes that the daemon started a container.
+// ContainerChanged notes a change the daemon reported. The trigger acts on
+// the start of a container it has not seen and ignores other changes.
 //
 // Parameters:
-//   - containerID: ID of the container.
-func (t *StartTrigger) ContainerStarted(containerID container.ContainerID) {
+//   - change: The change.
+func (t *StartTrigger) ContainerChanged(change container.Change) {
+	if !change.Started {
+		return
+	}
+
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if _, seen := t.seen[containerID]; !seen {
-		t.Resync()
+	if _, seen := t.seen[change.ID]; !seen {
+		t.changes.trigger()
 	}
 }
 
 // Resync makes the trigger read the host's containers again, since some may
 // have started unnoticed. It never blocks.
 func (t *StartTrigger) Resync() {
-	select {
-	case t.wake <- struct{}{}:
-	default:
-	}
+	t.changes.trigger()
 }
 
 // ContainerHandled notes that an update session checked or created a
@@ -115,7 +104,7 @@ func (t *StartTrigger) ContainerHandled(containerID container.ContainerID) {
 
 	t.seen[containerID] = struct{}{}
 
-	t.Resync()
+	t.changes.trigger()
 }
 
 // Run updates the containers that start, until ctx ends.
@@ -131,45 +120,12 @@ func (t *StartTrigger) ContainerHandled(containerID container.ContainerID) {
 //   - deps: The scheduler's dependencies. Lock must be the lock every other
 //     update holds.
 func (t *StartTrigger) Run(ctx context.Context, deps ScheduleDeps) {
-	retryDelay := backoff.NewExponentialBackOff()
-	retryDelay.InitialInterval = minReadRetryDelay
-	retryDelay.Multiplier = readRetryBackoff
-	retryDelay.MaxInterval = maxReadRetryDelay
-	// No jitter, since one trigger has no herd to spread out.
-	retryDelay.RandomizationFactor = 0
-	retryDelay.Reset()
-
-	for !t.seeExisting(ctx, deps) {
-		select {
-		case <-time.After(retryDelay.NextBackOff()):
-		case <-ctx.Done():
-			return
-		}
+	seeExisting := func(ctx context.Context) bool { return t.seeExisting(ctx, deps) }
+	if !untilRead(ctx, seeExisting) {
+		return
 	}
 
-	retryDelay.Reset()
-
-	var retry <-chan time.Time
-
-	for {
-		select {
-		case <-t.wake:
-			if !t.settle(ctx) {
-				return
-			}
-		case <-retry:
-		case <-ctx.Done():
-			return
-		}
-
-		retry = nil
-
-		if t.updateStarted(ctx, deps) {
-			retryDelay.Reset()
-		} else {
-			retry = time.After(retryDelay.NextBackOff())
-		}
-	}
+	t.changes.run(ctx, func(ctx context.Context) bool { return t.updateStarted(ctx, deps) })
 }
 
 // seeExisting marks every container on the host as seen.
@@ -196,29 +152,6 @@ func (t *StartTrigger) seeExisting(ctx context.Context, deps ScheduleDeps) bool 
 	}
 
 	return true
-}
-
-// settle waits until the starts have stopped arriving.
-//
-// Parameters:
-//   - ctx: Context that ends the wait.
-//
-// Returns:
-//   - bool: False when ctx ended first.
-func (t *StartTrigger) settle(ctx context.Context) bool {
-	longest := time.After(startMaxWait)
-
-	for {
-		select {
-		case <-t.wake:
-		case <-time.After(startQuietPeriod):
-			return true
-		case <-longest:
-			return true
-		case <-ctx.Done():
-			return false
-		}
-	}
 }
 
 // updateStarted runs one update session that checks the new containers,

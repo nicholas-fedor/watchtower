@@ -79,8 +79,9 @@ var (
 var rootCmd = NewRootCommand()
 
 // DockerClient is what the commands need from the Docker client. It covers what
-// the update session, the HTTP API, the self-update handoff, and the updates of
-// started containers use. It also looks up Watchtower's own container.
+// the update session, the HTTP API, the self-update handoff, the updates of
+// started containers, and the container schedules use. It also looks up
+// Watchtower's own container.
 type DockerClient interface {
 	update.Client
 	routes.Client
@@ -816,11 +817,23 @@ func (p *process) runMain(processCtx context.Context, runCfg settings.RunConfig)
 		sharedBase.SkipSelfUpdate = true
 	}
 
+	// Both followers of the daemon's containers share one watcher.
+	var (
+		containerSchedules *schedule.ContainerSchedules
+		subscribers        []watch.Subscriber
+	)
+
+	if p.cfg.Schedule.ContainerSchedules {
+		containerSchedules = schedule.NewContainerSchedules(p.client)
+		subscribers = append(subscribers, containerSchedules)
+	}
+
 	scheduleDeps := schedule.ScheduleDeps{
 		Logger:                p.log,
 		Filter:                runCfg.Filter,
 		Lock:                  updateLock,
 		ScheduleSpec:          p.cfg.Schedule.Spec,
+		ContainerSchedules:    containerSchedules,
 		Startup:               startupBase,
 		WriteStartupMessage:   logging.WriteStartupMessage,
 		RunUpdate:             runUpdatesWithNotifications,
@@ -832,8 +845,13 @@ func (p *process) runMain(processCtx context.Context, runCfg settings.RunConfig)
 	// The trigger starts before the HTTP API, which blocks until shutdown when
 	// it replaces the periodic updates.
 	if startTrigger != nil {
-		go watch.Run(p.log, ctx, p.client, startTrigger)
+		subscribers = append(subscribers, startTrigger)
+
 		go startTrigger.Run(ctx, scheduleDeps)
+	}
+
+	if len(subscribers) > 0 {
+		go watch.Run(p.log, ctx, p.client, subscribers...)
 	}
 
 	// API request/auth logs must not fan into notification hooks.

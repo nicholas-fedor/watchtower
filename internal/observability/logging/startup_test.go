@@ -294,6 +294,16 @@ func Test_logScheduleInfo(t *testing.T) {
 			want: "HTTP API and periodic updates enabled",
 		},
 		{
+			name: "should log container schedules without a schedule in use",
+			info: ScheduleInfo{ContainerSchedules: true},
+			want: "Container schedules enabled: Waiting for a container with a schedule label",
+		},
+		{
+			name: "should log the next run of a container schedule",
+			info: ScheduleInfo{ContainerSchedules: true, Sched: time.Now().Add(time.Hour)},
+			want: "Next scheduled run",
+		},
+		{
 			name: "should log default periodic updates",
 			info: ScheduleInfo{},
 			want: "Periodic updates are enabled with default schedule",

@@ -3505,17 +3505,94 @@ func TestClient_ListContainerIDs(t *testing.T) {
 	})
 }
 
-// TestClient_WatchContainerStarts verifies that the stream is limited to
-// container start events and that it passes on each container's ID until the
-// daemon's stream ends, with that stream's error.
-func TestClient_WatchContainerStarts(t *testing.T) {
+// TestClient_ListContainersWithLabel verifies the listing's request and
+// result. The request filters by the label and by the states an update lists.
+// The result lists the inspected containers that pass the filter. A failed
+// listing returns its error after one attempt.
+func TestClient_ListContainersWithLabel(t *testing.T) {
+	t.Parallel()
+
+	const label = "com.centurylinklabs.watchtower.schedule"
+
+	t.Run("lists running containers with the label", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{
+			Filters: make(dockerClient.Filters).Add("status", "running").Add("label", label),
+		}).Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
+			{ID: string(fixtureRunning.id), State: dockerContainer.StateRunning},
+		}}, nil).Once()
+		expectContainerFixtures(t, api, fixtureRunning)
+
+		labeled, err := (&Client{log: newTestLogger(t), api: api}).ListContainersWithLabel(t.Context(), label, nil)
+		require.NoError(t, err)
+		require.Len(t, labeled, 1)
+		assert.Equal(t, fixtureRunning.id, labeled[0].ID())
+	})
+
+	t.Run("lists stopped containers when updates include them and applies the filter", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{
+			Filters: make(dockerClient.Filters).Add("status", "running", "created", "exited").Add("label", label),
+		}).Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
+			{ID: string(fixtureRunning.id), State: dockerContainer.StateRunning},
+			{ID: string(fixtureStopped.id), State: dockerContainer.StateExited},
+		}}, nil).Once()
+		expectContainerFixtures(t, api, fixtureRunning, fixtureStopped)
+
+		client := &Client{log: newTestLogger(t), api: api, IncludeStopped: true}
+
+		labeled, err := client.ListContainersWithLabel(t.Context(), label, func(c filters.FilterableContainer) bool {
+			return c.Name() == "watchtower-stopped"
+		})
+		require.NoError(t, err)
+		require.Len(t, labeled, 1)
+		assert.Equal(t, fixtureStopped.id, labeled[0].ID())
+	})
+
+	t.Run("returns a failed listing without a retry", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		api.EXPECT().ContainerList(mock.Anything, mock.Anything).
+			Return(dockerClient.ContainerListResult{}, daemonError("server error")).Once()
+
+		_, err := (&Client{log: newTestLogger(t), api: api}).ListContainersWithLabel(t.Context(), label, nil)
+		require.ErrorIs(t, err, errListContainersFailed)
+	})
+
+	// A caller that drops what the listing leaves out must not take a
+	// missing endpoint for a host without labeled containers.
+	t.Run("returns a not-found listing as a failure", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		api.EXPECT().ContainerList(mock.Anything, mock.Anything).
+			Return(dockerClient.ContainerListResult{}, fmt.Errorf("list: %w", cerrdefs.ErrNotFound)).Once()
+
+		_, err := (&Client{log: newTestLogger(t), api: api}).ListContainersWithLabel(t.Context(), label, nil)
+		require.ErrorIs(t, err, errListContainersFailed)
+	})
+}
+
+// TestClient_WatchContainerChanges verifies that the stream's filter lists
+// the container events that can add a container to the monitored ones.
+// Resuming a paused container is among them, because a listing leaves it out
+// while it is paused. The stream passes on each change and marks the starts.
+// When the daemon's stream ends, it ends with that stream's error.
+func TestClient_WatchContainerChanges(t *testing.T) {
 	t.Parallel()
 
 	wantOptions := dockerClient.EventsListOptions{
-		Filters: make(dockerClient.Filters).Add("type", "container").Add("event", "start"),
+		Filters: make(dockerClient.Filters).
+			Add("type", "container").
+			Add("event", "create", "start", "rename", "unpause"),
 	}
 
-	t.Run("passes on each started container until the stream ends", func(t *testing.T) {
+	t.Run("passes on each change until the stream ends", func(t *testing.T) {
 		t.Parallel()
 
 		messages := make(chan dockerEvents.Message)
@@ -3525,22 +3602,24 @@ func TestClient_WatchContainerStarts(t *testing.T) {
 		api.EXPECT().Events(mock.Anything, wantOptions).
 			Return(dockerClient.EventsResult{Messages: messages, Err: errs}).Once()
 
-		started, ended := (&Client{log: newTestLogger(t), api: api}).WatchContainerStarts(t.Context())
+		changes, ended := (&Client{log: newTestLogger(t), api: api}).WatchContainerChanges(t.Context())
 
-		messages <- dockerEvents.Message{Actor: dockerEvents.Actor{ID: "first"}}
+		messages <- dockerEvents.Message{Action: dockerEvents.ActionStart, Actor: dockerEvents.Actor{ID: "first"}}
 
-		assert.Equal(t, container.ContainerID("first"), <-started)
+		assert.Equal(t, container.Change{ID: "first", Started: true}, <-changes)
 
-		messages <- dockerEvents.Message{Actor: dockerEvents.Actor{ID: "second"}}
+		for _, action := range []dockerEvents.Action{"create", "rename", "unpause"} {
+			messages <- dockerEvents.Message{Action: action, Actor: dockerEvents.Actor{ID: "second"}}
 
-		assert.Equal(t, container.ContainerID("second"), <-started)
+			assert.Equal(t, container.Change{ID: "second", Started: false}, <-changes, action)
+		}
 
 		errs <- io.EOF
 
 		require.ErrorIs(t, <-ended, io.EOF)
 	})
 
-	t.Run("ends when the context ends before a start is read", func(t *testing.T) {
+	t.Run("ends when the context ends before a change is read", func(t *testing.T) {
 		t.Parallel()
 
 		messages := make(chan dockerEvents.Message)
@@ -3550,9 +3629,9 @@ func TestClient_WatchContainerStarts(t *testing.T) {
 			Return(dockerClient.EventsResult{Messages: messages, Err: make(chan error)}).Once()
 
 		ctx, cancel := context.WithCancel(t.Context())
-		_, ended := (&Client{log: newTestLogger(t), api: api}).WatchContainerStarts(ctx)
+		_, ended := (&Client{log: newTestLogger(t), api: api}).WatchContainerChanges(ctx)
 
-		// Nobody reads the start, so only the context can end the stream.
+		// Nobody reads the change, which leaves the context to end the stream.
 		messages <- dockerEvents.Message{Actor: dockerEvents.Actor{ID: "unread"}}
 
 		cancel()

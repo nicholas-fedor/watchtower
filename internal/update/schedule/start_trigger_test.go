@@ -34,12 +34,16 @@ type fakeHost struct {
 	// afterList runs once, when the next listing has read the containers and
 	// before it returns.
 	afterList func()
+	// afterLabelList does the same for the next listing by label.
+	afterLabelList func()
 	// containers holds the host's containers.
 	containers []*container.Container
 	// mu guards every field.
 	mu sync.Mutex
 	// lists counts the listings.
 	lists int
+	// labelLists counts the listings by label.
+	labelLists int
 }
 
 // ListContainerIDs returns the ID of each container, or the listing's error.
@@ -68,6 +72,42 @@ func (h *fakeHost) ListContainerIDs(context.Context) ([]container.ContainerID, e
 	}
 
 	return ids, nil
+}
+
+// ListContainersWithLabel returns the listing's error or the running
+// containers that have the label and pass the filter.
+func (h *fakeHost) ListContainersWithLabel(
+	_ context.Context,
+	label string,
+	filter filters.Filter,
+) ([]*container.Container, error) {
+	h.mu.Lock()
+
+	h.labelLists++
+
+	err := h.listErr
+	afterLabelList := h.afterLabelList
+	h.afterLabelList = nil
+
+	var listed []*container.Container
+
+	for _, c := range h.containers {
+		if _, labeled := c.GetLabel(label); labeled && c.IsRunning() && (filter == nil || filter(c)) {
+			listed = append(listed, c)
+		}
+	}
+
+	h.mu.Unlock()
+
+	if err != nil {
+		return nil, err
+	}
+
+	if afterLabelList != nil {
+		afterLabelList()
+	}
+
+	return listed, nil
 }
 
 // GetContainer returns a container by its ID.
@@ -121,16 +161,24 @@ func (h *fakeHost) listings() int {
 	return h.lists
 }
 
-// targetNames returns the names of the host's containers that params
-// targets.
-func (h *fakeHost) targetNames(params updateParams.Params) []string {
+// labelListings returns the number of listings by label.
+func (h *fakeHost) labelListings() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	var names []string
+	return h.labelLists
+}
+
+// checkedNames returns the names of the host's running containers that a
+// session with params checks.
+func (h *fakeHost) checkedNames(params updateParams.Params) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	names := []string{}
 
 	for _, c := range h.containers {
-		if params.Target != nil && params.Target(c) {
+		if c.IsRunning() && params.Targets(c) {
 			names = append(names, c.Name())
 		}
 	}
@@ -138,12 +186,26 @@ func (h *fakeHost) targetNames(params updateParams.Params) []string {
 	return names
 }
 
-// updates records the update sessions a trigger ran.
+// updates records the update sessions a trigger or a scheduler ran.
 type updates struct {
 	// mu guards targets.
 	mu sync.Mutex
 	// targets holds the names of each session's targets.
 	targets [][]string
+}
+
+// run returns an update that records the containers of host it checks.
+func (u *updates) run(host *fakeHost) func(context.Context, filters.Filter, updateParams.Params) *metrics.Metric {
+	return func(_ context.Context, _ filters.Filter, params updateParams.Params) *metrics.Metric {
+		checked := host.checkedNames(params)
+
+		u.mu.Lock()
+		defer u.mu.Unlock()
+
+		u.targets = append(u.targets, checked)
+
+		return nil
+	}
 }
 
 // recorded returns the targets of each session so far.
@@ -180,14 +242,7 @@ func newTrigger(
 
 	ran := &updates{}
 
-	deps := testDeps(t, func(_ context.Context, _ filters.Filter, params updateParams.Params) *metrics.Metric {
-		ran.mu.Lock()
-		defer ran.mu.Unlock()
-
-		ran.targets = append(ran.targets, host.targetNames(params))
-
-		return nil
-	}, nil)
+	deps := testDeps(t, ran.run(host), nil)
 	deps.Filter = filter
 	deps.Lock = NewUpdateLock()
 
@@ -232,10 +287,10 @@ func TestStartTrigger_Run_updatesNewContainers(t *testing.T) {
 		require.Empty(t, ran.recorded())
 
 		host.set(running("existing"), running("app"), running("db"))
-		trigger.ContainerStarted("app")
-		trigger.ContainerStarted("db")
+		trigger.ContainerChanged(container.Change{ID: "app", Started: true})
+		trigger.ContainerChanged(container.Change{ID: "db", Started: true})
 
-		time.Sleep(startQuietPeriod)
+		time.Sleep(debounceQuietPeriod)
 		synctest.Wait()
 
 		assert.Equal(t, [][]string{{"app", "db"}}, ran.recorded())
@@ -256,12 +311,12 @@ func TestStartTrigger_Run_waitsForStartsToStop(t *testing.T) {
 			trigger, ran, _ := startTrigger(t, host, filters.NoFilter)
 
 			host.set(running("app"), running("db"))
-			trigger.ContainerStarted("app")
+			trigger.ContainerChanged(container.Change{ID: "app", Started: true})
 
-			time.Sleep(startQuietPeriod - time.Second)
-			trigger.ContainerStarted("db")
+			time.Sleep(debounceQuietPeriod - time.Second)
+			trigger.ContainerChanged(container.Change{ID: "db", Started: true})
 
-			time.Sleep(startQuietPeriod - time.Second)
+			time.Sleep(debounceQuietPeriod - time.Second)
 			synctest.Wait()
 			require.Empty(t, ran.recorded())
 
@@ -283,10 +338,10 @@ func TestStartTrigger_Run_waitsForStartsToStop(t *testing.T) {
 
 			// A crashing container the host no longer lists keeps starting.
 			for range 12 {
-				trigger.ContainerStarted("app")
-				trigger.ContainerStarted("gone")
+				trigger.ContainerChanged(container.Change{ID: "app", Started: true})
+				trigger.ContainerChanged(container.Change{ID: "gone", Started: true})
 
-				time.Sleep(startMaxWait / 12)
+				time.Sleep(debounceMaxWait / 12)
 			}
 
 			synctest.Wait()
@@ -309,18 +364,18 @@ func TestStartTrigger_Run_updatesOnlyTheFirstStart(t *testing.T) {
 		trigger, ran, _ := startTrigger(t, host, filters.NoFilter)
 
 		host.set(running("existing"), running("app"))
-		trigger.ContainerStarted("app")
+		trigger.ContainerChanged(container.Change{ID: "app", Started: true})
 
-		time.Sleep(startQuietPeriod)
+		time.Sleep(debounceQuietPeriod)
 		synctest.Wait()
 		require.Len(t, ran.recorded(), 1)
 
 		listings := host.listings()
 
-		trigger.ContainerStarted("existing")
-		trigger.ContainerStarted("app")
+		trigger.ContainerChanged(container.Change{ID: "existing", Started: true})
+		trigger.ContainerChanged(container.Change{ID: "app", Started: true})
 
-		time.Sleep(startMaxWait)
+		time.Sleep(debounceMaxWait)
 		synctest.Wait()
 
 		assert.Len(t, ran.recorded(), 1)
@@ -355,17 +410,17 @@ func TestStartTrigger_Run_leavesOutContainersItDoesNotUpdate(t *testing.T) {
 		)
 
 		for _, id := range []container.ContainerID{"unmonitored", "watchtower", "opted-out", "exited", "later", "gone"} {
-			trigger.ContainerStarted(id)
+			trigger.ContainerChanged(container.Change{ID: id, Started: true})
 		}
 
-		time.Sleep(startQuietPeriod)
+		time.Sleep(debounceQuietPeriod)
 		synctest.Wait()
 		require.Empty(t, ran.recorded())
 
 		host.set(running("later"))
-		trigger.ContainerStarted("later")
+		trigger.ContainerChanged(container.Change{ID: "later", Started: true})
 
-		time.Sleep(startQuietPeriod)
+		time.Sleep(debounceQuietPeriod)
 		synctest.Wait()
 
 		assert.Equal(t, [][]string{{"later"}}, ran.recorded())
@@ -390,9 +445,9 @@ func TestStartTrigger_ContainerHandled(t *testing.T) {
 
 			host.set(running("app-new"))
 			trigger.ContainerHandled("app-new")
-			trigger.ContainerStarted("app-new")
+			trigger.ContainerChanged(container.Change{ID: "app-new", Started: true})
 
-			time.Sleep(startMaxWait)
+			time.Sleep(debounceMaxWait)
 			synctest.Wait()
 
 			assert.Empty(t, ran.recorded())
@@ -413,10 +468,10 @@ func TestStartTrigger_ContainerHandled(t *testing.T) {
 			require.True(t, lock.TryLock())
 
 			host.set(running("app-new"), running("other"))
-			trigger.ContainerStarted("app-new")
-			trigger.ContainerStarted("other")
+			trigger.ContainerChanged(container.Change{ID: "app-new", Started: true})
+			trigger.ContainerChanged(container.Change{ID: "other", Started: true})
 
-			time.Sleep(startQuietPeriod)
+			time.Sleep(debounceQuietPeriod)
 			synctest.Wait()
 			require.Empty(t, ran.recorded())
 
@@ -443,7 +498,7 @@ func TestStartTrigger_Resync(t *testing.T) {
 		host.set(running("existing"), running("app"))
 		trigger.Resync()
 
-		time.Sleep(startQuietPeriod)
+		time.Sleep(debounceQuietPeriod)
 		synctest.Wait()
 
 		assert.Equal(t, [][]string{{"app"}}, ran.recorded())
@@ -472,9 +527,9 @@ func TestStartTrigger_Run_existingContainersAreNotNew(t *testing.T) {
 
 			host.set(running("existing"))
 			trigger.Resync()
-			trigger.ContainerStarted("existing")
+			trigger.ContainerChanged(container.Change{ID: "existing", Started: true})
 
-			time.Sleep(startMaxWait)
+			time.Sleep(debounceMaxWait)
 			synctest.Wait()
 
 			assert.Empty(t, ran.recorded())
@@ -492,22 +547,22 @@ func TestStartTrigger_Run_existingContainersAreNotNew(t *testing.T) {
 			trigger, ran, _ := newTrigger(t, t.Context(), host, filters.NoFilter)
 
 			host.set(running("existing"))
-			trigger.ContainerStarted("existing")
+			trigger.ContainerChanged(container.Change{ID: "existing", Started: true})
 
-			time.Sleep(startQuietPeriod)
+			time.Sleep(debounceQuietPeriod)
 			synctest.Wait()
 			host.failListing(nil)
 
-			time.Sleep(startMaxWait)
+			time.Sleep(debounceMaxWait)
 			synctest.Wait()
 
 			assert.Empty(t, ran.recorded())
 
 			// A container created after the first listing is new.
 			host.set(running("existing"), running("app"))
-			trigger.ContainerStarted("app")
+			trigger.ContainerChanged(container.Change{ID: "app", Started: true})
 
-			time.Sleep(startQuietPeriod)
+			time.Sleep(debounceQuietPeriod)
 			synctest.Wait()
 
 			assert.Equal(t, [][]string{{"app"}}, ran.recorded())
@@ -542,11 +597,11 @@ func TestStartTrigger_Run_retriesFailedReads(t *testing.T) {
 
 				host.set(running("app"))
 				tt.fail(host, assert.AnError)
-				trigger.ContainerStarted("app")
+				trigger.ContainerChanged(container.Change{ID: "app", Started: true})
 
 				// The read after the quiet period fails, and so do the
 				// retries 1 and 2 seconds later.
-				time.Sleep(startQuietPeriod + 3*time.Second)
+				time.Sleep(debounceQuietPeriod + 3*time.Second)
 				synctest.Wait()
 				require.Empty(t, ran.recorded())
 				assert.Equal(t, 4, host.listings(), "the first read, the failed read and two retries")
@@ -576,7 +631,7 @@ func TestStartTrigger_Run_forgetsRemovedContainers(t *testing.T) {
 		host.set(running("second"))
 		trigger.Resync()
 
-		time.Sleep(startQuietPeriod)
+		time.Sleep(debounceQuietPeriod)
 		synctest.Wait()
 
 		trigger.mu.Lock()
@@ -608,12 +663,12 @@ func TestStartTrigger_ContainerHandled_duringListing(t *testing.T) {
 
 		trigger.Resync()
 
-		time.Sleep(startQuietPeriod)
+		time.Sleep(debounceQuietPeriod)
 		synctest.Wait()
 
-		trigger.ContainerStarted("app-new")
+		trigger.ContainerChanged(container.Change{ID: "app-new", Started: true})
 
-		time.Sleep(startMaxWait)
+		time.Sleep(debounceMaxWait)
 		synctest.Wait()
 
 		assert.Empty(t, ran.recorded())
@@ -639,15 +694,15 @@ func TestStartTrigger_Run_stopsWhileWaitingForTheLock(t *testing.T) {
 		trigger, ran, lock := newTrigger(t, ctx, host, filters.NoFilter)
 
 		trigger.Resync()
-		time.Sleep(startQuietPeriod)
+		time.Sleep(debounceQuietPeriod)
 		synctest.Wait()
 
 		require.True(t, lock.TryLock())
 
 		host.set(running("app"))
-		trigger.ContainerStarted("app")
+		trigger.ContainerChanged(container.Change{ID: "app", Started: true})
 
-		time.Sleep(startQuietPeriod)
+		time.Sleep(debounceQuietPeriod)
 		synctest.Wait()
 		cancel()
 		synctest.Wait()

@@ -12,21 +12,21 @@ import (
 
 // Client is what the watcher needs from the Docker client.
 type Client interface {
-	// WatchContainerStarts opens a stream of the containers the daemon starts.
-	// The first channel receives each container's ID and the second the error
-	// that ended the stream.
-	WatchContainerStarts(ctx context.Context) (<-chan container.ContainerID, <-chan error)
+	// WatchContainerChanges opens a stream of the changes to the daemon's
+	// containers. The first channel receives each change and the second the
+	// error that ended the stream.
+	WatchContainerChanges(ctx context.Context) (<-chan container.Change, <-chan error)
 }
 
-// Subscriber is told about the containers the daemon starts.
+// Subscriber receives the changes to the daemon's containers.
 //
 // The watcher calls both methods from one goroutine and waits for each call,
 // so neither may block.
 type Subscriber interface {
-	// ContainerStarted is called with the ID of a container that started.
-	ContainerStarted(id container.ContainerID)
+	// ContainerChanged receives each change the daemon reports.
+	ContainerChanged(change container.Change)
 	// Resync is called each time the stream opens. The subscriber then reads
-	// the daemon's state again, because containers may have started while the
+	// the daemon's state again, because containers may have changed while the
 	// stream was closed.
 	Resync()
 }
@@ -42,8 +42,8 @@ const (
 	maxRetryDelay = time.Minute
 )
 
-// Run tells the subscribers about each container the daemon starts, until ctx
-// ends.
+// Run tells the subscribers about each change to the daemon's containers,
+// until ctx ends.
 //
 // A stream that ends is opened again after a wait, which starts at 1 second
 // and doubles up to 1 minute while streams keep ending within a minute. A
@@ -91,7 +91,7 @@ func Run(log *zerolog.Logger, ctx context.Context, client Client, subscribers ..
 	}
 }
 
-// follow opens one stream and tells the subscribers about each container it
+// follow opens one stream and tells the subscribers about each change it
 // reports, until the stream ends.
 //
 // Parameters:
@@ -102,19 +102,19 @@ func Run(log *zerolog.Logger, ctx context.Context, client Client, subscribers ..
 // Returns:
 //   - error: The error that ended the stream.
 func follow(ctx context.Context, client Client, subscribers []Subscriber) error {
-	started, ended := client.WatchContainerStarts(ctx)
+	changes, ended := client.WatchContainerChanges(ctx)
 
 	// The stream is open before the subscribers read the daemon's state, so no
-	// start falls between that read and the stream.
+	// change falls between that read and the stream.
 	for _, subscriber := range subscribers {
 		subscriber.Resync()
 	}
 
 	for {
 		select {
-		case id := <-started:
+		case change := <-changes:
 			for _, subscriber := range subscribers {
-				subscriber.ContainerStarted(id)
+				subscriber.ContainerChanged(change)
 			}
 		case err := <-ended:
 			return err

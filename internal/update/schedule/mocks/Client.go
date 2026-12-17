@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -173,6 +174,80 @@ func (_c *MockClient_ListContainerIDs_Call) Return(containerIDs []container.Cont
 }
 
 func (_c *MockClient_ListContainerIDs_Call) RunAndReturn(run func(ctx context.Context) ([]container.ContainerID, error)) *MockClient_ListContainerIDs_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListContainersWithLabel provides a mock function for the type MockClient
+func (_mock *MockClient) ListContainersWithLabel(ctx context.Context, label string, filter filters.Filter) ([]*container.Container, error) {
+	ret := _mock.Called(ctx, label, filter)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListContainersWithLabel")
+	}
+
+	var r0 []*container.Container
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, filters.Filter) ([]*container.Container, error)); ok {
+		return returnFunc(ctx, label, filter)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, filters.Filter) []*container.Container); ok {
+		r0 = returnFunc(ctx, label, filter)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*container.Container)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, filters.Filter) error); ok {
+		r1 = returnFunc(ctx, label, filter)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_ListContainersWithLabel_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListContainersWithLabel'
+type MockClient_ListContainersWithLabel_Call struct {
+	*mock.Call
+}
+
+// ListContainersWithLabel is a helper method to define mock.On call
+//   - ctx context.Context
+//   - label string
+//   - filter filters.Filter
+func (_e *MockClient_Expecter) ListContainersWithLabel(ctx any, label any, filter any) *MockClient_ListContainersWithLabel_Call {
+	return &MockClient_ListContainersWithLabel_Call{Call: _e.mock.On("ListContainersWithLabel", ctx, label, filter)}
+}
+
+func (_c *MockClient_ListContainersWithLabel_Call) Run(run func(ctx context.Context, label string, filter filters.Filter)) *MockClient_ListContainersWithLabel_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 filters.Filter
+		if args[2] != nil {
+			arg2 = args[2].(filters.Filter)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_ListContainersWithLabel_Call) Return(containers []*container.Container, err error) *MockClient_ListContainersWithLabel_Call {
+	_c.Call.Return(containers, err)
+	return _c
+}
+
+func (_c *MockClient_ListContainersWithLabel_Call) RunAndReturn(run func(ctx context.Context, label string, filter filters.Filter) ([]*container.Container, error)) *MockClient_ListContainersWithLabel_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -8,6 +8,7 @@ CAs
 [Cc]ontainerd
 [Cc]run
 Compose's
+[Dd]ebounc(?:e[drs]?|ing)
 [Dd]ockerd
 DTOs
 Fedor

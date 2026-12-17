@@ -589,6 +589,40 @@ func (c *Client) ListLabeledContainers(ctx context.Context, label string) ([]*co
 	return inspectListedContainers(c.logger(), ctx, c.api, listOptions, nil, newImageLookup(&c.imagesInUse))
 }
 
+// ListContainersWithLabel returns the containers of an update's listing that
+// have a label and pass the filter.
+//
+// The daemon selects the containers with the label, whatever its value, so
+// the others are not inspected. A failed listing is not retried. A not-found
+// answer for the listing is an error too.
+//
+// Parameters:
+//   - ctx: Context for cancellation and timeout control.
+//   - label: Key of the label.
+//   - filter: Selects among the labeled containers. Nil selects them all.
+//
+// Returns:
+//   - []*container.Container: The matching containers.
+//   - error: Non-nil if listing fails, nil on success.
+func (c *Client) ListContainersWithLabel(
+	ctx context.Context,
+	label string,
+	filter filters.Filter,
+) ([]*container.Container, error) {
+	// Podman has no restarting status. The runtime matters when the listing
+	// includes restarting containers.
+	isPodmanRuntime := c.IncludeRestarting && c.isPodmanRuntime(ctx)
+
+	listed, err := c.api.ContainerList(ctx, dockerClient.ContainerListOptions{
+		Filters: buildListFilterArgs(c.ClientOptions, isPodmanRuntime).Add("label", label),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errListContainersFailed, err)
+	}
+
+	return inspectSummaries(c.logger(), ctx, c.api, listed.Items, filter, newImageLookup(&c.imagesInUse))
+}
+
 // ListContainersNamed returns the containers whose name matches a pattern, in
 // any state except one the daemon is removing or failed to remove.
 //
@@ -733,38 +767,54 @@ func (c *Client) ListContainerIDs(ctx context.Context) ([]container.ContainerID,
 	return ids, nil
 }
 
-// WatchContainerStarts opens a stream of the containers the daemon starts.
+// WatchContainerChanges opens a stream of the changes that can add a
+// container to the ones Watchtower monitors.
 //
-// The stream reports the containers that start after the call. It ends when
-// ctx ends or the daemon closes it, and the caller then opens a new one.
+// A change is a container that the daemon:
+//   - created
+//   - started
+//   - renamed
+//   - resumed after a pause
+//
+// The stream reports the changes made after the call. It ends when ctx ends or
+// the daemon closes it, after which the caller opens a new one.
 //
 // Parameters:
 //   - ctx: Context that ends the stream.
 //
 // Returns:
-//   - <-chan container.ContainerID: Receives the ID of each container as it
-//     starts.
+//   - <-chan container.Change: Receives each change as the daemon reports it.
 //   - <-chan error: Receives the error that ended the stream, such as ctx's
 //     error or [io.EOF] when the daemon closes it.
-func (c *Client) WatchContainerStarts(ctx context.Context) (<-chan container.ContainerID, <-chan error) {
+func (c *Client) WatchContainerChanges(ctx context.Context) (<-chan container.Change, <-chan error) {
+	// A listing leaves out a paused container, which makes resuming it one
+	// of these changes.
 	stream := c.api.Events(ctx, dockerClient.EventsListOptions{
 		Since: "",
 		Until: "",
 		Filters: make(dockerClient.Filters).
 			Add("type", string(dockerEvents.ContainerEventType)).
-			Add("event", string(dockerEvents.ActionStart)),
+			Add("event",
+				string(dockerEvents.ActionCreate),
+				string(dockerEvents.ActionStart),
+				string(dockerEvents.ActionRename),
+				string(dockerEvents.ActionUnPause),
+			),
 	})
 
-	started := make(chan container.ContainerID)
+	changes := make(chan container.Change)
 	ended := make(chan error, 1)
 
 	go func() {
 		for {
-			var containerID container.ContainerID
+			var change container.Change
 
 			select {
 			case message := <-stream.Messages:
-				containerID = container.ContainerID(message.Actor.ID)
+				change = container.Change{
+					ID:      container.ContainerID(message.Actor.ID),
+					Started: message.Action == dockerEvents.ActionStart,
+				}
 			case err := <-stream.Err:
 				ended <- err
 
@@ -773,7 +823,7 @@ func (c *Client) WatchContainerStarts(ctx context.Context) (<-chan container.Con
 
 			// The caller may have stopped reading.
 			select {
-			case started <- containerID:
+			case changes <- change:
 			case <-ctx.Done():
 				ended <- ctx.Err()
 
@@ -782,7 +832,7 @@ func (c *Client) WatchContainerStarts(ctx context.Context) (<-chan container.Con
 		}
 	}()
 
-	return started, ended
+	return changes, ended
 }
 
 // GetContainer fetches detailed information about a specific container by its ID.

@@ -89,6 +89,8 @@ var legacyTemplateMessages = []string{
 	logging.InvalidPostUpdateTimeout,
 	logging.InvalidPreCheckTimeout,
 	logging.InvalidPostCheckTimeout,
+	logging.InvalidScheduleLabel,
+	logging.IgnoredScheduleLabel,
 	logging.UpdatePanicked,
 	logging.UpdateFailed,
 	logging.UpdateCheckFailed,
@@ -345,6 +347,19 @@ func goldenEntryData(message string) map[string]any {
 			"label":     "com.centurylinklabs.watchtower.lifecycle.post-update-timeout",
 			"value":     "soon",
 			"error":     `lifecycle hook timeout must be a whole number of minutes of 0 or more: strconv.Atoi: parsing "soon": invalid syntax`,
+		}
+	case logging.InvalidScheduleLabel:
+		return map[string]any{
+			"container": "app",
+			"label":     "com.centurylinklabs.watchtower.schedule",
+			"value":     "every day",
+			"error":     `invalid schedule "every day": expected 5 to 6 fields, found 2: [every day]`,
+		}
+	case logging.IgnoredScheduleLabel:
+		return map[string]any{
+			"container": "app",
+			"label":     "com.centurylinklabs.watchtower.schedule",
+			"value":     "0 0 4 * * *",
 		}
 	case logging.StartingAPIServer, logging.APIServerEnabled:
 		return map[string]any{"host": "0.0.0.0", "port": "8080", "tls": true}

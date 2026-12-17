@@ -45,28 +45,28 @@ func (_m *MockSubscriber) EXPECT() *MockSubscriber_Expecter {
 	return &MockSubscriber_Expecter{mock: &_m.Mock}
 }
 
-// ContainerStarted provides a mock function for the type MockSubscriber
-func (_mock *MockSubscriber) ContainerStarted(id container.ContainerID) {
-	_mock.Called(id)
+// ContainerChanged provides a mock function for the type MockSubscriber
+func (_mock *MockSubscriber) ContainerChanged(change container.Change) {
+	_mock.Called(change)
 	return
 }
 
-// MockSubscriber_ContainerStarted_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ContainerStarted'
-type MockSubscriber_ContainerStarted_Call struct {
+// MockSubscriber_ContainerChanged_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ContainerChanged'
+type MockSubscriber_ContainerChanged_Call struct {
 	*mock.Call
 }
 
-// ContainerStarted is a helper method to define mock.On call
-//   - id container.ContainerID
-func (_e *MockSubscriber_Expecter) ContainerStarted(id any) *MockSubscriber_ContainerStarted_Call {
-	return &MockSubscriber_ContainerStarted_Call{Call: _e.mock.On("ContainerStarted", id)}
+// ContainerChanged is a helper method to define mock.On call
+//   - change container.Change
+func (_e *MockSubscriber_Expecter) ContainerChanged(change any) *MockSubscriber_ContainerChanged_Call {
+	return &MockSubscriber_ContainerChanged_Call{Call: _e.mock.On("ContainerChanged", change)}
 }
 
-func (_c *MockSubscriber_ContainerStarted_Call) Run(run func(id container.ContainerID)) *MockSubscriber_ContainerStarted_Call {
+func (_c *MockSubscriber_ContainerChanged_Call) Run(run func(change container.Change)) *MockSubscriber_ContainerChanged_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 container.ContainerID
+		var arg0 container.Change
 		if args[0] != nil {
-			arg0 = args[0].(container.ContainerID)
+			arg0 = args[0].(container.Change)
 		}
 		run(
 			arg0,
@@ -75,12 +75,12 @@ func (_c *MockSubscriber_ContainerStarted_Call) Run(run func(id container.Contai
 	return _c
 }
 
-func (_c *MockSubscriber_ContainerStarted_Call) Return() *MockSubscriber_ContainerStarted_Call {
+func (_c *MockSubscriber_ContainerChanged_Call) Return() *MockSubscriber_ContainerChanged_Call {
 	_c.Call.Return()
 	return _c
 }
 
-func (_c *MockSubscriber_ContainerStarted_Call) RunAndReturn(run func(id container.ContainerID)) *MockSubscriber_ContainerStarted_Call {
+func (_c *MockSubscriber_ContainerChanged_Call) RunAndReturn(run func(change container.Change)) *MockSubscriber_ContainerChanged_Call {
 	_c.Run(run)
 	return _c
 }
