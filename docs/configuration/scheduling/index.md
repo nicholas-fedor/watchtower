@@ -86,7 +86,6 @@ Environment Variable: WATCHTOWER_UPDATE_ON_START
 ## Update on Container Start
 
 Updates each monitored container when it first starts, without waiting for the next scheduled run.
-A container counts as new when it didn't exist when Watchtower started and no update created it.
 
 ```text
             Argument: --update-on-container-start
@@ -95,19 +94,12 @@ Environment Variable: WATCHTOWER_UPDATE_ON_CONTAINER_START
              Default: false
 ```
 
-Watchtower follows the Docker daemon's container events and runs one update session for the new containers.
-That session checks only those containers and runs its pre-check and post-check [lifecycle hooks](../../advanced-features/lifecycle-hooks/index.md) only in them.
-A container that depends on an updated container still restarts with it.
-
 !!! Note
-    - Watchtower waits until no further container has started for 10 seconds, for at most a minute. Containers started together, such as a Compose project, then share one session.
-    - Only a container's first start counts. Watchtower doesn't act when a container restarts or when one that existed at Watchtower's startup starts.
-    - Watchtower never updates its own containers this way.
-    - To leave one container out, set its `com.centurylinklabs.watchtower.update-on-container-start` label to `false`. The container still updates on the schedule and still restarts with a container it depends on. The label can't turn the option on for a container.
-    - Each session sends its notifications and counts as a scan in the [metrics](../../http-api/endpoints/metrics/index.md), as a scheduled run does.
-    - The option doesn't need [`http-api-periodic-polls`](#http_api_periodic_polls) when the HTTP API update endpoint is active.
+    - To leave one container out, set its `com.centurylinklabs.watchtower.update-on-container-start` label to `false`.
     - A socket proxy must allow the events endpoint. Without it, Watchtower looks for new containers once a minute.
     - Watchtower logs a warning when the option is combined with [`run-once`](#run_once), where it has no effect.
+
+    See [Update on Container Start](../../advanced-features/update-on-container-start/index.md) for which containers count as new, how Watchtower groups them into one session, and how the option works with other features.
 
 ## Container Schedules
 
@@ -121,38 +113,12 @@ Environment Variable: WATCHTOWER_CONTAINER_SCHEDULES
              Default: false
 ```
 
-This example turns the option on and checks `app` for a new image every Saturday at 4 AM, while the other containers keep the schedule Watchtower runs with:
-
-```yaml
-services:
-  watchtower:
-    image: nickfedor/watchtower
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-    environment:
-      WATCHTOWER_CONTAINER_SCHEDULES: "true"
-  app:
-    image: example/app
-    labels:
-      com.centurylinklabs.watchtower.schedule: "0 0 4 * * 6"
-```
-
-A scheduled run checks only the containers that follow the schedule it runs for and runs its pre-check and post-check [lifecycle hooks](../../advanced-features/lifecycle-hooks/index.md) only in them.
-The run still takes all monitored containers into account.
-That lets a container restart with a container it depends on, even when the two follow different schedules.
-
 !!! Note
-    - Schedules with a run at the same moment share that run. A run that comes while another update is in progress waits for it. Watchtower skips a run of a schedule whose previous run hasn't finished.
-    - Watchtower reads the label of a new or recreated container about 10 seconds after the Docker daemon reports it. A socket proxy must allow the events endpoint. Without it, Watchtower reads the labels once a minute.
-    - An `@every` interval in a label first runs one interval after Watchtower starts if a container has the label by then and otherwise one interval after Watchtower first finds a container with it. The count starts over when Watchtower restarts and when a container has the label again after a run found none with it.
-    - To update the labeled containers alone, pass `--schedule ""` on the command line. An empty `WATCHTOWER_SCHEDULE` environment variable counts as unset, which leaves the default [`interval`](#interval).
-    - The [`update-on-start`](#update_on_start) run, the [`update-on-container-start`](#update_on_container_start) runs and the HTTP API [`update`](../../http-api/endpoints/update/index.md) endpoint check their containers whatever their schedule.
-    - Containers that depend on each other are best given the same schedule. Otherwise the dependent container restarts when its dependency updates and again at its own update.
-    - Each run sends its notifications, which means frequent reports for a frequent schedule. The [`notification-report-skip-unchanged`](../notifications/index.md#notification_report_skip_unchanged) configuration option skips the report of a run in which nothing happened.
-    - Each run counts as a scan in the [metrics](../../http-api/endpoints/metrics/index.md). The gauges there describe the last run alone, so use the `_total` counters to follow containers across schedules.
-    - An empty label counts as unset. Watchtower ignores a label that is no cron expression and logs a warning about it.
     - Without this option, Watchtower logs a warning about a container that has the label and ignores it.
+    - To update the labeled containers alone, pass `--schedule ""` on the command line.
     - The label has no effect with [`run-once`](#run_once) or while the HTTP API update endpoint is active without [`http-api-periodic-polls`](#http_api_periodic_polls).
+
+    See [Container Schedules](../../advanced-features/container-schedules/index.md) for an example, how a scheduled run treats dependencies, when Watchtower finds a new label, and how `@every` intervals count.
 
 ## HTTP API Periodic Polls
 
