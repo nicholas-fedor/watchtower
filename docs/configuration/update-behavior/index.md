@@ -159,6 +159,13 @@ Environment Variable: WATCHTOWER_CLEANUP
 !!! Note
     During Watchtower self-updates, cleanup is deferred to the new container to prevent premature image deletion.
 
+    Can be set per container via the `com.centurylinklabs.watchtower.cleanup` label.
+    When one session updates several containers that shared an old image, Watchtower keeps that image unless cleanup is on for each of them.
+    Watchtower still removes a kept image when a later session updates another container that ran it with cleanup on.
+    The label has no effect on Watchtower's own containers, whose old images follow this option alone.
+
+    See [Label Precedence](../container-selection/index.md#label_precedence).
+
 ## Remove Anonymous Volumes
 
 Deletes anonymous volumes when updating containers.

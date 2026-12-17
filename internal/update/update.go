@@ -331,6 +331,10 @@ func update(
 		&cleanupImageInfos,
 		progress,
 	)
+
+	// A restarted container without image cleanup keeps the image it ran.
+	cleanupImageInfos = cleanup.RemovableImages(cleanupImageInfos, allContainersToRestart, config.Policy)
+
 	if err != nil {
 		return progress.Report(log), cleanupImageInfos, err
 	}

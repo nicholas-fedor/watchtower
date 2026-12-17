@@ -17,10 +17,13 @@ type Policy struct {
 	// costs one or two extra registry manifest requests per updated container
 	// (--enable-changelog / WATCHTOWER_ENABLE_CHANGELOG).
 	EnableChangelog bool
-	// LabelPrecedence lets the monitor-only, no-pull and enable-changelog labels
-	// override the global settings. Without it, either one enabling a setting
-	// enables it. A cooldown-delay label always wins
-	// (--label-take-precedence / WATCHTOWER_LABEL_TAKE_PRECEDENCE).
+	// Cleanup removes a container's old image after updating it
+	// (--cleanup / WATCHTOWER_CLEANUP).
+	Cleanup bool
+	// LabelPrecedence lets the monitor-only, no-pull, enable-changelog, and
+	// cleanup labels override the global settings. Without it, either one
+	// enabling a setting enables it. A cooldown-delay label applies whatever
+	// this setting is (--label-take-precedence / WATCHTOWER_LABEL_TAKE_PRECEDENCE).
 	LabelPrecedence bool
 	// CooldownDelay is the minimum age a new image must have before an update is allowed,
 	// reducing risk from freshly pushed images (--cooldown-delay / WATCHTOWER_COOLDOWN_DELAY).
@@ -48,9 +51,6 @@ type Update struct {
 	// Zero means the warning threshold is unset.
 	DiskSpaceWarnBytes int64
 
-	// Cleanup removes previously used images after updating
-	// (--cleanup / WATCHTOWER_CLEANUP).
-	Cleanup bool
 	// NoRestart prevents containers from being restarted after an update
 	// (--no-restart / WATCHTOWER_NO_RESTART).
 	NoRestart bool

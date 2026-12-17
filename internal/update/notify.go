@@ -248,13 +248,12 @@ func RunUpdatesWithNotifications(
 		}
 	}
 
-	// Perform image cleanup if enabled. This runs before the result is checked,
-	// so the old images of containers replaced before an update error are
-	// still removed.
+	// Remove the old images the session marked for cleanup. This runs before
+	// the result is checked, so the old images of containers replaced before
+	// an update error are still removed.
 	cleanedImages := performImageCleanup(log,
 		ctx,
 		params.Client,
-		updateConfig.Cleanup,
 		cleanupImageInfosPtr,
 		updateConfig.DetachedTimeout(),
 	)
@@ -544,10 +543,9 @@ func executeUpdate(
 	return result, cleanupImageInfos, err
 }
 
-// performImageCleanup executes image cleanup if enabled.
+// performImageCleanup removes the old images a session marked for cleanup.
 //
-// It removes old images after updates if the cleanup flag is set. An image
-// that several containers shared is removed once. The returned slice has an
+// An image that several containers shared is removed once. The returned slice has an
 // entry for each of those containers. The image_cleanup event then lists each
 // container that used a removed image.
 // Docker calls use a detached timeout so SIGTERM after a Watchtower self-update
@@ -556,7 +554,6 @@ func executeUpdate(
 // Parameters:
 //   - ctx: Parent session context. Cancellation is detached for Docker calls.
 //   - client: The Docker client instance used for container operations.
-//   - enabled: Whether image cleanup is enabled.
 //   - cleanupImageInfos: Slice of cleaned image info to be removed.
 //   - timeout: Bound for the detached cleanup Docker calls.
 //
@@ -564,11 +561,10 @@ func executeUpdate(
 //   - []cleanup.RemovedImageInfo: Slice of successfully cleaned image info.
 func performImageCleanup(log *zerolog.Logger, ctx context.Context,
 	client Client,
-	enabled bool,
 	cleanupImageInfos []cleanup.RemovedImageInfo,
 	timeout time.Duration,
 ) []cleanup.RemovedImageInfo {
-	if !enabled || len(cleanupImageInfos) == 0 {
+	if len(cleanupImageInfos) == 0 {
 		return []cleanup.RemovedImageInfo{}
 	}
 
