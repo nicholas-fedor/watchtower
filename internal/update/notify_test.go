@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -1917,6 +1918,33 @@ func Test_newScanMetric_containers(t *testing.T) {
 			assert.Equal(t, tt.want, newScanMetric(tt.report).Containers)
 		})
 	}
+}
+
+// Test_newScanMetric_copiesText checks that the metric's error and version
+// labels are copies, stored apart from the report's text. A short part of a
+// long original would otherwise stop the original from being freed while the
+// history has the metric.
+func Test_newScanMetric_copiesText(t *testing.T) {
+	t.Parallel()
+
+	updated, newImage := reportfixture.Container(0, state.UpdatedState)
+	versions := provenance.ReportMeta{CurrentVersion: "1.0.0", LatestVersion: "1.1.0"}
+
+	report := reportfixture.UpdatedReport(updated, newImage, versions)
+	status := report.Updated()[0]
+	outcome := newScanMetric(report).Containers[0]
+
+	assert.Equal(t, "1.0.0", outcome.CurrentImageVersion)
+	assert.NotSame(t, unsafe.StringData(status.CurrentImageVersion()), unsafe.StringData(outcome.CurrentImageVersion))
+	assert.Equal(t, "1.1.0", outcome.LatestImageVersion)
+	assert.NotSame(t, unsafe.StringData(status.LatestImageVersion()), unsafe.StringData(outcome.LatestImageVersion))
+
+	failedReport := reportfixture.Report(state.FailedState)
+	failedStatus := failedReport.Failed()[0]
+	failedOutcome := newScanMetric(failedReport).Containers[0]
+
+	assert.Equal(t, "accidentally the whole container", failedOutcome.Error)
+	assert.NotSame(t, unsafe.StringData(failedStatus.Error()), unsafe.StringData(failedOutcome.Error))
 }
 
 // TestNeedsNotification verifies which sessions have a container that needs a

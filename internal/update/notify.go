@@ -838,16 +838,18 @@ func newScanMetric(report *state.Report) *metrics.Metric {
 
 	for _, status := range changed {
 		// The history keeps this text for up to 500 scans, while errors and
-		// image annotations can have any length.
+		// image annotations can have any length. Each is shortened and then
+		// copied, since a short part of a long original keeps all of it in
+		// memory.
 		metric.Containers = append(metric.Containers, metrics.ContainerOutcome{
 			Name:                status.Name(),
 			Image:               status.ImageName(),
 			ImageID:             string(status.CurrentImageID()),
 			LatestImageID:       string(status.LatestImageID()),
 			State:               status.State(),
-			Error:               logging.BoundedLine(status.Error()),
-			CurrentImageVersion: logging.BoundedLine(status.CurrentImageVersion()),
-			LatestImageVersion:  logging.BoundedLine(status.LatestImageVersion()),
+			Error:               strings.Clone(logging.BoundedLine(status.Error())),
+			CurrentImageVersion: strings.Clone(logging.BoundedLine(status.CurrentImageVersion())),
+			LatestImageVersion:  strings.Clone(logging.BoundedLine(status.LatestImageVersion())),
 		})
 	}
 

@@ -4,7 +4,7 @@
 
 The `/v1/history` endpoint returns historical scan results from an in-memory ring buffer (up to 500 entries).
 Each entry has the scan's counts and [the containers it changed](#containers).
-Because the history is kept in memory, restarting Watchtower clears it.
+Watchtower keeps the history in memory and starts with an empty one after a restart.
 Include `history` in [`http-api-endpoints`](../../../configuration/http-api/index.md#http_api_endpoints) to enable this read-only endpoint.
 
 ## Parameters
@@ -100,7 +100,7 @@ The field is omitted for other scans.
 ### Containers
 
 The `containers` field of an entry lists the containers that the scan updated, restarted, or failed to update.
-It is omitted when the scan didn't change any container.
+Watchtower omits the field when the scan didn't change any container.
 The other containers are counted without being listed, including those the scan skipped and those it left with a newer image.
 
 | Field                   | Description                                                                                         |
