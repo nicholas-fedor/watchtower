@@ -9,6 +9,10 @@
          <lastmod>2026-12-17</lastmod>
     </url>
     <url>
+         <loc>https://watchtower.nickfedor.com/dev/advanced-features/container-schedules/</loc>
+         <lastmod>2026-12-17</lastmod>
+    </url>
+    <url>
          <loc>https://watchtower.nickfedor.com/dev/advanced-features/copy-files/</loc>
          <lastmod>2026-12-17</lastmod>
     </url>
@@ -58,6 +62,10 @@
     </url>
     <url>
          <loc>https://watchtower.nickfedor.com/dev/advanced-features/stop-signals/</loc>
+         <lastmod>2026-12-17</lastmod>
+    </url>
+    <url>
+         <loc>https://watchtower.nickfedor.com/dev/advanced-features/update-on-container-start/</loc>
          <lastmod>2026-12-17</lastmod>
     </url>
     <url>

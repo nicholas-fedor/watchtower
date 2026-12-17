@@ -2569,6 +2569,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../../advanced-features/container-schedules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Container Schedules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../../advanced-features/lifecycle-hooks/" class="md-nav__link">
         
   
@@ -2786,6 +2814,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../advanced-features/update-on-container-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Update on Container Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -2927,14 +2983,39 @@ Requests with other HTTP methods will receive a <code>405 Method Not Allowed</co
 <td>Number of containers where update failed during the last scan</td>
 </tr>
 <tr>
-<td><code>watchtower_containers_restarted_total</code></td>
-<td>Counter</td>
-<td>Number of containers restarted due to linked dependencies since watchtower started</td>
+<td><code>watchtower_containers_restarted</code></td>
+<td>Gauge</td>
+<td>Number of containers restarted due to linked dependencies during the last scan</td>
 </tr>
 <tr>
 <td><code>watchtower_containers_skipped</code></td>
 <td>Gauge</td>
 <td>Number of containers skipped during the last scan</td>
+</tr>
+<tr>
+<td><code>watchtower_containers_scanned_total</code></td>
+<td>Counter</td>
+<td>Number of containers scanned for changes since watchtower started</td>
+</tr>
+<tr>
+<td><code>watchtower_containers_updated_total</code></td>
+<td>Counter</td>
+<td>Number of containers updated since watchtower started</td>
+</tr>
+<tr>
+<td><code>watchtower_containers_failed_total</code></td>
+<td>Counter</td>
+<td>Number of containers where update failed since watchtower started</td>
+</tr>
+<tr>
+<td><code>watchtower_containers_skipped_total</code></td>
+<td>Counter</td>
+<td>Number of containers skipped since watchtower started</td>
+</tr>
+<tr>
+<td><code>watchtower_containers_restarted_total</code></td>
+<td>Counter</td>
+<td>Number of containers restarted due to linked dependencies since watchtower started</td>
 </tr>
 <tr>
 <td><code>watchtower_scans_total</code></td>
@@ -2950,6 +3031,11 @@ Requests with other HTTP methods will receive a <code>405 Method Not Allowed</co
 <td><code>watchtower_scans_failed_total</code></td>
 <td>Counter</td>
 <td>Number of scans that ended in an error since watchtower started</td>
+</tr>
+<tr>
+<td><code>watchtower_metrics_dropped_total</code></td>
+<td>Counter</td>
+<td>Number of scan results dropped because the metrics queue was full</td>
 </tr>
 <tr>
 <td><code>watchtower_docker_images_bytes</code></td>
@@ -2975,6 +3061,9 @@ Requests with other HTTP methods will receive a <code>405 Method Not Allowed</co
 </table>
 <p>A scan is skipped when a scheduled run starts while the previous one is still running, or when the update at startup finds another update already running.
 A skipped scan does not change the scan total or the last-scan gauges.</p>
+<p>The gauges describe the last scan alone, which can check a subset of the monitored containers.
+<a href="../../../configuration/scheduling/#container_schedules">Container schedules</a> and <a href="../../../configuration/scheduling/#update_on_container_start"><code>update-on-container-start</code></a> run such scans.
+The next scan then replaces a failure in the gauges, while the <code>_total</code> counters keep it.</p>
 <p>The four image-usage gauges are updated when <a href="../../../configuration/update-behavior/#disk_space_max"><code>disk-space-max</code></a> or <a href="../../../configuration/update-behavior/#disk_space_warn"><code>disk-space-warn</code></a> are set.
 See <a href="../../../advanced-features/disk-usage-monitor/#metrics">Disk Usage Monitor</a>.</p>
 <h2 id="example_prometheus_scrape_config">Example Prometheus <code>scrape_config</code><a class="headerlink" href="#example_prometheus_scrape_config" title="Permanent link">&para;</a></h2>
@@ -3014,7 +3103,7 @@ This demo is preconfigured with a dashboard, which will look something like this
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 12, 2026 13:17:10 UTC"><span class="timeago" datetime="2026-11-12T13:17:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 12, 2026 13:17:10 UTC">2026-11-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 14:29:33 UTC"><span class="timeago" datetime="2026-12-17T14:29:33+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 14:29:33 UTC">2026-12-17</span>
   </span>
 
     
