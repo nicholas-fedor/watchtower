@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Let containers follow their own update schedule by @nicholas-fedor in [#4384](https://github.com/nicholas-fedor/watchtower/pull/4384)
 - Update containers when they first start by @nicholas-fedor in [#4378](https://github.com/nicholas-fedor/watchtower/pull/4378)
 
 ### Chores
