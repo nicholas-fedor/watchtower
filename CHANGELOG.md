@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update golang:1.27.5-alpine docker digest to 8a75a68 by @renovate[bot] in [#4393](https://github.com/nicholas-fedor/watchtower/pull/4393)
 - Update module github.com/grpc-ecosystem/grpc-gateway/v2 to v2.35.0 by @renovate[bot] in [#4389](https://github.com/nicholas-fedor/watchtower/pull/4389)
 - Update module github.com/gofiber/contrib/v3/zerolog to v1.1.16 by @renovate[bot] in [#4388](https://github.com/nicholas-fedor/watchtower/pull/4388)
 - Update module github.com/go-git/go-git/v5 to v5.19.5 by @renovate[bot] in [#4381](https://github.com/nicholas-fedor/watchtower/pull/4381)
