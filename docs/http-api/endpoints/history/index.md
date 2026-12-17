@@ -54,7 +54,8 @@ The `/v1/history` endpoint returns a JSON object with scan history entries:
             "updated": 0,
             "failed": 0,
             "restarted": 0,
-            "skipped": 2
+            "skipped": 2,
+            "stale": 0
         }
     ],
     "count": 1,

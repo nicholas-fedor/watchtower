@@ -713,7 +713,7 @@ func Test_handleSync(t *testing.T) {
 
 func Test_handleSync_JSONStructure(t *testing.T) {
 	expected := &metrics.Metric{
-		Scanned: 10, Updated: 3, Failed: 1, Restarted: 2, Skipped: 0,
+		Scanned: 10, Updated: 3, Failed: 1, Restarted: 2, Skipped: 0, Stale: 4,
 	}
 
 	lock := schedule.NewUpdateLock()
@@ -742,6 +742,7 @@ func Test_handleSync_JSONStructure(t *testing.T) {
 	assert.InDelta(t, float64(1), summary["failed"], 0.001)
 	assert.InDelta(t, float64(2), summary["restarted"], 0.001)
 	assert.InDelta(t, float64(0), summary["skipped"], 0.001)
+	assert.InDelta(t, float64(4), summary["stale"], 0.001)
 
 	timing := result["timing"].(map[string]any)
 	assert.NotNil(t, timing["duration_ms"])

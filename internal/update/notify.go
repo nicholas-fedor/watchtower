@@ -829,5 +829,6 @@ func newScanMetric(report *state.Report) *metrics.Metric {
 		Failed:    len(report.Failed()),
 		Restarted: len(report.Restarted()),
 		Skipped:   len(report.Skipped()),
+		Stale:     len(report.Stale()),
 	}
 }

@@ -110,6 +110,7 @@ func TestUpdateAction_MonitorOnly(t *testing.T) {
 
 				require.NoError(t, err)
 				assert.Empty(t, report.Updated())
+				assert.Equal(t, 2, newScanMetric(report).Stale, "the metric counts both containers as stale")
 				assert.Empty(t, cleanupImageInfos)
 				assert.Equal(t, int32(0), client.TestData.TriedToRemoveImageCount.Load(), "RemoveImageByID should not be called during Update")
 			})

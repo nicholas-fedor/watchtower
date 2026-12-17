@@ -15,6 +15,8 @@ header: Content-Type: text/plain; version=0.0.4; charset=utf-8; escaping=undersc
 # TYPE watchtower_containers_skipped gauge
 # HELP watchtower_containers_skipped_total Total number of containers skipped since watchtower started
 # TYPE watchtower_containers_skipped_total counter
+# HELP watchtower_containers_stale Number of containers with a newer image that were not updated during the last scan
+# TYPE watchtower_containers_stale gauge
 # HELP watchtower_containers_updated Number of containers updated by watchtower during the last scan
 # TYPE watchtower_containers_updated gauge
 # HELP watchtower_containers_updated_total Total number of containers updated since watchtower started

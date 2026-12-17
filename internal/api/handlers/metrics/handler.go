@@ -83,7 +83,7 @@ func NewStatusHandler(log *zerolog.Logger, getLast func() *metrics.HistoryEntry)
 // Handle responds with the last scan results.
 //
 //	@Summary		Last scan status
-//	@Description	Returns the summary of the most recent Watchtower scan, including counts of scanned, updated, failed, restarted, and skipped containers.
+//	@Description	Returns the summary of the most recent Watchtower scan, including counts of scanned, updated, failed, restarted, skipped, and stale containers.
 //	@Tags			metrics
 //	@Accept			json
 //	@Produce		json
@@ -115,6 +115,7 @@ func (h *StatusHandler) Handle(c fiber.Ctx) error {
 		"failed":    last.Failed,
 		"restarted": last.Restarted,
 		"skipped":   last.Skipped,
+		"stale":     last.Stale,
 	}
 
 	// Report a failed scan, and leave the field out otherwise.

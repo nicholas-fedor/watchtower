@@ -317,6 +317,7 @@ func (h *Handler) handleSync(c fiber.Ctx, images, containers []string, updateCtx
 		"failed":    metric.Failed,
 		"restarted": metric.Restarted,
 		"skipped":   metric.Skipped,
+		"stale":     metric.Stale,
 	}
 
 	// Report a failed scan, and leave the field out otherwise.

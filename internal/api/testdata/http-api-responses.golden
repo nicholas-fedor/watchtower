@@ -302,6 +302,7 @@ body:
     "restarted": 0,
     "scanned": 5,
     "skipped": 1,
+    "stale": 0,
     "updated": 2
   },
   "timestamp": "<timestamp>",
@@ -322,6 +323,7 @@ body:
     "restarted": 0,
     "scanned": 5,
     "skipped": 1,
+    "stale": 0,
     "updated": 2
   },
   "timestamp": "<timestamp>"
@@ -341,7 +343,8 @@ body:
       "updated": 2,
       "failed": 1,
       "restarted": 0,
-      "skipped": 1
+      "skipped": 1,
+      "stale": 0
     }
   ],
   "timestamp": "<timestamp>"
@@ -456,6 +459,7 @@ body:
     "scan_failed": true,
     "scanned": 5,
     "skipped": 0,
+    "stale": 0,
     "updated": 1
   },
   "timestamp": "<timestamp>",
@@ -477,6 +481,7 @@ body:
     "scan_failed": true,
     "scanned": 5,
     "skipped": 0,
+    "stale": 0,
     "updated": 1
   },
   "timestamp": "<timestamp>"
@@ -497,6 +502,7 @@ body:
       "failed": 0,
       "restarted": 0,
       "skipped": 0,
+      "stale": 0,
       "scan_failed": true
     }
   ],

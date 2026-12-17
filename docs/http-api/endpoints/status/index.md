@@ -2,7 +2,7 @@
 
 ## Overview
 
-The `/v1/status` endpoint returns a summary of the most recent Watchtower scan, including counts of scanned, updated, failed, restarted, and skipped containers.
+The `/v1/status` endpoint returns a summary of the most recent Watchtower scan, including counts of scanned, updated, failed, restarted, skipped, and stale containers.
 Include `metrics` in [`http-api-endpoints`](../../../configuration/http-api/index.md#http_api_endpoints) to enable it (the status endpoint is enabled alongside metrics).
 
 ## Response Format
@@ -16,7 +16,8 @@ The `/v1/status` endpoint returns a JSON scan summary:
         "updated": 0,
         "failed": 0,
         "restarted": 0,
-        "skipped": 2
+        "skipped": 2,
+        "stale": 0
     },
     "timestamp": "2025-01-20T11:30:45Z",
     "api_version": "v1"
@@ -28,6 +29,7 @@ The `/v1/status` endpoint returns a JSON scan summary:
 - `failed`: Number of containers where the update failed
 - `restarted`: Number of containers restarted
 - `skipped`: Number of containers skipped
+- `stale`: Number of containers with a newer image that were not updated. A container whose update failed or was skipped counts as `failed` or `skipped` instead
 - `scan_failed`: `true` when the scan ended in an error. The counts are then those the scan reached. Omitted for other scans
 - `timestamp`: UTC timestamp of the last scan (RFC3339 format)
 

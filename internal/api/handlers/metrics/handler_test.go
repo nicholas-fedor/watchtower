@@ -116,8 +116,11 @@ func TestNewStatusHandler(t *testing.T) {
 	}
 }
 
+// TestStatusHandler_Handle_WithMetric verifies that the summary reports each
+// count of the last scan under its own key. The counts differ from each other
+// to catch one taken from the wrong field.
 func TestStatusHandler_Handle_WithMetric(t *testing.T) {
-	expected := &metrics.HistoryEntry{Scanned: 10, Updated: 3, Failed: 1, Restarted: 2, Skipped: 0}
+	expected := &metrics.HistoryEntry{Scanned: 10, Updated: 3, Failed: 1, Restarted: 2, Skipped: 5, Stale: 4}
 
 	h := NewStatusHandler(newTestLogger(t), func() *metrics.HistoryEntry { return expected })
 	app := fiber.New(fiber.Config{})
@@ -129,7 +132,16 @@ func TestStatusHandler_Handle_WithMetric(t *testing.T) {
 
 	defer resp.Body.Close()
 
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var body struct {
+		Summary map[string]int `json:"summary"`
+	}
+
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	assert.Equal(t, map[string]int{
+		"scanned": 10, "updated": 3, "failed": 1, "restarted": 2, "skipped": 5, "stale": 4,
+	}, body.Summary)
 }
 
 func TestStatusHandler_Handle_NilMetric(t *testing.T) {

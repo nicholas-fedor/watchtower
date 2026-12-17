@@ -22,6 +22,9 @@ type Metric struct {
 	Failed    int `json:"failed"`
 	Restarted int `json:"restarted"`
 	Skipped   int `json:"skipped"`
+	// Stale counts the containers with a newer image that the scan did not
+	// update, such as those of a monitor-only instance.
+	Stale int `json:"stale"`
 	// ScanFailed reports that the scan ended in an error. The counts are then
 	// those the scan reached before it failed.
 	ScanFailed bool `json:"scan_failed,omitempty"`
@@ -34,6 +37,7 @@ type Metrics struct {
 	failed             prometheus.Gauge   // Gauge for failed containers.
 	restarted          prometheus.Gauge   // Gauge for restarted containers.
 	skipped            prometheus.Gauge   // Gauge for skipped containers.
+	stale              prometheus.Gauge   // Gauge for stale containers.
 	scannedTotal       prometheus.Counter // Counter for total scanned containers.
 	updatedTotal       prometheus.Counter // Counter for total updated containers.
 	failedTotal        prometheus.Counter // Counter for total failed containers.
@@ -94,6 +98,10 @@ func NewWithRegistry(registry prometheus.Registerer) (*Metrics, error) {
 		skipped: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "watchtower_containers_skipped",
 			Help: "Number of containers skipped during the last scan",
+		}),
+		stale: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "watchtower_containers_stale",
+			Help: "Number of containers with a newer image that were not updated during the last scan",
 		}),
 		scannedTotal: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "watchtower_containers_scanned_total",
@@ -161,6 +169,7 @@ func NewWithRegistry(registry prometheus.Registerer) (*Metrics, error) {
 		&metrics.failed,
 		&metrics.restarted,
 		&metrics.skipped,
+		&metrics.stale,
 		&metrics.imageBytes,
 		&metrics.imageReclaimable,
 		&metrics.diskSpaceMaxBytes,
@@ -374,6 +383,7 @@ type HistoryEntry struct {
 	Failed    int       `json:"failed"`
 	Restarted int       `json:"restarted"`
 	Skipped   int       `json:"skipped"`
+	Stale     int       `json:"stale"`
 	// ScanFailed reports that the scan ended in an error.
 	ScanFailed bool `json:"scan_failed,omitempty"`
 }
@@ -391,6 +401,7 @@ func (m *Metrics) RecordHistory(metric *Metric) {
 		Failed:     metric.Failed,
 		Restarted:  metric.Restarted,
 		Skipped:    metric.Skipped,
+		Stale:      metric.Stale,
 		ScanFailed: metric.ScanFailed,
 	}
 
@@ -457,6 +468,7 @@ func (m *Metrics) HandleUpdate() {
 			m.failed.Set(float64(change.Failed))
 			m.restarted.Set(float64(change.Restarted))
 			m.skipped.Set(float64(change.Skipped))
+			m.stale.Set(float64(change.Stale))
 
 			// The gauges describe the last scan alone. The counters keep
 			// the outcomes of every scan, whichever containers it checked.
