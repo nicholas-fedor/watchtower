@@ -980,6 +980,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#update_on_container_start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Update on Container Start
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#http_api_periodic_polls" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2891,6 +2902,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#update_on_container_start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Update on Container Start
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#http_api_periodic_polls" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2994,12 +3016,36 @@ If a schedule is configured (via --schedule or --interval), then Watchtower cont
 <p class="admonition-title">Note</p>
 <p>If used with <a href="#run_once"><code>run-once</code></a>, a warning is logged and <a href="#run_once"><code>run-once</code></a> takes precedence.</p>
 </div>
-<h2 id="http_api_periodic_polls">HTTP API Periodic Polls<a class="headerlink" href="#http_api_periodic_polls" title="Permanent link">&para;</a></h2>
-<p>Enables periodic updates when the HTTP API update endpoint is active.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>            Argument: --http-api-periodic-polls
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>Environment Variable: WATCHTOWER_HTTP_API_PERIODIC_POLLS
+<h2 id="update_on_container_start">Update on Container Start<a class="headerlink" href="#update_on_container_start" title="Permanent link">&para;</a></h2>
+<p>Updates each monitored container when it first starts, without waiting for the next scheduled run.
+A container counts as new when it didn't exist when Watchtower started and no update created it.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>            Argument: --update-on-container-start
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>Environment Variable: WATCHTOWER_UPDATE_ON_CONTAINER_START
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>                Type: Boolean
 <a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>             Default: false
+</code></pre></div>
+<p>Watchtower follows the Docker daemon's container events and runs one update session for the new containers.
+That session checks only those containers and runs its pre-check and post-check <a href="../../advanced-features/lifecycle-hooks/">lifecycle hooks</a> only in them.
+A container that depends on an updated container still restarts with it.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<ul>
+<li>Watchtower waits until no further container has started for 10 seconds, for at most a minute. Containers started together, such as a Compose project, then share one session.</li>
+<li>Only a container's first start counts. Watchtower doesn't act when a container restarts or when one that existed at Watchtower's startup starts.</li>
+<li>Watchtower never updates its own containers this way.</li>
+<li>To leave one container out, set its <code>com.centurylinklabs.watchtower.update-on-container-start</code> label to <code>false</code>. The container still updates on the schedule and still restarts with a container it depends on. The label can't turn the option on for a container.</li>
+<li>Each session sends its notifications and counts as a scan in the <a href="../../http-api/endpoints/metrics/">metrics</a>, as a scheduled run does.</li>
+<li>The option doesn't need <a href="#http_api_periodic_polls"><code>http-api-periodic-polls</code></a> when the HTTP API update endpoint is active.</li>
+<li>A socket proxy must allow the events endpoint. Without it, Watchtower looks for new containers once a minute.</li>
+<li>Watchtower logs a warning when the option is combined with <a href="#run_once"><code>run-once</code></a>, where it has no effect.</li>
+</ul>
+</div>
+<h2 id="http_api_periodic_polls">HTTP API Periodic Polls<a class="headerlink" href="#http_api_periodic_polls" title="Permanent link">&para;</a></h2>
+<p>Enables periodic updates when the HTTP API update endpoint is active.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>            Argument: --http-api-periodic-polls
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>Environment Variable: WATCHTOWER_HTTP_API_PERIODIC_POLLS
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>                Type: Boolean
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>             Default: false
 </code></pre></div>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
@@ -3030,7 +3076,7 @@ If a schedule is configured (via --schedule or --interval), then Watchtower cont
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 3, 2026 18:34:00 UTC"><span class="timeago" datetime="2026-12-03T18:34:00+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 3, 2026 18:34:00 UTC">2026-12-03</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 02:14:40 UTC"><span class="timeago" datetime="2026-12-17T02:14:40+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 02:14:40 UTC">2026-12-17</span>
   </span>
 
     
