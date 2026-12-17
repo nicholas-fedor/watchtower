@@ -1667,6 +1667,16 @@ func TestProgress_AddUnchecked(t *testing.T) {
 			category: (*Report).Restarted,
 		},
 		{
+			// A Compose apply can replace a container without reporting the
+			// replacement's image, which leaves the status with equal images.
+			name: "replaced without a known latest image",
+			outcome: func(log *zerolog.Logger, progress Progress, c *container.Container) {
+				progress.SetNewContainerID(log, c.ID(), "replacement")
+				progress.MarkForUpdate(log, c.ID())
+			},
+			category: (*Report).Updated,
+		},
+		{
 			name: "failed",
 			outcome: func(log *zerolog.Logger, progress Progress, c *container.Container) {
 				progress.UpdateFailed(log, map[container.ContainerID]error{c.ID(): assert.AnError})

@@ -896,10 +896,9 @@ func (p *process) runMain(processCtx context.Context, runCfg settings.RunConfig)
 			},
 		},
 	)
-	// A server that fails after it has served for a while can leave an update
-	// running, such as one for a container that just started. Stopping here
-	// makes the scheduler below only wait for that update, as it does at
-	// shutdown.
+	// A server that fails after serving for a while can leave an update
+	// running, such as one that a container's start began. Stopping here
+	// limits the scheduler below to waiting for that update, as at shutdown.
 	if apiErr != nil {
 		stop()
 	}

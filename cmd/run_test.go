@@ -767,14 +767,14 @@ func TestRun_ScheduledUpdate(t *testing.T) {
 // TestRun_updateOnContainerStart verifies that the update-on-container-start
 // option makes continuous mode follow the containers the daemon starts and
 // check a new one soon after it starts, long before the next scheduled run.
-// The client mock fails the test if Watchtower's own container is checked,
+// The client mock fails the test on a check of Watchtower's own container,
 // because the session targets the new container alone.
 func TestRun_updateOnContainerStart(t *testing.T) {
 	current := currentWatchtower()
 	app := runFixtureContainer("a99", "/app", "2026-10-08T12:00:00Z", nil)
 
 	var (
-		// stream holds the stream of started containers once it is open.
+		// stream holds the stream of started containers once the stream opens.
 		stream atomic.Pointer[chan container.ContainerID]
 		// appExists reports whether the host has the new container yet.
 		appExists atomic.Bool

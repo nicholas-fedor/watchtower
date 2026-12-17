@@ -360,6 +360,10 @@ func RunUpgradesOnSchedule(ctx context.Context, deps ScheduleDeps) error {
 			scheduledUpdateFunc,
 		)
 		if err != nil {
+			// The process ends on this error. An update that the HTTP API or
+			// a container's start began finishes first, as at shutdown.
+			waitForRunningUpdate(log, context.WithoutCancel(ctx), lock)
+
 			return fmt.Errorf("invalid schedule %q: %w", scheduleSpec, err)
 		}
 	}

@@ -277,10 +277,11 @@ func (t *StartTrigger) updateStarted(ctx context.Context, deps ScheduleDeps) boo
 // newContainers reads the host's containers and returns the new ones that the
 // trigger updates.
 //
-// The trigger updates a new container that is running and monitored, unless
-// it is a Watchtower container or its label opts it out. Every new container
-// that has started is seen from then on. One that was only created stays new until it starts, and so
-// does one that could not be inspected.
+// The trigger updates a new container that is running and monitored. It
+// leaves out a Watchtower container and one whose label opts out. The trigger
+// sees every new container that has started from then on. A created container
+// counts as new until it starts, and one whose inspect failed counts as new
+// at the next read.
 //
 // Parameters:
 //   - ctx: Context of the read.
