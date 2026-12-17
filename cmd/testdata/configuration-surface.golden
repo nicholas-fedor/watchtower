@@ -125,6 +125,7 @@ environment variables:
   WT_ORCHESTRATOR_ORIGINAL_NAME
 container labels:
   com.centurylinklabs.watchtower.changelog-url
+  com.centurylinklabs.watchtower.cleanup
   com.centurylinklabs.watchtower.compose-dir
   com.centurylinklabs.watchtower.container-chain
   com.centurylinklabs.watchtower.cooldown-delay

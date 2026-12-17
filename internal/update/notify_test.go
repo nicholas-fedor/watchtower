@@ -865,26 +865,17 @@ func TestRunUpdates(t *testing.T) {
 	t.Run("performImageCleanup", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("should return empty slice when cleanup is disabled", func(t *testing.T) {
+		t.Run("should remove the images it is given", func(t *testing.T) {
 			t.Parallel()
 
 			client := mockUpdate.CreateFakeClient(&mockUpdate.TestData{}, false, false)
-			cleanedImages := performImageCleanup(newTestLogger(t), t.Context(), client, false, []cleanup.RemovedImageInfo{}, time.Minute)
-			assert.Empty(t, cleanedImages)
-		})
-
-		t.Run("should perform cleanup when cleanup is enabled", func(t *testing.T) {
-			t.Parallel()
-
-			client := mockUpdate.CreateFakeClient(&mockUpdate.TestData{}, false, false)
-			cleanedImages := performImageCleanup(newTestLogger(t), t.Context(), client, true, []cleanup.RemovedImageInfo{
+			cleanedImages := performImageCleanup(newTestLogger(t), t.Context(), client, []cleanup.RemovedImageInfo{
 				{
 					ContainerName: "test-container",
 					ImageName:     "test-image:v1.0",
 					ImageID:       container.ImageID("sha256:123"),
 				},
 			}, time.Minute)
-			// The function should return the cleaned images when cleanup is enabled
 			require.Len(t, cleanedImages, 1)
 			assert.Equal(t, "test-container", cleanedImages[0].ContainerName)
 		})
@@ -893,7 +884,7 @@ func TestRunUpdates(t *testing.T) {
 			t.Parallel()
 
 			client := mockUpdate.CreateFakeClient(&mockUpdate.TestData{}, false, false)
-			cleanedImages := performImageCleanup(newTestLogger(t), t.Context(), client, true, []cleanup.RemovedImageInfo{}, time.Minute)
+			cleanedImages := performImageCleanup(newTestLogger(t), t.Context(), client, []cleanup.RemovedImageInfo{}, time.Minute)
 			// Should return a valid slice even with empty input
 			require.NotNil(t, cleanedImages)
 		})
@@ -905,7 +896,7 @@ func TestRunUpdates(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 
-			cleanedImages := performImageCleanup(newTestLogger(t), ctx, client, true, []cleanup.RemovedImageInfo{
+			cleanedImages := performImageCleanup(newTestLogger(t), ctx, client, []cleanup.RemovedImageInfo{
 				{
 					ContainerName: "test-container",
 					ImageName:     "test-image:v1.0",

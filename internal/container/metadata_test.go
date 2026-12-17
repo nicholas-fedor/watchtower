@@ -467,6 +467,37 @@ func TestContainer_IsMonitorOnly(t *testing.T) {
 	}
 }
 
+// TestContainer_IsCleanupEnabled verifies that the cleanup label, the cleanup
+// configuration option and label precedence each reach the decision.
+func TestContainer_IsCleanupEnabled(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		labels map[string]string
+		policy updateConfig.Policy
+		want   bool
+	}{
+		{name: "option alone", policy: updateConfig.Policy{Cleanup: true}, want: true},
+		{name: "label alone", labels: map[string]string{labels.Cleanup: "true"}, want: true},
+		{
+			name:   "label false wins with precedence",
+			labels: map[string]string{labels.Cleanup: "false"},
+			policy: updateConfig.Policy{Cleanup: true, LabelPrecedence: true},
+			want:   false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := MockContainer(containerfixture.WithLabels(tt.labels))
+			assert.Equal(t, tt.want, c.IsCleanupEnabled(tt.policy))
+		})
+	}
+}
+
 func TestContainer_IsNoPull(t *testing.T) {
 	type args struct {
 		policy updateConfig.Policy

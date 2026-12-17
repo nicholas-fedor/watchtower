@@ -515,7 +515,7 @@ With [label precedence](../../configuration/container-selection/index.md#label_p
 | true                                                                                  | true            | false         | true              |
 | true                                                                                  | false           | true          | false             |
 
-This applies to the [`monitor-only`](../../configuration/update-behavior/index.md#monitor_only) and [`no-pull`](../../configuration/update-behavior/index.md#disable_image_pulling) configuration options.
+This applies to the [`monitor-only`](../../configuration/update-behavior/index.md#monitor_only), [`no-pull`](../../configuration/update-behavior/index.md#disable_image_pulling), [`enable-changelog`](../../configuration/update-behavior/index.md#changelog_links), and [`cleanup`](../../configuration/update-behavior/index.md#cleanup_old_images) configuration options.
 
 ## Complete Configuration Reference
 
@@ -542,6 +542,7 @@ This applies to the [`monitor-only`](../../configuration/update-behavior/index.m
 | `com.centurylinklabs.watchtower.enable`                                                   | true / false                    | Enable or disable management                                                                                               |
 | `com.centurylinklabs.watchtower.monitor-only`                                             | true / false                    | Monitor without updating                                                                                                   |
 | `com.centurylinklabs.watchtower.no-pull`                                                  | true / false                    | Skip image pulls                                                                                                           |
+| `com.centurylinklabs.watchtower.cleanup`                                                  | true / false                    | Remove the container's old image after an update                                                                           |
 | `com.centurylinklabs.watchtower.update-on-container-start`                                | true / false                    | Set to false to skip the update when the container first starts                                                            |
 | `com.centurylinklabs.watchtower.schedule`                                                 | cron expression                 | Check this container on its own schedule (requires `--container-schedules`)                                                |
 | `com.centurylinklabs.watchtower.scope`                                                    | any string                      | Assign to a monitoring scope                                                                                               |

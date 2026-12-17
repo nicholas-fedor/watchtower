@@ -14,6 +14,8 @@ const (
 	MonitorOnly = "com.centurylinklabs.watchtower.monitor-only"
 	// NoPull prevents Watchtower from pulling a new image for this container (true/false).
 	NoPull = "com.centurylinklabs.watchtower.no-pull"
+	// Cleanup removes the container's old image after an update (true/false).
+	Cleanup = "com.centurylinklabs.watchtower.cleanup"
 	// UpdateOnContainerStart set to false keeps Watchtower from updating this
 	// container when it first starts (true/false).
 	UpdateOnContainerStart = "com.centurylinklabs.watchtower.update-on-container-start"

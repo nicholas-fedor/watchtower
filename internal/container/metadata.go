@@ -434,6 +434,21 @@ func (c *Container) IsMonitorOnly(policy updateConfig.Policy) bool {
 	return c.getContainerOrGlobalBool(policy.MonitorOnly, labels.MonitorOnly, policy.LabelPrecedence)
 }
 
+// IsCleanupEnabled reports whether an update of the container removes the
+// image it ran before.
+//
+// The cleanup label and the cleanup configuration option decide it together,
+// with label precedence applied.
+//
+// Parameters:
+//   - policy: Update policy.
+//
+// Returns:
+//   - bool: True when the old image is removed.
+func (c *Container) IsCleanupEnabled(policy updateConfig.Policy) bool {
+	return c.getContainerOrGlobalBool(policy.Cleanup, labels.Cleanup, policy.LabelPrecedence)
+}
+
 // IsNoPull determines if image pulls should be skipped.
 //
 // It uses Policy.NoPull and label precedence.

@@ -14,6 +14,10 @@ import (
 	dockerContainer "github.com/moby/moby/api/types/container"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
+	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 	mockCleanup "github.com/nicholas-fedor/watchtower/internal/update/cleanup/mocks"
 	mockUpdate "github.com/nicholas-fedor/watchtower/internal/update/mocks"
 )
@@ -53,6 +57,82 @@ func removedImageIDs(infos []RemovedImageInfo) []container.ImageID {
 	}
 
 	return ids
+}
+
+// TestRemovableImages verifies which old images a session removes. An image
+// is kept when a container that ran it has cleanup off, also for the other
+// containers that shared it.
+func TestRemovableImages(t *testing.T) {
+	t.Parallel()
+
+	// restarted returns a container that ran an image. Its cleanup label has
+	// the value passed, or is unset for an empty value.
+	restarted := func(name, image, cleanupLabel string) *container.Container {
+		containerLabels := map[string]string{}
+		if cleanupLabel != "" {
+			containerLabels[labels.Cleanup] = cleanupLabel
+		}
+
+		return modelfixture.Container(
+			containerfixture.WithID(name),
+			containerfixture.WithImageID(image),
+			containerfixture.WithLabels(containerLabels),
+		)
+	}
+
+	// entry returns the image entry of a replaced container.
+	entry := func(name, image string) RemovedImageInfo {
+		return RemovedImageInfo{
+			ImageID:       container.ImageID(image),
+			ContainerID:   container.ContainerID(name),
+			ImageName:     image,
+			ContainerName: name,
+		}
+	}
+
+	tests := []struct {
+		name       string
+		policy     updateConfig.Policy
+		containers []*container.Container
+		images     []RemovedImageInfo
+		want       []string
+	}{
+		{
+			name:       "option on",
+			policy:     updateConfig.Policy{Cleanup: true},
+			containers: []*container.Container{restarted("a", "image-a", ""), restarted("b", "image-b", "")},
+			images:     []RemovedImageInfo{entry("a", "image-a"), entry("b", "image-b")},
+			want:       []string{"image-a a", "image-b b"},
+		},
+		{
+			name:       "label alone",
+			containers: []*container.Container{restarted("a", "image-a", "true"), restarted("b", "image-b", "")},
+			images:     []RemovedImageInfo{entry("a", "image-a"), entry("b", "image-b")},
+			want:       []string{"image-a a"},
+		},
+		{
+			name: "shared image with one container that keeps it",
+			containers: []*container.Container{
+				restarted("a", "shared", "true"), restarted("b", "shared", ""), restarted("c", "image-c", "true"),
+			},
+			images: []RemovedImageInfo{entry("a", "shared"), entry("b", "shared"), entry("c", "image-c")},
+			want:   []string{"image-c c"},
+		},
+		{
+			name:       "shared image with every container labeled",
+			containers: []*container.Container{restarted("a", "shared", "true"), restarted("b", "shared", "true")},
+			images:     []RemovedImageInfo{entry("a", "shared"), entry("b", "shared")},
+			want:       []string{"shared a", "shared b"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, imageEntries(RemovableImages(tt.images, tt.containers, tt.policy)))
+		})
+	}
 }
 
 // TestRemoveExcessContainers_CallerListCollectsImages verifies that when the

@@ -185,7 +185,8 @@ Environment Variable: WATCHTOWER_SCOPE
 
 ## Label Precedence
 
-Allows container labels (e.g., `com.centurylinklabs.watchtower.monitor-only`, `com.centurylinklabs.watchtower.no-pull`) to override corresponding flags.
+Allows container labels, such as `com.centurylinklabs.watchtower.monitor-only`, to override the corresponding configuration options.
+See [Label Precedence](../../getting-started/container-selection/index.md#label_precedence) for the options it applies to.
 
 ```text
             Argument: --label-take-precedence

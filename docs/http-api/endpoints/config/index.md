@@ -35,7 +35,7 @@ The `/v1/config` endpoint returns the current configuration:
 | Field                | Type      | Description                                      |
 |:---------------------|:----------|:-------------------------------------------------|
 | `monitor_only`       | `boolean` | Whether Watchtower is in monitor-only mode       |
-| `cleanup`            | `boolean` | Whether old images are removed after updating    |
+| `cleanup`            | `boolean` | Whether the cleanup option is on                 |
 | `no_pull`            | `boolean` | Whether image pulling is disabled                |
 | `no_restart`         | `boolean` | Whether container restarting is disabled         |
 | `rolling_restart`    | `boolean` | Whether containers are restarted one at a time   |

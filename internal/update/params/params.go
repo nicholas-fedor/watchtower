@@ -31,7 +31,6 @@ type Params struct {
 	DiskSpaceMax        int64                           // Block session when Docker image usage reaches this many bytes. Zero disables the block gate.
 	DiskSpaceWarn       int64                           // Warn when Docker image usage reaches this many bytes. Zero disables the warning.
 	GitTimeout          time.Duration                   // Git network timeout.
-	Cleanup             bool                            // Remove old images if true.
 	NoRestart           bool                            // Skip restarts if true.
 	ReviveStopped       bool                            // Start stopped containers after update if true.
 	LifecycleHooks      bool                            // Enable lifecycle hooks if true.

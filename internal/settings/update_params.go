@@ -22,7 +22,6 @@ func (c Config) UpdateParams(overrides RunOverrides) updateParams.Params {
 
 	return updateParams.Params{
 		Filter:              filterFn,
-		Cleanup:             c.Update.Cleanup,
 		NoRestart:           c.Update.NoRestart,
 		ReviveStopped:       c.Client.ReviveStopped,
 		Timeout:             c.Update.StopTimeout,

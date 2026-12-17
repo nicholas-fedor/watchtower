@@ -16,6 +16,7 @@ import (
 	containerImage "github.com/nicholas-fedor/watchtower/internal/container/image"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
+	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 )
 
 // Client lists and removes containers and their images.
@@ -732,6 +733,39 @@ func AddImage(
 		ContainerID:   containerID,
 		ImageName:     imageName,
 		ContainerName: containerName,
+	})
+}
+
+// RemovableImages returns the entries of the old images that a session removes.
+//
+// An image is kept when a container that ran it has image cleanup off. For an
+// image that several containers shared, each of them must have cleanup on.
+//
+// Parameters:
+//   - images: The old images the session collected for removal.
+//   - containers: The containers the session restarted, each with the image
+//     it ran before.
+//   - policy: Update policy that each container's cleanup label is read with.
+//
+// Returns:
+//   - []RemovedImageInfo: The entries of the images to remove.
+func RemovableImages(
+	images []RemovedImageInfo,
+	containers []*container.Container,
+	policy updateConfig.Policy,
+) []RemovedImageInfo {
+	kept := make(map[container.ImageID]struct{})
+
+	for _, c := range containers {
+		if !c.IsCleanupEnabled(policy) {
+			kept[c.ImageID()] = struct{}{}
+		}
+	}
+
+	return slices.DeleteFunc(slices.Clone(images), func(info RemovedImageInfo) bool {
+		_, keep := kept[info.ImageID]
+
+		return keep
 	})
 }
 

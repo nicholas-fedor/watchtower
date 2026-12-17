@@ -17,7 +17,7 @@ type ConfigData struct {
 	Scope string `json:"scope"`
 	// MonitorOnly indicates whether Watchtower is in monitor-only mode.
 	MonitorOnly bool `json:"monitor_only"`
-	// Cleanup indicates whether old images are removed after updating.
+	// Cleanup indicates whether the cleanup configuration option is on.
 	Cleanup bool `json:"cleanup"`
 	// NoPull indicates whether image pulling is disabled.
 	NoPull bool `json:"no_pull"`

@@ -17,6 +17,8 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 	"github.com/nicholas-fedor/watchtower/internal/update/cleanup"
 	mockUpdate "github.com/nicholas-fedor/watchtower/internal/update/mocks"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
@@ -67,6 +69,73 @@ func removedContainerNames(infos []cleanup.RemovedImageInfo) []string {
 	}
 
 	return names
+}
+
+// staleWithCleanupLabel returns a running container whose cleanup label has
+// the value passed, or is unset for an empty value. Its image ID is the image
+// name.
+func staleWithCleanupLabel(name, image, cleanupLabel string) *container.Container {
+	containerLabels := map[string]string{}
+	if cleanupLabel != "" {
+		containerLabels[labels.Cleanup] = cleanupLabel
+	}
+
+	return modelfixture.Container(
+		containerfixture.WithID(name),
+		containerfixture.WithName("/"+name),
+		containerfixture.WithImageID(image),
+		containerfixture.WithImageName(image),
+		containerfixture.WithLabels(containerLabels),
+	)
+}
+
+// TestUpdate_cleanupLabel verifies that a session without the cleanup option
+// marks for removal the old image of a container with the cleanup label and
+// keeps the old image of a container without it.
+func TestUpdate_cleanupLabel(t *testing.T) {
+	t.Parallel()
+
+	client := mockUpdate.CreateFakeClient(
+		&mockUpdate.TestData{
+			Containers: []*container.Container{
+				staleWithCleanupLabel("labeled", "image-a:latest", "true"),
+				staleWithCleanupLabel("unlabeled", "image-b:latest", ""),
+			},
+			Staleness: map[string]bool{"labeled": true, "unlabeled": true},
+		},
+		false,
+		false,
+	)
+
+	report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New())
+	require.NoError(t, err)
+	require.Len(t, report.Updated(), 2)
+
+	assert.Equal(t, []string{"labeled"}, removedContainerNames(cleanupImageInfos))
+}
+
+// TestRunUpdatesWithNotifications_cleanupLabelRemovesImage verifies that a
+// session removes the old image of a labeled container while the cleanup
+// configuration option is off.
+func TestRunUpdatesWithNotifications_cleanupLabelRemovesImage(t *testing.T) {
+	t.Parallel()
+
+	client := mockUpdate.CreateFakeClient(
+		&mockUpdate.TestData{
+			Containers: []*container.Container{staleWithCleanupLabel("app", "image:latest", "true")},
+			Staleness:  map[string]bool{"app": true},
+		},
+		false,
+		false,
+	)
+
+	RunUpdatesWithNotifications(t.Context(), RunUpdatesWithNotificationsParams{
+		Logger: newTestLogger(t),
+		Client: client,
+		Update: updateParams.Params{},
+	})
+
+	assert.Equal(t, int32(1), client.TestData.TriedToRemoveImageCount.Load())
 }
 
 // TestUpdateAction_Cleanup verifies that an update with cleanup enabled
@@ -273,6 +342,40 @@ func TestUpdate_SortFailureKeepsOldInstanceImage(t *testing.T) {
 	require.ErrorIs(t, err, errSortDependenciesFailed)
 
 	assert.Equal(t, []string{"org/watchtower:1 watchtower-old-a"}, imageEntries(cleanup))
+}
+
+// TestRunUpdatesWithNotifications_keepsOldInstanceImageWithoutCleanup verifies
+// that a session without the cleanup option removes an old Watchtower instance
+// and keeps its image. The mock fails the test on any image removal.
+func TestRunUpdatesWithNotifications_keepsOldInstanceImageWithoutCleanup(t *testing.T) {
+	t.Parallel()
+
+	const currentID = "c000000000000000000000000000000000000000000000000000000000000000"
+
+	current := cleanupTestWatchtower(currentID, "watchtower", "org/watchtower:2")
+	old := cleanupTestWatchtower("a000000000000000000000000000000000000000000000000000000000000000",
+		"watchtower-old-a", "org/watchtower:1")
+
+	client := newMockClient(t)
+	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{current, old}, nil)
+	client.EXPECT().ListLabeledContainers(mock.Anything, labels.Watchtower).
+		Return([]*container.Container{current, old}, nil)
+	client.EXPECT().StopAndRemoveContainer(mock.Anything, old, mock.Anything).Return(nil).Once()
+	client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, c *container.Container, _ updateConfig.Policy, _ *auth.Session) (bool, container.ImageID, string, error) {
+			return false, c.ImageID(), "", nil
+		}).Maybe()
+
+	notifier := mockUpdate.NewMockNotifier(t)
+	expectSessionBatch(t, notifier)
+	notifier.EXPECT().ShouldSendNotification(mock.Anything).Return(false).Maybe()
+
+	RunUpdatesWithNotifications(t.Context(), RunUpdatesWithNotificationsParams{
+		Logger:   newTestLogger(t),
+		Client:   client,
+		Notifier: notifier,
+		Update:   updateParams.Params{CurrentContainerID: currentID},
+	})
 }
 
 // TestRunUpdatesWithNotifications_RemovesOldInstanceImageOnce verifies that a
