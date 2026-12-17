@@ -8,8 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Update containers when they first start by @nicholas-fedor in [#4378](https://github.com/nicholas-fedor/watchtower/pull/4378)
+
 ### Chores
 
+- Update golang.org/x/exp digest to b7a3c82 by @renovate[bot] in [#4380](https://github.com/nicholas-fedor/watchtower/pull/4380)
+- Update golang:1.27.5-alpine docker digest to 5f45016 by @renovate[bot] in [#4379](https://github.com/nicholas-fedor/watchtower/pull/4379)
 - Update module github.com/huandu/xstrings to v1.6.12 by @renovate[bot] in [#4376](https://github.com/nicholas-fedor/watchtower/pull/4376)
 - Update module github.com/gofiber/schema to v1.11.3 by @renovate[bot] in [#4375](https://github.com/nicholas-fedor/watchtower/pull/4375)
 
