@@ -612,6 +612,42 @@ func TestHTTPAPIErrorResponses(t *testing.T) {
 	golden.Assert(t, "http-api-error-responses", recorder.snapshot())
 }
 
+// TestHTTPAPIRateLimitDocumented verifies that the document describes the 429
+// of the per-IP rate limit for every operation, with its body and its
+// Retry-After header. The limit applies before a route's own middleware, so
+// any endpoint can answer it.
+func TestHTTPAPIRateLimitDocumented(t *testing.T) {
+	documentApp := newFixtureApp(t, fixtureOptions(t, newFixtureClient(t), newFixtureMetrics(t)))
+	recorder := &responseRecorder{document: fetchDocument(t, documentApp)}
+
+	opts := fixtureOptions(t, newFixtureClient(t), newFixtureMetrics(t))
+	opts.RateLimit = 1
+
+	app := newFixtureApp(t, opts)
+
+	// The first request uses up the limit.
+	first := sendRequest(t, app, responseRequest{method: http.MethodGet, target: "/livez"})
+	require.NoError(t, first.Body.Close())
+	require.Equal(t, http.StatusOK, first.StatusCode)
+
+	require.NotEmpty(t, recorder.document.Paths)
+
+	for path, methods := range recorder.document.Paths {
+		for method := range methods {
+			req := responseRequest{method: strings.ToUpper(method), target: path}
+			resp := sendRequest(t, app, req)
+
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			if assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode, "%s %s", req.method, req.target) {
+				recorder.assertDocumented(t, req, resp, body)
+			}
+		}
+	}
+}
+
 // TestHTTPAPIMetricsResponse snapshots the Prometheus metric families the
 // metrics endpoint exposes for Watchtower. Values depend on earlier scans in
 // the process, so only the HELP and TYPE lines are recorded.

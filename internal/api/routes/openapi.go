@@ -89,7 +89,7 @@ func newAPI(app *fiber.App) huma.API {
 		{Name: "events", Description: "Real-time operational events via Server-Sent Events"},
 	}
 
-	config.OnAddOperation = append(config.OnAddOperation, documentBadRequest, documentRetryAfter)
+	config.OnAddOperation = append(config.OnAddOperation, documentBadRequest, documentRateLimit)
 
 	return huma.NewAPI(config, &fiberAdapter{app: app})
 }
@@ -115,18 +115,27 @@ func documentBadRequest(_ *huma.OpenAPI, operation *huma.Operation) {
 	operation.Responses[strconv.Itoa(http.StatusBadRequest)] = response
 }
 
-// documentRetryAfter documents the Retry-After header of an operation's 429
-// response.
+// documentRateLimit documents on every operation the 429 that answers a
+// client over the rate limit, with its Retry-After header.
 //
-// The per-IP rate limit and the update endpoint both send the header with a
-// 429. Huma has no place for a header in the errors an operation lists.
+// The update endpoint lists a 429 of its own, which sends the same header.
+// Huma has no place for a header in the errors an operation lists.
 //
 // Parameters:
+//   - document: The document the operation is being added to.
 //   - operation: The operation being added to the document.
-func documentRetryAfter(_ *huma.OpenAPI, operation *huma.Operation) {
-	response, documented := operation.Responses[strconv.Itoa(http.StatusTooManyRequests)]
+func documentRateLimit(document *huma.OpenAPI, operation *huma.Operation) {
+	tooMany := strconv.Itoa(http.StatusTooManyRequests)
+
+	response, documented := operation.Responses[tooMany]
 	if !documented {
-		return
+		response = problemResponse(document.Components.Schemas, http.StatusTooManyRequests)
+
+		if operation.Responses == nil {
+			operation.Responses = map[string]*huma.Response{}
+		}
+
+		operation.Responses[tooMany] = response
 	}
 
 	if response.Headers == nil {
@@ -136,6 +145,31 @@ func documentRetryAfter(_ *huma.OpenAPI, operation *huma.Operation) {
 	response.Headers[fiber.HeaderRetryAfter] = &huma.Header{
 		Description: "Seconds to wait before sending the request again.",
 		Schema:      &huma.Schema{Type: huma.TypeInteger},
+	}
+}
+
+// problemResponse describes an error response with a problem details body, as
+// Huma describes the errors of the operations it serves.
+//
+// Parameters:
+//   - schemas: Registry of the document's schemas.
+//   - status: The response's status code.
+//
+// Returns:
+//   - *huma.Response: The response, described by the status code's text.
+func problemResponse(schemas huma.Registry, status int) *huma.Response {
+	problem := huma.NewError(0, "")
+
+	contentType := "application/json"
+	if filter, ok := problem.(huma.ContentTypeFilter); ok {
+		contentType = filter.ContentType(contentType)
+	}
+
+	return &huma.Response{
+		Description: http.StatusText(status),
+		Content: map[string]*huma.MediaType{
+			contentType: {Schema: schemas.Schema(reflect.TypeOf(problem).Elem(), true, "Error")},
+		},
 	}
 }
 
@@ -185,15 +219,6 @@ func secured(op huma.Operation, auth fiber.Handler, limit time.Duration) huma.Op
 //   - api: The API whose document gains the operations.
 //   - ops: The operations as their handlers describe them.
 func describe(api huma.API, ops ...huma.Operation) {
-	problem := huma.NewError(0, "")
-
-	contentType := "application/json"
-	if filter, ok := problem.(huma.ContentTypeFilter); ok {
-		contentType = filter.ContentType(contentType)
-	}
-
-	schema := api.OpenAPI().Components.Schemas.Schema(reflect.TypeOf(problem).Elem(), true, "Error")
-
 	for i := range ops {
 		operation := &ops[i]
 
@@ -202,10 +227,7 @@ func describe(api huma.API, ops ...huma.Operation) {
 		}
 
 		for _, status := range operation.Errors {
-			operation.Responses[strconv.Itoa(status)] = &huma.Response{
-				Description: http.StatusText(status),
-				Content:     map[string]*huma.MediaType{contentType: {Schema: schema}},
-			}
+			operation.Responses[strconv.Itoa(status)] = problemResponse(api.OpenAPI().Components.Schemas, status)
 		}
 
 		api.OpenAPI().AddOperation(operation)
