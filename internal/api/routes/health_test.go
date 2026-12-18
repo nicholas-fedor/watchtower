@@ -66,7 +66,7 @@ func TestRegisterHealthRoute(t *testing.T) {
 				Client:          client,
 			}
 
-			registerHealthRoute(app, opts)
+			registerHealthRoute(app, newAPI(app), opts)
 
 			routes := app.GetRoutes()
 			healthCount := 0

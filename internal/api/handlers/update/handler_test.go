@@ -6,13 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
-	"github.com/gofiber/fiber/v3/middleware/timeout"
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/humatest"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -49,6 +48,26 @@ func newNopLogger() *zerolog.Logger {
 // testMaxTimeout is the maximum per-request timeout the tests give handlers.
 const testMaxTimeout = 5 * time.Minute
 
+// post sends a POST request to an update handler that is mounted on a Huma
+// test API.
+//
+// Parameters:
+//   - ctx: The request's context, which is the handler's context.
+//   - t: Test that receives the API's request and response logs.
+//   - h: The handler to mount.
+//   - target: The request's path and query.
+//
+// Returns:
+//   - *httptest.ResponseRecorder: The handler's recorded response.
+func post(ctx context.Context, t *testing.T, h *Handler, target string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	_, api := humatest.New(t)
+	huma.Register(api, h.Operation(api.OpenAPI().Components.Schemas), h.Handle)
+
+	return api.PostCtx(ctx, target)
+}
+
 func TestNew(t *testing.T) {
 	updateFn := func(_ context.Context, _, _ []string) *metrics.Metric {
 		return &metrics.Metric{}
@@ -77,6 +96,25 @@ func TestNew(t *testing.T) {
 	}
 }
 
+// TestHandler_Operation_documentsOwnErrors verifies that the operation lists
+// the statuses of the handler's own responses, without the route's
+// middleware. Besides 200 and 202, they are the 429, 503 and 500 that Handle
+// returns as errors.
+func TestHandler_Operation_documentsOwnErrors(t *testing.T) {
+	t.Parallel()
+
+	_, api := humatest.New(t)
+	h := New(newTestLogger(t), nil, schedule.NewUpdateLock(), testMaxTimeout)
+
+	huma.Register(api, h.Operation(api.OpenAPI().Components.Schemas), h.Handle)
+
+	responses := api.OpenAPI().Paths["/v1/update"].Post.Responses
+
+	for _, status := range []string{"200", "202", "429", "500", "503"} {
+		assert.Contains(t, responses, status)
+	}
+}
+
 func TestHandler_Handle_Sync(t *testing.T) {
 	var called atomic.Int32
 
@@ -92,16 +130,9 @@ func TestHandler_Handle_Sync(t *testing.T) {
 
 	h := New(newTestLogger(t), updateFn, lock, testMaxTimeout)
 
-	app := fiber.New(fiber.Config{})
-	app.Post("/v1/update", h.Handle)
+	resp := post(t.Context(), t, h, "/v1/update")
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-
-	defer resp.Body.Close()
-
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, http.StatusOK, resp.Code)
 	assert.Equal(t, int32(1), called.Load())
 }
 
@@ -116,16 +147,9 @@ func TestHandler_Handle_Async(t *testing.T) {
 		return &metrics.Metric{}
 	}, lock, testMaxTimeout)
 
-	app := fiber.New(fiber.Config{})
-	app.Post("/v1/update", h.Handle)
+	resp := post(t.Context(), t, h, "/v1/update?async=true")
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update?async=true", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-
-	defer resp.Body.Close()
-
-	assert.Equal(t, http.StatusAccepted, resp.StatusCode)
+	assert.Equal(t, http.StatusAccepted, resp.Code)
 
 	// The async update logs its completion before it releases the lock, so the
 	// test ends only after that log.
@@ -142,24 +166,16 @@ func TestHandler_Handle_FullUpdateLocked(t *testing.T) {
 		return &metrics.Metric{}
 	}, lock, testMaxTimeout)
 
-	app := fiber.New(fiber.Config{})
-	app.Post("/v1/update", h.Handle)
+	resp := post(t.Context(), t, h, "/v1/update")
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-
-	defer resp.Body.Close()
-
-	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
-	assert.Equal(t, "30", resp.Header.Get("Retry-After"))
+	assert.Equal(t, http.StatusTooManyRequests, resp.Code)
+	assert.Equal(t, "30", resp.Header().Get("Retry-After"))
 
 	var result map[string]any
 
-	err = json.NewDecoder(resp.Body).Decode(&result)
-	require.NoError(t, err)
-	assert.Equal(t, "another update is already running", result["error"])
-	assert.Equal(t, "v1", result["api_version"])
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
+	assert.Equal(t, "another update is already running", result["detail"])
+	assert.InDelta(t, http.StatusTooManyRequests, result["status"], 0)
 }
 
 func TestHandler_Handle_TargetedUpdateBlocks(t *testing.T) {
@@ -175,23 +191,10 @@ func TestHandler_Handle_TargetedUpdateBlocks(t *testing.T) {
 	require.True(t, lock.TryLock())
 	h := New(newTestLogger(t), updateFn, lock, testMaxTimeout)
 
-	app := fiber.New(fiber.Config{})
-	app.Post("/v1/update", h.Handle)
-
 	done := make(chan int, 1)
 
 	go func() {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update?image=myimage:latest", nil)
-
-		resp, err := app.Test(req)
-		if err != nil {
-			done <- 0
-
-			return
-		}
-		defer resp.Body.Close()
-
-		done <- resp.StatusCode
+		done <- post(t.Context(), t, h, "/v1/update?image=myimage:latest").Code
 	}()
 
 	time.Sleep(10 * time.Millisecond)
@@ -219,23 +222,10 @@ func TestHandler_Handle_TargetedContainerUpdateBlocks(t *testing.T) {
 	require.True(t, lock.TryLock())
 	h := New(newTestLogger(t), updateFn, lock, testMaxTimeout)
 
-	app := fiber.New(fiber.Config{})
-	app.Post("/v1/update", h.Handle)
-
 	done := make(chan int, 1)
 
 	go func() {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update?container=mycontainer", nil)
-
-		resp, err := app.Test(req)
-		if err != nil {
-			done <- 0
-
-			return
-		}
-		defer resp.Body.Close()
-
-		done <- resp.StatusCode
+		done <- post(t.Context(), t, h, "/v1/update?container=mycontainer").Code
 	}()
 
 	time.Sleep(10 * time.Millisecond)
@@ -257,33 +247,18 @@ func TestHandler_Handle_ContextCancellation(t *testing.T) {
 		return &metrics.Metric{}
 	}, lock, testMaxTimeout)
 
-	app := fiber.New(fiber.Config{})
-	app.Post("/v1/update", h.Handle)
-
 	ctx, cancel := context.WithCancel(t.Context())
 
 	done := make(chan int, 1)
 
 	go func() {
-		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/update?image=test:latest", strings.NewReader("test body"))
-
-		resp, err := app.Test(req)
-		if err != nil {
-			done <- 0
-
-			return
-		}
-		defer resp.Body.Close()
-
-		done <- resp.StatusCode
+		done <- post(ctx, t, h, "/v1/update?image=test:latest").Code
 	}()
 
 	time.Sleep(50 * time.Millisecond)
 	cancel()
 
-	code := <-done
-	assert.True(t, code == http.StatusServiceUnavailable || code == 0,
-		"expected 503 or 0, got %d", code)
+	assert.Equal(t, http.StatusServiceUnavailable, <-done)
 }
 
 func TestHandler_Handle_PanicRecovery(t *testing.T) {
@@ -293,227 +268,48 @@ func TestHandler_Handle_PanicRecovery(t *testing.T) {
 		panic("simulated panic")
 	}, lock, testMaxTimeout)
 
-	app := fiber.New(fiber.Config{})
-	app.Post("/v1/update", h.Handle)
+	resp := post(t.Context(), t, h, "/v1/update?async=true")
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update?async=true", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-
-	defer resp.Body.Close()
-
-	assert.Equal(t, http.StatusAccepted, resp.StatusCode)
+	assert.Equal(t, http.StatusAccepted, resp.Code)
 
 	// The async update logs the panic and the lock release before the lock is
 	// free, so the test ends only after those logs.
 	require.Eventually(t, lock.TryLock, 2*time.Second, 10*time.Millisecond, "lock was not released after panic")
 }
 
-func TestExtractImages_Unit(t *testing.T) {
-	h := New(newTestLogger(t), func(_ context.Context, _, _ []string) *metrics.Metric {
-		return &metrics.Metric{}
-	}, schedule.NewUpdateLock(), testMaxTimeout)
+// Test_splitFilterValues verifies that the values of a filter parameter are
+// split on commas, trimmed, and stripped of empty entries, whether the
+// parameter is repeated or lists several entries in one value.
+func Test_splitFilterValues(t *testing.T) {
+	t.Parallel()
 
 	tests := []struct {
-		name      string
-		query     string
-		wantLen   int
-		wantFirst string
+		name   string
+		values []string
+		want   []string
 	}{
+		{name: "no values", values: nil, want: nil},
+		{name: "single entry", values: []string{"nginx:latest"}, want: []string{"nginx:latest"}},
+		{name: "comma-separated entries", values: []string{"nginx:latest,redis:7"}, want: []string{"nginx:latest", "redis:7"}},
+		{name: "repeated parameter", values: []string{"nginx:latest", "redis:7"}, want: []string{"nginx:latest", "redis:7"}},
 		{
-			name:      "single image",
-			query:     "image=nginx:latest",
-			wantLen:   1,
-			wantFirst: "nginx:latest",
+			name:   "comma-separated entries and a repeated parameter",
+			values: []string{"nginx:latest,redis:7", "postgres:16"},
+			want:   []string{"nginx:latest", "redis:7", "postgres:16"},
 		},
-		{
-			name:      "comma-separated images",
-			query:     "image=nginx:latest,redis:7",
-			wantLen:   2,
-			wantFirst: "nginx:latest",
-		},
-		{
-			name:      "multiple image params",
-			query:     "image=nginx:latest&image=redis:7",
-			wantLen:   2,
-			wantFirst: "nginx:latest",
-		},
-		{
-			name:      "mixed comma and multiple params",
-			query:     "image=nginx:latest,redis:7&image=postgres:16",
-			wantLen:   3,
-			wantFirst: "nginx:latest",
-		},
-		{
-			name:    "no image param",
-			query:   "other=value",
-			wantLen: 0,
-		},
-		{
-			name:    "empty query",
-			query:   "",
-			wantLen: 0,
-		},
-		{
-			name:    "empty image value is filtered out",
-			query:   "image=",
-			wantLen: 0,
-		},
-		{
-			name:    "only commas are filtered out",
-			query:   "image=,,,",
-			wantLen: 0,
-		},
-		{
-			name:      "whitespace is trimmed",
-			query:     "image=%20nginx:latest%20",
-			wantLen:   1,
-			wantFirst: "nginx:latest",
-		},
-		{
-			name:      "image with registry path",
-			query:     "image=registry.com/org/image:v1.2.3",
-			wantLen:   1,
-			wantFirst: "registry.com/org/image:v1.2.3",
-		},
+		{name: "empty value", values: []string{""}, want: nil},
+		{name: "only commas", values: []string{",,,"}, want: nil},
+		{name: "white space trimmed", values: []string{" nginx:latest "}, want: []string{"nginx:latest"}},
+		{name: "entry with a registry path", values: []string{"registry.com/org/image:v1.2.3"}, want: []string{"registry.com/org/image:v1.2.3"}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var capturedImages []string
+			t.Parallel()
 
-			app := fiber.New(fiber.Config{})
-			app.Get("/test", func(c fiber.Ctx) error {
-				capturedImages = h.extractImages(c)
-
-				return nil
-			})
-
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test?"+tt.query, nil)
-			resp, err := app.Test(req)
-			require.NoError(t, err)
-
-			defer resp.Body.Close()
-
-			assert.Len(t, capturedImages, tt.wantLen, "image count mismatch")
-
-			if tt.wantLen > 0 {
-				assert.Equal(t, tt.wantFirst, capturedImages[0], "first image mismatch")
-			}
+			assert.Equal(t, tt.want, splitFilterValues(tt.values))
 		})
 	}
-}
-
-func TestExtractContainers_Unit(t *testing.T) {
-	h := New(newTestLogger(t), func(_ context.Context, _, _ []string) *metrics.Metric {
-		return &metrics.Metric{}
-	}, schedule.NewUpdateLock(), testMaxTimeout)
-
-	tests := []struct {
-		name      string
-		query     string
-		wantLen   int
-		wantFirst string
-	}{
-		{
-			name:      "single container",
-			query:     "container=mycontainer",
-			wantLen:   1,
-			wantFirst: "mycontainer",
-		},
-		{
-			name:      "comma-separated containers",
-			query:     "container=container1,container2",
-			wantLen:   2,
-			wantFirst: "container1",
-		},
-		{
-			name:      "multiple container params",
-			query:     "container=container1&container=container2",
-			wantLen:   2,
-			wantFirst: "container1",
-		},
-		{
-			name:      "regex pattern",
-			query:     "container=^web-.*",
-			wantLen:   1,
-			wantFirst: "^web-.*",
-		},
-		{
-			name:    "no container param",
-			query:   "other=value",
-			wantLen: 0,
-		},
-		{
-			name:    "empty query",
-			query:   "",
-			wantLen: 0,
-		},
-		{
-			name:    "empty container value is filtered out",
-			query:   "container=",
-			wantLen: 0,
-		},
-		{
-			name:    "only commas are filtered out",
-			query:   "container=,,,",
-			wantLen: 0,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var capturedContainers []string
-
-			app := fiber.New(fiber.Config{})
-			app.Get("/test", func(c fiber.Ctx) error {
-				capturedContainers = h.extractContainers(c)
-
-				return nil
-			})
-
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test?"+tt.query, nil)
-			resp, err := app.Test(req)
-			require.NoError(t, err)
-
-			defer resp.Body.Close()
-
-			assert.Len(t, capturedContainers, tt.wantLen, "container count mismatch")
-
-			if tt.wantLen > 0 {
-				assert.Equal(t, tt.wantFirst, capturedContainers[0], "first container mismatch")
-			}
-		})
-	}
-}
-
-func Test_send429Response(t *testing.T) {
-	h := New(newTestLogger(t), func(_ context.Context, _, _ []string) *metrics.Metric {
-		return &metrics.Metric{}
-	}, schedule.NewUpdateLock(), testMaxTimeout)
-
-	app := fiber.New(fiber.Config{})
-	app.Post("/test", func(c fiber.Ctx) error {
-		h.send429Response(c)
-
-		return nil
-	})
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/test", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-
-	defer resp.Body.Close()
-
-	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
-	assert.Equal(t, "30", resp.Header.Get("Retry-After"))
-
-	buf := make([]byte, 1024)
-	n, _ := resp.Body.Read(buf)
-	body := string(buf[:n])
-	assert.Contains(t, body, "another update is already running")
-	assert.Contains(t, body, "api_version")
-	assert.Contains(t, body, "v1")
 }
 
 func Test_executeUpdate(t *testing.T) {
@@ -680,38 +476,7 @@ func Test_releaseLock(t *testing.T) {
 	assert.True(t, lock.TryLock(), "the lock was still held after releaseLock")
 }
 
-func Test_handleSync(t *testing.T) {
-	expected := &metrics.Metric{
-		Scanned: 8, Updated: 3, Failed: 1, Restarted: 2, Skipped: 1,
-	}
-
-	lock := schedule.NewUpdateLock()
-
-	h := New(newTestLogger(t), func(_ context.Context, _, _ []string) *metrics.Metric {
-		return expected
-	}, lock, testMaxTimeout)
-
-	app := fiber.New(fiber.Config{})
-	app.Post("/v1/update", h.Handle)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-
-	defer resp.Body.Close()
-
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	buf := make([]byte, 2048)
-	n, _ := resp.Body.Read(buf)
-	body := string(buf[:n])
-	assert.Contains(t, body, "summary")
-	assert.Contains(t, body, "timing")
-	assert.Contains(t, body, "scanned")
-	assert.Contains(t, body, "api_version")
-}
-
-func Test_handleSync_JSONStructure(t *testing.T) {
+func TestHandler_Handle_syncJSONStructure(t *testing.T) {
 	expected := &metrics.Metric{
 		Scanned: 10, Updated: 3, Failed: 1, Restarted: 2, Skipped: 0, Stale: 4,
 	}
@@ -722,19 +487,11 @@ func Test_handleSync_JSONStructure(t *testing.T) {
 		return expected
 	}, lock, testMaxTimeout)
 
-	app := fiber.New(fiber.Config{})
-	app.Post("/v1/update", h.Handle)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-
-	defer resp.Body.Close()
+	resp := post(t.Context(), t, h, "/v1/update")
 
 	var result map[string]any
 
-	err = json.NewDecoder(resp.Body).Decode(&result)
-	require.NoError(t, err)
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
 
 	summary := result["summary"].(map[string]any)
 	assert.InDelta(t, float64(10), summary["scanned"], 0.001)
@@ -752,31 +509,7 @@ func Test_handleSync_JSONStructure(t *testing.T) {
 	assert.Equal(t, "v1", result["api_version"])
 }
 
-func Test_handleAsync(t *testing.T) {
-	lock := schedule.NewUpdateLock()
-	require.True(t, lock.TryLock())
-
-	h := New(newTestLogger(t), func(_ context.Context, _, _ []string) *metrics.Metric {
-		return &metrics.Metric{}
-	}, lock, testMaxTimeout)
-
-	app := fiber.New(fiber.Config{})
-	app.Post("/test", func(c fiber.Ctx) error {
-		return h.handleAsync(c, nil, nil, c.Context())
-	})
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/test", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-
-	defer resp.Body.Close()
-
-	assert.Equal(t, http.StatusAccepted, resp.StatusCode)
-
-	require.Eventually(t, lock.TryLock, 2*time.Second, 10*time.Millisecond, "lock should be released after async update")
-}
-
-func Test_handleAsync_survivesRequestContextCancellation(t *testing.T) {
+func TestHandler_Handle_asyncSurvivesRequestCancellation(t *testing.T) {
 	lock := schedule.NewUpdateLock()
 
 	started := make(chan context.Context, 1)
@@ -790,18 +523,10 @@ func Test_handleAsync_survivesRequestContextCancellation(t *testing.T) {
 		return &metrics.Metric{}
 	}, lock, 5*time.Minute)
 
-	app := fiber.New(fiber.Config{})
-	app.Post("/v1/update", h.Handle)
-
 	reqCtx, cancel := context.WithCancel(t.Context())
-	req := httptest.NewRequestWithContext(reqCtx, http.MethodPost, "/v1/update?async=true", nil)
+	resp := post(reqCtx, t, h, "/v1/update?async=true")
 
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-
-	defer resp.Body.Close()
-
-	assert.Equal(t, http.StatusAccepted, resp.StatusCode)
+	assert.Equal(t, http.StatusAccepted, resp.Code)
 
 	var observedCtx context.Context
 	select {
@@ -826,7 +551,7 @@ func Test_handleAsync_survivesRequestContextCancellation(t *testing.T) {
 	require.Eventually(t, lock.TryLock, 2*time.Second, 10*time.Millisecond, "lock should be released after async update")
 }
 
-func Test_handleAsync_survivesTimeoutMiddlewareCancellation(t *testing.T) {
+func TestHandler_Handle_asyncKeepsRouteDeadline(t *testing.T) {
 	lock := schedule.NewUpdateLock()
 
 	started := make(chan context.Context, 1)
@@ -841,22 +566,16 @@ func Test_handleAsync_survivesTimeoutMiddlewareCancellation(t *testing.T) {
 		return &metrics.Metric{}
 	}, lock, routeTimeout)
 
-	app := fiber.New(fiber.Config{})
-	// Match production wiring: timeout middleware cancels c.Context() when the
-	// handler returns after sending 202.
-	app.Post("/v1/update", timeout.New(h.Handle, timeout.Config{
-		Timeout: routeTimeout,
-	}))
-
+	// Match production wiring: the route's timeout middleware gives the request
+	// context a deadline and cancels it when the handler returns after sending
+	// 202.
 	before := time.Now()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update?async=true", nil)
+	reqCtx, cancel := context.WithTimeout(t.Context(), routeTimeout)
+	resp := post(reqCtx, t, h, "/v1/update?async=true")
 
-	resp, err := app.Test(req)
-	require.NoError(t, err)
+	cancel()
 
-	defer resp.Body.Close()
-
-	assert.Equal(t, http.StatusAccepted, resp.StatusCode)
+	assert.Equal(t, http.StatusAccepted, resp.Code)
 
 	var observedCtx context.Context
 	select {
@@ -865,12 +584,12 @@ func Test_handleAsync_survivesTimeoutMiddlewareCancellation(t *testing.T) {
 		t.Fatal("update function was not started")
 	}
 
-	// Middleware cancel runs when the handler returns; allow it to propagate.
+	// Allow the cancellation to propagate.
 	time.Sleep(20 * time.Millisecond)
 
 	select {
 	case <-observedCtx.Done():
-		t.Fatal("async update must survive Fiber timeout middleware cancellation after 202")
+		t.Fatal("async update must survive the cancellation of the request context after 202")
 	default:
 	}
 
@@ -883,82 +602,41 @@ func Test_handleAsync_survivesTimeoutMiddlewareCancellation(t *testing.T) {
 	require.Eventually(t, lock.TryLock, 2*time.Second, 10*time.Millisecond, "lock should be released after async update")
 }
 
-func Test_handleSync_NilMetric(t *testing.T) {
+func TestHandler_Handle_syncNilMetric(t *testing.T) {
 	lock := schedule.NewUpdateLock()
 
 	h := New(newTestLogger(t), func(_ context.Context, _, _ []string) *metrics.Metric {
 		return nil
 	}, lock, testMaxTimeout)
 
-	app := fiber.New(fiber.Config{})
-	app.Post("/v1/update", h.Handle)
+	resp := post(t.Context(), t, h, "/v1/update")
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-
-	defer resp.Body.Close()
-
-	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	assert.Equal(t, http.StatusInternalServerError, resp.Code)
 }
 
-func Test_acquireLock_ContextCancelled(t *testing.T) {
-	lock := schedule.NewUpdateLock()
+// TestHandler_Handle_timeoutBoundsLockWait verifies that a targeted update
+// stops waiting for a running update when its own timeout passes. The request
+// is answered with 503, the update function never runs, and the wait leaves
+// the lock with its holder.
+func TestHandler_Handle_timeoutBoundsLockWait(t *testing.T) {
+	t.Parallel()
 
-	h := New(newTestLogger(t), func(_ context.Context, _, _ []string) *metrics.Metric {
-		return &metrics.Metric{}
-	}, lock, testMaxTimeout)
-
-	app := fiber.New(fiber.Config{})
-
-	var handlerCalled atomic.Bool
-
-	app.Post("/v1/update", func(c fiber.Ctx) error {
-		handlerCalled.Store(true)
-
-		return h.Handle(c)
-	})
-
-	ctx, cancel := context.WithCancel(t.Context())
-
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/update?image=nginx", nil)
-
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		cancel()
-	}()
-
-	resp, err := app.Test(req, fiber.TestConfig{
-		Timeout: 2 * time.Second,
-	})
-	if err == nil {
-		defer resp.Body.Close()
-	}
-
-	assert.True(t, handlerCalled.Load(), "handler should have been called")
-}
-
-func Test_acquireLock_FullUpdateBusy(t *testing.T) {
 	lock := schedule.NewUpdateLock()
 	require.True(t, lock.TryLock())
 
 	h := New(newTestLogger(t), func(_ context.Context, _, _ []string) *metrics.Metric {
+		t.Error("the update ran without the lock")
+
 		return &metrics.Metric{}
 	}, lock, testMaxTimeout)
 
-	app := fiber.New(fiber.Config{})
-	app.Post("/v1/update", h.Handle)
+	resp := post(t.Context(), t, h, "/v1/update?image=nginx&timeout=20ms")
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
+	assert.Equal(t, http.StatusServiceUnavailable, resp.Code)
+	assert.False(t, lock.TryLock(), "the running update still holds the lock")
 
-	defer resp.Body.Close()
-
-	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
-
-	retryAfter := resp.Header.Get("Retry-After")
-	assert.Equal(t, "30", retryAfter)
+	lock.Unlock()
+	assert.True(t, lock.TryLock(), "the request that gave up is no longer waiting for the lock")
 }
 
 func TestHandler_Handle_TimeoutOverride(t *testing.T) {
@@ -968,16 +646,9 @@ func TestHandler_Handle_TimeoutOverride(t *testing.T) {
 		h := New(newTestLogger(t), func(ctx context.Context, _, _ []string) *metrics.Metric {
 			return &metrics.Metric{}
 		}, lock, 5*time.Minute)
-		app := fiber.New(fiber.Config{})
-		app.Post("/v1/update", h.Handle)
+		resp := post(t.Context(), t, h, "/v1/update?timeout=2m")
 
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update?timeout=2m", nil)
-		resp, err := app.Test(req)
-		require.NoError(t, err)
-
-		defer resp.Body.Close()
-
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, http.StatusOK, resp.Code)
 	})
 
 	t.Run("zero max timeout ignores the timeout parameter", func(t *testing.T) {
@@ -991,35 +662,30 @@ func TestHandler_Handle_TimeoutOverride(t *testing.T) {
 
 			return &metrics.Metric{}
 		}, lock, 0)
-		app := fiber.New(fiber.Config{})
-		app.Post("/v1/update", h.Handle)
+		resp := post(t.Context(), t, h, "/v1/update?timeout=2m")
 
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update?timeout=2m", nil)
-		resp, err := app.Test(req)
-		require.NoError(t, err)
-
-		defer resp.Body.Close()
-
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, http.StatusOK, resp.Code)
 		assert.False(t, hasDeadline.Load(), "the update ran with a deadline from the timeout parameter")
 	})
 
 	t.Run("sync update clamps timeout to max", func(t *testing.T) {
+		const maxTimeout = 2 * time.Minute
+
 		lock := schedule.NewUpdateLock()
 
+		var deadline time.Time
+
 		h := New(newTestLogger(t), func(ctx context.Context, _, _ []string) *metrics.Metric {
+			deadline, _ = ctx.Deadline()
+
 			return &metrics.Metric{}
-		}, lock, 2*time.Minute)
-		app := fiber.New(fiber.Config{})
-		app.Post("/v1/update", h.Handle)
+		}, lock, maxTimeout)
 
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update?timeout=5m", nil)
-		resp, err := app.Test(req)
-		require.NoError(t, err)
+		before := time.Now()
+		resp := post(t.Context(), t, h, "/v1/update?timeout=5m")
 
-		defer resp.Body.Close()
-
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, http.StatusOK, resp.Code)
+		assert.WithinDuration(t, before.Add(maxTimeout), deadline, 5*time.Second)
 	})
 
 	t.Run("async update respects valid timeout", func(t *testing.T) {
@@ -1032,17 +698,10 @@ func TestHandler_Handle_TimeoutOverride(t *testing.T) {
 
 			return &metrics.Metric{}
 		}, lock, 5*time.Minute)
-		app := fiber.New(fiber.Config{})
-		app.Post("/v1/update", h.Handle)
-
 		before := time.Now()
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update?async=true&timeout=2m", nil)
-		resp, err := app.Test(req)
-		require.NoError(t, err)
+		resp := post(t.Context(), t, h, "/v1/update?async=true&timeout=2m")
 
-		defer resp.Body.Close()
-
-		assert.Equal(t, http.StatusAccepted, resp.StatusCode)
+		assert.Equal(t, http.StatusAccepted, resp.Code)
 
 		var observedCtx context.Context
 		select {
@@ -1064,16 +723,9 @@ func TestHandler_Handle_TimeoutOverride(t *testing.T) {
 		h := New(newTestLogger(t), func(ctx context.Context, _, _ []string) *metrics.Metric {
 			return &metrics.Metric{}
 		}, lock, 5*time.Minute)
-		app := fiber.New(fiber.Config{})
-		app.Post("/v1/update", h.Handle)
+		resp := post(t.Context(), t, h, "/v1/update?timeout=bogus")
 
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update?timeout=bogus", nil)
-		resp, err := app.Test(req)
-		require.NoError(t, err)
-
-		defer resp.Body.Close()
-
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, http.StatusOK, resp.Code)
 	})
 }
 
@@ -1095,13 +747,7 @@ func TestHandler_Handle_SyncScanFailed(t *testing.T) {
 			lock := schedule.NewUpdateLock()
 
 			h := New(newTestLogger(t), func(context.Context, []string, []string) *metrics.Metric { return tt.metric }, lock, testMaxTimeout)
-			app := fiber.New(fiber.Config{})
-			app.Post("/v1/update", h.Handle)
-
-			resp, err := app.Test(httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update", nil))
-			require.NoError(t, err)
-
-			defer resp.Body.Close()
+			resp := post(t.Context(), t, h, "/v1/update")
 
 			body, err := io.ReadAll(resp.Body)
 			require.NoError(t, err)
@@ -1150,13 +796,7 @@ func TestHandler_Handle_syncContainers(t *testing.T) {
 			lock := schedule.NewUpdateLock()
 
 			h := New(newTestLogger(t), func(context.Context, []string, []string) *metrics.Metric { return tt.metric }, lock, testMaxTimeout)
-			app := fiber.New(fiber.Config{})
-			app.Post("/v1/update", h.Handle)
-
-			resp, err := app.Test(httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update", nil))
-			require.NoError(t, err)
-
-			defer resp.Body.Close()
+			resp := post(t.Context(), t, h, "/v1/update")
 
 			body, err := io.ReadAll(resp.Body)
 			require.NoError(t, err)

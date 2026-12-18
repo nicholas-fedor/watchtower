@@ -32,7 +32,7 @@ func TestRegisterUpdateRoute(t *testing.T) {
 		DefaultMetrics: func() *metrics.Metrics { return testMetrics },
 	}
 
-	registerUpdateRoute(context.Background(), app, auth, opts)
+	registerUpdateRoute(context.Background(), newAPI(app), auth, opts)
 
 	routes := app.GetRoutes()
 	found := false
@@ -79,7 +79,7 @@ func TestRegisterUpdateRoute_BuildsFullUpdateParams(t *testing.T) {
 		UpdateLock:     schedule.NewUpdateLock(),
 	}
 
-	registerUpdateRoute(context.Background(), app, auth, opts)
+	registerUpdateRoute(context.Background(), newAPI(app), auth, opts)
 
 	// Invoke the update pipeline the same way the handler does (via the
 	// registered RunUpdatesWithNotifications closure setup).
@@ -115,7 +115,7 @@ func TestRegisterUpdateRoute_NilWriteStartupMessage(t *testing.T) {
 	}
 
 	assert.NotPanics(t, func() {
-		registerUpdateRoute(context.Background(), app, auth, opts)
+		registerUpdateRoute(context.Background(), newAPI(app), auth, opts)
 	})
 }
 
@@ -141,7 +141,7 @@ func TestRegisterUpdateRoute_DoesNotWriteStartupMessage(t *testing.T) {
 		},
 	}
 
-	registerUpdateRoute(context.Background(), app, auth, opts)
+	registerUpdateRoute(context.Background(), newAPI(app), auth, opts)
 	assert.False(t, called)
 }
 
@@ -173,7 +173,7 @@ func TestRegisterUpdateRoute_TimeoutIsServiceUnavailable(t *testing.T) {
 		UpdateLock:     lock,
 	}
 
-	registerUpdateRoute(t.Context(), app, auth, opts)
+	registerUpdateRoute(t.Context(), newAPI(app), auth, opts)
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update", nil)
 	req.Header.Set("Authorization", "Bearer test")

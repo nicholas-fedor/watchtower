@@ -110,32 +110,6 @@ tasks:
       - golangci-lint fmt --config {{.GOLANGCI_CONFIG}} ./...
       - betteralign -apply ./... || betteralign ./...
 
-  swag:fmt:
-    desc: Format Swagger annotation comments with the swag CLI
-    cmds:
-      - go tool swag fmt -d ./ -g main.go
-
-  swag:gen:
-    desc: Regenerate the Swagger documents in internal/api/swagger
-    cmds:
-      - go tool swag init --quiet -d ./ -g main.go -o internal/api/swagger
-
-  swag:check:
-    desc: Fail if the committed Swagger documents differ from freshly generated ones
-    vars:
-      # The documents are generated outside the module so the copy never becomes
-      # a package that go vet, go test, or golangci-lint pick up.
-      TEMP_DIR:
-        sh: mktemp -d
-      # swag names the generated package after its output directory.
-      CHECK_DIR: "{{.TEMP_DIR}}/swagger"
-    cmds:
-      - defer: rm -rf "{{.TEMP_DIR}}"
-      - go tool swag init --quiet -d ./ -g main.go -o "{{.CHECK_DIR}}"
-      - diff -u internal/api/swagger/docs.go "{{.CHECK_DIR}}/docs.go"
-      - diff -u internal/api/swagger/swagger.json "{{.CHECK_DIR}}/swagger.json"
-      - diff -u internal/api/swagger/swagger.yaml "{{.CHECK_DIR}}/swagger.yaml"
-
   mocks:
     desc: Regenerate mocks with the mockery version pinned in go.mod, removing mocks of deleted interfaces
     cmds:

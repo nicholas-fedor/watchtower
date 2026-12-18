@@ -1,8 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -12,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
@@ -121,6 +125,49 @@ func TestHTTPAPIRouteTable(t *testing.T) {
 	slices.Sort(lines)
 
 	golden.Assert(t, "http-api-routes", []byte(strings.Join(lines, "\n")+"\n"))
+}
+
+// TestHTTPAPIOpenAPIDocument snapshots the OpenAPI document that the Swagger
+// route serves with all endpoints enabled, so a change to the API's contract
+// shows up as a change to the snapshot.
+//
+// It also checks the document against the registered routes. The document
+// must describe each route, and require a token for it exactly when the route
+// rejects a request without one. The routes that Huma serves are described
+// from their handlers. The health probes, the metrics endpoint and the events
+// stream are described by hand, which these checks guard.
+func TestHTTPAPIOpenAPIDocument(t *testing.T) {
+	app := newFullSurfaceApp(t)
+	document := fetchDocument(t, app)
+
+	for _, route := range app.GetRoutes(true) {
+		if strings.HasPrefix(route.Path, "/swagger/") || route.Method == http.MethodHead {
+			continue
+		}
+
+		operation, described := document.Paths[route.Path][strings.ToLower(route.Method)]
+		if !assert.True(t, described, "the document does not describe %s %s", route.Method, route.Path) {
+			continue
+		}
+
+		rejected := probeStatus(t, app, route.Method, route.Path) == http.StatusUnauthorized
+		assert.Equal(t, rejected, len(operation.Security) > 0,
+			"%s %s: the document and the route disagree on whether a token is required", route.Method, route.Path)
+	}
+
+	resp := sendRequest(t, app, responseRequest{method: http.MethodGet, target: "/swagger/doc.json"})
+
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	var indented bytes.Buffer
+
+	require.NoError(t, json.Indent(&indented, body, "", "  "))
+	indented.WriteByte('\n')
+
+	golden.Assert(t, "http-api-openapi", indented.Bytes())
 }
 
 // probeStatus sends an unauthenticated request to a concrete URL for the route

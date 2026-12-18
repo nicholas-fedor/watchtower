@@ -18,7 +18,7 @@ func TestRegisterMetricsRoute(t *testing.T) {
 		DefaultMetrics:   func() *metrics.Metrics { return testMetrics },
 	}
 
-	registerMetricsRoute(app, auth, opts)
+	registerMetricsRoute(app, newAPI(app), auth, opts)
 
 	routes := app.GetRoutes()
 	found := false

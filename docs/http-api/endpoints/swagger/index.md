@@ -32,18 +32,22 @@ If you place the API behind a reverse proxy (Traefik, Caddy, Nginx, etc.), confi
 ## OpenAPI Specification
 
 The UI is powered by a machine-readable [OpenAPI Specification](https://spec.openapis.org/){target="_blank" rel="noopener noreferrer"} (OAS) document that describes every enabled Watchtower endpoint.
-This project uses the **Swagger 2.0** format (OAS 2.0), rendered as `swagger.json` and `swagger.yaml`.
+The document uses **OpenAPI 3.1** and is served as JSON at `/swagger/doc.json`.
+
+It has a schema for the body of every JSON response, the query parameters of each endpoint, and the [error format](../../overview/index.md#error_responses) they share.
 
 !!! Note
     Swagger UI renders the spec as CommonMark in most tooltip and description fields, per the [OAS rich text requirements](https://spec.openapis.org/#rich-text-formatting){target="_blank" rel="noopener noreferrer"}.
 
 ## Under the Hood
 
-The Swagger 2.0 specification is generated from annotions in the codebase using [`swaggo/swag`](https://github.com/swaggo/swag){target="_blank" rel="noopener noreferrer"}.
+Watchtower builds the document when it starts, from the Go types of its API handlers, using [Huma](https://huma.rocks/){target="_blank" rel="noopener noreferrer"}.
+The document always matches the running version and lists only the endpoints you enabled.
 
-Then, Fiber v3's [`gofiber/contrib/v3/swaggo`](https://docs.gofiber.io/contrib/v3_swaggo_v1.x.x/swaggo/){target="_blank" rel="noopener noreferrer"} middleware package is used to serve the bundled [Swagger UI](https://swagger.io/docs/open-source-tools/swagger-ui/){target="_blank" rel="noopener noreferrer"} assets and generated specification.
+Then, Fiber v3's [`gofiber/contrib/v3/swaggo`](https://docs.gofiber.io/contrib/v3_swaggo_v1.x.x/swaggo/){target="_blank" rel="noopener noreferrer"} middleware package is used to serve the bundled [Swagger UI](https://swagger.io/docs/open-source-tools/swagger-ui/){target="_blank" rel="noopener noreferrer"} assets.
+The page works without Internet access, because its assets are part of the Watchtower binary.
 
-The generated files (`docs.go`, `swagger.json`, `swagger.yaml`) can be found in the repository at  [https://github.com/nicholas-fedor/watchtower/tree/main/internal/api/swagger](https://github.com/nicholas-fedor/watchtower/tree/main/internal/api/swagger){target="_blank" rel="noopener noreferrer"}.
+A snapshot of the document with every endpoint enabled is kept in the repository at [internal/api/testdata/http-api-openapi.golden](https://github.com/nicholas-fedor/watchtower/blob/main/internal/api/testdata/http-api-openapi.golden){target="_blank" rel="noopener noreferrer"}.
 
 ## Using the Swagger UI
 
@@ -147,7 +151,7 @@ Enable the endpoint and start Watchtower:
 
 1. Open `http://HOST:PORT/swagger/index.html` (or `https://` when TLS is enabled), where *`HOST`* and *`PORT`* are the address and port of the HTTP API.
 2. Click **Authorize** at the top-right of Swagger UI.
-3. Under **BearerAuth**, paste the HTTP API token **only** (do not type the word `Bearer`. Swagger UI places the value in the `Authorization` header).
+3. Under **BearerAuth**, paste the HTTP API token **only** (do not type the word `Bearer`. Swagger UI adds it to the `Authorization` header).
 4. For `/v1/events`, under **EventsToken**, paste the events token only (auth works in Try it out, but the stream itself will not — see below).
 5. Click **Authorize**, then **Close**.
 6. Use **Try it out** on an operation (except the events stream).
@@ -181,15 +185,7 @@ Programmatic clients should still use `Authorization: Bearer API_TOKEN` (or the 
 
 ### Query parameters
 
-Swagger UI exposes any `@Param` query parameters documented in the spec.
-
-For example, the `/v1/update` endpoint accepts the following documented query parameters:
-
-| Parameter   | Type      | Required | Description                                                        |
-|-------------|-----------|----------|--------------------------------------------------------------------|
-| `image`     | `string`  | No       | Comma-separated image names or Go regex patterns to filter.        |
-| `container` | `string`  | No       | Comma-separated container name patterns to filter.                 |
-| `async`     | `boolean` | No       | Run the update asynchronously; returns `202 Accepted` when `true`. |
+Swagger UI exposes the query parameters documented in the spec, such as those of the [`/v1/update`](../update/index.md#parameters) endpoint.
 
 ### `Try it out`
 
@@ -202,17 +198,10 @@ The events SSE stream does not (see the warning above).
 
 ## Reverse Proxy and TLS Termination
 
-When Watchtower runs behind a TLS-terminating reverse proxy (Traefik, Caddy, Nginx, etc.), Swagger UI's **Try it out** generates request URLs from the OpenAPI spec `schemes` field.
+The OpenAPI document doesn't list a server, so Swagger UI sends **Try it out** requests to the address that served the page.
+When a reverse proxy (Traefik, Caddy, Nginx, etc.) handles TLS for Watchtower, those requests use the scheme and host of the proxy without further configuration.
 
-The spec `schemes` value is derived from `c.Protocol()`. Fiber v3 only trusts `X-Forwarded-Proto` from a client when that client IP is listed in [`http-api-trusted-proxies`](../../../configuration/http-api/index.md#http_api_trusted_proxies).
-If the proxy IP is not trusted, `c.Protocol()` reports `http` even though the external connection uses HTTPS, and Swagger UI will generate `http://` URLs.
-
-To ensure correct scheme detection:
-
-1. Set [`http-api-trusted-proxies`](../../../configuration/http-api/index.md#http_api_trusted_proxies) to include the proxy IP or CIDR range.
-2. Ensure [`http-api-proxy-header`](../../../configuration/http-api/index.md#http_api_proxy_header) matches the header your proxy uses (default: `X-Forwarded-For`).
-
-This is the same trusted-proxies configuration used for client IP detection and rate limiting, so it is not specific to Swagger.
+Client IP detection and rate limiting still depend on [`http-api-trusted-proxies`](../../../configuration/http-api/index.md#http_api_trusted_proxies), as they do for the rest of the HTTP API.
 
 ## Troubleshooting
 
@@ -234,7 +223,7 @@ The server startup log confirms successful registration:
 
 ## References
 
-- [OpenAPI Specification 3.1.1](https://spec.openapis.org/){target="_blank" rel="noopener noreferrer"} — the normative specification that defines the structure OAS documents (Swagger 2.0 is a prior version of the same standard; see [OAS Learn](https://learn.openapis.org/))
+- [OpenAPI Specification 3.1.1](https://spec.openapis.org/){target="_blank" rel="noopener noreferrer"}, the normative specification that defines the structure of OAS documents
 - [Swagger UI — official tooling](https://swagger.io/tools/swagger-ui/){target="_blank" rel="noopener noreferrer"} — the open-source UI that renders the interactive documentation
-- [`gofiber/contrib/v3/swaggo`](https://docs.gofiber.io/contrib/v3_swaggo_v1.x.x/swaggo/){target="_blank" rel="noopener noreferrer"} — Fiber v3 integration middleware that serves the UI and spec
-- [`swaggo/swag`](https://github.com/swaggo/swag){target="_blank" rel="noopener noreferrer"} — the Go annotation parser and code generator that produces the OpenAPI 2.0 spec from handler comments
+- [`gofiber/contrib/v3/swaggo`](https://docs.gofiber.io/contrib/v3_swaggo_v1.x.x/swaggo/){target="_blank" rel="noopener noreferrer"}, the Fiber v3 integration middleware that serves the UI
+- [Huma](https://huma.rocks/){target="_blank" rel="noopener noreferrer"}, the Go framework that generates the OpenAPI document from the handlers' types

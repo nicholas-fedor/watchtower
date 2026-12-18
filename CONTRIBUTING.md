@@ -109,19 +109,11 @@ The following task formats the codebase with Golangci-lint and orders struct fie
 task fmt
 ```
 
-Swagger annotation comments are formatted separately with the [swag](https://github.com/swaggo/swag) CLI, which is pinned as a Go tool in `go.mod`:
+## HTTP API
 
-```bash
-task swag:fmt
-```
-
-After changing API annotations, regenerate the Swagger documents in `internal/api/swagger/` and commit them.
-CI fails when the committed documents differ from freshly generated ones, which `task swag:check` reproduces locally:
-
-```bash
-task swag:gen
-task swag:check
-```
+The API's OpenAPI document is generated at run time from the Go types of the handlers, so there is nothing to regenerate after a change.
+A snapshot of the document is kept in `internal/api/testdata/http-api-openapi.golden`, and a test fails when the API's contract no longer matches it.
+After an intended change, regenerate the [golden files](#golden-files) and commit them.
 
 ## Testing
 

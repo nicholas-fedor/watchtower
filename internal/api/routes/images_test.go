@@ -25,7 +25,7 @@ func TestRegisterImagesRoute(t *testing.T) {
 			Filter:          func(_ filters.FilterableContainer) bool { return true },
 		}
 
-		registerImagesRoute(app, auth, opts)
+		registerImagesRoute(newAPI(app), auth, opts)
 
 		routes := app.GetRoutes()
 		found := false
@@ -51,7 +51,7 @@ func TestRegisterImagesRoute(t *testing.T) {
 			Filter:          func(_ filters.FilterableContainer) bool { return true },
 		}
 
-		registerImagesRoute(app, auth, opts)
+		registerImagesRoute(newAPI(app), auth, opts)
 
 		routes := app.GetRoutes()
 

@@ -110,8 +110,9 @@ Response:
 
 ```http
 HTTP/1.1 202 Accepted
-Content-Type: application/json
 ```
+
+The response has no body.
 
 Equivalent example for a targeted async update:
 
@@ -141,13 +142,13 @@ Response:
 
 ```http
 HTTP/1.1 429 Too Many Requests
-Content-Type: application/json
+Content-Type: application/problem+json
 Retry-After: 30
 
 {
-  "error": "another update is already running",
-  "api_version": "v1",
-  "timestamp": "2025-01-20T11:30:45Z"
+  "title": "Too Many Requests",
+  "status": 429,
+  "detail": "another update is already running"
 }
 ```
 
@@ -216,19 +217,8 @@ The `/v1/update` endpoint returns the following HTTP status codes:
 
 ## Error Response Format
 
-When an error occurs, the API returns a JSON response with the following structure:
-
-```json
-{
-  "error": "another update is already running",
-  "api_version": "v1",
-  "timestamp": "2025-01-20T11:30:45Z"
-}
-```
-
-- `error`: A human-readable error message describing what went wrong
-- `api_version`: API version identifier
-- `timestamp`: UTC timestamp when the error response was generated (RFC3339 format)
+When an error occurs, the API returns a problem details document, as every endpoint does.
+See [Error Responses](../../overview/index.md#error_responses) for its fields.
 
 ## Concurrency Behavior
 

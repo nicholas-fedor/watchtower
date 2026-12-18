@@ -36,9 +36,10 @@ OK
 
 === GET /v1/config
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
+  "timestamp": "<timestamp>",
   "api_version": "v1",
   "config": {
     "filter_desc": "Checking all containers (except explicitly disabled with label)",
@@ -53,15 +54,16 @@ body:
     "lifecycle_hooks": true,
     "label_enable": false,
     "git_enable": false
-  },
-  "timestamp": "<timestamp>"
+  }
 }
+
 
 === GET /v1/containers
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
+  "timestamp": "<timestamp>",
   "api_version": "v1",
   "containers": [
     {
@@ -95,15 +97,16 @@ body:
       "digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999"
     }
   ],
-  "count": 5,
-  "timestamp": "<timestamp>"
+  "count": 5
 }
+
 
 === GET /v1/containers?name=worker
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
+  "timestamp": "<timestamp>",
   "api_version": "v1",
   "containers": [
     {
@@ -113,26 +116,28 @@ body:
       "digest": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
     }
   ],
-  "count": 1,
-  "timestamp": "<timestamp>"
+  "count": 1
 }
+
 
 === GET /v1/containers?name=missing
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
+  "timestamp": "<timestamp>",
   "api_version": "v1",
   "containers": [],
-  "count": 0,
-  "timestamp": "<timestamp>"
+  "count": 0
 }
+
 
 === GET /v1/containers/details
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
+  "timestamp": "<timestamp>",
   "api_version": "v1",
   "containers": [
     {
@@ -201,15 +206,16 @@ body:
       "stale": false
     }
   ],
-  "count": 5,
-  "timestamp": "<timestamp>"
+  "count": 5
 }
+
 
 === GET /v1/containers/details?image=redis:7
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
+  "timestamp": "<timestamp>",
   "api_version": "v1",
   "containers": [
     {
@@ -226,17 +232,17 @@ body:
       "stale": false
     }
   ],
-  "count": 1,
-  "timestamp": "<timestamp>"
+  "count": 1
 }
+
 
 === GET /v1/images
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
+  "timestamp": "<timestamp>",
   "api_version": "v1",
-  "count": 4,
   "images": [
     {
       "name": "ghcr.io/org/worker:latest",
@@ -263,79 +269,83 @@ body:
       "containers": 1
     }
   ],
-  "timestamp": "<timestamp>"
+  "count": 4
 }
+
 
 === GET /v1/images?name=missing
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
+  "timestamp": "<timestamp>",
   "api_version": "v1",
-  "count": 0,
   "images": [],
-  "timestamp": "<timestamp>"
+  "count": 0
 }
+
 
 === GET /v1/status
 status: 204
 
 === GET /v1/history
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
+  "timestamp": "<timestamp>",
   "api_version": "v1",
-  "count": 0,
   "entries": [],
-  "timestamp": "<timestamp>"
+  "count": 0
 }
+
 
 === POST /v1/update
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
-  "api_version": "v1",
-  "summary": {
-    "failed": 1,
-    "restarted": 0,
-    "scanned": 5,
-    "skipped": 1,
-    "stale": 0,
-    "updated": 2
-  },
   "timestamp": "<timestamp>",
+  "api_version": "v1",
   "timing": {
     "duration": "<duration>",
     "duration_ms": 0
+  },
+  "summary": {
+    "scanned": 5,
+    "updated": 2,
+    "failed": 1,
+    "restarted": 0,
+    "skipped": 1,
+    "stale": 0
   }
 }
 
 === GET /v1/status
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
+  "timestamp": "<timestamp>",
   "api_version": "v1",
   "summary": {
+    "scanned": 5,
+    "updated": 2,
     "failed": 1,
     "restarted": 0,
-    "scanned": 5,
     "skipped": 1,
-    "stale": 0,
-    "updated": 2
-  },
-  "timestamp": "<timestamp>"
+    "stale": 0
+  }
 }
+
 
 === GET /v1/history
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
+  "timestamp": "<timestamp>",
   "api_version": "v1",
-  "count": 1,
   "entries": [
     {
       "timestamp": "<timestamp>",
@@ -347,12 +357,13 @@ body:
       "stale": 0
     }
   ],
-  "timestamp": "<timestamp>"
+  "count": 1
 }
+
 
 === POST /v1/check
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
   "timestamp": "<timestamp>",
@@ -418,9 +429,10 @@ body:
   "count": 5
 }
 
+
 === POST /v1/check?container=web
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
   "timestamp": "<timestamp>",
@@ -441,59 +453,58 @@ body:
   "count": 1
 }
 
+
 === POST /v1/update?async=true
 status: 202
-header: Content-Type: text/plain; charset=utf-8
-body:
-Accepted
 
 === POST /v1/update
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
-  "api_version": "v1",
-  "summary": {
-    "failed": 0,
-    "restarted": 0,
-    "scan_failed": true,
-    "scanned": 5,
-    "skipped": 0,
-    "stale": 0,
-    "updated": 1
-  },
   "timestamp": "<timestamp>",
+  "api_version": "v1",
   "timing": {
     "duration": "<duration>",
     "duration_ms": 0
+  },
+  "summary": {
+    "scanned": 5,
+    "updated": 1,
+    "failed": 0,
+    "restarted": 0,
+    "skipped": 0,
+    "stale": 0,
+    "scan_failed": true
   }
 }
 
 === GET /v1/status
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
+  "timestamp": "<timestamp>",
   "api_version": "v1",
   "summary": {
+    "scanned": 5,
+    "updated": 1,
     "failed": 0,
     "restarted": 0,
-    "scan_failed": true,
-    "scanned": 5,
     "skipped": 0,
     "stale": 0,
-    "updated": 1
-  },
-  "timestamp": "<timestamp>"
+    "scan_failed": true
+  }
 }
+
 
 === GET /v1/history
 status: 200
-header: Content-Type: application/json; charset=utf-8
+header: Content-Type: application/json
 body:
 {
+  "timestamp": "<timestamp>",
   "api_version": "v1",
-  "count": 1,
   "entries": [
     {
       "timestamp": "<timestamp>",
@@ -506,5 +517,6 @@ body:
       "scan_failed": true
     }
   ],
-  "timestamp": "<timestamp>"
+  "count": 1
 }
+

@@ -58,7 +58,7 @@ func NewEventsMiddleware(log *zerolog.Logger, token string) fiber.Handler {
 // Parameters:
 //   - log: Logger for failed attempts. Nil discards them.
 //   - token: Configured token. Empty rejects every request.
-//   - notConfigured: Response body when token is empty.
+//   - notConfigured: Detail of the 401 error when token is empty.
 //   - fallback: Token source read after the Authorization header.
 //
 // Returns:
@@ -80,11 +80,11 @@ func newMiddleware(
 
 	return func(c fiber.Ctx) error {
 		if token == "" {
-			return c.Status(fiber.StatusUnauthorized).SendString(notConfigured)
+			return fiber.NewError(fiber.StatusUnauthorized, notConfigured)
 		}
 
 		if !tokenMatches(&authLog, c, expectedHash, fallback) {
-			return c.Status(fiber.StatusUnauthorized).SendString(keyauth.ErrMissingOrMalformedAPIKey.Error())
+			return fiber.NewError(fiber.StatusUnauthorized, keyauth.ErrMissingOrMalformedAPIKey.Error())
 		}
 
 		return c.Next()

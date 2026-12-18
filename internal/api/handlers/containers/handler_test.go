@@ -2,13 +2,11 @@ package containers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/gofiber/fiber/v3"
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,186 +29,61 @@ func newTestLogger(t *testing.T) *zerolog.Logger {
 	return new(zerolog.New(w))
 }
 
-func TestNew(t *testing.T) {
+// TestHandler_Handle verifies that the response lists the containers
+// that pass the request's name and image filters, with their count. A
+// container must match every filter the request gives.
+func TestHandler_Handle(t *testing.T) {
+	t.Parallel()
+
+	nginx := ContainerStatus{Name: "nginx-proxy", Image: "nginx:latest", ImageID: "sha256:abc", Digest: "sha256:def"}
+	redis := ContainerStatus{Name: "redis-cache", Image: "redis:7", ImageID: "sha256:123", Digest: "sha256:456"}
+	mysql := ContainerStatus{Name: "mysql-db", Image: "mysql:8.0", ImageID: "sha256:789", Digest: "sha256:012"}
+
 	tests := []struct {
 		name string
-		list ListFunc
+		in   Input
+		want []ContainerStatus
 	}{
-		{
-			name: "with list function",
-			list: func(_ context.Context) ([]Status, error) { return nil, nil },
-		},
-		{
-			name: "with nil list function",
-			list: nil,
-		},
+		{name: "no filter", in: Input{}, want: []ContainerStatus{nginx, redis, mysql}},
+		{name: "by name", in: Input{Name: "nginx-proxy"}, want: []ContainerStatus{nginx}},
+		{name: "by image", in: Input{Image: "redis:7"}, want: []ContainerStatus{redis}},
+		{name: "by name and image of one container", in: Input{Name: "mysql-db", Image: "mysql:8.0"}, want: []ContainerStatus{mysql}},
+		{name: "by name and image of two containers", in: Input{Name: "redis-cache", Image: "mysql:8.0"}, want: []ContainerStatus{}},
+		{name: "no match", in: Input{Name: "nonexistent"}, want: []ContainerStatus{}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := New(newTestLogger(t), tt.list)
-			require.NotNil(t, h)
-			assert.Equal(t, "/v1/containers", h.Path)
-		})
-	}
-}
+			t.Parallel()
 
-func TestHandler_Handle(t *testing.T) {
-	tests := []struct {
-		name       string
-		listFunc   ListFunc
-		wantStatus int
-	}{
-		{
-			name: "successful list returns 200",
-			listFunc: func(_ context.Context) ([]Status, error) {
-				return []Status{
-					{Name: "container1", Image: "nginx:latest", ImageID: "sha256:abc", Digest: "sha256:def"},
-				}, nil
-			},
-			wantStatus: http.StatusOK,
-		},
-		{
-			name: "empty list returns 200",
-			listFunc: func(_ context.Context) ([]Status, error) {
-				return []Status{}, nil
-			},
-			wantStatus: http.StatusOK,
-		},
-		{
-			name: "list error returns 500",
-			listFunc: func(_ context.Context) ([]Status, error) {
-				return nil, errors.New("docker error")
-			},
-			wantStatus: http.StatusInternalServerError,
-		},
-	}
+			h := New(newTestLogger(t), func(_ context.Context) ([]ContainerStatus, error) {
+				return []ContainerStatus{nginx, redis, mysql}, nil
+			})
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h := New(newTestLogger(t), tt.listFunc)
-			app := fiber.New(fiber.Config{})
-			app.Get("/v1/containers", h.Handle)
-
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/containers", nil)
-			resp, err := app.Test(req)
+			out, err := h.Handle(t.Context(), &tt.in)
 			require.NoError(t, err)
 
-			defer resp.Body.Close()
-
-			assert.Equal(t, tt.wantStatus, resp.StatusCode)
+			assert.Equal(t, tt.want, out.Body.Containers)
+			assert.Equal(t, len(tt.want), out.Body.Count)
+			assert.Equal(t, "v1", out.Body.APIVersion)
 		})
 	}
 }
 
-func TestHandler_Handle_FilterByName(t *testing.T) {
-	statuses := []Status{
-		{Name: "nginx-proxy", Image: "nginx:latest", ImageID: "sha256:abc", Digest: "sha256:def"},
-		{Name: "redis-cache", Image: "redis:7", ImageID: "sha256:123", Digest: "sha256:456"},
-	}
+// TestHandler_Handle_listError verifies that a failed listing is a 500 error
+// whose text leaves out the cause.
+func TestHandler_Handle_listError(t *testing.T) {
+	t.Parallel()
 
-	h := New(newTestLogger(t), func(_ context.Context) ([]Status, error) { return statuses, nil })
-	app := fiber.New(fiber.Config{})
-	app.Get("/v1/containers", h.Handle)
+	h := New(newTestLogger(t), func(_ context.Context) ([]ContainerStatus, error) {
+		return nil, errors.New("docker error")
+	})
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/containers?name=nginx-proxy", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
+	out, err := h.Handle(t.Context(), &Input{})
+	assert.Nil(t, out)
 
-	defer resp.Body.Close()
-
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	var result map[string]any
-
-	err = json.NewDecoder(resp.Body).Decode(&result)
-	require.NoError(t, err)
-
-	containers := result["containers"].([]any)
-	assert.Len(t, containers, 1)
-
-	first := containers[0].(map[string]any)
-	assert.Equal(t, "nginx-proxy", first["name"])
-}
-
-func TestHandler_Handle_FilterByImage(t *testing.T) {
-	statuses := []Status{
-		{Name: "nginx-proxy", Image: "nginx:latest", ImageID: "sha256:abc", Digest: "sha256:def"},
-		{Name: "redis-cache", Image: "redis:7", ImageID: "sha256:123", Digest: "sha256:456"},
-	}
-
-	h := New(newTestLogger(t), func(_ context.Context) ([]Status, error) { return statuses, nil })
-	app := fiber.New(fiber.Config{})
-	app.Get("/v1/containers", h.Handle)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/containers?image=redis:7", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-
-	defer resp.Body.Close()
-
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	var result map[string]any
-
-	err = json.NewDecoder(resp.Body).Decode(&result)
-	require.NoError(t, err)
-
-	containers := result["containers"].([]any)
-	assert.Len(t, containers, 1)
-
-	first := containers[0].(map[string]any)
-	assert.Equal(t, "redis-cache", first["name"])
-}
-
-func TestHandler_Handle_FilterByNameAndImage(t *testing.T) {
-	statuses := []Status{
-		{Name: "nginx-proxy", Image: "nginx:latest", ImageID: "sha256:abc", Digest: "sha256:def"},
-		{Name: "redis-cache", Image: "redis:7", ImageID: "sha256:123", Digest: "sha256:456"},
-		{Name: "mysql-db", Image: "mysql:8.0", ImageID: "sha256:789", Digest: "sha256:012"},
-	}
-
-	h := New(newTestLogger(t), func(_ context.Context) ([]Status, error) { return statuses, nil })
-	app := fiber.New(fiber.Config{})
-	app.Get("/v1/containers", h.Handle)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/containers?name=redis-cache&image=mysql:8.0", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-
-	defer resp.Body.Close()
-
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	var result map[string]any
-
-	err = json.NewDecoder(resp.Body).Decode(&result)
-	require.NoError(t, err)
-
-	assert.InDelta(t, float64(0), result["count"], 0.001, "no container should match both name AND image simultaneously")
-}
-
-func TestHandler_Handle_NoMatchFilter(t *testing.T) {
-	statuses := []Status{
-		{Name: "nginx-proxy", Image: "nginx:latest", ImageID: "sha256:abc", Digest: "sha256:def"},
-	}
-
-	h := New(newTestLogger(t), func(_ context.Context) ([]Status, error) { return statuses, nil })
-	app := fiber.New(fiber.Config{})
-	app.Get("/v1/containers", h.Handle)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/containers?name=nonexistent", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-
-	defer resp.Body.Close()
-
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-	var result map[string]any
-
-	err = json.NewDecoder(resp.Body).Decode(&result)
-	require.NoError(t, err)
-
-	assert.InDelta(t, float64(0), result["count"], 0.001)
+	statusErr, ok := errors.AsType[huma.StatusError](err)
+	require.True(t, ok, "the error carries a status")
+	assert.Equal(t, http.StatusInternalServerError, statusErr.GetStatus())
+	assert.NotContains(t, err.Error(), "docker error")
 }

@@ -3,12 +3,13 @@ package routes
 import (
 	"context"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/nicholas-fedor/watchtower/internal/api/handlers/config"
 )
 
-func registerConfigRoute(app *fiber.App, auth fiber.Handler, opts Options) {
+func registerConfigRoute(api huma.API, auth fiber.Handler, opts Options) {
 	handler := config.New(opts.Logger, func(_ context.Context) (config.ConfigData, error) {
 		return config.ConfigData{
 			MonitorOnly:       opts.BaseParams.MonitorOnly,
@@ -25,5 +26,5 @@ func registerConfigRoute(app *fiber.App, auth fiber.Handler, opts Options) {
 			GitEnable:         opts.BaseParams.Git.Enable,
 		}, nil
 	})
-	app.Get(handler.Path, auth, TimeoutMiddleware(), handler.Handle)
+	huma.Register(api, secured(handler.Operation(), auth, handlerTimeout), handler.Handle)
 }

@@ -3,6 +3,7 @@
 //
 // Each endpoint uses the handler from its handlers subpackage, wrapped in the
 // middleware that endpoint requires, such as authentication and a request
-// timeout. The package also defines the options that configure the API
-// server, which the api package passes in.
+// timeout. The JSON endpoints are registered as Huma operations, which also
+// describe them in the API's OpenAPI document. The package also defines the
+// options that configure the API server, which the api package passes in.
 package routes

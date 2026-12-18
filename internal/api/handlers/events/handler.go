@@ -4,9 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
+	"reflect"
+	"strconv"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/sse"
 	"github.com/rs/zerolog"
@@ -58,22 +62,44 @@ func NewHandler(log *zerolog.Logger, b *observabilityEvents.Broadcaster, allowed
 	}
 }
 
+// Operation describes the events endpoint for the OpenAPI document.
+//
+// Parameters:
+//   - schemas: Registry of the document's schemas, which gains the schema of
+//     an event.
+//
+// Returns:
+//   - huma.Operation: The operation that Handle serves.
+func (h *Handler) Operation(schemas huma.Registry) huma.Operation {
+	event := reflect.TypeFor[observabilityEvents.Event]()
+
+	return huma.Operation{
+		OperationID: "stream-events",
+		Method:      http.MethodGet,
+		Path:        h.Path,
+		Summary:     "Real-time events stream",
+		Description: "Streams Watchtower operational events via Server-Sent Events (SSE). " +
+			"Each event's name is its type, one of scan_started, scan_completed, scan_failed, or image_cleanup, " +
+			"and its data is the event as JSON.\n\n" +
+			"**SSE is not supported by \"Try it out\"**.",
+		Tags: []string{"events"},
+		Responses: map[string]*huma.Response{
+			strconv.Itoa(http.StatusOK): {
+				Description: "Event stream (SSE)",
+				Content: map[string]*huma.MediaType{
+					"text/event-stream": {Schema: schemas.Schema(event, true, event.Name())},
+				},
+			},
+		},
+		// 403 for an origin that is not allowed, 503 when no subscriber slot is free.
+		Errors: []int{http.StatusForbidden, http.StatusServiceUnavailable},
+	}
+}
+
 // Handle streams Watchtower events to the client using Server-Sent Events.
 //
 // Returns:
-//
 //   - fiber.Handler: The registered route handler for SSE streaming.
-//
-//     @Summary		Real-time events stream
-//     @Description	Streams Watchtower operational events (scan started/completed, update started/completed/failed) via Server-Sent Events (SSE).
-//     @Description
-//     @Description	**SSE is not supported by "Try it out"**.
-//     @Tags			events
-//     @Produce		text/event-stream
-//     @Success		200	{string}	string	"Event stream (SSE)"
-//     @Failure		401	{string}	string	"Missing or invalid events token"
-//     @Security		EventsToken
-//     @Router			/v1/events [get]
 func (h *Handler) Handle() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		if !h.checkOrigin(c) {

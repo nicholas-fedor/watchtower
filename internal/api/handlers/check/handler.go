@@ -2,10 +2,10 @@ package check
 
 import (
 	"context"
-	"fmt"
+	"net/http"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/rs/zerolog"
 
 	"github.com/nicholas-fedor/watchtower/internal/observability/events"
@@ -36,6 +36,18 @@ type Handler struct {
 	maxTimeout time.Duration
 	// scanStartedData carries redacted policy flags reused for every scan_started event.
 	scanStartedData events.ScanStartedData
+}
+
+// Input holds the query parameters of a check request.
+type Input struct {
+	Timeout   string   `doc:"Timeout for this request as a Go duration, bounded by the configured check timeout. An invalid value is ignored." example:"30s" query:"timeout"`
+	Image     []string `doc:"Image names to check, comma-separated or repeated. With container, only containers that match both are checked."                query:"image,explode"`
+	Container []string `doc:"Container names to check, comma-separated or repeated. With image, only containers that match both are checked."                query:"container,explode"`
+}
+
+// Output is the response of a check request.
+type Output struct {
+	Body CheckResponse
 }
 
 // New creates a new check handler backed by the given check function.
@@ -72,53 +84,56 @@ func New(
 	}
 }
 
-// Handle processes HTTP check requests. It extracts filter parameters, runs
-// the check function, and returns JSON results. If no check function is
-// configured, it returns a 500 response.
+// Operation describes the check endpoint for the OpenAPI document.
 //
-//	@Summary		Check for available container updates
-//	@Description	Checks each watched container for available updates. Associated Git-watched containers compare the hosted Git ref (no clone or build). Other containers query the registry for the
+// Returns:
+//   - huma.Operation: The operation that Handle serves.
+func (h *Handler) Operation() huma.Operation {
+	return huma.Operation{
+		OperationID: "check-containers",
+		Method:      http.MethodPost,
+		Path:        h.Path,
+		Summary:     "Check for available container updates",
+		Description: "Checks each watched container for available updates. " +
+			"Associated Git-watched containers compare the hosted Git ref (no clone or build). " +
+			"Other containers query the registry for the latest digest without pulling image layers.",
+		Tags:   []string{"check"},
+		Errors: []int{http.StatusInternalServerError},
+	}
+}
+
+// Handle checks the watched containers that match the request's filters for
+// available updates.
 //
-// latest digest without pulling image layers.
+// The check's log entries are held back and sent as notifications when it
+// ends. Event subscribers get scan_started, then scan_completed or
+// scan_failed.
 //
-//	@Tags			check
-//	@Accept			json
-//	@Produce		json
-//	@Param			image		query		string			false	"Image names to check (comma-separated, repeatable). When combined with container, only containers matching both are checked."
-//	@Param			container	query		string			false	"Container names to check (comma-separated, repeatable). When combined with image, only containers matching both are checked."
-//	@Param			timeout		query		string			false	"Per-request timeout override (e.g. 30s, 2m). Bounded by the configured check API timeout."
-//	@Success		200			{object}	CheckResponse	"Container update availability results"
-//	@Failure		500			{string}	string			"Failed to check for updates"
-//	@Failure		401			{string}	string			"Missing or invalid API token"
-//	@Security		BearerAuth
-//	@Router			/v1/check [post]
-func (h *Handler) Handle(c fiber.Ctx) error {
+// Parameters:
+//   - ctx: Context for the check. Its deadline bounds the check.
+//   - input: The request's query parameters.
+//
+// Returns:
+//   - *Output: The result for each checked container.
+//   - error: A 500 error when no check function is configured or the check
+//     fails.
+func (h *Handler) Handle(ctx context.Context, input *Input) (*Output, error) {
 	// API check path must not re-enter notification hooks (notify=no child of h.log).
 	apiLog := h.log.With().Str("notify", "no").Logger()
 
 	if h.check == nil {
 		apiLog.Warn().Msg("Received HTTP API check request but no check function is configured")
 
-		sendErr := c.Status(fiber.StatusInternalServerError).
-			SendString("check function is not configured")
-		if sendErr != nil {
-			return fmt.Errorf("failed to send error response: %w", sendErr)
-		}
-
-		return nil
+		return nil, huma.Error500InternalServerError("check function is not configured")
 	}
 
 	apiLog.Info().
-		Str("method", c.Method()).
-		Str("path", c.Path()).
+		Str("method", http.MethodPost).
+		Str("path", h.Path).
 		Msg("Received HTTP API check request")
 
-	images := extractFilterParams(c, "image")
-	containers := extractFilterParams(c, "container")
-
-	ctx := c.Context()
-	if timeoutStr := c.Query("timeout"); timeoutStr != "" {
-		parsed, err := time.ParseDuration(timeoutStr)
+	if input.Timeout != "" {
+		parsed, err := time.ParseDuration(input.Timeout)
 		if err == nil && parsed > 0 {
 			if parsed > h.maxTimeout {
 				parsed = h.maxTimeout
@@ -145,7 +160,7 @@ func (h *Handler) Handle(c fiber.Ctx) error {
 		})
 	}
 
-	results, err := h.check(ctx, images, containers)
+	results, err := h.check(ctx, splitFilterValues(input.Image), splitFilterValues(input.Container))
 	if err != nil {
 		apiLog.Error().Err(err).Msg("Failed to check for updates")
 
@@ -160,13 +175,7 @@ func (h *Handler) Handle(c fiber.Ctx) error {
 			})
 		}
 
-		sendErr := c.Status(fiber.StatusInternalServerError).
-			SendString("failed to check for updates")
-		if sendErr != nil {
-			return fmt.Errorf("failed to send error response: %w", sendErr)
-		}
-
-		return nil
+		return nil, huma.Error500InternalServerError("failed to check for updates")
 	}
 
 	// Count containers whose per-container check returned an error.
@@ -191,15 +200,12 @@ func (h *Handler) Handle(c fiber.Ctx) error {
 		})
 	}
 
-	err = c.Status(fiber.StatusOK).JSON(CheckResponse{
-		Containers: results,
-		Count:      len(results),
-		Timestamp:  time.Now().UTC().Format(time.RFC3339),
-		APIVersion: "v1",
-	})
-	if err != nil {
-		return fmt.Errorf("failed to send JSON response: %w", err)
-	}
-
-	return nil
+	return &Output{
+		Body: CheckResponse{
+			Containers: results,
+			Count:      len(results),
+			Timestamp:  time.Now().UTC().Format(time.RFC3339),
+			APIVersion: "v1",
+		},
+	}, nil
 }

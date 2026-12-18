@@ -106,12 +106,12 @@ func Test_containerToStatus(t *testing.T) {
 	tests := []struct {
 		name    string
 		running *container.Container
-		want    Status
+		want    ContainerStatus
 	}{
 		{
 			name:    "container with image info but no repo digests",
 			running: nginxContainer("my-container"),
-			want: Status{
+			want: ContainerStatus{
 				Name:    "my-container",
 				Image:   "nginx:latest",
 				ImageID: "sha256:abc123",
@@ -121,7 +121,7 @@ func Test_containerToStatus(t *testing.T) {
 		{
 			name:    "digest from the container's repository when the image has several",
 			running: nginxContainer("my-container", "ghcr.io/org/nginx@sha256:ghcr", "docker.io/library/nginx@sha256:hub"),
-			want: Status{
+			want: ContainerStatus{
 				Name:    "my-container",
 				Image:   "nginx:latest",
 				ImageID: "sha256:abc123",
@@ -143,14 +143,14 @@ func Test_containerToStatus(t *testing.T) {
 func Test_filterStatuses(t *testing.T) {
 	tests := []struct {
 		name        string
-		statuses    []Status
+		statuses    []ContainerStatus
 		nameFilter  string
 		imageFilter string
 		wantLen     int
 	}{
 		{
 			name: "no filters returns all",
-			statuses: []Status{
+			statuses: []ContainerStatus{
 				{Name: "app1", Image: "nginx:latest"},
 				{Name: "app2", Image: "redis:7"},
 			},
@@ -160,7 +160,7 @@ func Test_filterStatuses(t *testing.T) {
 		},
 		{
 			name: "filter by name",
-			statuses: []Status{
+			statuses: []ContainerStatus{
 				{Name: "app1", Image: "nginx:latest"},
 				{Name: "app2", Image: "redis:7"},
 			},
@@ -170,7 +170,7 @@ func Test_filterStatuses(t *testing.T) {
 		},
 		{
 			name: "filter by image",
-			statuses: []Status{
+			statuses: []ContainerStatus{
 				{Name: "app1", Image: "nginx:latest"},
 				{Name: "app2", Image: "redis:7"},
 			},
@@ -180,7 +180,7 @@ func Test_filterStatuses(t *testing.T) {
 		},
 		{
 			name: "filter by both name and image",
-			statuses: []Status{
+			statuses: []ContainerStatus{
 				{Name: "app1", Image: "nginx:latest"},
 				{Name: "app2", Image: "redis:7"},
 			},
@@ -190,7 +190,7 @@ func Test_filterStatuses(t *testing.T) {
 		},
 		{
 			name: "no match returns empty",
-			statuses: []Status{
+			statuses: []ContainerStatus{
 				{Name: "app1", Image: "nginx:latest"},
 			},
 			nameFilter:  "nonexistent",
@@ -199,7 +199,7 @@ func Test_filterStatuses(t *testing.T) {
 		},
 		{
 			name:        "empty statuses returns empty",
-			statuses:    []Status{},
+			statuses:    []ContainerStatus{},
 			nameFilter:  "",
 			imageFilter: "",
 			wantLen:     0,

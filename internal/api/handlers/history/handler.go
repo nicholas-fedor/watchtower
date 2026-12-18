@@ -1,11 +1,11 @@
 package history
 
 import (
-	"errors"
-	"fmt"
+	"context"
+	"net/http"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/rs/zerolog"
 
 	"github.com/nicholas-fedor/watchtower/internal/observability/metrics"
@@ -18,6 +18,51 @@ type Handler struct {
 	getHist func(*time.Time, *time.Time, int) []metrics.HistoryEntry
 
 	Path string
+}
+
+// Input holds the query parameters of a history request.
+type Input struct {
+	Since time.Time `doc:"Include entries at or after this RFC 3339 timestamp."                      query:"since"`
+	Until time.Time `doc:"Include entries at or before this RFC 3339 timestamp."                     query:"until"`
+	Limit int       `doc:"Maximum number of entries to return, the most recent ones. 0 returns all." query:"limit" minimum:"0"`
+}
+
+// Resolve rejects a since or until parameter that is given without a value.
+//
+// Huma reads an empty value as a parameter that was left out, which would
+// answer a mistyped request with the whole history.
+//
+// Parameters:
+//   - ctx: The request.
+//
+// Returns:
+//   - []error: One error for each time parameter that has no value.
+func (input *Input) Resolve(ctx huma.Context) []error {
+	requestURL := ctx.URL()
+	query := requestURL.Query()
+
+	var errs []error
+
+	for _, name := range []string{"since", "until"} {
+		if values, given := query[name]; given && values[0] == "" {
+			errs = append(errs, &huma.ErrorDetail{Message: "empty value", Location: "query." + name, Value: ""})
+		}
+	}
+
+	return errs
+}
+
+// Output is the response of a history request.
+type Output struct {
+	Body HistoryResponse
+}
+
+// HistoryResponse is the body of a history response.
+type HistoryResponse struct {
+	Timestamp  string                 `doc:"When the response was generated." format:"date-time" json:"timestamp"`
+	APIVersion string                 `doc:"Version of the HTTP API."                            json:"api_version"`
+	Entries    []metrics.HistoryEntry `doc:"Scan results, oldest first."                         json:"entries"`
+	Count      int                    `doc:"Number of entries returned."                         json:"count"`
 }
 
 // New creates a new history handler backed by the given function.
@@ -38,102 +83,62 @@ func New(log *zerolog.Logger, getHist func(*time.Time, *time.Time, int) []metric
 	}
 }
 
-// Handle responds with the scan history as JSON, optionally filtered by
-// time range and limited to the most recent N entries.
+// Operation describes the history endpoint for the OpenAPI document.
 //
-//	@Summary		Scan history
-//	@Description	Returns historical scan results from the in-memory ring buffer (up to 500 entries).
-//	@Description	Each entry has the scan's counts and the containers it updated, restarted, or failed to update.
-//	@Description	Optionally filter by time range and limit the number of results.
-//	@Tags			history
-//	@Accept			json
-//	@Produce		json
-//	@Param			since	query		string					false	"Include entries at or after this RFC3339 timestamp"
-//	@Param			until	query		string					false	"Include entries at or before this RFC3339 timestamp"
-//	@Param			limit	query		int						false	"Maximum number of entries to return (default: all)"
-//	@Success		200		{object}	map[string]interface{}	"History entries with count and timestamp"
-//	@Failure		400		{string}	string					"Invalid query parameter"
-//	@Failure		401		{string}	string					"Missing or invalid API token"
-//	@Security		BearerAuth
-//	@Router			/v1/history [get]
-func (h *Handler) Handle(c fiber.Ctx) error {
+// Returns:
+//   - huma.Operation: The operation that Handle serves.
+func (h *Handler) Operation() huma.Operation {
+	return huma.Operation{
+		OperationID: "get-history",
+		Method:      http.MethodGet,
+		Path:        h.Path,
+		Summary:     "Scan history",
+		Description: "Returns historical scan results from the in-memory ring buffer (up to 500 entries). " +
+			"Each entry has the scan's counts and the containers it updated, restarted, or failed to update. " +
+			"Optionally filter by time range and limit the number of results.",
+		Tags:   []string{"history"},
+		Errors: []int{http.StatusBadRequest},
+	}
+}
+
+// Handle returns the scan history, optionally filtered by time range and
+// limited to the most recent entries.
+//
+// Parameters:
+//   - input: The request's query parameters.
+//
+// Returns:
+//   - *Output: The history entries with their count.
+//   - error: A 400 error when since is after until.
+func (h *Handler) Handle(_ context.Context, input *Input) (*Output, error) {
 	h.log.Debug().
-		Str("method", c.Method()).
-		Str("path", c.Path()).
+		Str("method", http.MethodGet).
+		Str("path", h.Path).
 		Str("notify", "no").
 		Msg("Received HTTP API history request")
 
-	sinceRaw := c.Query("since")
+	var since, until *time.Time
 
-	if sinceRaw == "" && c.Request().URI().QueryArgs().Has("since") {
-		sendErr := c.Status(fiber.StatusBadRequest).SendString("invalid 'since' parameter: empty value")
-		if sendErr != nil {
-			return fmt.Errorf("failed to send error response: %w", sendErr)
-		}
-
-		return nil
+	if !input.Since.IsZero() {
+		since = &input.Since
 	}
 
-	since, sinceErr := parseTimeParam(sinceRaw)
-	if sinceErr != nil && !errors.Is(sinceErr, errNoTimeParameter) {
-		sendErr := c.Status(fiber.StatusBadRequest).SendString("invalid 'since' parameter: " + sinceErr.Error())
-		if sendErr != nil {
-			return fmt.Errorf("failed to send error response: %w", sendErr)
-		}
-
-		return nil
-	}
-
-	untilRaw := c.Query("until")
-	if untilRaw == "" && c.Request().URI().QueryArgs().Has("until") {
-		sendErr := c.Status(fiber.StatusBadRequest).SendString("invalid 'until' parameter: empty value")
-		if sendErr != nil {
-			return fmt.Errorf("failed to send error response: %w", sendErr)
-		}
-
-		return nil
-	}
-
-	until, untilErr := parseTimeParam(untilRaw)
-	if untilErr != nil && !errors.Is(untilErr, errNoTimeParameter) {
-		sendErr := c.Status(fiber.StatusBadRequest).SendString("invalid 'until' parameter: " + untilErr.Error())
-		if sendErr != nil {
-			return fmt.Errorf("failed to send error response: %w", sendErr)
-		}
-
-		return nil
+	if !input.Until.IsZero() {
+		until = &input.Until
 	}
 
 	if since != nil && until != nil && since.After(*until) {
-		sendErr := c.Status(fiber.StatusBadRequest).SendString("invalid time range: 'since' must not be after 'until'")
-		if sendErr != nil {
-			return fmt.Errorf("failed to send error response: %w", sendErr)
-		}
-
-		return nil
+		return nil, huma.Error400BadRequest("invalid time range: 'since' must not be after 'until'")
 	}
 
-	limit, err := parseLimit(c.Query("limit"))
-	if err != nil {
-		sendErr := c.Status(fiber.StatusBadRequest).SendString("invalid 'limit' parameter: " + err.Error())
-		if sendErr != nil {
-			return fmt.Errorf("failed to send error response: %w", sendErr)
-		}
+	entries := h.getHist(since, until, input.Limit)
 
-		return nil
-	}
-
-	entries := h.getHist(since, until, limit)
-
-	err = c.Status(fiber.StatusOK).JSON(fiber.Map{
-		"entries":     entries,
-		"count":       len(entries),
-		"timestamp":   time.Now().UTC().Format(time.RFC3339),
-		"api_version": "v1",
-	})
-	if err != nil {
-		return fmt.Errorf("failed to send JSON response: %w", err)
-	}
-
-	return nil
+	return &Output{
+		Body: HistoryResponse{
+			Entries:    entries,
+			Count:      len(entries),
+			Timestamp:  time.Now().UTC().Format(time.RFC3339),
+			APIVersion: "v1",
+		},
+	}, nil
 }

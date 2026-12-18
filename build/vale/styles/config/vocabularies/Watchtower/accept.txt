@@ -19,6 +19,7 @@ Fedor
 [Gg]otify
 GHCR's
 [Hh]ttptest
+[Hh]uma
 [Ii]ndegree
 [Ii]node
 [Jj]ittered

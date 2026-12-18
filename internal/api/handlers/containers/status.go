@@ -14,8 +14,8 @@ type ContainerLister interface {
 	ListContainers(ctx context.Context, filter ...filters.Filter) ([]*container.Container, error)
 }
 
-// Status describes a single watched container's current image identity.
-type Status struct {
+// ContainerStatus describes the current image identity of one watched container.
+type ContainerStatus struct {
 	// Name is the container name.
 	Name string `json:"name"`
 	// Image is the image reference with tag (e.g. ethpandaops/lighthouse:latest).
@@ -30,12 +30,12 @@ type Status struct {
 }
 
 // ListFunc returns the current status of all watched containers.
-type ListFunc func(ctx context.Context) ([]Status, error)
+type ListFunc func(ctx context.Context) ([]ContainerStatus, error)
 
 // filterStatuses filters a slice of statuses by name and image query parameters.
-func filterStatuses(statuses []Status, name, image string) []Status {
+func filterStatuses(statuses []ContainerStatus, name, image string) []ContainerStatus {
 	// Start empty so a filter that matches nothing encodes as [] rather than null.
-	filtered := make([]Status, 0, len(statuses))
+	filtered := make([]ContainerStatus, 0, len(statuses))
 
 	for _, status := range statuses {
 		if name != "" && status.Name != name {
@@ -63,7 +63,7 @@ func filterStatuses(statuses []Status, name, image string) []Status {
 // Returns:
 //   - []Status: Status for each watched container.
 //   - error: Non-nil if listing containers fails.
-func ListContainerStatuses(ctx context.Context, client ContainerLister, filter filters.Filter) ([]Status, error) {
+func ListContainerStatuses(ctx context.Context, client ContainerLister, filter filters.Filter) ([]ContainerStatus, error) {
 	var list []*container.Container
 
 	var err error
@@ -78,7 +78,7 @@ func ListContainerStatuses(ctx context.Context, client ContainerLister, filter f
 		return nil, err //nolint:wrapcheck // The client's error already names the failed listing.
 	}
 
-	statuses := make([]Status, 0, len(list))
+	statuses := make([]ContainerStatus, 0, len(list))
 	for _, c := range list {
 		statuses = append(statuses, containerToStatus(c))
 	}
@@ -86,8 +86,8 @@ func ListContainerStatuses(ctx context.Context, client ContainerLister, filter f
 	return statuses, nil
 }
 
-func containerToStatus(c *container.Container) Status {
-	return Status{
+func containerToStatus(c *container.Container) ContainerStatus {
+	return ContainerStatus{
 		Name:    c.Name(),
 		Image:   c.ImageName(),
 		ImageID: string(c.ImageID()),

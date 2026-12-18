@@ -6,15 +6,35 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/humatest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	mockCheck "github.com/nicholas-fedor/watchtower/internal/api/handlers/check/mocks"
 	"github.com/nicholas-fedor/watchtower/internal/observability/events"
 )
+
+// serve sends a POST request to a handler that is mounted on a Huma test API.
+//
+// Parameters:
+//   - t: Test the request belongs to.
+//   - h: The handler to mount.
+//   - target: The request's path and query.
+//
+// Returns:
+//   - *httptest.ResponseRecorder: The handler's recorded response.
+func serve(t *testing.T, h *Handler, target string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	_, api := humatest.New(t)
+	huma.Register(api, h.Operation(), h.Handle)
+
+	return api.PostCtx(t.Context(), target)
+}
 
 func TestNew(t *testing.T) {
 	tests := []struct {
@@ -74,16 +94,9 @@ func TestHandler_Handle(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := New(newTestLogger(t), tt.checkFunc, 5*time.Minute, nil, nil, events.ScanStartedData{})
-			app := fiber.New(fiber.Config{})
-			app.Post("/v1/check", h.Handle)
+			resp := serve(t, h, "/v1/check")
 
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/check", nil)
-			resp, err := app.Test(req)
-			require.NoError(t, err)
-
-			defer resp.Body.Close()
-
-			assert.Equal(t, tt.wantStatus, resp.StatusCode)
+			assert.Equal(t, tt.wantStatus, resp.Code)
 		})
 	}
 }
@@ -139,16 +152,9 @@ func TestHandler_Handle_WithFilters(t *testing.T) {
 
 				return []ContainerCheck{}, nil
 			}, 5*time.Minute, nil, nil, events.ScanStartedData{})
-			app := fiber.New(fiber.Config{})
-			app.Post("/v1/check", h.Handle)
+			resp := serve(t, h, "/v1/check"+tt.query)
 
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/check"+tt.query, nil)
-			resp, err := app.Test(req)
-			require.NoError(t, err)
-
-			defer resp.Body.Close()
-
-			assert.Equal(t, tt.wantStatus, resp.StatusCode)
+			assert.Equal(t, tt.wantStatus, resp.Code)
 
 			if tt.wantImages != nil {
 				assert.Equal(t, tt.wantImages, capturedImages)
@@ -161,54 +167,58 @@ func TestHandler_Handle_WithFilters(t *testing.T) {
 	}
 }
 
+// TestHandler_Handle_TimeoutOverride verifies the deadline a check runs with
+// for each form of the timeout parameter. A valid duration sets it, a longer
+// one than the handler's maximum is cut to that maximum, and an invalid one
+// leaves the check without a deadline of its own.
 func TestHandler_Handle_TimeoutOverride(t *testing.T) {
-	t.Run("valid timeout is applied", func(t *testing.T) {
-		h := New(newTestLogger(t), func(ctx context.Context, _, _ []string) ([]ContainerCheck, error) {
-			return []ContainerCheck{}, nil
-		}, 5*time.Minute, nil, nil, events.ScanStartedData{})
-		app := fiber.New(fiber.Config{})
-		app.Post("/v1/check", h.Handle)
+	t.Parallel()
 
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/check?timeout=2m", nil)
-		resp, err := app.Test(req)
-		require.NoError(t, err)
+	tests := []struct {
+		name       string
+		timeout    string
+		maxTimeout time.Duration
+		// want is how long the check may run, or 0 for no deadline.
+		want time.Duration
+	}{
+		{name: "valid timeout", timeout: "2m", maxTimeout: 5 * time.Minute, want: 2 * time.Minute},
+		{name: "timeout above the maximum", timeout: "5m", maxTimeout: 2 * time.Minute, want: 2 * time.Minute},
+		{name: "invalid timeout", timeout: "bogus", maxTimeout: 5 * time.Minute, want: 0},
+		{name: "no timeout", timeout: "", maxTimeout: 5 * time.Minute, want: 0},
+	}
 
-		defer resp.Body.Close()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-	})
+			synctest.Test(t, func(t *testing.T) {
+				var (
+					deadline    time.Time
+					hasDeadline bool
+				)
 
-	t.Run("timeout exceeding max is clamped", func(t *testing.T) {
-		h := New(newTestLogger(t), func(ctx context.Context, _, _ []string) ([]ContainerCheck, error) {
-			return []ContainerCheck{}, nil
-		}, 2*time.Minute, nil, nil, events.ScanStartedData{})
-		app := fiber.New(fiber.Config{})
-		app.Post("/v1/check", h.Handle)
+				h := New(newTestLogger(t), func(ctx context.Context, _, _ []string) ([]ContainerCheck, error) {
+					deadline, hasDeadline = ctx.Deadline()
 
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/check?timeout=5m", nil)
-		resp, err := app.Test(req)
-		require.NoError(t, err)
+					return []ContainerCheck{}, nil
+				}, tt.maxTimeout, nil, nil, events.ScanStartedData{})
 
-		defer resp.Body.Close()
+				started := time.Now()
 
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-	})
+				_, err := h.Handle(t.Context(), &Input{Timeout: tt.timeout})
+				require.NoError(t, err)
 
-	t.Run("invalid timeout is ignored", func(t *testing.T) {
-		h := New(newTestLogger(t), func(ctx context.Context, _, _ []string) ([]ContainerCheck, error) {
-			return []ContainerCheck{}, nil
-		}, 5*time.Minute, nil, nil, events.ScanStartedData{})
-		app := fiber.New(fiber.Config{})
-		app.Post("/v1/check", h.Handle)
+				if tt.want == 0 {
+					assert.False(t, hasDeadline)
 
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/check?timeout=bogus", nil)
-		resp, err := app.Test(req)
-		require.NoError(t, err)
+					return
+				}
 
-		defer resp.Body.Close()
-
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-	})
+				require.True(t, hasDeadline)
+				assert.Equal(t, tt.want, deadline.Sub(started))
+			})
+		})
+	}
 }
 
 func TestHandler_Handle_EmitsEvents(t *testing.T) {
@@ -241,16 +251,9 @@ func TestHandler_Handle_EmitsEvents(t *testing.T) {
 			},
 			5*time.Minute, nil, b, scanStartedData,
 		)
-		app := fiber.New(fiber.Config{})
-		app.Post("/v1/check", h.Handle)
+		resp := serve(t, h, "/v1/check")
 
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/check", nil)
-		resp, err := app.Test(req)
-		require.NoError(t, err)
-
-		defer resp.Body.Close()
-
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, http.StatusOK, resp.Code)
 
 		var started, completed bool
 
@@ -290,16 +293,9 @@ func TestHandler_Handle_EmitsEvents(t *testing.T) {
 			},
 			5*time.Minute, nil, b, scanStartedData,
 		)
-		app := fiber.New(fiber.Config{})
-		app.Post("/v1/check", h.Handle)
+		resp := serve(t, h, "/v1/check")
 
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/check", nil)
-		resp, err := app.Test(req)
-		require.NoError(t, err)
-
-		defer resp.Body.Close()
-
-		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+		assert.Equal(t, http.StatusInternalServerError, resp.Code)
 
 		var started, failed bool
 
@@ -330,16 +326,9 @@ func TestHandler_Handle_EmitsEvents(t *testing.T) {
 			},
 			5*time.Minute, nil, nil, events.ScanStartedData{},
 		)
-		app := fiber.New(fiber.Config{})
-		app.Post("/v1/check", h.Handle)
+		resp := serve(t, h, "/v1/check")
 
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/check", nil)
-		resp, err := app.Test(req)
-		require.NoError(t, err)
-
-		defer resp.Body.Close()
-
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, http.StatusOK, resp.Code)
 	})
 }
 
@@ -376,16 +365,9 @@ func TestHandler_Handle_Notifications(t *testing.T) {
 			}
 
 			h := New(newTestLogger(t), check, 5*time.Minute, notifier, nil, events.ScanStartedData{})
-			app := fiber.New(fiber.Config{})
-			app.Post("/v1/check", h.Handle)
+			resp := serve(t, h, "/v1/check")
 
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/check", nil)
-			resp, err := app.Test(req)
-			require.NoError(t, err)
-
-			defer resp.Body.Close()
-
-			assert.Equal(t, tt.wantStatus, resp.StatusCode)
+			assert.Equal(t, tt.wantStatus, resp.Code)
 			assert.Equal(t, 1, released, "the check releases its entries once")
 		})
 	}

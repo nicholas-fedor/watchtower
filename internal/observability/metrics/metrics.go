@@ -20,39 +20,30 @@ type Metric struct {
 	// Containers lists the containers the scan updated, restarted, or failed
 	// to update.
 	Containers []ContainerOutcome `json:"containers,omitempty"`
-	Scanned    int                `json:"scanned"`
-	Updated    int                `json:"updated"`
-	Failed     int                `json:"failed"`
-	Restarted  int                `json:"restarted"`
-	Skipped    int                `json:"skipped"`
-	// Stale counts the containers with a newer image that the scan did not
-	// update, such as those of a monitor-only instance.
-	Stale int `json:"stale"`
-	// ScanFailed reports that the scan ended in an error. The counts are then
-	// those the scan reached before it failed.
-	ScanFailed bool `json:"scan_failed,omitempty"`
+	ScanCounts
+}
+
+// ScanCounts holds the container counts of one scan.
+type ScanCounts struct {
+	Scanned    int  `doc:"Containers scanned for updates."                                                                                                          json:"scanned"`
+	Updated    int  `doc:"Containers updated."                                                                                                                      json:"updated"`
+	Failed     int  `doc:"Containers whose update failed."                                                                                                          json:"failed"`
+	Restarted  int  `doc:"Containers restarted because of a linked dependency."                                                                                     json:"restarted"`
+	Skipped    int  `doc:"Containers skipped."                                                                                                                      json:"skipped"`
+	Stale      int  `doc:"Containers with a newer image that were not updated. A container whose update failed or was skipped counts as failed or skipped instead." json:"stale"`
+	ScanFailed bool `doc:"True when the scan ended in an error. The counts are then those the scan reached. Omitted otherwise."                                     json:"scan_failed,omitempty"`
 }
 
 // ContainerOutcome describes what a scan did to one container.
 type ContainerOutcome struct {
-	Name string `json:"name"`
-	// Image is the name of the image the container runs, with its tag.
-	Image string `json:"image"`
-	// ImageID is the ID of the image the container ran before the scan.
-	ImageID string `json:"image_id"`
-	// LatestImageID is the ID of the newest image the scan found. It equals
-	// ImageID unless the scan found a newer image.
-	LatestImageID string `json:"latest_image_id"`
-	// State is the container's outcome: Updated, Restarted, or Failed.
-	State string `json:"state"`
-	// Error is the reason a failed container was not updated.
-	Error string `json:"error,omitempty"`
-	// CurrentImageVersion is the OCI version annotation of the image the
-	// container ran before the scan, when the image has one.
-	CurrentImageVersion string `json:"current_image_version,omitempty"`
-	// LatestImageVersion is the OCI version annotation of the newest image,
-	// when the image has one.
-	LatestImageVersion string `json:"latest_image_version,omitempty"`
+	Name                string `doc:"Name of the container."                                                                             json:"name"`
+	Image               string `doc:"Image reference of the container, such as nginx:latest."                                            json:"image"`
+	ImageID             string `doc:"Local image config ID of the image the container ran before the scan."                              json:"image_id"`
+	LatestImageID       string `doc:"Local image config ID of the newest image the scan found. Equal to image_id unless one is newer."   json:"latest_image_id"`
+	State               string `doc:"What the scan did to the container."                                                                json:"state"                           enum:"Updated,Restarted,Failed"`
+	Error               string `doc:"Why the update failed. Omitted for the other states."                                               json:"error,omitempty"`
+	CurrentImageVersion string `doc:"OCI org.opencontainers.image.version of the image the container ran before the scan, when present." json:"current_image_version,omitempty"`
+	LatestImageVersion  string `doc:"OCI org.opencontainers.image.version of the newest image, when present."                            json:"latest_image_version,omitempty"`
 }
 
 // Metrics handles processing and exposing scan metrics.
@@ -403,18 +394,11 @@ const historyBufferSize = 500
 
 // HistoryEntry represents a single scan record in the history ring buffer.
 type HistoryEntry struct {
-	Timestamp time.Time `json:"timestamp"`
+	Timestamp time.Time `doc:"When the scan was recorded." json:"timestamp"`
 	// Containers lists the containers the scan updated, restarted, or failed
 	// to update.
-	Containers []ContainerOutcome `json:"containers,omitempty"`
-	Scanned    int                `json:"scanned"`
-	Updated    int                `json:"updated"`
-	Failed     int                `json:"failed"`
-	Restarted  int                `json:"restarted"`
-	Skipped    int                `json:"skipped"`
-	Stale      int                `json:"stale"`
-	// ScanFailed reports that the scan ended in an error.
-	ScanFailed bool `json:"scan_failed,omitempty"`
+	Containers []ContainerOutcome `doc:"The containers the scan updated, restarted, or failed to update. Omitted when it changed none." json:"containers,omitempty"`
+	ScanCounts
 }
 
 // RecordHistory stores a scan result in the ring buffer.
@@ -425,14 +409,8 @@ func (m *Metrics) RecordHistory(metric *Metric) {
 
 	entry := HistoryEntry{
 		Timestamp:  time.Now().UTC(),
-		Scanned:    metric.Scanned,
-		Updated:    metric.Updated,
-		Failed:     metric.Failed,
-		Restarted:  metric.Restarted,
-		Skipped:    metric.Skipped,
-		Stale:      metric.Stale,
 		Containers: slices.Clone(metric.Containers),
-		ScanFailed: metric.ScanFailed,
+		ScanCounts: metric.ScanCounts,
 	}
 
 	if len(m.history) < historyBufferSize {

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
 	"github.com/rs/zerolog"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
@@ -62,29 +61,33 @@ type ContainerCheck struct {
 }
 
 // CheckResponse is the response returned by POST /v1/check.
-//
-// Parameters/returns are documented by the handler's Swagger annotations.
 type CheckResponse struct {
-	Timestamp  string           `json:"timestamp"`
-	APIVersion string           `json:"api_version"`
-	Containers []ContainerCheck `json:"containers"`
-	Count      int              `json:"count"`
+	Timestamp  string           `doc:"When the response was generated."       format:"date-time" json:"timestamp"`
+	APIVersion string           `doc:"Version of the HTTP API."                                  json:"api_version"`
+	Containers []ContainerCheck `doc:"The result for each checked container."                    json:"containers"`
+	Count      int              `doc:"Number of containers checked."                             json:"count"`
 }
 
 // CheckFunc performs the update availability check for all watched containers.
 type CheckFunc func(ctx context.Context, images, names []string) ([]ContainerCheck, error)
 
-// extractFilterParams parses comma-separated query parameters into a slice.
-// Supports both repeated params (?name=a&name=b) and comma-separated values (?name=a,b).
-func extractFilterParams(c fiber.Ctx, key string) []string {
+// splitFilterValues splits the values of a filter query parameter into its
+// entries.
+//
+// One value can list several entries separated by commas (?name=a,b), and the
+// parameter can be repeated (?name=a&name=b). Entries are trimmed and empty
+// ones are dropped.
+//
+// Parameters:
+//   - values: The parameter's values, one for each time it appears.
+//
+// Returns:
+//   - []string: The entries, or nil when there are none.
+func splitFilterValues(values []string) []string {
 	var results []string
 
-	queryArgs := c.Request().URI().QueryArgs()
-	values := queryArgs.PeekMulti(key)
-
 	for _, v := range values {
-		parts := strings.SplitSeq(string(v), ",")
-		for p := range parts {
+		for p := range strings.SplitSeq(v, ",") {
 			trimmed := strings.TrimSpace(p)
 			if trimmed != "" {
 				results = append(results, trimmed)

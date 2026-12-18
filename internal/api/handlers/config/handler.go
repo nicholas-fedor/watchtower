@@ -2,10 +2,10 @@ package config
 
 import (
 	"context"
-	"fmt"
+	"net/http"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/rs/zerolog"
 )
 
@@ -48,6 +48,18 @@ type Handler struct {
 	Path      string
 }
 
+// Output is the response of a config request.
+type Output struct {
+	Body ConfigResponse
+}
+
+// ConfigResponse is the body of a config response.
+type ConfigResponse struct {
+	Timestamp  string     `doc:"When the response was generated."   format:"date-time" json:"timestamp"`
+	APIVersion string     `doc:"Version of the HTTP API."                              json:"api_version"`
+	Config     ConfigData `doc:"The settings Watchtower runs with."                    json:"config"`
+}
+
 // New creates a new config handler backed by the given function.
 //
 // Parameters:
@@ -65,49 +77,52 @@ func New(log *zerolog.Logger, getConfig GetFunc) *Handler {
 	}
 }
 
-// Handle responds with the current Watchtower configuration as JSON.
+// Operation describes the config endpoint for the OpenAPI document.
 //
-//	@Summary		Get current configuration
-//	@Description	Returns the active Watchtower configuration settings. Sensitive values (notification URLs, tokens) are redacted.
-//	@Tags			config
-//	@Accept			json
-//	@Produce		json
-//	@Success		200	{object}	map[string]interface{}	"Config object with timestamp and api_version"
-//	@Failure		500	{string}	string					"Failed to get configuration"
-//	@Failure		401	{string}	string					"Missing or invalid API token"
-//	@Security		BearerAuth
-//	@Router			/v1/config [get]
-func (h *Handler) Handle(c fiber.Ctx) error {
+// Returns:
+//   - huma.Operation: The operation that Handle serves.
+func (h *Handler) Operation() huma.Operation {
+	return huma.Operation{
+		OperationID: "get-config",
+		Method:      http.MethodGet,
+		Path:        h.Path,
+		Summary:     "Active configuration",
+		Description: "Returns the update and container selection settings that Watchtower runs with.",
+		Tags:        []string{"config"},
+		Errors:      []int{http.StatusInternalServerError},
+	}
+}
+
+// Handle returns the current Watchtower configuration.
+//
+// Parameters:
+//   - ctx: Context for reading the configuration.
+//
+// Returns:
+//   - *Output: The configuration.
+//   - error: A 500 error when the configuration cannot be read.
+func (h *Handler) Handle(ctx context.Context, _ *struct{}) (*Output, error) {
 	h.log.Debug().
-		Str("method", c.Method()).
-		Str("path", c.Path()).
+		Str("method", http.MethodGet).
+		Str("path", h.Path).
 		Str("notify", "no").
 		Msg("Received HTTP API config request")
 
-	cfg, err := h.getConfig(c.Context())
+	cfg, err := h.getConfig(ctx)
 	if err != nil {
 		h.log.Error().
 			Err(err).
 			Str("notify", "no").
 			Msg("Failed to get config for API")
 
-		sendErr := c.Status(fiber.StatusInternalServerError).
-			SendString("failed to get configuration")
-		if sendErr != nil {
-			return fmt.Errorf("failed to send error response: %w", sendErr)
-		}
-
-		return nil
+		return nil, huma.Error500InternalServerError("failed to get configuration")
 	}
 
-	err = c.Status(fiber.StatusOK).JSON(fiber.Map{
-		"config":      cfg,
-		"timestamp":   time.Now().UTC().Format(time.RFC3339),
-		"api_version": "v1",
-	})
-	if err != nil {
-		return fmt.Errorf("failed to send JSON response: %w", err)
-	}
-
-	return nil
+	return &Output{
+		Body: ConfigResponse{
+			Config:     cfg,
+			Timestamp:  time.Now().UTC().Format(time.RFC3339),
+			APIVersion: "v1",
+		},
+	}, nil
 }

@@ -2,10 +2,10 @@ package details
 
 import (
 	"context"
-	"fmt"
+	"net/http"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/rs/zerolog"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
@@ -57,6 +57,25 @@ type Handler struct {
 	Path       string
 }
 
+// Input holds the query parameters of a container details request.
+type Input struct {
+	Name  string `doc:"Only the container with this exact name."             query:"name"`
+	Image string `doc:"Only the containers with this exact image reference." query:"image"`
+}
+
+// Output is the response of a container details request.
+type Output struct {
+	Body ContainerDetailsResponse
+}
+
+// ContainerDetailsResponse is the body of a container details response.
+type ContainerDetailsResponse struct {
+	Timestamp  string             `doc:"When the response was generated." format:"date-time" json:"timestamp"`
+	APIVersion string             `doc:"Version of the HTTP API."                            json:"api_version"`
+	Containers []ContainerDetails `doc:"The watched containers."                             json:"containers"`
+	Count      int                `doc:"Number of containers returned."                      json:"count"`
+}
+
 // New creates a new container details handler backed by the given function.
 //
 // Parameters:
@@ -74,57 +93,59 @@ func New(log *zerolog.Logger, getDetails GetFunc) *Handler {
 	}
 }
 
-// Handle responds with detailed container information as JSON.
+// Operation describes the container details endpoint for the OpenAPI
+// document.
 //
-//	@Summary		Detailed container status
-//	@Description	Returns detailed information about each watched container, including running state, image identity, and configuration flags. Optionally filter by container name or image name.
-//	@Tags			containers
-//	@Accept			json
-//	@Produce		json
-//	@Param			name	query		string					false	"Filter by container name (exact match)"
-//	@Param			image	query		string					false	"Filter by image name (exact match)"
-//	@Success		200		{object}	map[string]interface{}	"Container details with count and timestamp"
-//	@Failure		500		{string}	string					"Failed to get container details"
-//	@Failure		401		{string}	string					"Missing or invalid API token"
-//	@Security		BearerAuth
-//	@Router			/v1/containers/details [get]
-func (h *Handler) Handle(c fiber.Ctx) error {
+// Returns:
+//   - huma.Operation: The operation that Handle serves.
+func (h *Handler) Operation() huma.Operation {
+	return huma.Operation{
+		OperationID: "list-container-details",
+		Method:      http.MethodGet,
+		Path:        h.Path,
+		Summary:     "List watched containers in detail",
+		Description: "Returns every watched container with its image identity and the settings that apply to it. " +
+			"Optionally filter by container name or image reference.",
+		Tags:   []string{"containers"},
+		Errors: []int{http.StatusInternalServerError},
+	}
+}
+
+// Handle returns the details of every watched container that matches the
+// request's filters.
+//
+// Parameters:
+//   - ctx: Context for the container listing.
+//   - input: The request's query parameters.
+//
+// Returns:
+//   - *Output: The matching containers with their count.
+//   - error: A 500 error when the containers cannot be listed.
+func (h *Handler) Handle(ctx context.Context, input *Input) (*Output, error) {
 	h.log.Debug().
-		Str("method", c.Method()).
-		Str("path", c.Path()).
+		Str("method", http.MethodGet).
+		Str("path", h.Path).
 		Str("notify", "no").
 		Msg("Received HTTP API container details request")
 
-	nameFilter := c.Query("name")
-	imageFilter := c.Query("image")
-
-	details, err := h.getDetails(c.Context(), nameFilter, imageFilter)
+	details, err := h.getDetails(ctx, input.Name, input.Image)
 	if err != nil {
 		h.log.Error().
 			Err(err).
 			Str("notify", "no").
 			Msg("Failed to get container details for API")
 
-		sendErr := c.Status(fiber.StatusInternalServerError).
-			SendString("failed to get container details")
-		if sendErr != nil {
-			return fmt.Errorf("failed to send error response: %w", sendErr)
-		}
-
-		return nil
+		return nil, huma.Error500InternalServerError("failed to get container details")
 	}
 
-	err = c.Status(fiber.StatusOK).JSON(fiber.Map{
-		"containers":  details,
-		"count":       len(details),
-		"timestamp":   time.Now().UTC().Format(time.RFC3339),
-		"api_version": "v1",
-	})
-	if err != nil {
-		return fmt.Errorf("failed to send JSON response: %w", err)
-	}
-
-	return nil
+	return &Output{
+		Body: ContainerDetailsResponse{
+			Containers: details,
+			Count:      len(details),
+			Timestamp:  time.Now().UTC().Format(time.RFC3339),
+			APIVersion: "v1",
+		},
+	}, nil
 }
 
 // GetContainerDetails fetches detailed information for all watched containers,

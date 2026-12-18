@@ -4,10 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/gofiber/fiber/v3"
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,58 +29,45 @@ func newTestLogger(t *testing.T) *zerolog.Logger {
 	return new(zerolog.New(w))
 }
 
-func TestNew(t *testing.T) {
-	h := New(newTestLogger(t), func(_ context.Context, _, _ string) ([]ContainerDetails, error) {
-		return nil, nil
+// TestHandler_Handle verifies that the details lookup is called with the
+// request's filters and that the response returns its result with the count.
+func TestHandler_Handle(t *testing.T) {
+	t.Parallel()
+
+	want := []ContainerDetails{{Name: "container1", Image: "nginx:latest", Running: true}}
+
+	var gotName, gotImage string
+
+	h := New(newTestLogger(t), func(_ context.Context, name, image string) ([]ContainerDetails, error) {
+		gotName, gotImage = name, image
+
+		return want, nil
 	})
-	require.NotNil(t, h)
-	assert.Equal(t, "/v1/containers/details", h.Path)
+
+	out, err := h.Handle(t.Context(), &Input{Name: "container1", Image: "nginx:latest"})
+	require.NoError(t, err)
+
+	assert.Equal(t, "container1", gotName)
+	assert.Equal(t, "nginx:latest", gotImage)
+	assert.Equal(t, want, out.Body.Containers)
+	assert.Equal(t, 1, out.Body.Count)
+	assert.Equal(t, "v1", out.Body.APIVersion)
 }
 
-func TestHandler_Handle(t *testing.T) {
-	tests := []struct {
-		name       string
-		getDetails func(ctx context.Context, name, image string) ([]ContainerDetails, error)
-		wantStatus int
-	}{
-		{
-			name: "successful list returns 200",
-			getDetails: func(_ context.Context, _, _ string) ([]ContainerDetails, error) {
-				return []ContainerDetails{
-					{Name: "container1", Image: "nginx:latest", Running: true},
-				}, nil
-			},
-			wantStatus: http.StatusOK,
-		},
-		{
-			name: "empty list returns 200",
-			getDetails: func(_ context.Context, _, _ string) ([]ContainerDetails, error) {
-				return []ContainerDetails{}, nil
-			},
-			wantStatus: http.StatusOK,
-		},
-		{
-			name: "error returns 500",
-			getDetails: func(_ context.Context, _, _ string) ([]ContainerDetails, error) {
-				return nil, errors.New("docker error")
-			},
-			wantStatus: http.StatusInternalServerError,
-		},
-	}
+// TestHandler_Handle_listError verifies that a failed lookup is a 500 error
+// whose text leaves out the cause.
+func TestHandler_Handle_listError(t *testing.T) {
+	t.Parallel()
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h := New(newTestLogger(t), tt.getDetails)
-			app := fiber.New(fiber.Config{})
-			app.Get("/v1/containers/details", h.Handle)
+	h := New(newTestLogger(t), func(_ context.Context, _, _ string) ([]ContainerDetails, error) {
+		return nil, errors.New("docker error")
+	})
 
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/containers/details", nil)
-			resp, err := app.Test(req)
-			require.NoError(t, err)
+	out, err := h.Handle(t.Context(), &Input{})
+	assert.Nil(t, out)
 
-			defer resp.Body.Close()
-
-			assert.Equal(t, tt.wantStatus, resp.StatusCode)
-		})
-	}
+	statusErr, ok := errors.AsType[huma.StatusError](err)
+	require.True(t, ok, "the error carries a status")
+	assert.Equal(t, http.StatusInternalServerError, statusErr.GetStatus())
+	assert.NotContains(t, err.Error(), "docker error")
 }

@@ -1,9 +1,12 @@
 package api
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/compress"
 	"github.com/gofiber/fiber/v3/middleware/cors"
@@ -89,6 +92,7 @@ func newApp(
 		IdleTimeout:   idleTimeout,
 		StrictRouting: true,
 		CaseSensitive: true,
+		ErrorHandler:  writeProblem,
 	}
 
 	if len(proxyCfg.TrustedProxies) > 0 {
@@ -174,7 +178,7 @@ func newApp(
 			LimitReached: func(c fiber.Ctx) error {
 				requestLog.Warn().Str("ip", c.IP()).Msg("Rate limit exceeded")
 
-				return c.SendStatus(fiber.StatusTooManyRequests)
+				return fiber.NewError(fiber.StatusTooManyRequests, "rate limit exceeded")
 			},
 		}),
 	)
@@ -216,4 +220,41 @@ func newApp(
 	})
 
 	return apiServer
+}
+
+// writeProblem writes the response for an error raised outside a Huma
+// operation, built and encoded as Huma's own error responses are.
+//
+// Such errors come from Fiber and its middleware, such as a missing token, a
+// route timeout, the rate limit or an unknown path. The body is an RFC 9457
+// problem details document.
+//
+// Parameters:
+//   - c: The request's context.
+//   - err: The error that ended the request. A Fiber error sets the status
+//     and any other error is answered with 500.
+//
+// Returns:
+//   - error: Non-nil when the response cannot be written.
+func writeProblem(c fiber.Ctx, err error) error {
+	status := fiber.StatusInternalServerError
+	if fiberErr, ok := errors.AsType[*fiber.Error](err); ok {
+		status = fiberErr.Code
+	}
+
+	problem := huma.NewError(status, err.Error())
+
+	contentType := fiber.MIMEApplicationJSON
+	if filter, ok := problem.(huma.ContentTypeFilter); ok {
+		contentType = filter.ContentType(contentType)
+	}
+
+	c.Status(problem.GetStatus()).Set(fiber.HeaderContentType, contentType)
+
+	marshalErr := huma.DefaultJSONFormat.Marshal(c.Response().BodyWriter(), problem)
+	if marshalErr != nil {
+		return fmt.Errorf("encode problem details: %w", marshalErr)
+	}
+
+	return nil
 }
