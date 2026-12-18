@@ -315,9 +315,11 @@ type openAPIDocument struct {
 	Paths map[string]map[string]struct {
 		// Security lists the operation's security requirements.
 		Security []map[string][]string `json:"security"`
-		// Responses maps a status code to the media types of its body.
+		// Responses maps a status code to the media types of its body and
+		// to its headers.
 		Responses map[string]struct {
 			Content map[string]any `json:"content"`
+			Headers map[string]any `json:"headers"`
 		} `json:"responses"`
 	} `json:"paths"`
 }
@@ -341,7 +343,8 @@ func fetchDocument(t *testing.T, app *fiber.App) openAPIDocument {
 
 // assertDocumented checks that the document lists a response's status for the
 // operation that was called, with the media type of its body, or without a
-// body when it had none. A request to a path the document does not describe
+// body when it had none, and that the response has each header the document
+// lists for that status. A request to a path the document does not describe
 // is not checked.
 func (r *responseRecorder) assertDocumented(t *testing.T, req responseRequest, resp *http.Response, body []byte) {
 	t.Helper()
@@ -356,6 +359,11 @@ func (r *responseRecorder) assertDocumented(t *testing.T, req responseRequest, r
 	documented, listed := operation.Responses[strconv.Itoa(resp.StatusCode)]
 	if !assert.True(t, listed, "%s %s answered %d, which the document does not list", req.method, req.target, resp.StatusCode) {
 		return
+	}
+
+	for name := range documented.Headers {
+		assert.NotEmpty(t, resp.Header.Get(name), "%s %s answered %d without the %s header the document lists",
+			req.method, req.target, resp.StatusCode, name)
 	}
 
 	if len(body) == 0 {
@@ -568,6 +576,12 @@ func TestHTTPAPIErrorResponses(t *testing.T) {
 		responseRequest{
 			method: http.MethodGet,
 			target: "/v1/history?since=2026-10-08T00:00:00Z&until=2026-10-07T00:00:00Z",
+			token:  fixtureAPIToken,
+		},
+		// The zero time is a bound like any other, so this range ends before it starts.
+		responseRequest{
+			method: http.MethodGet,
+			target: "/v1/history?since=2026-10-08T00:00:00Z&until=0001-01-01T00:00:00Z",
 			token:  fixtureAPIToken,
 		},
 		responseRequest{method: http.MethodGet, target: "/v1/unknown", token: fixtureAPIToken},

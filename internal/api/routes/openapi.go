@@ -89,7 +89,7 @@ func newAPI(app *fiber.App) huma.API {
 		{Name: "events", Description: "Real-time operational events via Server-Sent Events"},
 	}
 
-	config.OnAddOperation = append(config.OnAddOperation, documentBadRequest)
+	config.OnAddOperation = append(config.OnAddOperation, documentBadRequest, documentRetryAfter)
 
 	return huma.NewAPI(config, &fiberAdapter{app: app})
 }
@@ -113,6 +113,30 @@ func documentBadRequest(_ *huma.OpenAPI, operation *huma.Operation) {
 
 	response.Description = http.StatusText(http.StatusBadRequest)
 	operation.Responses[strconv.Itoa(http.StatusBadRequest)] = response
+}
+
+// documentRetryAfter documents the Retry-After header of an operation's 429
+// response.
+//
+// The per-IP rate limit and the update endpoint both send the header with a
+// 429. Huma has no place for a header in the errors an operation lists.
+//
+// Parameters:
+//   - operation: The operation being added to the document.
+func documentRetryAfter(_ *huma.OpenAPI, operation *huma.Operation) {
+	response, documented := operation.Responses[strconv.Itoa(http.StatusTooManyRequests)]
+	if !documented {
+		return
+	}
+
+	if response.Headers == nil {
+		response.Headers = map[string]*huma.Header{}
+	}
+
+	response.Headers[fiber.HeaderRetryAfter] = &huma.Header{
+		Description: "Seconds to wait before sending the request again.",
+		Schema:      &huma.Schema{Type: huma.TypeInteger},
+	}
 }
 
 // requireToken returns an operation that requires a token and documents the

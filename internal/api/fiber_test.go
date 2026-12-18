@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -226,6 +227,40 @@ func TestNew(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestNew_rateLimit verifies that a request over the per-IP rate limit gets a
+// 429 with a problem details body and the Retry-After header, which the API
+// documents for a 429.
+func TestNew_rateLimit(t *testing.T) {
+	app := newApp(newTestLogger(t), 1, proxyConfig{}, corsConfig{}, true)
+	app.Get("/test", func(c fiber.Ctx) error { return c.SendString("ok") })
+
+	send := func() *http.Response {
+		resp, err := app.Test(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil))
+		require.NoError(t, err)
+
+		return resp
+	}
+
+	first := send()
+	require.NoError(t, first.Body.Close())
+	require.Equal(t, http.StatusOK, first.StatusCode)
+
+	limited := send()
+
+	defer limited.Body.Close()
+
+	body, err := io.ReadAll(limited.Body)
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusTooManyRequests, limited.StatusCode)
+	assert.Equal(t, "application/problem+json", limited.Header.Get(fiber.HeaderContentType))
+	assert.JSONEq(t, `{"title":"Too Many Requests","status":429,"detail":"rate limit exceeded"}`, string(body))
+
+	seconds, err := strconv.Atoi(limited.Header.Get(fiber.HeaderRetryAfter))
+	require.NoError(t, err, "Retry-After is a number of seconds")
+	assert.Positive(t, seconds)
 }
 
 func TestTimeoutMiddleware(t *testing.T) {

@@ -249,7 +249,7 @@ Watchtower enforces two independent mechanisms that can each return HTTP 429 (To
 - Every incoming request is checked against a per-IP rate limiter using a **sliding window** algorithm **before** authentication is evaluated.
 - Default limit: 60 requests per minute.
 - Configurable via the [HTTP API Rate Limit](../../../configuration/http-api/index.md#http_api_rate_limit) configuration option.
-- Rate-limited requests receive HTTP 429 with no body.
+- Rate-limited requests receive HTTP 429 with a problem details body and a `Retry-After` header that gives the seconds to wait.
 - Rate limit state is tracked per client IP address.
 
 **Concurrency-based update limiting** (applies only to `/v1/update`):

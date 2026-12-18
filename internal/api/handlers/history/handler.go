@@ -3,6 +3,7 @@ package history
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -22,9 +23,58 @@ type Handler struct {
 
 // Input holds the query parameters of a history request.
 type Input struct {
-	Since time.Time `doc:"Include entries at or after this RFC 3339 timestamp."                      query:"since"`
-	Until time.Time `doc:"Include entries at or before this RFC 3339 timestamp."                     query:"until"`
+	Since timeBound `doc:"Include entries at or after this RFC 3339 timestamp."                      query:"since"`
+	Until timeBound `doc:"Include entries at or before this RFC 3339 timestamp."                     query:"until"`
 	Limit int       `doc:"Maximum number of entries to return, the most recent ones. 0 returns all." query:"limit" minimum:"0"`
+}
+
+// timeBound is a time query parameter that records whether the request gave
+// it.
+//
+// A request can give the zero time as a bound, so the time alone does not say
+// whether the bound applies.
+type timeBound struct {
+	Value time.Time
+	IsSet bool
+}
+
+// Schema describes the parameter as an RFC 3339 timestamp.
+//
+// Parameters:
+//   - schemas: Registry of the document's schemas.
+//
+// Returns:
+//   - *huma.Schema: The timestamp's schema.
+func (b *timeBound) Schema(schemas huma.Registry) *huma.Schema {
+	return huma.SchemaFromType(schemas, reflect.TypeFor[time.Time]())
+}
+
+// Receiver gives Huma the field to parse the request's value into.
+//
+// Returns:
+//   - reflect.Value: The bound's time.
+func (b *timeBound) Receiver() reflect.Value {
+	return reflect.ValueOf(&b.Value).Elem()
+}
+
+// OnParamSet records whether the request gave the parameter.
+//
+// Parameters:
+//   - isSet: Whether the request gave the parameter a value.
+func (b *timeBound) OnParamSet(isSet bool, _ any) {
+	b.IsSet = isSet
+}
+
+// given returns the bound's time when the request gave the bound.
+//
+// Returns:
+//   - *time.Time: The time, or nil when the request left the bound out.
+func (b *timeBound) given() *time.Time {
+	if !b.IsSet {
+		return nil
+	}
+
+	return &b.Value
 }
 
 // Resolve rejects a since or until parameter that is given without a value.
@@ -117,15 +167,7 @@ func (h *Handler) Handle(_ context.Context, input *Input) (*Output, error) {
 		Str("notify", "no").
 		Msg("Received HTTP API history request")
 
-	var since, until *time.Time
-
-	if !input.Since.IsZero() {
-		since = &input.Since
-	}
-
-	if !input.Until.IsZero() {
-		until = &input.Until
-	}
+	since, until := input.Since.given(), input.Until.given()
 
 	if since != nil && until != nil && since.After(*until) {
 		return nil, huma.Error400BadRequest("invalid time range: 'since' must not be after 'until'")

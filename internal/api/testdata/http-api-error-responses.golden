@@ -97,6 +97,13 @@ body:
 {"title":"Bad Request","status":400,"detail":"invalid time range: 'since' must not be after 'until'"}
 
 
+=== GET /v1/history?since=2026-10-08T00:00:00Z&until=0001-01-01T00:00:00Z
+status: 400
+header: Content-Type: application/problem+json
+body:
+{"title":"Bad Request","status":400,"detail":"invalid time range: 'since' must not be after 'until'"}
+
+
 === GET /v1/unknown
 status: 404
 header: Content-Type: application/problem+json

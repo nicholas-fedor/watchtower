@@ -31,6 +31,17 @@ func newTestLogger(t *testing.T) *zerolog.Logger {
 	return new(zerolog.New(w))
 }
 
+// bound returns a time bound that a request gave.
+//
+// Parameters:
+//   - value: The time the request gives.
+//
+// Returns:
+//   - timeBound: The bound, marked as given.
+func bound(value time.Time) timeBound {
+	return timeBound{Value: value, IsSet: true}
+}
+
 // TestHandler_Handle verifies that the response lists the entries the history
 // returns with their count, including the containers an entry lists.
 func TestHandler_Handle(t *testing.T) {
@@ -61,12 +72,14 @@ func TestHandler_Handle(t *testing.T) {
 
 // TestHandler_Handle_filters verifies which filters the history is read with. A time
 // the request leaves out is passed as nil, and one it gives keeps its instant
-// and its zone.
+// and its zone. The zero time counts as a time the request gives.
 func TestHandler_Handle_filters(t *testing.T) {
 	t.Parallel()
 
 	since := time.Date(2024, 1, 1, 0, 0, 0, 0, time.FixedZone("", 5*3600+30*60))
 	until := time.Date(2024, 6, 1, 0, 0, 0, 123000000, time.UTC)
+
+	var zero time.Time
 
 	tests := []struct {
 		name      string
@@ -76,16 +89,23 @@ func TestHandler_Handle_filters(t *testing.T) {
 		wantLimit int
 	}{
 		{name: "no filter", in: Input{}},
-		{name: "since alone", in: Input{Since: since}, wantSince: &since},
-		{name: "until alone", in: Input{Until: until}, wantUntil: &until},
+		{name: "since alone", in: Input{Since: bound(since)}, wantSince: &since},
+		{name: "until alone", in: Input{Until: bound(until)}, wantUntil: &until},
 		{
 			name:      "range and limit",
-			in:        Input{Since: since, Until: until, Limit: 10},
+			in:        Input{Since: bound(since), Until: bound(until), Limit: 10},
 			wantSince: &since,
 			wantUntil: &until,
 			wantLimit: 10,
 		},
-		{name: "since equal to until", in: Input{Since: until, Until: until}, wantSince: &until, wantUntil: &until},
+		{
+			name:      "since equal to until",
+			in:        Input{Since: bound(until), Until: bound(until)},
+			wantSince: &until,
+			wantUntil: &until,
+		},
+		{name: "zero time as since", in: Input{Since: bound(zero)}, wantSince: &zero},
+		{name: "zero time as until", in: Input{Until: bound(zero)}, wantUntil: &zero},
 	}
 
 	for _, tt := range tests {
@@ -126,7 +146,7 @@ func TestHandler_Handle_sinceAfterUntil(t *testing.T) {
 
 	later := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
 
-	out, err := h.Handle(t.Context(), &Input{Since: later, Until: later.Add(-time.Hour)})
+	out, err := h.Handle(t.Context(), &Input{Since: bound(later), Until: bound(later.Add(-time.Hour))})
 	assert.Nil(t, out)
 
 	statusErr, ok := errors.AsType[huma.StatusError](err)
