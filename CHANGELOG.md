@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update step-security/harden-runner action to v2.24.1 by @renovate[bot] in [#4404](https://github.com/nicholas-fedor/watchtower/pull/4404)
 - Update module github.com/moby/sys/atomicwriter to v0.2.0 by @renovate[bot] in [#4401](https://github.com/nicholas-fedor/watchtower/pull/4401)
 - Update golang.org/x/exp digest to e646087 by @renovate[bot] in [#4398](https://github.com/nicholas-fedor/watchtower/pull/4398)
 - Update golang:1.27.5-alpine docker digest to 8a75a68 by @renovate[bot] in [#4393](https://github.com/nicholas-fedor/watchtower/pull/4393)
