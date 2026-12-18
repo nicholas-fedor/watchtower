@@ -161,6 +161,7 @@ func TestUpdate_RecoversContainersLeftRenamed(t *testing.T) {
 
 	client := mockUpdate.NewMockClient(t)
 	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	client.EXPECT().ListLabeledContainers(mock.Anything, labels.ReviveStopped).Return(nil, nil).Maybe()
 	mock.InOrder(
 		client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{renamed}, nil).Once(),
 		client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).
@@ -206,6 +207,7 @@ func TestUpdate_LeavesContainersUnderTemporaryName(t *testing.T) {
 
 	client := mockUpdate.NewMockClient(t)
 	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	client.EXPECT().ListLabeledContainers(mock.Anything, labels.ReviveStopped).Return(nil, nil).Maybe()
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{renamed}, nil).Once()
 	client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).
 		Return([]*container.Container{renamed}, nil).Once()
@@ -1118,4 +1120,92 @@ func TestUpdate_warnsOnIgnoredScheduleLabel(t *testing.T) {
 			assert.Empty(t, session(), "the label was warned about again")
 		})
 	}
+}
+
+// Test_reportIgnoredReviveLabels verifies which containers a session reports
+// for a revive-stopped label that has no effect. It warns once about a
+// stopped container that has the label, that the filter selects and that the
+// listing left out. Later sessions log it at debug.
+func Test_reportIgnoredReviveLabels(t *testing.T) {
+	t.Parallel()
+
+	exited := containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited})
+	running := containerfixture.WithContainerState(dockerContainer.State{Running: true, Status: dockerContainer.StateRunning})
+	revive := containerfixture.WithLabels(map[string]string{labels.ReviveStopped: "true"})
+
+	tests := []struct {
+		name string
+		// state is the state of the container with the label.
+		state containerfixture.Update
+		// listed puts the container in the session's listing.
+		listed bool
+		// filter is the session's container filter, nil for every container.
+		filter   filters.Filter
+		wantWarn bool
+	}{
+		{name: "stopped and left out", state: exited, wantWarn: true},
+		{name: "stopped and listed", state: exited, listed: true},
+		{name: "running", state: running},
+		{
+			name:   "stopped, left out and outside the filter",
+			state:  exited,
+			filter: func(filters.FilterableContainer) bool { return false },
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// The session warns about a problem once per process. A fresh ID
+			// keeps an earlier run from hiding this warning.
+			labeled := modelfixture.Container(
+				containerfixture.WithID(containerfixture.RandomID()),
+				containerfixture.WithName("/init"),
+				tt.state,
+				revive,
+			)
+
+			var listed []*container.Container
+			if tt.listed {
+				listed = []*container.Container{labeled}
+			}
+
+			client := mockUpdate.NewMockClient(t)
+			client.EXPECT().ListLabeledContainers(mock.Anything, labels.ReviveStopped).
+				Return([]*container.Container{labeled}, nil)
+
+			report := func() []string {
+				log, buf := logcapture.NewJSON(zerolog.DebugLevel)
+
+				reportIgnoredReviveLabels(log, t.Context(), client, updateParams.Params{Filter: tt.filter}, listed)
+
+				return logcapture.Messages(t, buf.String(), "warn")
+			}
+
+			if tt.wantWarn {
+				assert.Equal(t, []string{logging.IgnoredReviveStoppedLabel}, report())
+			} else {
+				assert.Empty(t, report())
+			}
+
+			assert.Empty(t, report(), "the label was warned about again")
+		})
+	}
+}
+
+// Test_reportIgnoredReviveLabels_failedListing verifies that the report
+// doesn't warn when the listing of the labeled containers fails.
+func Test_reportIgnoredReviveLabels_failedListing(t *testing.T) {
+	t.Parallel()
+
+	client := mockUpdate.NewMockClient(t)
+	client.EXPECT().ListLabeledContainers(mock.Anything, labels.ReviveStopped).
+		Return(nil, errors.New("list failed")).Once()
+
+	log, buf := logcapture.NewJSON(zerolog.DebugLevel)
+
+	reportIgnoredReviveLabels(log, t.Context(), client, updateParams.Params{}, nil)
+
+	assert.Empty(t, logcapture.Messages(t, buf.String(), "warn"))
 }

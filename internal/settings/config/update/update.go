@@ -4,7 +4,9 @@ import "time"
 
 // Policy holds the update settings that a container's labels can override. It
 // also holds the setting that decides how a label and a global setting combine.
-// Container checks receive it without the rest of the update settings.
+// Container checks receive it without the rest of the update settings. The
+// include-stopped and revive-stopped settings, which labels override too, are
+// client settings.
 type Policy struct {
 	// MonitorOnly monitors for new images without updating containers
 	// (--monitor-only / WATCHTOWER_MONITOR_ONLY).
@@ -20,10 +22,11 @@ type Policy struct {
 	// Cleanup removes a container's old image after updating it
 	// (--cleanup / WATCHTOWER_CLEANUP).
 	Cleanup bool
-	// LabelPrecedence lets the monitor-only, no-pull, enable-changelog, and
-	// cleanup labels override the global settings. Without it, either one
-	// enabling a setting enables it. A cooldown-delay label applies whatever
-	// this setting is (--label-take-precedence / WATCHTOWER_LABEL_TAKE_PRECEDENCE).
+	// LabelPrecedence lets the monitor-only, no-pull, enable-changelog,
+	// cleanup, include-stopped, and revive-stopped labels override the global
+	// settings. Without it, either one enabling a setting enables it. A
+	// cooldown-delay label applies whatever this setting is
+	// (--label-take-precedence / WATCHTOWER_LABEL_TAKE_PRECEDENCE).
 	LabelPrecedence bool
 	// CooldownDelay is the minimum age a new image must have before an update is allowed,
 	// reducing risk from freshly pushed images (--cooldown-delay / WATCHTOWER_COOLDOWN_DELAY).

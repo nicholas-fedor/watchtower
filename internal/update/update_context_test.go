@@ -17,6 +17,7 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
 	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
@@ -842,6 +843,7 @@ func TestUpdate_StopDuringRestartPlanKeepsTheChecks(t *testing.T) {
 	client := mockUpdate.NewMockClient(t)
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{app}, nil).Once()
 	client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil).Once()
+	client.EXPECT().ListLabeledContainers(mock.Anything, labels.ReviveStopped).Return(nil, nil).Once()
 	client.EXPECT().IsContainerStale(mock.Anything, app, mock.Anything, mock.Anything).
 		Return(true, container.ImageID("sha256:new"), "", nil).Once()
 	client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Once()

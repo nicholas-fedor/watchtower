@@ -280,6 +280,7 @@ func update(
 	}
 
 	reportIgnoredSchedules(log, config, filteredContainers)
+	reportIgnoredReviveLabels(log, ctx, client, config, allContainers)
 
 	// Run the pre-check lifecycle hooks just before the containers are
 	// checked. A session that ends earlier runs neither these hooks nor the
@@ -413,6 +414,48 @@ func reportIgnoredSchedules(log *zerolog.Logger, config updateParams.Params, mon
 			Str("label", labels.Schedule).
 			Str("value", schedule).
 			Msg(logging.IgnoredScheduleLabel)
+	}
+}
+
+// reportIgnoredReviveLabels warns about each stopped container whose
+// revive-stopped label has no effect because updates leave the container out.
+// It warns about a container once and logs it at debug after that.
+//
+// A container is left out while it is stopped unless the include-stopped
+// configuration option or its own include-stopped label covers it. The report
+// keeps to the containers the filter selects, so it passes over a container
+// that another Watchtower instance manages.
+//
+// Parameters:
+//   - log: Process logger.
+//   - ctx: Context for cancellation and timeout control.
+//   - client: Container client for the labeled containers.
+//   - config: Session parameters.
+//   - listed: Every container of the session's listing.
+func reportIgnoredReviveLabels(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	config updateParams.Params,
+	listed []*container.Container,
+) {
+	revived, err := client.ListLabeledContainers(ctx, labels.ReviveStopped)
+	if err != nil {
+		log.Debug().Err(err).Msg("Failed to list the containers with a revive-stopped label")
+
+		return
+	}
+
+	for _, c := range revived {
+		included := slices.ContainsFunc(listed, func(other *container.Container) bool { return other.ID() == c.ID() })
+		if included || !c.IsStopped() || (config.Filter != nil && !config.Filter(c)) {
+			continue
+		}
+
+		log.WithLevel(scanProblems.Level("ignored revive-stopped", string(c.ID()))).
+			Str("container", c.Name()).
+			Str("label", labels.ReviveStopped).
+			Msg(logging.IgnoredReviveStoppedLabel)
 	}
 }
 

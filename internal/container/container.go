@@ -2,6 +2,7 @@ package container
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -418,6 +419,20 @@ func (c *Container) IsCreated() bool {
 	return info.State.Status == dockerContainer.StateCreated
 }
 
+// IsStopped reports whether the container is in one of the stopped states.
+//
+// Returns:
+//   - bool: True if the container is in the created or exited state.
+func (c *Container) IsStopped() bool {
+	info := c.ContainerInfo()
+
+	if info == nil || info.State == nil {
+		return false
+	}
+
+	return slices.Contains(StoppedStates(), info.State.Status)
+}
+
 // IsBeingRemoved reports whether the daemon is removing the container or
 // failed to remove it.
 //
@@ -749,6 +764,15 @@ func IsOldContainer(name string) bool {
 	n := strings.TrimLeft(name, "/")
 
 	return strings.HasPrefix(n, watchtowerOldPrefix)
+}
+
+// StoppedStates returns the states that the include-stopped configuration
+// option and label add to updates.
+//
+// Returns:
+//   - []dockerContainer.ContainerState: The created and exited states.
+func StoppedStates() []dockerContainer.ContainerState {
+	return []dockerContainer.ContainerState{dockerContainer.StateCreated, dockerContainer.StateExited}
 }
 
 // IsRemovalState reports whether a container state means the daemon is

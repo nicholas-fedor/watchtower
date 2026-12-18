@@ -54,6 +54,7 @@ Invalid pre-check timeout "1.5" for app. Using the default of 1 minute
 Invalid post-check timeout "-5" for app. Using the default of 1 minute
 Ignoring the invalid schedule "every day" of app
 Ignoring the schedule "0 0 4 * * *" of app. The container-schedules option is off
+Ignoring the revive-stopped label of init. It has no effect without the include-stopped label or option
 Update panicked: runtime error: invalid memory address or nil pointer dereference
 Update execution failed: failed to list containers: context deadline exceeded
 Could not check app for updates: failed to inspect image: org/app:latest: Error response from daemon: No such image: org/app:latest

@@ -54,6 +54,7 @@ Invalid pre-check timeout value, using default: lifecycle hook timeout must be a
 Invalid post-check timeout value, using default: lifecycle hook timeout must be a whole number of minutes of 0 or more: got -5
 Ignoring invalid schedule label: invalid schedule "every day": expected 5 to 6 fields, found 2: [every day]
 Ignoring schedule label. The container-schedules option is off
+Ignoring revive-stopped label. It has no effect without include-stopped
 Update panicked: runtime error: invalid memory address or nil pointer dereference
 Update execution failed: failed to list containers: context deadline exceeded
 Could not check container for updates: failed to inspect image: org/app:latest: Error response from daemon: No such image: org/app:latest

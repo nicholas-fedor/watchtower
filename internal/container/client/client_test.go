@@ -597,6 +597,7 @@ func TestClient(t *testing.T) {
 
 			api := newDockerAPI(t)
 			expectImagesInUse(api)
+			expectLabeledStopped(api)
 			expectContainerList(t, api, "running")
 			expectContainerFixtures(t, api, fixtureWatchtower, fixtureRunning)
 
@@ -676,6 +677,7 @@ func TestClient(t *testing.T) {
 
 				api := newDockerAPI(t)
 				expectImagesInUse(api)
+				expectLabeledStopped(api)
 				expectContainerList(t, api, "running", "restarting")
 				expectContainerFixtures(t, api, fixtureWatchtower, fixtureRunning, fixtureRestarting)
 
@@ -1266,6 +1268,7 @@ func TestClient(t *testing.T) {
 
 			api := newDockerAPI(t)
 			expectImagesInUse(api)
+			expectLabeledStopped(api)
 			api.EXPECT().ContainerList(mock.Anything, mock.Anything).
 				Return(dockerClient.ContainerListResult{}, notFoundError("page not found")).Once()
 
@@ -1383,6 +1386,7 @@ func TestClient(t *testing.T) {
 
 				api := newDockerAPI(t)
 				expectImagesInUse(api)
+				expectLabeledStopped(api)
 				api.EXPECT().ContainerList(mock.Anything, mock.Anything).
 					Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
 						{ID: valid1ID, Names: []string{"/valid-container-1"}},
@@ -1799,6 +1803,7 @@ func TestListContainers_RestartingFilterFollowsRuntime(t *testing.T) {
 
 				api := newDockerAPI(t)
 				expectImagesInUse(api)
+				expectLabeledStopped(api)
 				api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{Filters: statusFilters(tt.statuses...)}).
 					Return(dockerClient.ContainerListResult{}, nil).Once()
 
@@ -2492,6 +2497,13 @@ func TestClientThroughDockerSDK(t *testing.T) {
 			httpstub.CombineHandlers(
 				httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v1.47/images/"+string(fixtureRunning.image.id)+"/json")),
 				respondWithFixture(t, "image_running.json"),
+			),
+			// No stopped container has the include-stopped label.
+			httpstub.CombineHandlers(
+				httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v1.47/containers/json")),
+				httpstub.VerifyQuery(t,
+					`filters={"label":{"com.centurylinklabs.watchtower.include-stopped":true},"status":{"created":true,"exited":true}}`),
+				httpstub.RespondWithJSONEncoded(t, http.StatusOK, []dockerContainer.Summary{}, nil),
 			),
 			httpstub.CombineHandlers(
 				httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v1.47/containers/json")),
@@ -3507,22 +3519,28 @@ func TestClient_ListContainerIDs(t *testing.T) {
 
 // TestClient_ListContainersWithLabel verifies the listing's request and
 // result. The request filters by the label and by the states an update lists.
-// The result lists the inspected containers that pass the filter. A failed
-// listing returns its error after one attempt.
+// The result lists the inspected containers that pass the filter, with the
+// stopped containers that the include-stopped label adds. A failed listing
+// returns its error after one attempt.
 func TestClient_ListContainersWithLabel(t *testing.T) {
 	t.Parallel()
 
 	const label = "com.centurylinklabs.watchtower.schedule"
 
+	// expectRunningWithLabel expects the list of running containers with the
+	// label and answers it with the containers passed to it.
+	expectRunningWithLabel := func(api *mockContainer.MockAPIClient, running ...dockerContainer.Summary) {
+		api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{
+			Filters: make(dockerClient.Filters).Add("status", "running").Add("label", label),
+		}).Return(dockerClient.ContainerListResult{Items: running}, nil).Once()
+	}
+
 	t.Run("lists running containers with the label", func(t *testing.T) {
 		t.Parallel()
 
 		api := newDockerAPI(t)
-		api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{
-			Filters: make(dockerClient.Filters).Add("status", "running").Add("label", label),
-		}).Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
-			{ID: string(fixtureRunning.id), State: dockerContainer.StateRunning},
-		}}, nil).Once()
+		expectRunningWithLabel(api, dockerContainer.Summary{ID: string(fixtureRunning.id), State: dockerContainer.StateRunning})
+		expectLabeledStopped(api)
 		expectContainerFixtures(t, api, fixtureRunning)
 
 		labeled, err := (&Client{log: newTestLogger(t), api: api}).ListContainersWithLabel(t.Context(), label, nil)
@@ -3551,6 +3569,68 @@ func TestClient_ListContainersWithLabel(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, labeled, 1)
 		assert.Equal(t, fixtureStopped.id, labeled[0].ID())
+	})
+
+	// With the include-stopped configuration option off, a stopped container
+	// needs the requested label and the include-stopped label. The daemon
+	// selects by the include-stopped label, and the listing by the other.
+	t.Run("lists stopped containers that the include-stopped label includes", func(t *testing.T) {
+		t.Parallel()
+
+		const includedID = "included-container-id"
+
+		included := map[string]string{label: "0 0 4 * * *", labels.IncludeStopped: "true"}
+
+		api := newDockerAPI(t)
+		expectRunningWithLabel(api)
+		expectLabeledStopped(api,
+			dockerContainer.Summary{ID: includedID, State: dockerContainer.StateExited, Labels: included},
+			dockerContainer.Summary{
+				ID:     "without-the-requested-label",
+				State:  dockerContainer.StateExited,
+				Labels: map[string]string{labels.IncludeStopped: "true"},
+			},
+		).Once()
+		expectInspect(api, includedID, stoppedInspect(includedID, included), nil)
+		expectTestImage(api)
+
+		labeled, err := (&Client{log: newTestLogger(t), api: api}).ListContainersWithLabel(t.Context(), label, nil)
+		require.NoError(t, err)
+		require.Len(t, labeled, 1)
+		assert.Equal(t, container.ContainerID(includedID), labeled[0].ID())
+	})
+
+	t.Run("leaves out a stopped container whose include-stopped label is off", func(t *testing.T) {
+		t.Parallel()
+
+		const excludedID = "excluded-container-id"
+
+		excluded := map[string]string{label: "0 0 4 * * *", labels.IncludeStopped: "false"}
+
+		api := newDockerAPI(t)
+		expectRunningWithLabel(api)
+		expectLabeledStopped(api, dockerContainer.Summary{ID: excludedID, State: dockerContainer.StateExited, Labels: excluded}).Once()
+		expectInspect(api, excludedID, stoppedInspect(excludedID, excluded), nil)
+		expectTestImage(api)
+
+		labeled, err := (&Client{log: newTestLogger(t), api: api}).ListContainersWithLabel(t.Context(), label, nil)
+		require.NoError(t, err)
+		assert.Empty(t, labeled)
+	})
+
+	// The listing fails when the list of stopped containers fails or gets a
+	// not-found answer.
+	t.Run("returns a failed list of stopped containers", func(t *testing.T) {
+		t.Parallel()
+
+		for _, listErr := range []error{daemonError("server error"), notFoundError("page not found")} {
+			api := newDockerAPI(t)
+			expectRunningWithLabel(api)
+			expectLabeledStopped(api).Return(dockerClient.ContainerListResult{}, listErr).Once()
+
+			_, err := (&Client{log: newTestLogger(t), api: api}).ListContainersWithLabel(t.Context(), label, nil)
+			require.ErrorIs(t, err, errListContainersFailed)
+		}
 	})
 
 	t.Run("returns a failed listing without a retry", func(t *testing.T) {

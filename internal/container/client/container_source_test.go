@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	mockContainer "github.com/nicholas-fedor/watchtower/internal/container/mocks"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
@@ -42,13 +44,18 @@ func Test_listSourceContainers(t *testing.T) {
 
 	// expectListed expects one container list request filtered by exactly
 	// the given statuses, and answers it with the test container. It also
-	// expects the list of every container.
+	// expects the list of every container, and the list of stopped
+	// containers when the statuses leave them out.
 	expectListed := func(api *mockContainer.MockAPIClient, statuses ...string) {
 		api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{Filters: statusFilters(statuses...)}).
 			Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
 				{ID: testContainerID, Names: []string{"/test-container"}, State: "running"},
 			}}, nil).Once()
 		expectImagesInUse(api)
+
+		if !slices.Contains(statuses, "exited") {
+			expectLabeledStopped(api)
+		}
 	}
 
 	// expectInspects expects the inspects of the test container and its image.
@@ -143,6 +150,7 @@ func Test_listSourceContainers(t *testing.T) {
 
 			api := newDockerAPI(t)
 			expectImagesInUse(api)
+			expectLabeledStopped(api)
 			api.EXPECT().ContainerList(mock.Anything, mock.Anything).
 				Return(dockerClient.ContainerListResult{}, notFoundError("page not found")).Once()
 
@@ -309,6 +317,23 @@ func sourceInspect(name string, running bool, hostConfig *dockerContainer.HostCo
 		HostConfig: hostConfig,
 		Config:     &dockerContainer.Config{Image: "test-image:latest"},
 	}
+}
+
+// stoppedInspect returns the inspect response of a labeled, exited container
+// on test-image:latest.
+//
+// Parameters:
+//   - id: ID of the container.
+//   - containerLabels: Labels of the container.
+//
+// Returns:
+//   - dockerContainer.InspectResponse: Inspect response of the container.
+func stoppedInspect(id string, containerLabels map[string]string) dockerContainer.InspectResponse {
+	info := sourceInspect("/init", false, &dockerContainer.HostConfig{})
+	info.ID = id
+	info.Config.Labels = containerLabels
+
+	return info
 }
 
 // expectInspect expects one inspect of the container and answers it with info
@@ -1265,6 +1290,7 @@ func newListingAPI(t *testing.T, imageID string, err error, otherImagesInUse ...
 
 	api := newDockerAPI(t)
 	expectImagesInUse(api, append([]string{imageID}, otherImagesInUse...)...).Maybe()
+	expectLabeledStopped(api).Maybe()
 	api.EXPECT().ContainerList(mock.Anything, mock.Anything).
 		Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{{ID: testContainerID}}}, nil).Once()
 	api.EXPECT().ContainerInspect(mock.Anything, testContainerID, dockerClient.ContainerInspectOptions{}).
@@ -1346,6 +1372,161 @@ func TestListSourceContainers_ImageInspectFailure(t *testing.T) {
 			require.Len(t, containers, 1)
 			assert.False(t, containers[0].HasImageInfo())
 			assert.Contains(t, out.String(), "Failed to retrieve image info")
+		})
+	}
+}
+
+// Test_listSourceContainers_stoppedByLabel verifies which stopped containers a
+// listing returns while the include-stopped configuration option is off. The
+// daemon selects the stopped containers that have the include-stopped label,
+// and the listing returns the ones whose label is on and that pass the filter.
+func Test_listSourceContainers_stoppedByLabel(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		labels map[string]string
+		filter filters.Filter
+		want   int
+	}{
+		{name: "label on", labels: map[string]string{labels.IncludeStopped: "true"}, want: 1},
+		{name: "label off", labels: map[string]string{labels.IncludeStopped: "false"}},
+		{
+			name:   "label on, rejected by the filter",
+			labels: map[string]string{labels.IncludeStopped: "true"},
+			filter: func(filters.FilterableContainer) bool { return false },
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			const stoppedID = "stopped-container-id"
+
+			api := newDockerAPI(t)
+			expectImagesInUse(api)
+			api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{Filters: statusFilters("running")}).
+				Return(dockerClient.ContainerListResult{}, nil).Once()
+			expectLabeledStopped(api, dockerContainer.Summary{ID: stoppedID, State: dockerContainer.StateExited}).Once()
+			expectInspect(api, stoppedID, stoppedInspect(stoppedID, tt.labels), nil)
+			expectTestImage(api)
+
+			containers, err := listSourceContainers(newTestLogger(t), t.Context(), api, ClientOptions{}, tt.filter, &imageInfoStore{})
+			require.NoError(t, err)
+			assert.Len(t, containers, tt.want)
+		})
+	}
+}
+
+// Test_listSourceContainers_listsRepeatedContainerOnce verifies that a
+// container that both list requests return is listed once. A labeled
+// container that stops between the two requests is in both answers.
+func Test_listSourceContainers_listsRepeatedContainerOnce(t *testing.T) {
+	t.Parallel()
+
+	const stoppedID = "stopped-container-id"
+
+	included := map[string]string{labels.IncludeStopped: "true"}
+
+	api := newDockerAPI(t)
+	expectImagesInUse(api)
+	api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{Filters: statusFilters("running")}).
+		Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{{ID: stoppedID}}}, nil).Once()
+	expectLabeledStopped(api, dockerContainer.Summary{ID: stoppedID, State: dockerContainer.StateExited}).Once()
+	api.EXPECT().ContainerInspect(mock.Anything, stoppedID, dockerClient.ContainerInspectOptions{}).
+		Return(dockerClient.ContainerInspectResult{Container: stoppedInspect(stoppedID, included)}, nil).Twice()
+	expectTestImage(api)
+
+	containers, err := listSourceContainers(newTestLogger(t), t.Context(), api, ClientOptions{}, nil, &imageInfoStore{})
+	require.NoError(t, err)
+	require.Len(t, containers, 1)
+	assert.Equal(t, container.ContainerID(stoppedID), containers[0].ID())
+}
+
+// Test_listSourceContainers_stoppedWithOptionOn verifies that the
+// include-stopped configuration option lists the stopped containers in one
+// request, and that label precedence lets a container's include-stopped label
+// leave it out.
+func Test_listSourceContainers_stoppedWithOptionOn(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		labelPrecedence bool
+		want            int
+	}{
+		{name: "label off without precedence", want: 1},
+		{name: "label off with precedence", labelPrecedence: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			const stoppedID = "stopped-container-id"
+
+			excluded := map[string]string{labels.IncludeStopped: "false"}
+
+			api := newDockerAPI(t)
+			expectImagesInUse(api)
+			api.EXPECT().
+				ContainerList(mock.Anything, dockerClient.ContainerListOptions{Filters: statusFilters("running", "created", "exited")}).
+				Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
+					{ID: stoppedID, State: dockerContainer.StateExited},
+				}}, nil).Once()
+			expectInspect(api, stoppedID, stoppedInspect(stoppedID, excluded), nil)
+			expectTestImage(api)
+
+			opts := ClientOptions{IncludeStopped: true, LabelPrecedence: tt.labelPrecedence}
+
+			containers, err := listSourceContainers(newTestLogger(t), t.Context(), api, opts, nil, &imageInfoStore{})
+			require.NoError(t, err)
+			assert.Len(t, containers, tt.want)
+		})
+	}
+}
+
+// Test_listSourceContainers_stoppedListFails verifies what a listing returns
+// when the list of stopped containers fails. A not-found answer lists the
+// running containers alone, as it does for the list of running containers.
+// Another error fails the listing.
+func Test_listSourceContainers_stoppedListFails(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		listErr error
+		wantErr bool
+	}{
+		{name: "not found", listErr: notFoundError("page not found")},
+		{name: "daemon error", listErr: daemonError("list failed"), wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			api := newDockerAPI(t)
+			expectImagesInUse(api).Maybe()
+			api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{Filters: statusFilters("running")}).
+				Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{{ID: testContainerID}}}, nil).Once()
+			expectInspect(api, testContainerID, sourceInspect("/app", true, &dockerContainer.HostConfig{}), nil)
+			expectTestImage(api)
+			expectLabeledStopped(api).Return(dockerClient.ContainerListResult{}, tt.listErr).Once()
+
+			containers, err := listSourceContainers(newTestLogger(t), t.Context(), api, ClientOptions{}, nil, &imageInfoStore{})
+
+			if tt.wantErr {
+				require.ErrorIs(t, err, errListContainersFailed)
+				assert.Nil(t, containers)
+
+				return
+			}
+
+			require.NoError(t, err)
+			require.Len(t, containers, 1)
+			assert.Equal(t, container.ContainerID(testContainerID), containers[0].ID())
 		})
 	}
 }
@@ -1438,6 +1619,7 @@ func TestListSourceContainers_imagesInUse(t *testing.T) {
 		api := newDockerAPI(t)
 		api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).
 			Return(dockerClient.ContainerListResult{}, daemonError("list failed")).Once()
+		expectLabeledStopped(api)
 		api.EXPECT().ContainerList(mock.Anything, mock.Anything).
 			Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{{ID: testContainerID}}}, nil).Once()
 		api.EXPECT().ContainerInspect(mock.Anything, testContainerID, dockerClient.ContainerInspectOptions{}).
@@ -1520,6 +1702,7 @@ func TestListSourceContainers_ContainerInspectFailure(t *testing.T) {
 
 			api := newDockerAPI(t)
 			expectImagesInUse(api).Maybe()
+			expectLabeledStopped(api).Maybe()
 			api.EXPECT().ContainerList(mock.Anything, mock.Anything).
 				Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{{ID: testContainerID}}}, nil).Once()
 			expectInspect(api, testContainerID, dockerContainer.InspectResponse{}, tt.inspectErr)

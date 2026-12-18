@@ -498,6 +498,88 @@ func TestContainer_IsCleanupEnabled(t *testing.T) {
 	}
 }
 
+// TestContainer_IsIncludedWhenStopped verifies that the include-stopped label,
+// the include-stopped configuration option and label precedence each reach
+// the decision.
+func TestContainer_IsIncludedWhenStopped(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		labels          map[string]string
+		includeStopped  bool
+		labelPrecedence bool
+		want            bool
+	}{
+		{name: "neither"},
+		{name: "option alone", includeStopped: true, want: true},
+		{name: "label alone", labels: map[string]string{labels.IncludeStopped: "true"}, want: true},
+		{
+			name:           "label false without precedence",
+			labels:         map[string]string{labels.IncludeStopped: "false"},
+			includeStopped: true,
+			want:           true,
+		},
+		{
+			name:            "label false wins with precedence",
+			labels:          map[string]string{labels.IncludeStopped: "false"},
+			includeStopped:  true,
+			labelPrecedence: true,
+		},
+		{
+			name:   "revive-stopped label does not include",
+			labels: map[string]string{labels.ReviveStopped: "true"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := MockContainer(containerfixture.WithLabels(tt.labels))
+			assert.Equal(t, tt.want, c.IsIncludedWhenStopped(tt.includeStopped, tt.labelPrecedence))
+		})
+	}
+}
+
+// TestContainer_IsRevivedWhenStopped verifies that the revive-stopped label,
+// the revive-stopped configuration option and label precedence each reach the
+// decision.
+func TestContainer_IsRevivedWhenStopped(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		labels          map[string]string
+		reviveStopped   bool
+		labelPrecedence bool
+		want            bool
+	}{
+		{name: "neither"},
+		{name: "option alone", reviveStopped: true, want: true},
+		{name: "label alone", labels: map[string]string{labels.ReviveStopped: "true"}, want: true},
+		{
+			name:            "label false wins with precedence",
+			labels:          map[string]string{labels.ReviveStopped: "false"},
+			reviveStopped:   true,
+			labelPrecedence: true,
+		},
+		{
+			name:   "include-stopped label does not revive",
+			labels: map[string]string{labels.IncludeStopped: "true"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := MockContainer(containerfixture.WithLabels(tt.labels))
+			assert.Equal(t, tt.want, c.IsRevivedWhenStopped(tt.reviveStopped, tt.labelPrecedence))
+		})
+	}
+}
+
 func TestContainer_IsNoPull(t *testing.T) {
 	type args struct {
 		policy updateConfig.Policy

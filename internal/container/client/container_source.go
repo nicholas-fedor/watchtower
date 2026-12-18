@@ -20,6 +20,7 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 )
 
@@ -282,6 +283,20 @@ func listSourceContainers(log *zerolog.Logger,
 		return nil, err
 	}
 
+	// A stopped container's own label can include it.
+	if !opts.IncludeStopped {
+		listOptions := dockerClient.ContainerListOptions{Filters: labeledStoppedFilterArgs()}
+
+		stopped, err := inspectListedContainers(clog, ctx, api, listOptions, filter, images)
+		if err != nil {
+			return nil, err
+		}
+
+		hostContainers = append(hostContainers, stopped...)
+	}
+
+	hostContainers = includedContainers(hostContainers, opts)
+
 	// The status filters leave out containers that still run their images,
 	// such as stopped ones. Without the list of every container, the refresh
 	// keeps all the stored image info.
@@ -328,6 +343,36 @@ func listImagesInUse(ctx context.Context, api dockerClient.APIClient) (map[strin
 	}
 
 	return inUse, nil
+}
+
+// includedContainers returns the containers of an update's listing from the
+// containers its list requests returned.
+//
+// It drops the stopped containers that neither the include-stopped
+// configuration option nor their own label includes in updates. It also drops
+// a container that a later request returned again, as one that stopped
+// between two requests.
+//
+// Parameters:
+//   - listed: The containers the list requests returned, in request order.
+//   - opts: Client options. The include-stopped option and label precedence
+//     apply.
+//
+// Returns:
+//   - []*container.Container: The running containers and the included
+//     stopped ones, each once.
+func includedContainers(listed []*container.Container, opts ClientOptions) []*container.Container {
+	seen := make(map[container.ContainerID]struct{}, len(listed))
+
+	return slices.DeleteFunc(listed, func(c *container.Container) bool {
+		if _, repeated := seen[c.ID()]; repeated {
+			return true
+		}
+
+		seen[c.ID()] = struct{}{}
+
+		return c.IsStopped() && !c.IsIncludedWhenStopped(opts.IncludeStopped, opts.LabelPrecedence)
+	})
 }
 
 // inspectListedContainers lists containers with the given list options and
@@ -1197,7 +1242,9 @@ func buildListFilterArgs(opts ClientOptions, isPodman bool) dockerClient.Filters
 	statuses := []string{"running"}
 
 	if opts.IncludeStopped {
-		statuses = append(statuses, "created", "exited")
+		for _, state := range container.StoppedStates() {
+			statuses = append(statuses, string(state))
+		}
 	}
 
 	// Podman has no restarting state and rejects a restarting status filter,
@@ -1210,6 +1257,22 @@ func buildListFilterArgs(opts ClientOptions, isPodman bool) dockerClient.Filters
 
 	for _, status := range statuses {
 		filterArgs.Add("status", status)
+	}
+
+	return filterArgs
+}
+
+// labeledStoppedFilterArgs builds the filter arguments for the stopped
+// containers that have the include-stopped label, whatever its value.
+//
+// Returns:
+//   - dockerClient.Filters: Arguments that select the created and exited
+//     containers with the label.
+func labeledStoppedFilterArgs() dockerClient.Filters {
+	filterArgs := make(dockerClient.Filters).Add("label", labels.IncludeStopped)
+
+	for _, state := range container.StoppedStates() {
+		filterArgs.Add("status", string(state))
 	}
 
 	return filterArgs

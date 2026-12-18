@@ -4,8 +4,8 @@
   "Path": "/watchtower",
   "Args": [],
   "State": {
-    "Status": "exited",
-    "Running": false,
+    "Status": "restarting",
+    "Running": true,
     "Paused": false,
     "Restarting": true,
     "OOMKilled": false,

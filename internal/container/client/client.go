@@ -153,6 +153,10 @@ type ClientOptions struct {
 	RemoveVolumes bool
 	// IncludeStopped is the include-stopped configuration option.
 	IncludeStopped bool
+	// LabelPrecedence is the label-take-precedence configuration option. It
+	// decides how a container's include-stopped label combines with the
+	// include-stopped configuration option.
+	LabelPrecedence bool
 	// IncludeRestarting is the include-restarting configuration option.
 	IncludeRestarting bool
 	// DisableMemorySwappiness is the configuration option that clears memory
@@ -593,8 +597,9 @@ func (c *Client) ListLabeledContainers(ctx context.Context, label string) ([]*co
 // have a label and pass the filter.
 //
 // The daemon selects the containers with the label, whatever its value, so
-// the others are not inspected. A failed listing is not retried. A not-found
-// answer for the listing is an error too.
+// the others are not inspected. The stopped containers that the
+// include-stopped label adds to updates are part of the listing. A failed
+// listing is not retried. A not-found answer for the listing is an error too.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -620,7 +625,28 @@ func (c *Client) ListContainersWithLabel(
 		return nil, fmt.Errorf("%w: %w", errListContainersFailed, err)
 	}
 
-	return inspectSummaries(c.logger(), ctx, c.api, listed.Items, filter, newImageLookup(&c.imagesInUse))
+	summaries := listed.Items
+
+	if !c.IncludeStopped {
+		stopped, err := c.api.ContainerList(ctx, dockerClient.ContainerListOptions{Filters: labeledStoppedFilterArgs()})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", errListContainersFailed, err)
+		}
+
+		// The daemon selected these containers by the include-stopped label.
+		for _, summary := range stopped.Items {
+			if _, labeled := summary.Labels[label]; labeled {
+				summaries = append(summaries, summary)
+			}
+		}
+	}
+
+	containers, err := inspectSummaries(c.logger(), ctx, c.api, summaries, filter, newImageLookup(&c.imagesInUse))
+	if err != nil {
+		return nil, err
+	}
+
+	return includedContainers(containers, c.ClientOptions), nil
 }
 
 // ListContainersNamed returns the containers whose name matches a pattern, in

@@ -144,6 +144,7 @@ container labels:
   com.centurylinklabs.watchtower.git-repo
   com.centurylinklabs.watchtower.git-semver-policy
   com.centurylinklabs.watchtower.git-watch
+  com.centurylinklabs.watchtower.include-stopped
   com.centurylinklabs.watchtower.kept-volumes
   com.centurylinklabs.watchtower.lifecycle.gid
   com.centurylinklabs.watchtower.lifecycle.post-check
@@ -157,6 +158,7 @@ container labels:
   com.centurylinklabs.watchtower.lifecycle.uid
   com.centurylinklabs.watchtower.monitor-only
   com.centurylinklabs.watchtower.no-pull
+  com.centurylinklabs.watchtower.revive-stopped
   com.centurylinklabs.watchtower.schedule
   com.centurylinklabs.watchtower.scope
   com.centurylinklabs.watchtower.stop-signal

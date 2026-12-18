@@ -16,6 +16,12 @@ const (
 	NoPull = "com.centurylinklabs.watchtower.no-pull"
 	// Cleanup removes the container's old image after an update (true/false).
 	Cleanup = "com.centurylinklabs.watchtower.cleanup"
+	// IncludeStopped includes the container in updates while it is created
+	// or exited (true/false).
+	IncludeStopped = "com.centurylinklabs.watchtower.include-stopped"
+	// ReviveStopped starts the container's replacement after an update
+	// although the container was stopped (true/false).
+	ReviveStopped = "com.centurylinklabs.watchtower.revive-stopped"
 	// UpdateOnContainerStart set to false keeps Watchtower from updating this
 	// container when it first starts (true/false).
 	UpdateOnContainerStart = "com.centurylinklabs.watchtower.update-on-container-start"

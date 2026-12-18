@@ -148,6 +148,8 @@ var Templates = map[string]string{
     Ignoring the invalid schedule{{with (index $e.Data "value")}} "{{.}}"{{end}} of {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}
 {{- else if eq $msg "Ignoring schedule label. The container-schedules option is off" -}}
     Ignoring the schedule{{with (index $e.Data "value")}} "{{.}}"{{end}} of {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}. The container-schedules option is off
+{{- else if eq $msg "Ignoring revive-stopped label. It has no effect without include-stopped" -}}
+    Ignoring the revive-stopped label of {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}. It has no effect without the include-stopped label or option
 {{- else if eq $msg "Could not update container. Its configuration cannot be recreated" -}}
     Could not update {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}{{with (index $e.Data "error")}}: {{.}}{{end}}
 {{- else if eq $msg "Recovered orphaned Watchtower container" -}}

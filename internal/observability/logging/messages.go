@@ -108,6 +108,9 @@ const (
 	// IgnoredScheduleLabel is logged when a container has a schedule label
 	// while the container-schedules configuration option is off.
 	IgnoredScheduleLabel = "Ignoring schedule label. The container-schedules option is off"
+	// IgnoredReviveStoppedLabel is logged when a container's revive-stopped
+	// label is on while updates leave the container out when it is stopped.
+	IgnoredReviveStoppedLabel = "Ignoring revive-stopped label. It has no effect without include-stopped"
 	// ExcessInstancesRemoved is logged after Watchtower removes the other
 	// Watchtower containers in its scope.
 	ExcessInstancesRemoved = "Successfully removed all excess Watchtower containers"
