@@ -3032,8 +3032,8 @@
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>curl<span class="w"> </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer API_TOKEN"</span><span class="w"> </span>http://localhost:8080/v1/metrics
 </code></pre></div>
 <p>Replace <em><code>API_TOKEN</code></em> with your HTTP API token.</p>
-<p>The header may also carry the token on its own, as <code>Authorization: API_TOKEN</code>. Swagger UI sends the token this way when you authorize with it.</p>
-<p>Invalid or missing tokens result in <code>401 Unauthorized</code>.
+<p>The token may also be sent on its own, as <code>Authorization: API_TOKEN</code>.</p>
+<p>Invalid or missing tokens result in <code>401 Unauthorized</code>, with a <a href="../../overview/#error_responses">problem details</a> body.
 Failed authentication attempts are logged with the client IP address.</p>
 <p>A cookie-based fallback is also supported for clients that cannot set custom headers.
 The token may be provided in a cookie named <code>access_token</code>:</p>
@@ -3199,7 +3199,7 @@ Prefer header-based <code>Authorization: Bearer</code> auth.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 12, 2026 13:17:10 UTC"><span class="timeago" datetime="2026-11-12T13:17:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 12, 2026 13:17:10 UTC">2026-11-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 01:51:58 UTC"><span class="timeago" datetime="2026-12-18T01:51:58+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 01:51:58 UTC">2026-12-18</span>
   </span>
 
     

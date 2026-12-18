@@ -3210,15 +3210,18 @@ Accessing <code>/swagger/index.html</code> returns the main documentation page a
 <p>If you place the API behind a reverse proxy (Traefik, Caddy, Nginx, etc.), configure <a href="../../../configuration/http-api/#http_api_trusted_proxies">trusted proxies</a> and <a href="../../../configuration/http-api/#http_api_cors_origins">CORS origins</a> accordingly.</p>
 <h2 id="openapi_specification">OpenAPI Specification<a class="headerlink" href="#openapi_specification" title="Permanent link">&para;</a></h2>
 <p>The UI is powered by a machine-readable <a href="https://spec.openapis.org/" rel="noopener noreferrer" target="_blank">OpenAPI Specification</a> (OAS) document that describes every enabled Watchtower endpoint.
-This project uses the <strong>Swagger 2.0</strong> format (OAS 2.0), rendered as <code>swagger.json</code> and <code>swagger.yaml</code>.</p>
+The document uses <strong>OpenAPI 3.1</strong> and is served as JSON at <code>/swagger/doc.json</code>.</p>
+<p>It has a schema for the body of every JSON response, the query parameters of each endpoint, and the <a href="../../overview/#error_responses">error format</a> they share.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <p>Swagger UI renders the spec as CommonMark in most tooltip and description fields, per the <a href="https://spec.openapis.org/#rich-text-formatting" rel="noopener noreferrer" target="_blank">OAS rich text requirements</a>.</p>
 </div>
 <h2 id="under_the_hood">Under the Hood<a class="headerlink" href="#under_the_hood" title="Permanent link">&para;</a></h2>
-<p>The Swagger 2.0 specification is generated from annotions in the codebase using <a href="https://github.com/swaggo/swag" rel="noopener noreferrer" target="_blank"><code>swaggo/swag</code></a>.</p>
-<p>Then, Fiber v3's <a href="https://docs.gofiber.io/contrib/v3_swaggo_v1.x.x/swaggo/" rel="noopener noreferrer" target="_blank"><code>gofiber/contrib/v3/swaggo</code></a> middleware package is used to serve the bundled <a href="https://swagger.io/docs/open-source-tools/swagger-ui/" rel="noopener noreferrer" target="_blank">Swagger UI</a> assets and generated specification.</p>
-<p>The generated files (<code>docs.go</code>, <code>swagger.json</code>, <code>swagger.yaml</code>) can be found in the repository at  <a href="https://github.com/nicholas-fedor/watchtower/tree/main/internal/api/swagger" rel="noopener noreferrer" target="_blank">https://github.com/nicholas-fedor/watchtower/tree/main/internal/api/swagger</a>.</p>
+<p>Watchtower builds the document when it starts, from the Go types of its API handlers, using <a href="https://huma.rocks/" rel="noopener noreferrer" target="_blank">Huma</a>.
+The document always matches the running version and lists only the endpoints you enabled.</p>
+<p>Then, Fiber v3's <a href="https://docs.gofiber.io/contrib/v3_swaggo_v1.x.x/swaggo/" rel="noopener noreferrer" target="_blank"><code>gofiber/contrib/v3/swaggo</code></a> middleware package is used to serve the bundled <a href="https://swagger.io/docs/open-source-tools/swagger-ui/" rel="noopener noreferrer" target="_blank">Swagger UI</a> assets.
+The page works without Internet access, because its assets are part of the Watchtower binary.</p>
+<p>A snapshot of the document with every endpoint enabled is kept in the repository at <a href="https://github.com/nicholas-fedor/watchtower/blob/main/internal/api/testdata/http-api-openapi.golden" rel="noopener noreferrer" target="_blank">internal/api/testdata/http-api-openapi.golden</a>.</p>
 <h2 id="using_the_swagger_ui">Using the Swagger UI<a class="headerlink" href="#using_the_swagger_ui" title="Permanent link">&para;</a></h2>
 <h3 id="starting_the_server">Starting the Server<a class="headerlink" href="#starting_the_server" title="Permanent link">&para;</a></h3>
 <p>Enable the endpoint and start Watchtower:</p>
@@ -3315,7 +3318,7 @@ This project uses the <strong>Swagger 2.0</strong> format (OAS 2.0), rendered as
 <ol>
 <li>Open <code>http://HOST:PORT/swagger/index.html</code> (or <code>https://</code> when TLS is enabled), where <em><code>HOST</code></em> and <em><code>PORT</code></em> are the address and port of the HTTP API.</li>
 <li>Click <strong>Authorize</strong> at the top-right of Swagger UI.</li>
-<li>Under <strong>BearerAuth</strong>, paste the HTTP API token <strong>only</strong> (do not type the word <code>Bearer</code>. Swagger UI places the value in the <code>Authorization</code> header).</li>
+<li>Under <strong>BearerAuth</strong>, paste the HTTP API token <strong>only</strong> (do not type the word <code>Bearer</code>. Swagger UI adds it to the <code>Authorization</code> header).</li>
 <li>For <code>/v1/events</code>, under <strong>EventsToken</strong>, paste the events token only (auth works in Try it out, but the stream itself will not — see below).</li>
 <li>Click <strong>Authorize</strong>, then <strong>Close</strong>.</li>
 <li>Use <strong>Try it out</strong> on an operation (except the events stream).</li>
@@ -3340,38 +3343,7 @@ This project uses the <strong>Swagger 2.0</strong> format (OAS 2.0), rendered as
 <p>Full details: <a href="../events/">Events</a>.</p>
 </div>
 <h3 id="query_parameters">Query parameters<a class="headerlink" href="#query_parameters" title="Permanent link">&para;</a></h3>
-<p>Swagger UI exposes any <code>@Param</code> query parameters documented in the spec.</p>
-<p>For example, the <code>/v1/update</code> endpoint accepts the following documented query parameters:</p>
-<table>
-<thead>
-<tr>
-<th>Parameter</th>
-<th>Type</th>
-<th>Required</th>
-<th>Description</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>image</code></td>
-<td><code>string</code></td>
-<td>No</td>
-<td>Comma-separated image names or Go regex patterns to filter.</td>
-</tr>
-<tr>
-<td><code>container</code></td>
-<td><code>string</code></td>
-<td>No</td>
-<td>Comma-separated container name patterns to filter.</td>
-</tr>
-<tr>
-<td><code>async</code></td>
-<td><code>boolean</code></td>
-<td>No</td>
-<td>Run the update asynchronously; returns <code>202 Accepted</code> when <code>true</code>.</td>
-</tr>
-</tbody>
-</table>
+<p>Swagger UI exposes the query parameters documented in the spec, such as those of the <a href="../update/#parameters"><code>/v1/update</code></a> endpoint.</p>
 <h3 id="try_it_out"><code>Try it out</code><a class="headerlink" href="#try_it_out" title="Permanent link">&para;</a></h3>
 <p>Swagger UI's <strong>Try it out</strong> button issues a real HTTP request from your browser directly to the Watchtower server.
 Because Swagger UI is served from the same origin, no CORS preflight is required when both are accessed from the same host and port (the default setup).
@@ -3379,15 +3351,9 @@ When the UI is served from a different origin, ensure the <a href="../../../conf
 <p>JSON endpoints (<code>/v1/config</code>, <code>/v1/containers</code>, <code>/v1/check</code>, etc.) work well with Try it out.
 The events SSE stream does not (see the warning above).</p>
 <h2 id="reverse_proxy_and_tls_termination">Reverse Proxy and TLS Termination<a class="headerlink" href="#reverse_proxy_and_tls_termination" title="Permanent link">&para;</a></h2>
-<p>When Watchtower runs behind a TLS-terminating reverse proxy (Traefik, Caddy, Nginx, etc.), Swagger UI's <strong>Try it out</strong> generates request URLs from the OpenAPI spec <code>schemes</code> field.</p>
-<p>The spec <code>schemes</code> value is derived from <code>c.Protocol()</code>. Fiber v3 only trusts <code>X-Forwarded-Proto</code> from a client when that client IP is listed in <a href="../../../configuration/http-api/#http_api_trusted_proxies"><code>http-api-trusted-proxies</code></a>.
-If the proxy IP is not trusted, <code>c.Protocol()</code> reports <code>http</code> even though the external connection uses HTTPS, and Swagger UI will generate <code>http://</code> URLs.</p>
-<p>To ensure correct scheme detection:</p>
-<ol>
-<li>Set <a href="../../../configuration/http-api/#http_api_trusted_proxies"><code>http-api-trusted-proxies</code></a> to include the proxy IP or CIDR range.</li>
-<li>Ensure <a href="../../../configuration/http-api/#http_api_proxy_header"><code>http-api-proxy-header</code></a> matches the header your proxy uses (default: <code>X-Forwarded-For</code>).</li>
-</ol>
-<p>This is the same trusted-proxies configuration used for client IP detection and rate limiting, so it is not specific to Swagger.</p>
+<p>The OpenAPI document doesn't list a server, so Swagger UI sends <strong>Try it out</strong> requests to the address that served the page.
+When a reverse proxy (Traefik, Caddy, Nginx, etc.) handles TLS for Watchtower, those requests use the scheme and host of the proxy without further configuration.</p>
+<p>Client IP detection and rate limiting still depend on <a href="../../../configuration/http-api/#http_api_trusted_proxies"><code>http-api-trusted-proxies</code></a>, as they do for the rest of the HTTP API.</p>
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <p>The <code>/swagger/*</code> endpoint and Swagger UI return standard HTTP status codes.</p>
 <p>Common issues and their resolutions:</p>
@@ -3422,10 +3388,10 @@ If the proxy IP is not trusted, <code>c.Protocol()</code> reports <code>http</co
 </code></pre></div>
 <h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
 <ul>
-<li><a href="https://spec.openapis.org/" rel="noopener noreferrer" target="_blank">OpenAPI Specification 3.1.1</a> — the normative specification that defines the structure OAS documents (Swagger 2.0 is a prior version of the same standard; see <a href="https://learn.openapis.org/">OAS Learn</a>)</li>
+<li><a href="https://spec.openapis.org/" rel="noopener noreferrer" target="_blank">OpenAPI Specification 3.1.1</a>, the normative specification that defines the structure of OAS documents</li>
 <li><a href="https://swagger.io/tools/swagger-ui/" rel="noopener noreferrer" target="_blank">Swagger UI — official tooling</a> — the open-source UI that renders the interactive documentation</li>
-<li><a href="https://docs.gofiber.io/contrib/v3_swaggo_v1.x.x/swaggo/" rel="noopener noreferrer" target="_blank"><code>gofiber/contrib/v3/swaggo</code></a> — Fiber v3 integration middleware that serves the UI and spec</li>
-<li><a href="https://github.com/swaggo/swag" rel="noopener noreferrer" target="_blank"><code>swaggo/swag</code></a> — the Go annotation parser and code generator that produces the OpenAPI 2.0 spec from handler comments</li>
+<li><a href="https://docs.gofiber.io/contrib/v3_swaggo_v1.x.x/swaggo/" rel="noopener noreferrer" target="_blank"><code>gofiber/contrib/v3/swaggo</code></a>, the Fiber v3 integration middleware that serves the UI</li>
+<li><a href="https://huma.rocks/" rel="noopener noreferrer" target="_blank">Huma</a>, the Go framework that generates the OpenAPI document from the handlers' types</li>
 </ul>
 
 
@@ -3449,7 +3415,7 @@ If the proxy IP is not trusted, <code>c.Protocol()</code> reports <code>http</co
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 12, 2026 13:17:10 UTC"><span class="timeago" datetime="2026-11-12T13:17:10+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 12, 2026 13:17:10 UTC">2026-11-12</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 18, 2026 01:51:58 UTC"><span class="timeago" datetime="2026-12-18T01:51:58+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 18, 2026 01:51:58 UTC">2026-12-18</span>
   </span>
 
     
