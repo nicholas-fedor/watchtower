@@ -1,15 +1,16 @@
 package api
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/gofiber/fiber/v3/middleware/timeout"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -228,8 +229,42 @@ func TestNew(t *testing.T) {
 	}
 }
 
+// TestNew_rateLimit verifies that a request over the per-IP rate limit gets a
+// 429 with a problem details body and the Retry-After header, which the API
+// documents for a 429.
+func TestNew_rateLimit(t *testing.T) {
+	app := newApp(newTestLogger(t), 1, proxyConfig{}, corsConfig{}, true)
+	app.Get("/test", func(c fiber.Ctx) error { return c.SendString("ok") })
+
+	send := func() *http.Response {
+		resp, err := app.Test(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil))
+		require.NoError(t, err)
+
+		return resp
+	}
+
+	first := send()
+	require.NoError(t, first.Body.Close())
+	require.Equal(t, http.StatusOK, first.StatusCode)
+
+	limited := send()
+
+	defer limited.Body.Close()
+
+	body, err := io.ReadAll(limited.Body)
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusTooManyRequests, limited.StatusCode)
+	assert.Equal(t, "application/problem+json", limited.Header.Get(fiber.HeaderContentType))
+	assert.JSONEq(t, `{"title":"Too Many Requests","status":429,"detail":"rate limit exceeded"}`, string(body))
+
+	seconds, err := strconv.Atoi(limited.Header.Get(fiber.HeaderRetryAfter))
+	require.NoError(t, err, "Retry-After is a number of seconds")
+	assert.Positive(t, seconds)
+}
+
 func TestTimeoutMiddleware(t *testing.T) {
-	handler := routes.TimeoutMiddleware()
+	handler := routes.TimeoutMiddleware(time.Minute)
 	require.NotNil(t, handler)
 
 	app := fiber.New(fiber.Config{})
@@ -256,11 +291,7 @@ func TestTimeoutMiddleware(t *testing.T) {
 func TestTimeoutMiddleware_Timeout(t *testing.T) {
 	const testTimeout = 10 * time.Millisecond
 
-	handler := timeout.New(func(c fiber.Ctx) error {
-		return c.Next()
-	}, timeout.Config{
-		Timeout: testTimeout,
-	})
+	handler := routes.TimeoutMiddleware(testTimeout)
 	require.NotNil(t, handler)
 
 	app := fiber.New(fiber.Config{})
@@ -287,6 +318,39 @@ func TestTimeoutMiddleware_Timeout(t *testing.T) {
 
 		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 	})
+}
+
+// TestTimeoutMiddleware_Timeout_problemDetails verifies that the 503 of a
+// handler that is still running at the timeout has a problem details body, as
+// every other error of the API has. Fiber sends that response apart from the
+// handler's own, so the application's error handler does not reach it unless
+// the middleware calls it.
+func TestTimeoutMiddleware_Timeout_problemDetails(t *testing.T) {
+	// The handler runs until the test ends, so only the timeout can answer.
+	release := make(chan struct{})
+
+	t.Cleanup(func() { close(release) })
+
+	app := newApp(newTestLogger(t), 60, proxyConfig{}, corsConfig{}, true)
+	app.Get("/test", routes.TimeoutMiddleware(10*time.Millisecond), func(fiber.Ctx) error {
+		<-release
+
+		return nil
+	})
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
+
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	assert.Equal(t, "application/problem+json", resp.Header.Get(fiber.HeaderContentType))
+	assert.JSONEq(t, `{"title":"Service Unavailable","status":503,"detail":"Service Unavailable"}`, string(body))
 }
 
 func TestNew_OnListenHook(t *testing.T) {

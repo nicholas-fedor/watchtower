@@ -35,9 +35,9 @@ curl -H "Authorization: Bearer API_TOKEN" http://localhost:8080/v1/metrics
 
 Replace *`API_TOKEN`* with your HTTP API token.
 
-The header may also carry the token on its own, as `Authorization: API_TOKEN`. Swagger UI sends the token this way when you authorize with it.
+The token may also be sent on its own, as `Authorization: API_TOKEN`.
 
-Invalid or missing tokens result in `401 Unauthorized`.
+Invalid or missing tokens result in `401 Unauthorized`, with a [problem details](../../overview/index.md#error_responses) body.
 Failed authentication attempts are logged with the client IP address.
 
 A cookie-based fallback is also supported for clients that cannot set custom headers.

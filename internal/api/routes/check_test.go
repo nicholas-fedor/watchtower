@@ -26,7 +26,7 @@ func TestRegisterCheckRoute(t *testing.T) {
 			Client:         nil,
 		}
 
-		registerCheckRoute(app, auth, opts)
+		registerCheckRoute(newAPI(app), auth, opts)
 
 		routes := app.GetRoutes()
 		for _, r := range routes {
@@ -48,7 +48,7 @@ func TestRegisterCheckRoute(t *testing.T) {
 			EventBroadcaster: events.NewBroadcaster(),
 		}
 
-		registerCheckRoute(app, auth, opts)
+		registerCheckRoute(newAPI(app), auth, opts)
 
 		routes := app.GetRoutes()
 		found := false
@@ -75,7 +75,7 @@ func TestRegisterEventsRoute(t *testing.T) {
 		EventBroadcaster:   events.NewBroadcaster(),
 	}
 
-	registerEventsRoute(app, opts)
+	registerEventsRoute(app, newAPI(app), opts)
 
 	routes := app.GetRoutes()
 	found := false
@@ -108,7 +108,7 @@ func TestRegisterUpdateRoute_WriteStartupMessage(t *testing.T) {
 		},
 	}
 
-	registerUpdateRoute(context.Background(), app, auth, opts)
+	registerUpdateRoute(context.Background(), newAPI(app), auth, opts)
 
 	routes := app.GetRoutes()
 	found := false

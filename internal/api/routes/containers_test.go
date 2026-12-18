@@ -22,7 +22,7 @@ func TestRegisterContainersRoute_NilClient(t *testing.T) {
 			UnblockHTTPAPI:      true,
 		}
 
-		registerContainersRoute(app, auth, opts)
+		registerContainersRoute(newAPI(app), auth, opts)
 
 		routes := app.GetRoutes()
 
@@ -43,7 +43,7 @@ func TestRegisterContainersRoute_NilClient(t *testing.T) {
 			UnblockHTTPAPI:      true,
 		}
 
-		registerContainersDetailsRoute(app, auth, opts)
+		registerContainersDetailsRoute(newAPI(app), auth, opts)
 
 		routes := app.GetRoutes()
 
@@ -66,8 +66,8 @@ func TestRegisterContainersRoute_NilClient(t *testing.T) {
 			UnblockHTTPAPI:      true,
 		}
 
-		registerContainersRoute(app, auth, opts)
-		registerContainersDetailsRoute(app, auth, opts)
+		registerContainersRoute(newAPI(app), auth, opts)
+		registerContainersDetailsRoute(newAPI(app), auth, opts)
 
 		routes := app.GetRoutes()
 

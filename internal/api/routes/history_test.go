@@ -18,7 +18,7 @@ func TestRegisterHistoryRoute(t *testing.T) {
 		DefaultMetrics:   func() *metrics.Metrics { return testMetrics },
 	}
 
-	registerHistoryRoute(app, auth, opts)
+	registerHistoryRoute(newAPI(app), auth, opts)
 
 	routes := app.GetRoutes()
 	found := false

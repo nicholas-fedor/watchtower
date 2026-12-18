@@ -15,7 +15,7 @@ func TestRegisterConfigRoute(t *testing.T) {
 		EnableConfigAPI: true,
 	}
 
-	registerConfigRoute(app, auth, opts)
+	registerConfigRoute(newAPI(app), auth, opts)
 
 	routes := app.GetRoutes()
 	found := false

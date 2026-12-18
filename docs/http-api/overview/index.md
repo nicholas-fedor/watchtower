@@ -41,6 +41,34 @@ The following endpoints can be enabled by using the[`http-api-endpoints`](../../
     - Requests with unsupported methods will receive a `405 Method Not Allowed` response.
     - Watchtower will not start if [`http-api-endpoints`](../../configuration/http-api/index.md#http_api_endpoints) has incorrect values or is combined with `all` (which enables all endpoints).
 
+## Error Responses
+
+Every endpoint under `/v1/` answers an error with an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457){target="_blank" rel="noopener noreferrer"} problem details document, with the content type `application/problem+json`:
+
+```json
+{
+    "title": "Bad Request",
+    "status": 400,
+    "detail": "validation failed",
+    "errors": [
+        {
+            "message": "expected number >= 0",
+            "location": "query.limit",
+            "value": -5
+        }
+    ]
+}
+```
+
+| Field    | Description                                                                                             |
+|----------|---------------------------------------------------------------------------------------------------------|
+| `title`  | Text of the HTTP status                                                                                 |
+| `status` | The HTTP status code                                                                                    |
+| `detail` | What went wrong                                                                                         |
+| `errors` | The request parameters that failed validation, each with its location and value. Omitted otherwise      |
+
+The health probes answer in plain text.
+
 ## Examples
 
 === "Enable Check Endpoint"

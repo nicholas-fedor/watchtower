@@ -3,21 +3,29 @@ package routes
 import (
 	"encoding/json"
 	"fmt"
+	"sync"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/gofiber/fiber/v3"
-	"github.com/swaggo/swag"
 
 	swaggo "github.com/gofiber/contrib/v3/swaggo"
 )
 
-// registerSwaggerRoute mounts Swagger UI under /swagger/* without API auth.
+// specFile is the file under /swagger/ that Swagger UI loads the OpenAPI
+// document from.
+const specFile = "doc.json"
+
+// registerSwaggerRoute mounts Swagger UI under /swagger/* without API auth,
+// with the API's OpenAPI document as /swagger/doc.json.
+//
 // Interactive Try it out against protected /v1/* routes still requires the
-// API token via Swagger UI Authorize (BearerAuth / EventsToken schemes).
+// API token via Swagger UI Authorize.
 //
 // Parameters:
 //   - app: Fiber application.
-//   - opts: API configuration options (Reserved for future config options).
-func registerSwaggerRoute(app *fiber.App, _ Options) {
+//   - api: The API whose OpenAPI document the page shows. Every operation must
+//     be registered before the first request.
+func registerSwaggerRoute(app *fiber.App, api huma.API) {
 	swaggerUI := swaggo.New(swaggo.Config{
 		Title:                "Watchtower HTTP API",
 		PersistAuthorization: true,
@@ -25,72 +33,38 @@ func registerSwaggerRoute(app *fiber.App, _ Options) {
 		TryItOutEnabled:      true,
 	})
 
-	app.Get("/swagger/*", swaggerDocMiddleware(), swaggerUI)
+	app.Get("/swagger/*", specMiddleware(api), swaggerUI)
 }
 
-// swaggerDocMiddleware rewrites host and schemes on doc.json responses so
-// Swagger UI Try It Out targets the request host instead of the static
-// generated localhost:8080 value.
-func swaggerDocMiddleware() fiber.Handler {
+// specMiddleware answers the request for the OpenAPI document and passes
+// every other request on.
+//
+// The document has no servers entry, so Swagger UI sends Try it out requests
+// to the host it was loaded from.
+//
+// Parameters:
+//   - api: The API whose OpenAPI document is served.
+//
+// Returns:
+//   - fiber.Handler: The middleware for the /swagger/* route.
+func specMiddleware(api huma.API) fiber.Handler {
+	encode := sync.OnceValues(func() ([]byte, error) {
+		return json.Marshal(api.OpenAPI())
+	})
+
 	return func(c fiber.Ctx) error {
 		// Params("*") is the wildcard segment for /swagger/* routes.
-		if c.Params("*") != "doc.json" {
+		if c.Params("*") != specFile {
 			return c.Next()
 		}
 
-		doc, err := swag.ReadDoc()
+		spec, err := encode()
 		if err != nil {
-			return fmt.Errorf("read swagger doc: %w", err)
+			return fmt.Errorf("encode OpenAPI document: %w", err)
 		}
 
-		rewritten, err := rewriteSwaggerDocHost(doc, c)
-		if err != nil {
-			return err
-		}
+		c.Set(fiber.HeaderContentType, "application/openapi+json")
 
-		return c.Type("json").SendString(rewritten)
+		return c.Send(spec)
 	}
-}
-
-// rewriteSwaggerDocHost sets host and schemes on an OpenAPI 2.0 JSON document
-// from the incoming request.
-//
-// Scheme comes from Fiber's Protocol, which honors X-Forwarded-Proto only
-// when TrustedProxies is configured on the app.
-// When behind a TLS-terminating reverse proxy and TrustedProxies is unset,
-// c.Protocol() reports "http" and the rewritten spec will use http schemes.
-//
-// Parameters:
-//   - doc: Raw OpenAPI JSON string.
-//   - c: Request context.
-//
-// Returns:
-//   - string: Modified OpenAPI JSON.
-//   - error: Non-nil if JSON is invalid.
-func rewriteSwaggerDocHost(doc string, c fiber.Ctx) (string, error) {
-	var spec map[string]any
-
-	err := json.Unmarshal([]byte(doc), &spec)
-	if err != nil {
-		return "", fmt.Errorf("parse swagger doc: %w", err)
-	}
-
-	host := c.Host()
-	if host != "" {
-		spec["host"] = host
-	}
-
-	scheme := "http"
-	if c.Protocol() == "https" {
-		scheme = "https"
-	}
-
-	spec["schemes"] = []string{scheme}
-
-	out, err := json.Marshal(spec)
-	if err != nil {
-		return "", fmt.Errorf("marshal swagger doc: %w", err)
-	}
-
-	return string(out), nil
 }

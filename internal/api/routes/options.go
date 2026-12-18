@@ -236,13 +236,25 @@ func ValidateUpdateOptions(opts Options) error {
 	return nil
 }
 
-// TimeoutMiddleware returns a Fiber middleware that enforces a per-request
-// timeout for all wrapped handlers. This prevents slow Docker API calls from
-// blocking connections indefinitely.
-func TimeoutMiddleware() fiber.Handler {
+// TimeoutMiddleware returns a Fiber middleware that answers 503 when the
+// handlers after it run longer than the limit. This prevents slow Docker API
+// calls from blocking connections indefinitely.
+//
+// Parameters:
+//   - limit: How long the handlers after the middleware may run.
+//
+// Returns:
+//   - fiber.Handler: The timeout middleware.
+func TimeoutMiddleware(limit time.Duration) fiber.Handler {
 	return timeout.New(func(c fiber.Ctx) error {
 		return c.Next()
 	}, timeout.Config{
-		Timeout: handlerTimeout,
+		Timeout: limit,
+		// The timeout response is built apart from the one the handler may
+		// still be writing, so the application's error handler writes it here.
+		// The 503 then has the same body as every other error.
+		OnTimeout: func(c fiber.Ctx) error {
+			return c.App().ErrorHandler(c, fiber.ErrServiceUnavailable)
+		},
 	})
 }

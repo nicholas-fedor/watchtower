@@ -19,7 +19,7 @@ func TestRegisterEventsRoute_RejectsMissingToken(t *testing.T) {
 		EventsToken:      "events-secret",
 		EventBroadcaster: events.NewBroadcaster(),
 	}
-	registerEventsRoute(app, opts)
+	registerEventsRoute(app, newAPI(app), opts)
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events", nil)
 	resp, err := app.Test(req)
@@ -35,7 +35,7 @@ func TestRegisterEventsRoute_HashCompareRejectsWrongLength(t *testing.T) {
 		EventsToken:      "events-secret",
 		EventBroadcaster: events.NewBroadcaster(),
 	}
-	registerEventsRoute(app, opts)
+	registerEventsRoute(app, newAPI(app), opts)
 
 	// Different length must not panic and must not authenticate.
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events", nil)
@@ -53,7 +53,7 @@ func TestRegisterEventsRoute_RejectsWrongToken(t *testing.T) {
 		EventsToken:      "events-secret",
 		EventBroadcaster: events.NewBroadcaster(),
 	}
-	registerEventsRoute(app, opts)
+	registerEventsRoute(app, newAPI(app), opts)
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events", nil)
 	req.Header.Set("Authorization", "wrong")

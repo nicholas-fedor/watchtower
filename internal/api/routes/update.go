@@ -3,15 +3,15 @@ package routes
 import (
 	"context"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/gofiber/fiber/v3"
-	"github.com/gofiber/fiber/v3/middleware/timeout"
 
 	"github.com/nicholas-fedor/watchtower/internal/api/handlers/update"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	mt "github.com/nicholas-fedor/watchtower/internal/observability/metrics"
 )
 
-func registerUpdateRoute(ctx context.Context, app *fiber.App, auth fiber.Handler, opts Options) {
+func registerUpdateRoute(ctx context.Context, api huma.API, auth fiber.Handler, opts Options) {
 	updateTimeout := opts.UpdateTimeout
 	if updateTimeout <= 0 {
 		updateTimeout = DefaultUpdateTimeout
@@ -33,7 +33,6 @@ func registerUpdateRoute(ctx context.Context, app *fiber.App, auth fiber.Handler
 		return metric
 	}, opts.UpdateLock, updateTimeout, ctx)
 
-	app.Post(handler.Path, auth, timeout.New(handler.Handle, timeout.Config{
-		Timeout: updateTimeout,
-	}))
+	op := handler.Operation(api.OpenAPI().Components.Schemas)
+	huma.Register(api, secured(op, auth, updateTimeout), handler.Handle)
 }

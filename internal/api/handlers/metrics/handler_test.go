@@ -2,7 +2,6 @@ package metrics
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -94,68 +93,39 @@ func TestNew_ReturnsTextContentType(t *testing.T) {
 		"expected text content type, got: %s", contentType)
 }
 
-func TestNewStatusHandler(t *testing.T) {
-	tests := []struct {
-		name    string
-		getLast func() *metrics.HistoryEntry
-	}{
-		{
-			name: "returns non-nil metric",
-			getLast: func() *metrics.HistoryEntry {
-				return &metrics.HistoryEntry{Scanned: 5, Updated: 2, Failed: 1, Restarted: 0, Skipped: 2}
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h := NewStatusHandler(newTestLogger(t), tt.getLast)
-			require.NotNil(t, h)
-			assert.Equal(t, "/v1/status", h.Path)
-		})
-	}
-}
-
 // TestStatusHandler_Handle_WithMetric verifies that the summary reports each
-// count of the last scan under its own key. The counts differ from each other
-// to catch one taken from the wrong field.
+// count of the last scan. The counts differ from each other to catch one
+// taken from the wrong field.
 func TestStatusHandler_Handle_WithMetric(t *testing.T) {
-	expected := &metrics.HistoryEntry{Scanned: 10, Updated: 3, Failed: 1, Restarted: 2, Skipped: 5, Stale: 4}
+	t.Parallel()
 
-	h := NewStatusHandler(newTestLogger(t), func() *metrics.HistoryEntry { return expected })
-	app := fiber.New(fiber.Config{})
-	app.Get("/v1/status", h.Handle)
+	counts := metrics.ScanCounts{Scanned: 10, Updated: 3, Failed: 1, Restarted: 2, Skipped: 5, Stale: 4}
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/status", nil)
-	resp, err := app.Test(req)
+	h := NewStatusHandler(newTestLogger(t), func() *metrics.HistoryEntry {
+		return &metrics.HistoryEntry{ScanCounts: counts}
+	})
+
+	out, err := h.Handle(t.Context(), &struct{}{})
 	require.NoError(t, err)
 
-	defer resp.Body.Close()
-
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-
-	var body struct {
-		Summary map[string]int `json:"summary"`
-	}
-
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	assert.Equal(t, map[string]int{
-		"scanned": 10, "updated": 3, "failed": 1, "restarted": 2, "skipped": 5, "stale": 4,
-	}, body.Summary)
+	assert.Equal(t, http.StatusOK, out.Status)
+	require.NotNil(t, out.Body)
+	assert.Equal(t, counts, out.Body.Summary)
+	assert.Equal(t, "v1", out.Body.APIVersion)
 }
 
+// TestStatusHandler_Handle_NilMetric verifies that the status is 204 without
+// a body before the first scan.
 func TestStatusHandler_Handle_NilMetric(t *testing.T) {
-	h := NewStatusHandler(newTestLogger(t), func() *metrics.HistoryEntry { return nil })
-	app := fiber.New(fiber.Config{})
-	app.Get("/v1/status", h.Handle)
+	t.Parallel()
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/status", nil)
-	resp, err := app.Test(req)
+	h := NewStatusHandler(newTestLogger(t), func() *metrics.HistoryEntry { return nil })
+
+	out, err := h.Handle(t.Context(), &struct{}{})
 	require.NoError(t, err)
 
-	defer resp.Body.Close()
-
-	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assert.Equal(t, http.StatusNoContent, out.Status)
+	assert.Nil(t, out.Body)
 }
 
 // TestStatusHandler_Handle_ReportsScanTime verifies that the status timestamp
@@ -165,28 +135,23 @@ func TestStatusHandler_Handle_ReportsScanTime(t *testing.T) {
 	t.Parallel()
 
 	scanned := time.Date(2026, 10, 20, 1, 15, 30, 0, time.FixedZone("UTC-7", -7*60*60))
+
 	h := NewStatusHandler(newTestLogger(t), func() *metrics.HistoryEntry {
 		return &metrics.HistoryEntry{Timestamp: scanned, Scanned: 3}
 	})
-	app := fiber.New(fiber.Config{})
-	app.Get("/v1/status", h.Handle)
 
-	resp, err := app.Test(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/status", nil))
+	out, err := h.Handle(t.Context(), &struct{}{})
 	require.NoError(t, err)
+	require.NotNil(t, out.Body)
 
-	defer resp.Body.Close()
-
-	var got struct {
-		Timestamp string `json:"timestamp"`
-	}
-
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&got))
-	assert.Equal(t, "2026-10-20T08:15:30Z", got.Timestamp)
+	assert.Equal(t, "2026-10-20T08:15:30Z", out.Body.Timestamp)
 }
 
-// TestStatusHandler_Handle_ScanFailed verifies that the status summary reports
-// a failed scan, and leaves the field out for a successful one.
+// TestStatusHandler_Handle_ScanFailed verifies that the encoded summary
+// reports a failed scan, and leaves the field out for a successful one.
 func TestStatusHandler_Handle_ScanFailed(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		metric *metrics.HistoryEntry
@@ -199,23 +164,21 @@ func TestStatusHandler_Handle_ScanFailed(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewStatusHandler(newTestLogger(t), func() *metrics.HistoryEntry { return tt.metric })
-			app := fiber.New(fiber.Config{})
-			app.Get("/v1/status", h.Handle)
+			t.Parallel()
 
-			resp, err := app.Test(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/status", nil))
+			h := NewStatusHandler(newTestLogger(t), func() *metrics.HistoryEntry { return tt.metric })
+
+			out, err := h.Handle(t.Context(), &struct{}{})
 			require.NoError(t, err)
 
-			defer resp.Body.Close()
-
-			body, err := io.ReadAll(resp.Body)
+			encoded, err := json.Marshal(out.Body)
 			require.NoError(t, err)
 
 			var got struct {
 				Summary map[string]any `json:"summary"`
 			}
 
-			require.NoError(t, json.Unmarshal(body, &got))
+			require.NoError(t, json.Unmarshal(encoded, &got))
 			assert.Equal(t, tt.want, got.Summary["scan_failed"])
 		})
 	}

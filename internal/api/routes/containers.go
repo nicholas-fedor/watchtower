@@ -3,24 +3,25 @@ package routes
 import (
 	"context"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/nicholas-fedor/watchtower/internal/api/handlers/containers"
 	"github.com/nicholas-fedor/watchtower/internal/api/handlers/containers/details"
 )
 
-func registerContainersRoute(app *fiber.App, auth fiber.Handler, opts Options) {
+func registerContainersRoute(api huma.API, auth fiber.Handler, opts Options) {
 	if opts.Client == nil {
 		return
 	}
 
-	handler := containers.New(opts.Logger, func(ctx context.Context) ([]containers.Status, error) {
+	handler := containers.New(opts.Logger, func(ctx context.Context) ([]containers.ContainerStatus, error) {
 		return containers.ListContainerStatuses(ctx, opts.Client, opts.Filter)
 	})
-	app.Get(handler.Path, auth, TimeoutMiddleware(), handler.Handle)
+	huma.Register(api, secured(handler.Operation(), auth, handlerTimeout), handler.Handle)
 }
 
-func registerContainersDetailsRoute(app *fiber.App, auth fiber.Handler, opts Options) {
+func registerContainersDetailsRoute(api huma.API, auth fiber.Handler, opts Options) {
 	if opts.Client == nil {
 		return
 	}
@@ -29,5 +30,5 @@ func registerContainersDetailsRoute(app *fiber.App, auth fiber.Handler, opts Opt
 	handler := details.New(opts.Logger, func(ctx context.Context, name, image string) ([]details.ContainerDetails, error) {
 		return details.GetContainerDetails(ctx, opts.Client, opts.Filter, name, image, detailsParams)
 	})
-	app.Get(handler.Path, auth, TimeoutMiddleware(), handler.Handle)
+	huma.Register(api, secured(handler.Operation(), auth, handlerTimeout), handler.Handle)
 }

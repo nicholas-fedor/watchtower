@@ -6,8 +6,6 @@ import (
 	"fmt"
 
 	"github.com/gofiber/fiber/v3"
-
-	_ "github.com/nicholas-fedor/watchtower/internal/api/swagger"
 )
 
 var (
@@ -90,44 +88,47 @@ func registerRoutes(
 	auth fiber.Handler,
 	opts Options,
 ) {
+	api := newAPI(app)
+
 	if opts.EnableHealthAPI {
-		registerHealthRoute(app, opts)
+		registerHealthRoute(app, api, opts)
 	}
 
 	if opts.EnableUpdateAPI {
-		registerUpdateRoute(ctx, app, auth, opts)
+		registerUpdateRoute(ctx, api, auth, opts)
 	}
 
 	if opts.EnableMetricsAPI {
-		registerMetricsRoute(app, auth, opts)
+		registerMetricsRoute(app, api, auth, opts)
 	}
 
 	if opts.EnableContainersAPI {
-		registerContainersRoute(app, auth, opts)
-		registerContainersDetailsRoute(app, auth, opts)
+		registerContainersRoute(api, auth, opts)
+		registerContainersDetailsRoute(api, auth, opts)
 	}
 
 	if opts.EnableCheckAPI {
-		registerCheckRoute(app, auth, opts)
+		registerCheckRoute(api, auth, opts)
 	}
 
 	if opts.EnableHistoryAPI {
-		registerHistoryRoute(app, auth, opts)
+		registerHistoryRoute(api, auth, opts)
 	}
 
 	if opts.EnableImagesAPI {
-		registerImagesRoute(app, auth, opts)
+		registerImagesRoute(api, auth, opts)
 	}
 
 	if opts.EnableConfigAPI {
-		registerConfigRoute(app, auth, opts)
+		registerConfigRoute(api, auth, opts)
 	}
 
 	if opts.EnableEventsAPI {
-		registerEventsRoute(app, opts)
+		registerEventsRoute(app, api, opts)
 	}
 
+	// The document lists the operations registered above, so this comes last.
 	if opts.EnableSwaggerAPI {
-		registerSwaggerRoute(app, opts)
+		registerSwaggerRoute(app, api)
 	}
 }

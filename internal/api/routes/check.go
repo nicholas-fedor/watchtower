@@ -3,15 +3,15 @@ package routes
 import (
 	"context"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/gofiber/fiber/v3"
-	"github.com/gofiber/fiber/v3/middleware/timeout"
 
 	"github.com/nicholas-fedor/watchtower/internal/api/handlers/check"
 	"github.com/nicholas-fedor/watchtower/internal/api/handlers/update"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 )
 
-func registerCheckRoute(app *fiber.App, auth fiber.Handler, opts Options) {
+func registerCheckRoute(api huma.API, auth fiber.Handler, opts Options) {
 	if opts.Client == nil {
 		return
 	}
@@ -47,14 +47,5 @@ func registerCheckRoute(app *fiber.App, auth fiber.Handler, opts Options) {
 		params.ScanStartedData(),
 	)
 
-	app.Post(
-		handler.Path,
-		auth,
-		timeout.New(
-			handler.Handle,
-			timeout.Config{
-				Timeout: checkTimeout,
-			},
-		),
-	)
+	huma.Register(api, secured(handler.Operation(), auth, checkTimeout), handler.Handle)
 }

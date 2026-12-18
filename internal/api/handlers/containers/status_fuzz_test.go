@@ -16,7 +16,7 @@ func FuzzFilterStatuses(f *testing.F) {
 	f.Add("nonexistent", "nonexistent:latest")
 
 	f.Fuzz(func(t *testing.T, nameFilter, imageFilter string) {
-		statuses := []Status{
+		statuses := []ContainerStatus{
 			{
 				Name:    "nginx-proxy",
 				Image:   "nginx:latest",

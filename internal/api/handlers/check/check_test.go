@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,7 +11,6 @@ import (
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
-	"github.com/gofiber/fiber/v3"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -237,73 +234,31 @@ func initCheckGitRepoWithTag(t *testing.T, tag string) (string, string, string) 
 	return dir, branch, commit
 }
 
-func TestExtractFilterParams(t *testing.T) {
+// Test_splitFilterValues verifies that the values of a filter parameter are
+// split on commas, trimmed, and stripped of empty entries, whether the
+// parameter is repeated or lists several entries in one value.
+func Test_splitFilterValues(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
-		name      string
-		query     string
-		key       string
-		wantEmpty bool
-		wantVals  []string
+		name   string
+		values []string
+		want   []string
 	}{
-		{
-			name:      "no params",
-			query:     "",
-			key:       "name",
-			wantEmpty: true,
-		},
-		{
-			name:     "single value",
-			query:    "?name=my-container",
-			key:      "name",
-			wantVals: []string{"my-container"},
-		},
-		{
-			name:     "comma-separated values",
-			query:    "?name=container1,container2",
-			key:      "name",
-			wantVals: []string{"container1", "container2"},
-		},
-		{
-			name:     "multiple params",
-			query:    "?name=app1&name=app2",
-			key:      "name",
-			wantVals: []string{"app1", "app2"},
-		},
-		{
-			name:      "empty value filtered out",
-			query:     "?name=",
-			key:       "name",
-			wantEmpty: true,
-		},
-		{
-			name:     "whitespace trimmed",
-			query:    "?name=%20app1%20&name=app2",
-			key:      "name",
-			wantVals: []string{"app1", "app2"},
-		},
+		{name: "no values", values: nil, want: nil},
+		{name: "single value", values: []string{"my-container"}, want: []string{"my-container"}},
+		{name: "comma-separated values", values: []string{"container1,container2"}, want: []string{"container1", "container2"}},
+		{name: "repeated parameter", values: []string{"app1", "app2"}, want: []string{"app1", "app2"}},
+		{name: "empty value filtered out", values: []string{""}, want: nil},
+		{name: "empty entries filtered out", values: []string{",app1,,app2,"}, want: []string{"app1", "app2"}},
+		{name: "whitespace trimmed", values: []string{" app1 ", "app2"}, want: []string{"app1", "app2"}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			app := fiber.New(fiber.Config{})
-			app.Get("/test", func(c fiber.Ctx) error {
-				vals := extractFilterParams(c, tt.key)
-				if tt.wantEmpty {
-					assert.Empty(t, vals)
-				} else {
-					assert.Equal(t, tt.wantVals, vals)
-				}
+			t.Parallel()
 
-				return c.SendStatus(http.StatusOK)
-			})
-
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test"+tt.query, nil)
-			resp, err := app.Test(req)
-			require.NoError(t, err)
-
-			defer resp.Body.Close()
-
-			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, tt.want, splitFilterValues(tt.values))
 		})
 	}
 }

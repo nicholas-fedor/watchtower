@@ -251,6 +251,8 @@ linters:
       extra-ignore-sigs:
         - ratelimit.FromResponse(
         - ratelimit.FromError(
+        # Huma's error constructors create the error a handler answers with.
+        - huma/v2.Error
     gocyclo:
       # Functions above this complexity are reported.
       min-complexity: 25
@@ -316,7 +318,6 @@ linters:
           - dupword
     paths:
       - ".*/mocks/.*"
-      - "^internal/api/swagger/"
     warn-unused: true
 
 # Issues Configuration

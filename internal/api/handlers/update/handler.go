@@ -2,11 +2,15 @@ package update
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/rs/zerolog"
 
 	"github.com/nicholas-fedor/watchtower/internal/observability/metrics"
@@ -24,10 +28,37 @@ type Handler struct {
 	maxTimeout time.Duration
 }
 
-// lockResult holds the outcome of an acquireLock attempt.
-type lockResult struct {
-	Acquired   bool
-	RequestErr bool
+// Input holds the query parameters of an update request.
+type Input struct {
+	Async     string   `doc:"Set to true to run the update in the background and answer 202 at once."                                           enum:"true,false" query:"async"`
+	Timeout   string   `doc:"Timeout for this request as a Go duration, bounded by the configured update timeout. An invalid value is ignored."                   query:"timeout"           example:"2m"`
+	Image     []string `doc:"Image names to update, comma-separated or repeated."                                                                                 query:"image,explode"`
+	Container []string `doc:"Container name patterns to update, comma-separated or repeated. A pattern is a name or a Go regular expression."                     query:"container,explode"`
+}
+
+// Output is the response of an update request.
+//
+// The body is the JSON of an [UpdateResponse] for a synchronous update. An
+// asynchronous one has no body.
+type Output struct {
+	ContentType string `header:"Content-Type" hidden:"true"`
+	Body        []byte
+	Status      int
+}
+
+// UpdateResponse is the body of a synchronous update response.
+type UpdateResponse struct {
+	Timestamp  string                     `doc:"When the response was generated."                                                                 format:"date-time" json:"timestamp"`
+	APIVersion string                     `doc:"Version of the HTTP API."                                                                                            json:"api_version"`
+	Timing     UpdateTiming               `doc:"How long the update took."                                                                                           json:"timing"`
+	Containers []metrics.ContainerOutcome `doc:"The containers the update updated, restarted, or failed to update. Omitted when it changed none."                    json:"containers,omitempty"`
+	Summary    metrics.ScanCounts         `doc:"Counts of the update's scan."                                                                                        json:"summary"`
+}
+
+// UpdateTiming is how long a synchronous update took.
+type UpdateTiming struct {
+	Duration   string `doc:"Execution time as a Go duration." json:"duration"`
+	DurationMS int64  `doc:"Execution time in milliseconds."  json:"duration_ms"`
 }
 
 const (
@@ -76,276 +107,241 @@ func New(
 	}
 }
 
-// Handle processes an HTTP update request, extracting image and container
-// targets from query parameters and dispatching to async or sync execution.
+// Operation describes the update endpoint for the OpenAPI document.
 //
-//	@Summary		Trigger container update scan
-//	@Description	Scans watched containers for image updates and applies them.
-//	@Description	Supports both full scans and targeted updates filtered by image name or container name.
-//	@Description	Container patterns support Go regex syntax.
-//	@Tags			update
-//	@Accept			json
-//	@Produce		json
-//	@Param			image		query		string					false	"Comma-separated image names to update (repeatable)"
-//	@Param			container	query		string					false	"Container name patterns to update (repeatable, supports Go regex)"
-//	@Param			async		query		string					false	"When 'true', runs update asynchronously and returns 202 Accepted"
-//	@Success		200			{object}	map[string]interface{}	"Synchronous update results with summary, changed containers, and timing"
-//	@Success		202			{string}	string					"Asynchronous update accepted"
-//	@Failure		429			{string}	string					"Another update is already running"
-//	@Header			429			{string}	Retry-After				"Seconds to wait before retrying"
-//	@Failure		503			{string}	string					"Request cancelled while waiting for lock"
-//	@Failure		401			{string}	string					"Missing or invalid API token"
-//	@Security		BearerAuth
-//	@Router			/v1/update [post]
-func (h *Handler) Handle(c fiber.Ctx) error {
+// Huma derives a response's schema from the handler's output type. This
+// handler answers 200 with a body and 202 without one, which one output type
+// cannot describe, so the responses are described here.
+//
+// Parameters:
+//   - schemas: Registry of the document's schemas, which gains the schemas of
+//     the responses.
+//
+// Returns:
+//   - huma.Operation: The operation that Handle serves.
+func (h *Handler) Operation(schemas huma.Registry) huma.Operation {
+	response := reflect.TypeFor[UpdateResponse]()
+
+	return huma.Operation{
+		OperationID: "update-containers",
+		Method:      http.MethodPost,
+		Path:        h.Path,
+		Summary:     "Trigger container update scan",
+		Description: "Scans watched containers for image updates and applies them. " +
+			"Supports both full scans and targeted updates filtered by image name or container name. " +
+			"Container patterns support Go regular expression syntax.",
+		Tags: []string{"update"},
+		Responses: map[string]*huma.Response{
+			strconv.Itoa(http.StatusOK): {
+				Description: "Results of the synchronous update",
+				Content: map[string]*huma.MediaType{
+					"application/json": {Schema: schemas.Schema(response, true, response.Name())},
+				},
+			},
+			strconv.Itoa(http.StatusAccepted): {
+				Description: "Asynchronous update accepted and running in the background",
+			},
+		},
+		Errors: []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusServiceUnavailable},
+	}
+}
+
+// Handle runs an update of the watched containers that match the request's
+// filters.
+//
+// While another update runs, a full update is turned away with 429 and a
+// targeted update waits for it to finish. A request that ends during that
+// wait is answered with 503. With async set, the update runs in the
+// background and the response is 202 without a body. A synchronous update
+// that returns no result is answered with 500.
+//
+// Parameters:
+//   - ctx: The request's context. Its deadline bounds the update.
+//   - input: The request's query parameters.
+//
+// Returns:
+//   - *Output: The update's results, or a 202 status for an asynchronous one.
+//   - error: The error for a 429, 503 or 500 answer.
+func (h *Handler) Handle(ctx context.Context, input *Input) (*Output, error) {
 	h.log.Info().
-		Str("method", c.Method()).
-		Str("path", c.Path()).
+		Str("method", http.MethodPost).
+		Str("path", h.Path).
 		Str("notify", "no").
 		Msg("Received HTTP API update request")
 
-	images := h.extractImages(c)
-	containers := h.extractContainers(c)
+	images := splitFilterValues(input.Image)
+	containers := splitFilterValues(input.Container)
 
-	updateCtx := h.applyTimeout(c)
+	h.log.Debug().
+		Strs("images", images).
+		Strs("containers", containers).
+		Str("notify", "no").
+		Msg("Extracted update filters from query parameters")
 
-	result := h.acquireLock(c, images, containers)
-	if result.RequestErr {
-		return fiber.ErrServiceUnavailable
+	// The request's own timeout also bounds the wait for a running update.
+	updateCtx, cancel := h.applyTimeout(ctx, input.Timeout)
+	defer cancel()
+
+	err := h.acquireLock(updateCtx, images, containers)
+	if err != nil {
+		return nil, err
 	}
 
-	if !result.Acquired {
-		return nil
+	if input.Async == "true" {
+		h.log.Info().
+			Str("notify", "no").
+			Msg("Handling async update request - spawning async update")
+
+		// The background update takes only the deadline of updateCtx, which
+		// outlasts its cancellation here.
+		go h.executeUpdateAsync(updateCtx, images, containers)
+
+		return &Output{Status: http.StatusAccepted}, nil
 	}
 
-	if c.Query("async") == "true" {
-		return h.handleAsync(c, images, containers, updateCtx)
-	}
-
-	return h.handleSync(c, images, containers, updateCtx)
+	return h.handleSync(updateCtx, images, containers)
 }
 
-// extractImages parses the "image" query parameters into a slice of image
-// strings. It supports comma-separated values within a single query parameter
-// and multiple "image" parameters (e.g., ?image=a&image=b or ?image=a,b).
-// Empty values are filtered out.
-func (h *Handler) extractImages(c fiber.Ctx) []string {
-	var images []string
+// splitFilterValues splits the values of a filter query parameter into its
+// entries.
+//
+// One value can list several entries separated by commas (?image=a,b), and
+// the parameter can be repeated (?image=a&image=b). Entries are trimmed and
+// empty ones are dropped.
+//
+// Parameters:
+//   - values: The parameter's values, one for each time it appears.
+//
+// Returns:
+//   - []string: The entries, or nil when there are none.
+func splitFilterValues(values []string) []string {
+	var entries []string
 
-	queryArgs := c.Request().URI().QueryArgs()
-	values := queryArgs.PeekMulti("image")
-
-	for _, v := range values {
-		parts := strings.SplitSeq(string(v), ",")
-		for p := range parts {
-			trimmed := strings.TrimSpace(p)
-			if trimmed != "" {
-				images = append(images, trimmed)
+	for _, value := range values {
+		for entry := range strings.SplitSeq(value, ",") {
+			if trimmed := strings.TrimSpace(entry); trimmed != "" {
+				entries = append(entries, trimmed)
 			}
 		}
 	}
 
-	if len(images) > 0 {
-		h.log.Debug().
-			Strs("images", images).
-			Str("notify", "no").
-			Msg("Extracted images from query parameters")
-	} else {
-		h.log.Debug().
-			Str("notify", "no").
-			Msg("No image query parameters provided")
-	}
-
-	return images
+	return entries
 }
 
-// extractContainers parses the "container" query parameters into a slice of
-// container name patterns. Supports comma-separated values and repeated params.
-// Empty values are filtered out.
-func (h *Handler) extractContainers(c fiber.Ctx) []string {
-	var containers []string
-
-	queryArgs := c.Request().URI().QueryArgs()
-	values := queryArgs.PeekMulti("container")
-
-	for _, v := range values {
-		parts := strings.SplitSeq(string(v), ",")
-		for p := range parts {
-			trimmed := strings.TrimSpace(p)
-			if trimmed != "" {
-				containers = append(containers, trimmed)
-			}
-		}
-	}
-
-	if len(containers) > 0 {
-		h.log.Debug().
-			Strs("containers", containers).
-			Str("notify", "no").
-			Msg("Extracted container patterns from query parameters")
-	} else {
-		h.log.Debug().
-			Str("notify", "no").
-			Msg("No container query parameters provided")
-	}
-
-	return containers
-}
-
-// acquireLock attempts to acquire the update lock.
+// acquireLock acquires the update lock.
 //
 // For targeted updates (len(images) > 0 or len(containers) > 0), it blocks
 // until the lock is available or the request is cancelled. For full updates,
-// it attempts a non-blocking acquire and returns a 429 response if the lock
-// is held.
-func (h *Handler) acquireLock(c fiber.Ctx, images, containers []string) lockResult {
+// it attempts a non-blocking acquire.
+//
+// Parameters:
+//   - ctx: Context that ends the wait of a targeted update when it is done.
+//   - images: Image names the update is limited to.
+//   - containers: Container name patterns the update is limited to.
+//
+// Returns:
+//   - error: Nil when the lock is held. A 429 error with a Retry-After header
+//     when a full update finds the lock taken. A 503 error when the request
+//     ends while a targeted update waits.
+func (h *Handler) acquireLock(ctx context.Context, images, containers []string) error {
 	h.log.Debug().
 		Str("notify", "no").
 		Msg("Handler: trying to acquire lock")
 
 	if len(images) > 0 || len(containers) > 0 {
-		err := h.lock.Lock(c.Context())
+		err := h.lock.Lock(ctx)
 		if err != nil {
 			h.log.Debug().
 				Str("notify", "no").
 				Msg("Handler: request cancelled while waiting for lock")
 
-			return lockResult{RequestErr: true}
+			return huma.Error503ServiceUnavailable("request ended while waiting for the running update")
 		}
 
 		h.log.Debug().
 			Str("notify", "no").
 			Msg("Handler: acquired lock for targeted update")
 
-		return lockResult{Acquired: true}
+		return nil
 	}
 
 	if !h.lock.TryLock() {
 		h.log.Debug().
 			Str("notify", "no").
 			Msg("Skipped update, another update already in progress")
-		h.send429Response(c)
 
-		return lockResult{}
+		return huma.ErrorWithHeaders(
+			huma.Error429TooManyRequests("another update is already running"),
+			http.Header{"Retry-After": {retryAfterSeconds}},
+		)
 	}
 
 	h.log.Debug().
 		Str("notify", "no").
 		Msg("Handler: acquired lock for full update")
 
-	return lockResult{Acquired: true}
-}
-
-// send429Response writes a JSON error response indicating an update is
-// already running.
-func (h *Handler) send429Response(c fiber.Ctx) {
-	c.Set("Retry-After", retryAfterSeconds)
-
-	err := c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-		"error":       "another update is already running",
-		"api_version": "v1",
-		"timestamp":   time.Now().UTC().Format(time.RFC3339),
-	})
-	if err != nil {
-		h.log.Error().
-			Err(err).
-			Str("notify", "no").
-			Msg("Failed to send 429 response")
-	}
-}
-
-// applyTimeout returns a context derived from the request context, optionally
-// wrapped with a per-request timeout from the ?timeout= query parameter.
-// The timeout is clamped to h.maxTimeout. A zero h.maxTimeout ignores the
-// parameter.
-func (h *Handler) applyTimeout(c fiber.Ctx) context.Context {
-	ctx := c.Context()
-	if timeoutStr := c.Query("timeout"); timeoutStr != "" && h.maxTimeout > 0 {
-		parsed, err := time.ParseDuration(timeoutStr)
-		if err == nil && parsed > 0 {
-			if parsed > h.maxTimeout {
-				parsed = h.maxTimeout
-			}
-
-			var cancel func()
-
-			ctx, cancel = context.WithTimeout(ctx, parsed) //nolint:gosec
-			// cancel is a no-op here.
-			// Fiber will cancel the parent context when the request ends
-			_ = cancel
-		}
-	}
-
-	return ctx
-}
-
-// handleAsync processes an asynchronous update request by spawning a
-// goroutine and returning 202 Accepted.
-//
-// updateCtx is used only for deadline projection inside executeUpdateAsync.
-// The goroutine does not run under the request context, which is canceled
-// when this handler returns.
-func (h *Handler) handleAsync(c fiber.Ctx, images, containers []string, updateCtx context.Context) error {
-	h.log.Info().
-		Str("notify", "no").
-		Msg("Handling async update request - spawning async update")
-
-	go h.executeUpdateAsync(updateCtx, images, containers)
-
-	err := c.SendStatus(fiber.StatusAccepted)
-	if err != nil {
-		return fmt.Errorf("failed to send 202 response: %w", err)
-	}
-
 	return nil
 }
 
-// handleSync processes a synchronous update request, returning the update
-// results as JSON.
-func (h *Handler) handleSync(c fiber.Ctx, images, containers []string, updateCtx context.Context) error {
+// applyTimeout returns the request's context with the timeout of the
+// ?timeout= query parameter, when the request gives a valid one.
+//
+// The timeout is clamped to h.maxTimeout. A zero h.maxTimeout ignores the
+// parameter.
+//
+// Parameters:
+//   - ctx: The request's context.
+//   - timeout: The parameter's value, or "" when the request has none.
+//
+// Returns:
+//   - context.Context: The context for the request's update.
+//   - context.CancelFunc: Releases the timeout. It is never nil.
+func (h *Handler) applyTimeout(ctx context.Context, timeout string) (context.Context, context.CancelFunc) {
+	if timeout == "" || h.maxTimeout <= 0 {
+		return ctx, func() {}
+	}
+
+	parsed, err := time.ParseDuration(timeout)
+	if err != nil || parsed <= 0 {
+		return ctx, func() {}
+	}
+
+	return context.WithTimeout(ctx, min(parsed, h.maxTimeout))
+}
+
+// handleSync runs a synchronous update and returns its results.
+//
+// Parameters:
+//   - updateCtx: Context for the update.
+//   - images: Image names the update is limited to.
+//   - containers: Container name patterns the update is limited to.
+//
+// Returns:
+//   - *Output: The update's results as a JSON body.
+//   - error: A 500 error when the update returns no result.
+func (h *Handler) handleSync(updateCtx context.Context, images, containers []string) (*Output, error) {
 	defer h.releaseLock()
 
 	metric, duration := h.executeUpdate(updateCtx, images, containers)
 	if metric == nil {
-		return fiber.ErrInternalServerError
+		return nil, huma.Error500InternalServerError("update returned no result")
 	}
 
-	summary := fiber.Map{
-		"scanned":   metric.Scanned,
-		"updated":   metric.Updated,
-		"failed":    metric.Failed,
-		"restarted": metric.Restarted,
-		"skipped":   metric.Skipped,
-		"stale":     metric.Stale,
-	}
-
-	// Report a failed scan, and leave the field out otherwise.
-	if metric.ScanFailed {
-		summary["scan_failed"] = true
-	}
-
-	response := fiber.Map{
-		"summary": summary,
-		"timing": fiber.Map{
-			"duration_ms": duration.Milliseconds(),
-			"duration":    duration.String(),
+	body, err := json.Marshal(UpdateResponse{
+		Summary: metric.ScanCounts,
+		Timing: UpdateTiming{
+			DurationMS: duration.Milliseconds(),
+			Duration:   duration.String(),
 		},
-		"timestamp":   time.Now().UTC().Format(time.RFC3339),
-		"api_version": "v1",
-	}
-
-	// List the containers the update changed and leave the field out when it
-	// changed none.
-	if len(metric.Containers) > 0 {
-		response["containers"] = metric.Containers
-	}
-
-	err := c.Status(fiber.StatusOK).JSON(response)
+		Containers: metric.Containers,
+		Timestamp:  time.Now().UTC().Format(time.RFC3339),
+		APIVersion: "v1",
+	})
 	if err != nil {
-		return fmt.Errorf("failed to send JSON response: %w", err)
+		return nil, fmt.Errorf("encode update response: %w", err)
 	}
 
-	return nil
+	return &Output{Status: http.StatusOK, ContentType: "application/json", Body: body}, nil
 }
 
 // executeUpdateAsync runs the update function in a goroutine, ensuring the

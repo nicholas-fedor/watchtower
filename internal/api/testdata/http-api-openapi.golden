@@ -1,0 +1,1984 @@
+{
+  "components": {
+    "schemas": {
+      "CheckResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "description": "Version of the HTTP API.",
+            "type": "string"
+          },
+          "containers": {
+            "description": "The result for each checked container.",
+            "items": {
+              "$ref": "#/components/schemas/ContainerCheck"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "count": {
+            "description": "Number of containers checked.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "timestamp": {
+            "description": "When the response was generated.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timestamp",
+          "api_version",
+          "containers",
+          "count"
+        ],
+        "type": "object"
+      },
+      "ConfigData": {
+        "additionalProperties": false,
+        "properties": {
+          "cleanup": {
+            "type": "boolean"
+          },
+          "filter_desc": {
+            "type": "string"
+          },
+          "git_enable": {
+            "type": "boolean"
+          },
+          "include_restarting": {
+            "type": "boolean"
+          },
+          "include_stopped": {
+            "type": "boolean"
+          },
+          "label_enable": {
+            "type": "boolean"
+          },
+          "lifecycle_hooks": {
+            "type": "boolean"
+          },
+          "monitor_only": {
+            "type": "boolean"
+          },
+          "no_pull": {
+            "type": "boolean"
+          },
+          "no_restart": {
+            "type": "boolean"
+          },
+          "rolling_restart": {
+            "type": "boolean"
+          },
+          "scope": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "filter_desc",
+          "scope",
+          "monitor_only",
+          "cleanup",
+          "no_pull",
+          "no_restart",
+          "rolling_restart",
+          "include_stopped",
+          "include_restarting",
+          "lifecycle_hooks",
+          "label_enable",
+          "git_enable"
+        ],
+        "type": "object"
+      },
+      "ConfigResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "description": "Version of the HTTP API.",
+            "type": "string"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ConfigData",
+            "description": "The settings Watchtower runs with."
+          },
+          "timestamp": {
+            "description": "When the response was generated.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timestamp",
+          "api_version",
+          "config"
+        ],
+        "type": "object"
+      },
+      "ContainerCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "changelog": {
+            "type": "string"
+          },
+          "current_image_version": {
+            "type": "string"
+          },
+          "current_revision": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "documentation": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "git_commit": {
+            "type": "string"
+          },
+          "git_ref": {
+            "type": "string"
+          },
+          "git_repo": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "image_id": {
+            "type": "string"
+          },
+          "image_url": {
+            "type": "string"
+          },
+          "latest_digest": {
+            "type": "string"
+          },
+          "latest_image_id": {
+            "type": "string"
+          },
+          "latest_image_version": {
+            "type": "string"
+          },
+          "latest_revision": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "oci_source": {
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "update_available": {
+            "type": "boolean"
+          },
+          "update_source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "timestamp",
+          "name",
+          "image",
+          "image_id",
+          "digest",
+          "latest_image_id",
+          "latest_digest",
+          "update_available"
+        ],
+        "type": "object"
+      },
+      "ContainerDetails": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "image": {
+            "type": "string"
+          },
+          "image_id": {
+            "type": "string"
+          },
+          "monitor_only": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "no_pull": {
+            "type": "boolean"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "watchtower": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "image",
+          "image_id",
+          "digest",
+          "scope",
+          "running",
+          "watchtower",
+          "monitor_only",
+          "no_pull",
+          "enabled",
+          "stale"
+        ],
+        "type": "object"
+      },
+      "ContainerDetailsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "description": "Version of the HTTP API.",
+            "type": "string"
+          },
+          "containers": {
+            "description": "The watched containers.",
+            "items": {
+              "$ref": "#/components/schemas/ContainerDetails"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "count": {
+            "description": "Number of containers returned.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "timestamp": {
+            "description": "When the response was generated.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timestamp",
+          "api_version",
+          "containers",
+          "count"
+        ],
+        "type": "object"
+      },
+      "ContainerOutcome": {
+        "additionalProperties": false,
+        "properties": {
+          "current_image_version": {
+            "description": "OCI org.opencontainers.image.version of the image the container ran before the scan, when present.",
+            "type": "string"
+          },
+          "error": {
+            "description": "Why the update failed. Omitted for the other states.",
+            "type": "string"
+          },
+          "image": {
+            "description": "Image reference of the container, such as nginx:latest.",
+            "type": "string"
+          },
+          "image_id": {
+            "description": "Local image config ID of the image the container ran before the scan.",
+            "type": "string"
+          },
+          "latest_image_id": {
+            "description": "Local image config ID of the newest image the scan found. Equal to image_id unless one is newer.",
+            "type": "string"
+          },
+          "latest_image_version": {
+            "description": "OCI org.opencontainers.image.version of the newest image, when present.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name of the container.",
+            "type": "string"
+          },
+          "state": {
+            "description": "What the scan did to the container.",
+            "enum": [
+              "Updated",
+              "Restarted",
+              "Failed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "image",
+          "image_id",
+          "latest_image_id",
+          "state"
+        ],
+        "type": "object"
+      },
+      "ContainerStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "image_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "image",
+          "image_id",
+          "digest"
+        ],
+        "type": "object"
+      },
+      "ContainersResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "description": "Version of the HTTP API.",
+            "type": "string"
+          },
+          "containers": {
+            "description": "The watched containers.",
+            "items": {
+              "$ref": "#/components/schemas/ContainerStatus"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "count": {
+            "description": "Number of containers returned.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "timestamp": {
+            "description": "When the response was generated.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timestamp",
+          "api_version",
+          "containers",
+          "count"
+        ],
+        "type": "object"
+      },
+      "ErrorDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "location": {
+            "description": "Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id'",
+            "type": "string"
+          },
+          "message": {
+            "description": "Error message text",
+            "type": "string"
+          },
+          "value": {
+            "description": "The value at the given location"
+          }
+        },
+        "type": "object"
+      },
+      "ErrorModel": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "description": "A human-readable explanation specific to this occurrence of the problem.",
+            "examples": [
+              "Property foo is required but is missing."
+            ],
+            "type": "string"
+          },
+          "errors": {
+            "description": "Optional list of individual error details",
+            "items": {
+              "$ref": "#/components/schemas/ErrorDetail"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "instance": {
+            "description": "A URI reference that identifies the specific occurrence of the problem.",
+            "examples": [
+              "https://example.com/error-log/abc123"
+            ],
+            "format": "uri",
+            "type": "string"
+          },
+          "status": {
+            "description": "HTTP status code",
+            "examples": [
+              400
+            ],
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "description": "A short, human-readable summary of the problem type. This value should not change between occurrences of the error.",
+            "examples": [
+              "Bad Request"
+            ],
+            "type": "string"
+          },
+          "type": {
+            "default": "about:blank",
+            "description": "A URI reference to human-readable documentation for the error.",
+            "examples": [
+              "https://example.com/errors/example"
+            ],
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Event": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {},
+          "timestamp": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "timestamp",
+          "data",
+          "type"
+        ],
+        "type": "object"
+      },
+      "HistoryEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "containers": {
+            "description": "The containers the scan updated, restarted, or failed to update. Omitted when it changed none.",
+            "items": {
+              "$ref": "#/components/schemas/ContainerOutcome"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "failed": {
+            "description": "Containers whose update failed.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "restarted": {
+            "description": "Containers restarted because of a linked dependency.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "scan_failed": {
+            "description": "True when the scan ended in an error. The counts are then those the scan reached. Omitted otherwise.",
+            "type": "boolean"
+          },
+          "scanned": {
+            "description": "Containers scanned for updates.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "skipped": {
+            "description": "Containers skipped.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "stale": {
+            "description": "Containers with a newer image that were not updated. A container whose update failed or was skipped counts as failed or skipped instead.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "timestamp": {
+            "description": "When the scan was recorded.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated": {
+            "description": "Containers updated.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "timestamp",
+          "scanned",
+          "updated",
+          "failed",
+          "restarted",
+          "skipped",
+          "stale"
+        ],
+        "type": "object"
+      },
+      "HistoryResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "description": "Version of the HTTP API.",
+            "type": "string"
+          },
+          "count": {
+            "description": "Number of entries returned.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "entries": {
+            "description": "Scan results, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/HistoryEntry"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "timestamp": {
+            "description": "When the response was generated.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timestamp",
+          "api_version",
+          "entries",
+          "count"
+        ],
+        "type": "object"
+      },
+      "ImageStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "containers": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "image_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "image_id",
+          "digest",
+          "containers"
+        ],
+        "type": "object"
+      },
+      "ImagesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "description": "Version of the HTTP API.",
+            "type": "string"
+          },
+          "count": {
+            "description": "Number of images returned.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "images": {
+            "description": "The images of the watched containers.",
+            "items": {
+              "$ref": "#/components/schemas/ImageStatus"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "timestamp": {
+            "description": "When the response was generated.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timestamp",
+          "api_version",
+          "images",
+          "count"
+        ],
+        "type": "object"
+      },
+      "ScanCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "failed": {
+            "description": "Containers whose update failed.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "restarted": {
+            "description": "Containers restarted because of a linked dependency.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "scan_failed": {
+            "description": "True when the scan ended in an error. The counts are then those the scan reached. Omitted otherwise.",
+            "type": "boolean"
+          },
+          "scanned": {
+            "description": "Containers scanned for updates.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "skipped": {
+            "description": "Containers skipped.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "stale": {
+            "description": "Containers with a newer image that were not updated. A container whose update failed or was skipped counts as failed or skipped instead.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated": {
+            "description": "Containers updated.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scanned",
+          "updated",
+          "failed",
+          "restarted",
+          "skipped",
+          "stale"
+        ],
+        "type": "object"
+      },
+      "StatusResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "description": "Version of the HTTP API.",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ScanCounts",
+            "description": "Counts of the last scan."
+          },
+          "timestamp": {
+            "description": "When the last scan was recorded.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timestamp",
+          "api_version",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "UpdateResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "description": "Version of the HTTP API.",
+            "type": "string"
+          },
+          "containers": {
+            "description": "The containers the update updated, restarted, or failed to update. Omitted when it changed none.",
+            "items": {
+              "$ref": "#/components/schemas/ContainerOutcome"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ScanCounts",
+            "description": "Counts of the update's scan."
+          },
+          "timestamp": {
+            "description": "When the response was generated.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "timing": {
+            "$ref": "#/components/schemas/UpdateTiming",
+            "description": "How long the update took."
+          }
+        },
+        "required": [
+          "timestamp",
+          "api_version",
+          "timing",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "UpdateTiming": {
+        "additionalProperties": false,
+        "properties": {
+          "duration": {
+            "description": "Execution time as a Go duration.",
+            "type": "string"
+          },
+          "duration_ms": {
+            "description": "Execution time in milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "duration",
+          "duration_ms"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "BearerAuth": {
+        "description": "The HTTP API token, set with the http-api-token configuration option.",
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "EventsToken": {
+        "description": "The events token, set with the http-api-events-token configuration option.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "contact": {
+      "name": "Nicholas Fedor",
+      "url": "https://github.com/nicholas-fedor/watchtower"
+    },
+    "description": "Watchtower HTTP API for container update management, metrics, and health probes.",
+    "license": {
+      "name": "Apache-2.0",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0"
+    },
+    "title": "Watchtower HTTP API",
+    "version": "1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/livez": {
+      "get": {
+        "description": "Returns 200 OK if the Watchtower HTTP server is running. Used by orchestrators (e.g., Kubernetes) to determine if the process is alive.",
+        "operationId": "get-liveness",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Liveness probe",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/readyz": {
+      "get": {
+        "description": "Returns 200 OK if the Watchtower HTTP server is running and the Docker client is connected and responsive. Used by orchestrators to determine if the service is ready to accept traffic.",
+        "operationId": "get-readiness",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The Docker daemon did not answer"
+          }
+        },
+        "summary": "Readiness probe",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/startupz": {
+      "get": {
+        "description": "Returns 200 OK once the Watchtower HTTP server has started. Used by orchestrators to determine if the application has finished initializing.",
+        "operationId": "get-startup",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Startup probe",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/v1/check": {
+      "post": {
+        "description": "Checks each watched container for available updates. Associated Git-watched containers compare the hosted Git ref (no clone or build). Other containers query the registry for the latest digest without pulling image layers.",
+        "operationId": "check-containers",
+        "parameters": [
+          {
+            "description": "Timeout for this request as a Go duration, bounded by the configured check timeout. An invalid value is ignored.",
+            "explode": false,
+            "in": "query",
+            "name": "timeout",
+            "schema": {
+              "description": "Timeout for this request as a Go duration, bounded by the configured check timeout. An invalid value is ignored.",
+              "examples": [
+                "30s"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Image names to check, comma-separated or repeated. With container, only containers that match both are checked.",
+            "explode": true,
+            "in": "query",
+            "name": "image",
+            "schema": {
+              "description": "Image names to check, comma-separated or repeated. With container, only containers that match both are checked.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Container names to check, comma-separated or repeated. With image, only containers that match both are checked.",
+            "explode": true,
+            "in": "query",
+            "name": "container",
+            "schema": {
+              "description": "Container names to check, comma-separated or repeated. With image, only containers that match both are checked.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Check for available container updates",
+        "tags": [
+          "check"
+        ]
+      }
+    },
+    "/v1/config": {
+      "get": {
+        "description": "Returns the update and container selection settings that Watchtower runs with.",
+        "operationId": "get-config",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Active configuration",
+        "tags": [
+          "config"
+        ]
+      }
+    },
+    "/v1/containers": {
+      "get": {
+        "description": "Returns the image identity of every container that Watchtower watches. Optionally filter by container name or image reference.",
+        "operationId": "list-containers",
+        "parameters": [
+          {
+            "description": "Only the container with this exact name.",
+            "explode": false,
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "description": "Only the container with this exact name.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the containers with this exact image reference.",
+            "explode": false,
+            "in": "query",
+            "name": "image",
+            "schema": {
+              "description": "Only the containers with this exact image reference.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainersResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List watched containers",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/v1/containers/details": {
+      "get": {
+        "description": "Returns every watched container with its image identity and the settings that apply to it. Optionally filter by container name or image reference.",
+        "operationId": "list-container-details",
+        "parameters": [
+          {
+            "description": "Only the container with this exact name.",
+            "explode": false,
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "description": "Only the container with this exact name.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the containers with this exact image reference.",
+            "explode": false,
+            "in": "query",
+            "name": "image",
+            "schema": {
+              "description": "Only the containers with this exact image reference.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerDetailsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List watched containers in detail",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/v1/events": {
+      "get": {
+        "description": "Streams Watchtower operational events via Server-Sent Events (SSE). Each event's name is its type, one of scan_started, scan_completed, scan_failed, or image_cleanup, and its data is the event as JSON.\n\n**SSE is not supported by \"Try it out\"**.",
+        "operationId": "stream-events",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Event"
+                }
+              }
+            },
+            "description": "Event stream (SSE)"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "EventsToken": []
+          }
+        ],
+        "summary": "Real-time events stream",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/v1/history": {
+      "get": {
+        "description": "Returns historical scan results from the in-memory ring buffer (up to 500 entries). Each entry has the scan's counts and the containers it updated, restarted, or failed to update. Optionally filter by time range and limit the number of results.",
+        "operationId": "get-history",
+        "parameters": [
+          {
+            "description": "Include entries at or after this RFC 3339 timestamp.",
+            "explode": false,
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "description": "Include entries at or after this RFC 3339 timestamp.",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Include entries at or before this RFC 3339 timestamp.",
+            "explode": false,
+            "in": "query",
+            "name": "until",
+            "schema": {
+              "description": "Include entries at or before this RFC 3339 timestamp.",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum number of entries to return, the most recent ones. 0 returns all.",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "Maximum number of entries to return, the most recent ones. 0 returns all.",
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Scan history",
+        "tags": [
+          "history"
+        ]
+      }
+    },
+    "/v1/images": {
+      "get": {
+        "description": "Returns the images that watched containers run, each with its digest and the number of containers that use it. Optionally filter by image reference or image ID.",
+        "operationId": "list-images",
+        "parameters": [
+          {
+            "description": "Only the image with this exact reference.",
+            "explode": false,
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "description": "Only the image with this exact reference.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the image with this exact local image config ID, such as the image_id of another response.",
+            "explode": false,
+            "in": "query",
+            "name": "id",
+            "schema": {
+              "description": "Only the image with this exact local image config ID, such as the image_id of another response.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImagesResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List tracked images",
+        "tags": [
+          "images"
+        ]
+      }
+    },
+    "/v1/metrics": {
+      "get": {
+        "description": "Returns Watchtower scan metrics in Prometheus exposition format.",
+        "operationId": "get-metrics",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Metrics in Prometheus exposition format"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Prometheus metrics",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/v1/status": {
+      "get": {
+        "description": "Returns the summary of the most recent Watchtower scan, with its counts of scanned, updated, failed, restarted, skipped, and stale containers.",
+        "operationId": "get-status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "204": {
+            "description": "No scan has completed yet"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Last scan status",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/v1/update": {
+      "post": {
+        "description": "Scans watched containers for image updates and applies them. Supports both full scans and targeted updates filtered by image name or container name. Container patterns support Go regular expression syntax.",
+        "operationId": "update-containers",
+        "parameters": [
+          {
+            "description": "Set to true to run the update in the background and answer 202 at once.",
+            "explode": false,
+            "in": "query",
+            "name": "async",
+            "schema": {
+              "description": "Set to true to run the update in the background and answer 202 at once.",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Timeout for this request as a Go duration, bounded by the configured update timeout. An invalid value is ignored.",
+            "explode": false,
+            "in": "query",
+            "name": "timeout",
+            "schema": {
+              "description": "Timeout for this request as a Go duration, bounded by the configured update timeout. An invalid value is ignored.",
+              "examples": [
+                "2m"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Image names to update, comma-separated or repeated.",
+            "explode": true,
+            "in": "query",
+            "name": "image",
+            "schema": {
+              "description": "Image names to update, comma-separated or repeated.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Container name patterns to update, comma-separated or repeated. A pattern is a name or a Go regular expression.",
+            "explode": true,
+            "in": "query",
+            "name": "container",
+            "schema": {
+              "description": "Container name patterns to update, comma-separated or repeated. A pattern is a name or a Go regular expression.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateResponse"
+                }
+              }
+            },
+            "description": "Results of the synchronous update"
+          },
+          "202": {
+            "description": "Asynchronous update accepted and running in the background"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Trigger container update scan",
+        "tags": [
+          "update"
+        ]
+      }
+    }
+  },
+  "tags": [
+    {
+      "description": "Standardized liveness, readiness, and startup probes",
+      "name": "health"
+    },
+    {
+      "description": "Trigger and manage container image updates",
+      "name": "update"
+    },
+    {
+      "description": "Prometheus metrics and scan status",
+      "name": "metrics"
+    },
+    {
+      "description": "Watched container image identity and update availability",
+      "name": "containers"
+    },
+    {
+      "description": "Check for available container updates without applying them",
+      "name": "check"
+    },
+    {
+      "description": "Historical scan results from the in-memory ring buffer",
+      "name": "history"
+    },
+    {
+      "description": "Tracked images with digests and container counts",
+      "name": "images"
+    },
+    {
+      "description": "Active Watchtower configuration settings",
+      "name": "config"
+    },
+    {
+      "description": "Real-time operational events via Server-Sent Events",
+      "name": "events"
+    }
+  ]
+}

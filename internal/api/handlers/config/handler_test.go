@@ -4,10 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/gofiber/fiber/v3"
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,53 +29,36 @@ func newTestLogger(t *testing.T) *zerolog.Logger {
 	return new(zerolog.New(w))
 }
 
-func TestNew(t *testing.T) {
-	h := New(newTestLogger(t), func(_ context.Context) (ConfigData, error) {
-		return ConfigData{}, nil
-	})
-	require.NotNil(t, h)
-	assert.Equal(t, "/v1/config", h.Path)
+// TestHandler_Handle verifies that the response returns the configuration as
+// it was read.
+func TestHandler_Handle(t *testing.T) {
+	t.Parallel()
+
+	want := ConfigData{MonitorOnly: true, Cleanup: true, FilterDesc: "all containers"}
+
+	h := New(newTestLogger(t), func(_ context.Context) (ConfigData, error) { return want, nil })
+
+	out, err := h.Handle(t.Context(), &struct{}{})
+	require.NoError(t, err)
+
+	assert.Equal(t, want, out.Body.Config)
+	assert.Equal(t, "v1", out.Body.APIVersion)
 }
 
-func TestHandler_Handle(t *testing.T) {
-	tests := []struct {
-		name       string
-		getConfig  func(ctx context.Context) (ConfigData, error)
-		wantStatus int
-	}{
-		{
-			name: "successful config returns 200",
-			getConfig: func(_ context.Context) (ConfigData, error) {
-				return ConfigData{
-					MonitorOnly: true,
-					Cleanup:     true,
-					FilterDesc:  "all containers",
-				}, nil
-			},
-			wantStatus: http.StatusOK,
-		},
-		{
-			name: "config error returns 500",
-			getConfig: func(_ context.Context) (ConfigData, error) {
-				return ConfigData{}, errors.New("config error")
-			},
-			wantStatus: http.StatusInternalServerError,
-		},
-	}
+// TestHandler_Handle_configError verifies that a configuration that cannot be
+// read is a 500 error whose text leaves out the cause.
+func TestHandler_Handle_configError(t *testing.T) {
+	t.Parallel()
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h := New(newTestLogger(t), tt.getConfig)
-			app := fiber.New(fiber.Config{})
-			app.Get("/v1/config", h.Handle)
+	h := New(newTestLogger(t), func(_ context.Context) (ConfigData, error) {
+		return ConfigData{}, errors.New("config error")
+	})
 
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/config", nil)
-			resp, err := app.Test(req)
-			require.NoError(t, err)
+	out, err := h.Handle(t.Context(), &struct{}{})
+	assert.Nil(t, out)
 
-			defer resp.Body.Close()
-
-			assert.Equal(t, tt.wantStatus, resp.StatusCode)
-		})
-	}
+	statusErr, ok := errors.AsType[huma.StatusError](err)
+	require.True(t, ok, "the error carries a status")
+	assert.Equal(t, http.StatusInternalServerError, statusErr.GetStatus())
+	assert.NotContains(t, err.Error(), "config error")
 }

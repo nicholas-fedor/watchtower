@@ -14,12 +14,14 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
@@ -213,6 +215,7 @@ func fixtureOptions(t *testing.T, client routes.Client, store *metrics.Metrics) 
 		EnableImagesAPI:     true,
 		EnableConfigAPI:     true,
 		EnableEventsAPI:     true,
+		EnableSwaggerAPI:    true,
 		UnblockHTTPAPI:      true,
 		NoStartupMessage:    true,
 		Client:              client,
@@ -296,10 +299,83 @@ func snapshotHeaders(header http.Header) map[string]string {
 // responseRecorder records responses from one app. The headers of the first
 // response, other than per-response ones, become the common headers, and each
 // response lists only the headers that differ from them.
+//
+// It also checks each response against the app's OpenAPI document.
 type responseRecorder struct {
-	app    *fiber.App
-	common map[string]string
-	out    strings.Builder
+	app      *fiber.App
+	common   map[string]string
+	document openAPIDocument
+	out      strings.Builder
+}
+
+// openAPIDocument holds the parts of the OpenAPI document that the tests
+// compare with the API's behavior.
+type openAPIDocument struct {
+	// Paths maps a path and a lowercase method to its operation.
+	Paths map[string]map[string]struct {
+		// Security lists the operation's security requirements.
+		Security []map[string][]string `json:"security"`
+		// Responses maps a status code to the media types of its body and
+		// to its headers.
+		Responses map[string]struct {
+			Content map[string]any `json:"content"`
+			Headers map[string]any `json:"headers"`
+		} `json:"responses"`
+	} `json:"paths"`
+}
+
+// fetchDocument returns the OpenAPI document that app serves.
+func fetchDocument(t *testing.T, app *fiber.App) openAPIDocument {
+	t.Helper()
+
+	resp := sendRequest(t, app, responseRequest{method: http.MethodGet, target: "/swagger/doc.json"})
+
+	defer resp.Body.Close()
+
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var document openAPIDocument
+
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&document))
+
+	return document
+}
+
+// assertDocumented checks that the document lists a response's status for the
+// operation that was called, with the media type of its body, or without a
+// body when it had none, and that the response has each header the document
+// lists for that status. A request to a path the document does not describe
+// is not checked.
+func (r *responseRecorder) assertDocumented(t *testing.T, req responseRequest, resp *http.Response, body []byte) {
+	t.Helper()
+
+	path, _, _ := strings.Cut(req.target, "?")
+
+	operation, described := r.document.Paths[path][strings.ToLower(req.method)]
+	if !described {
+		return
+	}
+
+	documented, listed := operation.Responses[strconv.Itoa(resp.StatusCode)]
+	if !assert.True(t, listed, "%s %s answered %d, which the document does not list", req.method, req.target, resp.StatusCode) {
+		return
+	}
+
+	for name := range documented.Headers {
+		assert.NotEmpty(t, resp.Header.Get(name), "%s %s answered %d without the %s header the document lists",
+			req.method, req.target, resp.StatusCode, name)
+	}
+
+	if len(body) == 0 {
+		assert.Empty(t, documented.Content, "%s %s answered %d without a body, but the document describes one",
+			req.method, req.target, resp.StatusCode)
+
+		return
+	}
+
+	mediaType, _, _ := strings.Cut(resp.Header.Get(fiber.HeaderContentType), ";")
+	assert.Contains(t, documented.Content, mediaType, "%s %s answered %d with a body the document does not describe",
+		req.method, req.target, resp.StatusCode)
 }
 
 // newResponseRecorder returns a recorder for app whose snapshot starts with
@@ -310,7 +386,7 @@ func newResponseRecorder(t *testing.T, app *fiber.App, req responseRequest) *res
 	resp := sendRequest(t, app, req)
 	require.NoError(t, resp.Body.Close())
 
-	recorder := &responseRecorder{app: app, common: snapshotHeaders(resp.Header)}
+	recorder := &responseRecorder{app: app, common: snapshotHeaders(resp.Header), document: fetchDocument(t, app)}
 	for _, name := range perResponseHeaders {
 		delete(recorder.common, name)
 	}
@@ -364,6 +440,8 @@ func (r *responseRecorder) recordOne(t *testing.T, req responseRequest) {
 
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
+
+	r.assertDocumented(t, req, resp, body)
 
 	out := &r.out
 
@@ -491,10 +569,19 @@ func TestHTTPAPIErrorResponses(t *testing.T) {
 		responseRequest{method: http.MethodGet, target: "/v1/events", token: "wrong-token"},
 		responseRequest{method: http.MethodGet, target: "/v1/history?since=yesterday", token: fixtureAPIToken},
 		responseRequest{method: http.MethodGet, target: "/v1/history?until=", token: fixtureAPIToken},
+		responseRequest{method: http.MethodGet, target: "/v1/history?until=tomorrow", token: fixtureAPIToken},
 		responseRequest{method: http.MethodGet, target: "/v1/history?limit=-1", token: fixtureAPIToken},
+		responseRequest{method: http.MethodGet, target: "/v1/history?limit=many", token: fixtureAPIToken},
+		responseRequest{method: http.MethodPost, target: "/v1/update?async=maybe", token: fixtureAPIToken},
 		responseRequest{
 			method: http.MethodGet,
 			target: "/v1/history?since=2026-10-08T00:00:00Z&until=2026-10-07T00:00:00Z",
+			token:  fixtureAPIToken,
+		},
+		// The zero time is a bound like any other, so this range ends before it starts.
+		responseRequest{
+			method: http.MethodGet,
+			target: "/v1/history?since=2026-10-08T00:00:00Z&until=0001-01-01T00:00:00Z",
 			token:  fixtureAPIToken,
 		},
 		responseRequest{method: http.MethodGet, target: "/v1/unknown", token: fixtureAPIToken},
@@ -523,6 +610,42 @@ func TestHTTPAPIErrorResponses(t *testing.T) {
 	)
 
 	golden.Assert(t, "http-api-error-responses", recorder.snapshot())
+}
+
+// TestHTTPAPIRateLimitDocumented verifies that the document describes the 429
+// of the per-IP rate limit for every operation, with its body and its
+// Retry-After header. The limit applies before a route's own middleware, so
+// any endpoint can answer it.
+func TestHTTPAPIRateLimitDocumented(t *testing.T) {
+	documentApp := newFixtureApp(t, fixtureOptions(t, newFixtureClient(t), newFixtureMetrics(t)))
+	recorder := &responseRecorder{document: fetchDocument(t, documentApp)}
+
+	opts := fixtureOptions(t, newFixtureClient(t), newFixtureMetrics(t))
+	opts.RateLimit = 1
+
+	app := newFixtureApp(t, opts)
+
+	// The first request uses up the limit.
+	first := sendRequest(t, app, responseRequest{method: http.MethodGet, target: "/livez"})
+	require.NoError(t, first.Body.Close())
+	require.Equal(t, http.StatusOK, first.StatusCode)
+
+	require.NotEmpty(t, recorder.document.Paths)
+
+	for path, methods := range recorder.document.Paths {
+		for method := range methods {
+			req := responseRequest{method: strings.ToUpper(method), target: path}
+			resp := sendRequest(t, app, req)
+
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			if assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode, "%s %s", req.method, req.target) {
+				recorder.assertDocumented(t, req, resp, body)
+			}
+		}
+	}
 }
 
 // TestHTTPAPIMetricsResponse snapshots the Prometheus metric families the
