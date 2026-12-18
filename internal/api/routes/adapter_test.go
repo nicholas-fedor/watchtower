@@ -145,6 +145,52 @@ func TestFiberContext_keepsRepeatedQueryValues(t *testing.T) {
 	}
 }
 
+// TestFiberContext_Query_firstValueOfSingleParameter verifies that the
+// handler gets the first value of a parameter that takes one value, even when
+// that value is empty. A later value must not turn a synchronous update into
+// a background one.
+func TestFiberContext_Query_firstValueOfSingleParameter(t *testing.T) {
+	type input struct {
+		Async string `query:"async"`
+	}
+
+	tests := []struct {
+		name   string
+		target string
+		want   string
+	}{
+		{name: "one value", target: "/probe?async=true", want: "true"},
+		{name: "two values", target: "/probe?async=true&async=false", want: "true"},
+		{name: "empty first value", target: "/probe?async=&async=true", want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app := testApp()
+
+			got := "the handler did not run"
+
+			huma.Register(newAPI(app), huma.Operation{
+				Method: http.MethodGet,
+				Path:   "/probe",
+			}, func(_ context.Context, in *input) (*struct{}, error) {
+				got = in.Async
+
+				return &struct{}{}, nil
+			})
+
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tt.target, nil)
+
+			resp, err := app.Test(req)
+			require.NoError(t, err)
+
+			defer resp.Body.Close()
+
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 // TestFiberAdapter_Handle_rejectsMiddlewareOfAnotherType verifies that an
 // operation whose middleware entry has the wrong type stops the registration,
 // where ignoring the entry would register the route without its middleware.

@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -193,19 +194,23 @@ func (c *fiberContext) Param(name string) string {
 
 // Query returns a query parameter of the request.
 //
-// Huma reads an empty value as a parameter that was left out. A repeated
-// parameter whose first value is empty would then lose its other values, so
-// empty values are passed over.
+// The value is the first one the request gives, as in Fiber's own lookup. A
+// parameter that takes repeated values skips its empty values, because Huma
+// reads an empty value as a parameter that the request left out and would
+// drop the values after it.
 //
 // Parameters:
 //   - name: Name of the query parameter.
 //
 // Returns:
-//   - string: The parameter's first value that is not empty, or "" when it
-//     has none.
+//   - string: The parameter's value, or "" when the request has none.
 func (c *fiberContext) Query(name string) string {
+	repeated := slices.ContainsFunc(c.op.Parameters, func(param *huma.Param) bool {
+		return param.In == "query" && param.Name == name && param.Explode != nil && *param.Explode
+	})
+
 	for _, value := range c.c.Request().URI().QueryArgs().PeekMulti(name) {
-		if len(value) > 0 {
+		if len(value) > 0 || !repeated {
 			return string(value)
 		}
 	}
