@@ -98,6 +98,8 @@ curl -X POST -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/update?time
 
 The `/v1/update` endpoint supports an `async` query parameter to trigger updates without waiting for completion. This is useful for CI environments or automation that needs to fire-and-forget without maintaining a long-lived connection.
 
+The parameter accepts `true` or `false`. A request without it runs a synchronous update, as `false` does. Watchtower rejects any other value, such as `1` or `yes`, with HTTP 400 before an update starts.
+
 #### Asynchronous Update Trigger
 
 Adding the `?async=true` parameter to a POST request causes the handler to spawn the update in a background goroutine and return immediately with HTTP 202 Accepted.
@@ -127,6 +129,7 @@ The same concurrency behavior applies to async requests: full updates return 429
 | Status Code | Description                                                                                                                                 |
 |:-----------:|:--------------------------------------------------------------------------------------------------------------------------------------------|
 |     202     | Update triggered successfully and running asynchronously                                                                                    |
+|     400     | The `async` parameter has a value other than `true` or `false`                                                                              |
 |     401     | Invalid or missing authentication token                                                                                                     |
 |     429     | Another update is already in progress (full updates only) or the request was rate limited                                                   |
 |     500     | Internal server error during request processing                                                                                             |
@@ -210,6 +213,7 @@ The `/v1/update` endpoint returns the following HTTP status codes:
 |:-----------:|:--------------------------------------------------------------------------------------------------------------------------------------------|
 |     200     | Update completed successfully                                                                                                               |
 |     202     | Update triggered successfully and running asynchronously (with `?async=true`)                                                               |
+|     400     | The `async` parameter has a value other than `true` or `false`                                                                              |
 |     401     | Invalid or missing authentication token                                                                                                     |
 |     429     | Another update is already in progress (full updates only) or the request was rate limited                                                   |
 |     500     | Internal server error during request processing                                                                                             |
