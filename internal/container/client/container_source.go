@@ -352,19 +352,21 @@ func listImagesInUse(ctx context.Context, api dockerClient.APIClient) (map[strin
 // includedContainers returns the containers of an update's listing from the
 // containers its list requests returned.
 //
-// It drops the stopped containers that neither the include-stopped
-// configuration option nor their own label includes in updates. It also drops
-// a container that a later request returned again, as one that stopped
-// between two requests.
+// A container can change state between its list request and its inspect, so
+// the inspected state decides. It drops the stopped containers that neither
+// the include-stopped configuration option nor their own label includes in
+// updates, and the restarting containers while the include-restarting option
+// is off. It also drops a container that a later request returned again, as
+// one that stopped between two requests.
 //
 // Parameters:
 //   - listed: The containers the list requests returned, in request order.
-//   - opts: Client options. The include-stopped option and label precedence
-//     apply.
+//   - opts: Client options. The include-stopped and include-restarting
+//     options and label precedence apply.
 //
 // Returns:
 //   - []*container.Container: The running containers and the included
-//     stopped ones, each once.
+//     stopped and restarting ones, each once.
 func includedContainers(listed []*container.Container, opts ClientOptions) []*container.Container {
 	seen := make(map[container.ContainerID]struct{}, len(listed))
 
@@ -374,6 +376,10 @@ func includedContainers(listed []*container.Container, opts ClientOptions) []*co
 		}
 
 		seen[c.ID()] = struct{}{}
+
+		if c.IsRestarting() {
+			return !opts.IncludeRestarting
+		}
 
 		return c.IsStopped() && !c.IsIncludedWhenStopped(opts.IncludeStopped, opts.LabelPrecedence)
 	})

@@ -1445,6 +1445,68 @@ func Test_listSourceContainers_listsRepeatedContainerOnce(t *testing.T) {
 	assert.Equal(t, container.ContainerID(stoppedID), containers[0].ID())
 }
 
+// Test_listSourceContainers_restartingAtInspect verifies that a listing goes
+// by a container's inspected state when the container began to restart after
+// its list request. The listing leaves the container out unless the
+// include-restarting configuration option is on, whichever request listed it.
+func Test_listSourceContainers_restartingAtInspect(t *testing.T) {
+	t.Parallel()
+
+	const restartingID = "restarting-container-id"
+
+	tests := []struct {
+		name string
+		opts ClientOptions
+		// listedStopped has the list of labeled stopped containers return
+		// the container, instead of the list by status.
+		listedStopped bool
+		want          int
+	}{
+		{name: "listed as running"},
+		{name: "listed as stopped with the include-stopped label", listedStopped: true},
+		{name: "listed as running, with the option on", opts: ClientOptions{IncludeRestarting: true}, want: 1},
+		{
+			name:          "listed as stopped with the include-stopped label, with the option on",
+			opts:          ClientOptions{IncludeRestarting: true},
+			listedStopped: true,
+			want:          1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			statuses := []string{"running"}
+			if tt.opts.IncludeRestarting {
+				statuses = append(statuses, "restarting")
+			}
+
+			var byStatus, stopped []dockerContainer.Summary
+			if tt.listedStopped {
+				stopped = []dockerContainer.Summary{{ID: restartingID, State: dockerContainer.StateExited}}
+			} else {
+				byStatus = []dockerContainer.Summary{{ID: restartingID, State: dockerContainer.StateRunning}}
+			}
+
+			info := stoppedInspect(restartingID, map[string]string{labels.IncludeStopped: "true"})
+			info.State = &dockerContainer.State{Status: dockerContainer.StateRestarting, Running: true, Restarting: true}
+
+			api := newDockerAPI(t)
+			expectImagesInUse(api)
+			api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{Filters: statusFilters(statuses...)}).
+				Return(dockerClient.ContainerListResult{Items: byStatus}, nil).Once()
+			expectLabeledStopped(api, stopped...).Once()
+			expectInspect(api, restartingID, info, nil)
+			expectTestImage(api)
+
+			containers, err := listSourceContainers(newTestLogger(t), t.Context(), api, tt.opts, nil, &imageInfoStore{})
+			require.NoError(t, err)
+			assert.Len(t, containers, tt.want)
+		})
+	}
+}
+
 // Test_listSourceContainers_stoppedWithOptionOn verifies that the
 // include-stopped configuration option lists the stopped containers in one
 // request, and that label precedence lets a container's include-stopped label
