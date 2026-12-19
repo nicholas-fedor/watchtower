@@ -288,6 +288,8 @@ func TestImageClient_IsContainerStale_signature(t *testing.T) {
 
 			assert.Equal(t, test.wantReads, len(signatureReads(registry)) > 0)
 			assert.Equal(t, test.warn, strings.Contains(logbuf.String(), logging.ImageSignatureWarning))
+			assert.Equal(t, test.wantReads && test.wantErr == "" && !test.warn,
+				strings.Contains(logbuf.String(), "Image signature verified"))
 
 			if test.wantErr == "" {
 				require.NoError(t, err)

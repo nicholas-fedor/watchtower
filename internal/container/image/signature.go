@@ -188,7 +188,8 @@ func (c Client) verifySignature(
 		return &SignatureError{Err: err, Digest: imageDigest}
 	}
 
-	if result.Matched {
+	// A rule that failed in warn mode has logged its own line.
+	if result.Matched && len(result.Warnings) == 0 {
 		clog.Debug().
 			Str("digest", imageDigest).
 			Msg("Image signature verified")
