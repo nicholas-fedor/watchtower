@@ -19,6 +19,7 @@ func (c Config) ClientOptions() containerClient.ClientOptions {
 		Docker:                  c.Docker,
 		OrchestratorEnv:         c.orchestratorEnvironment(),
 		IncludeStopped:          c.Client.IncludeStopped,
+		LabelPrecedence:         c.Update.LabelPrecedence,
 		IncludeRestarting:       c.Client.IncludeRestarting,
 		RemoveVolumes:           c.Client.RemoveVolumes,
 		DisableMemorySwappiness: c.Compatibility.DisableMemorySwappiness,

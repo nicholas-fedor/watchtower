@@ -2713,3 +2713,66 @@ func TestRecordRestartOutcomes_rebindingReplacement(t *testing.T) {
 	assert.Equal(t, scanned.ID(), report.Failed()[0].ID())
 	assert.Equal(t, "failed to create container: name in use", report.Failed()[0].Error())
 }
+
+// Test_replacementStarts verifies when a container's replacement is started.
+// A running container's replacement starts. A stopped one's starts when the
+// revive-stopped configuration option or the container's own label applies,
+// unless the container is recreated because of another container. The
+// no-restart configuration option leaves the replacement stopped.
+func Test_replacementStarts(t *testing.T) {
+	t.Parallel()
+
+	running := dockerContainer.State{Running: true, Status: dockerContainer.StateRunning}
+	exited := dockerContainer.State{Status: dockerContainer.StateExited}
+	reviveOn := map[string]string{labels.ReviveStopped: "true"}
+	reviveOff := map[string]string{labels.ReviveStopped: "false"}
+
+	tests := []struct {
+		name   string
+		state  dockerContainer.State
+		labels map[string]string
+		// forAnother recreates the container because of another container.
+		forAnother bool
+		params     updateParams.Params
+		want       bool
+	}{
+		{name: "running", state: running, want: true},
+		{name: "stopped", state: exited},
+		{name: "stopped with the option", state: exited, params: updateParams.Params{ReviveStopped: true}, want: true},
+		{name: "stopped with the label", state: exited, labels: reviveOn, want: true},
+		{
+			name:   "stopped with the option and the label off",
+			state:  exited,
+			labels: reviveOff,
+			params: updateParams.Params{ReviveStopped: true},
+			want:   true,
+		},
+		{
+			name:   "stopped with the option and the label off under label precedence",
+			state:  exited,
+			labels: reviveOff,
+			params: updateParams.Params{ReviveStopped: true, LabelPrecedence: true},
+		},
+		{name: "stopped with the label, recreated for another container", state: exited, labels: reviveOn, forAnother: true},
+		{
+			name:   "stopped with the label under no-restart",
+			state:  exited,
+			labels: reviveOn,
+			params: updateParams.Params{NoRestart: true},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := modelfixture.Container(
+				containerfixture.WithContainerState(tt.state),
+				containerfixture.WithLabels(tt.labels),
+			)
+			c.SetLinkedToRestarting(tt.forAnother)
+
+			assert.Equal(t, tt.want, replacementStarts(c, tt.params))
+		})
+	}
+}

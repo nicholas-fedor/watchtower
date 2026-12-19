@@ -2,6 +2,7 @@ package container
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -418,6 +419,20 @@ func (c *Container) IsCreated() bool {
 	return info.State.Status == dockerContainer.StateCreated
 }
 
+// IsStopped reports whether the container is in one of the stopped states.
+//
+// Returns:
+//   - bool: True if the container is in the created or exited state.
+func (c *Container) IsStopped() bool {
+	info := c.ContainerInfo()
+
+	if info == nil || info.State == nil {
+		return false
+	}
+
+	return slices.Contains(StoppedStates(), info.State.Status)
+}
+
 // IsBeingRemoved reports whether the daemon is removing the container or
 // failed to remove it.
 //
@@ -539,6 +554,27 @@ func (c *Container) ImageID() ImageID {
 	}
 
 	return ImageID(c.imageInfo.ID)
+}
+
+// RunsImageOf reports whether the container runs the image that another
+// container runs.
+//
+// It compares the image IDs of the two container inspects, so it also works
+// for a container whose image the daemon no longer has.
+//
+// Parameters:
+//   - other: The container to compare with.
+//
+// Returns:
+//   - bool: True when both containers run the same image. False when either
+//     image ID is unknown.
+func (c *Container) RunsImageOf(other *Container) bool {
+	info, otherInfo := c.ContainerInfo(), other.ContainerInfo()
+	if info == nil || otherInfo == nil || info.Image == "" {
+		return false
+	}
+
+	return info.Image == otherInfo.Image
 }
 
 // ImageName returns the cached name of the container's image.
@@ -749,6 +785,15 @@ func IsOldContainer(name string) bool {
 	n := strings.TrimLeft(name, "/")
 
 	return strings.HasPrefix(n, watchtowerOldPrefix)
+}
+
+// StoppedStates returns the states that the include-stopped configuration
+// option and label add to updates.
+//
+// Returns:
+//   - []dockerContainer.ContainerState: The created and exited states.
+func StoppedStates() []dockerContainer.ContainerState {
+	return []dockerContainer.ContainerState{dockerContainer.StateCreated, dockerContainer.StateExited}
 }
 
 // IsRemovalState reports whether a container state means the daemon is

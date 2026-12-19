@@ -31,7 +31,8 @@ func TestUpdateParamsAssignsEveryField(t *testing.T) {
 
 	cfg := Config{
 		Client: client.Client{
-			ReviveStopped: true,
+			IncludeStopped: true,
+			ReviveStopped:  true,
 		},
 		Compatibility: compatibility.Compatibility{
 			CPUCopyMode: "auto",
@@ -109,6 +110,7 @@ func TestUpdateParamsAssignsEveryField(t *testing.T) {
 	assert.NotNil(t, params.Filter)
 	assert.True(t, params.Cleanup)
 	assert.True(t, params.NoRestart)
+	assert.True(t, params.IncludeStopped)
 	assert.True(t, params.ReviveStopped)
 	assert.Equal(t, 30*time.Second, params.Timeout)
 	assert.True(t, params.MonitorOnly)
@@ -196,6 +198,8 @@ func TestUpdateParamsOverrideFilter(t *testing.T) {
 }
 
 // TestClientOptionsMapsClientAndCompat projects client construction options.
+// The client also gets label precedence, which decides how a container's
+// include-stopped label combines with the include-stopped option.
 func TestClientOptionsMapsClientAndCompat(t *testing.T) {
 	t.Parallel()
 
@@ -206,6 +210,7 @@ func TestClientOptionsMapsClientAndCompat(t *testing.T) {
 			RemoveVolumes:     true,
 			WarnOnHeadFailure: "always",
 		},
+		Update: update.Update{Policy: update.Policy{LabelPrecedence: true}},
 		Compatibility: compatibility.Compatibility{
 			DisableMemorySwappiness: true,
 			CPUCopyMode:             "auto",
@@ -214,6 +219,7 @@ func TestClientOptionsMapsClientAndCompat(t *testing.T) {
 
 	opts := cfg.ClientOptions()
 	assert.True(t, opts.IncludeStopped)
+	assert.True(t, opts.LabelPrecedence)
 	assert.True(t, opts.IncludeRestarting)
 	assert.True(t, opts.RemoveVolumes)
 	assert.True(t, opts.DisableMemorySwappiness)

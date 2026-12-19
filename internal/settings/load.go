@@ -813,13 +813,13 @@ func validate(log *zerolog.Logger, cfg Config) error {
 			Msg("Combining monitor-only and no-pull might result in no updates")
 	}
 
-	// Without include-stopped, every listed container is running, so no
-	// replacement is ever revived.
+	// Without include-stopped, a stopped container is listed only when its
+	// own label includes it, so no other replacement is ever revived.
 	if cfg.Client.ReviveStopped && !cfg.Client.IncludeStopped {
 		log.Warn().
 			Bool("revive_stopped", cfg.Client.ReviveStopped).
 			Bool("include_stopped", cfg.Client.IncludeStopped).
-			Msg("Revive-stopped has no effect without include-stopped")
+			Msg("Revive-stopped has no effect without include-stopped or a container's include-stopped label")
 	}
 
 	// Without report mode, the notification template ignores the report, so

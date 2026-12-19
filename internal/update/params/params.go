@@ -32,6 +32,7 @@ type Params struct {
 	DiskSpaceWarn       int64                           // Warn when Docker image usage reaches this many bytes. Zero disables the warning.
 	GitTimeout          time.Duration                   // Git network timeout.
 	NoRestart           bool                            // Skip restarts if true.
+	IncludeStopped      bool                            // Include created and exited containers in updates if true.
 	ReviveStopped       bool                            // Start stopped containers after update if true.
 	LifecycleHooks      bool                            // Enable lifecycle hooks if true.
 	RollingRestart      bool                            // Use rolling restart if true.

@@ -11,7 +11,7 @@ Watchtower keeps the old container until its replacement has started. It replace
 
 1. Watchtower creates the replacement while the old container still runs.
 2. Watchtower stops the old container and renames it aside.
-3. The replacement takes the container's name. Watchtower starts it when the old container was running, unless you set the no-restart configuration option. The revive-stopped configuration option also starts the replacement of a stopped container that has an update of its own. Watchtower leaves a stopped container stopped when it recreates that container because another container changed.
+3. The replacement takes the container's name. Watchtower starts it when the old container was running, unless you set the no-restart configuration option. Watchtower also starts the replacement of a stopped container that has an update of its own when revive-stopped applies to that container. The revive-stopped configuration option and the container's revive-stopped label decide that together, as [Label Precedence](../../getting-started/container-selection/index.md#label_precedence) describes. Watchtower leaves a stopped container stopped when it recreates that container because another container changed.
 4. Watchtower removes the old container once every replacement has taken over, including one it leaves stopped. With [rolling restarts](#rolling_restart), it removes the old containers after their replacements' health waits.
 
 A replacement that refers to another container recreated in the same update, through its network, a link or volumes-from, waits for that container's replacement. Watchtower creates it at step 3 instead of step 1.
@@ -59,9 +59,10 @@ For an old container under `NAME-replaced-ID` or `NAME-replaced-stopped-ID`, the
 The update leaves a replacement stopped in these cases:
 
 - You set the no-restart configuration option.
-- The old container is under `NAME-replaced-stopped-ID`, and you didn't set the revive-stopped configuration option.
+- The old container is under `NAME-replaced-stopped-ID`, and revive-stopped doesn't apply to it. The revive-stopped configuration option and the container's revive-stopped label decide that together, as [Label Precedence](../../getting-started/container-selection/index.md#label_precedence) describes.
+- The old container is under `NAME-replaced-stopped-ID`, and the replacement runs the image the old container ran. Watchtower recreated that container because another container changed.
 
-The next session reads both options from its own configuration, not from the interrupted update. Turning on the no-restart configuration option before that session makes a replacement that never started take over without starting.
+The next session reads both options from its own configuration, not from the interrupted update. It reads the revive-stopped label from the old container. Turning on the no-restart configuration option before that session makes a replacement that never started take over without starting.
 
 For a replacement under `NAME-replacement-ID` that never started, the next session removes it while its old container exists. When the old container no longer exists or Docker is removing it, the session keeps the replacement as the last copy of its configuration. To restore the container, rename the replacement to `NAME` and start it.
 

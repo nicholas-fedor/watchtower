@@ -1,6 +1,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -161,6 +162,7 @@ func TestUpdate_RecoversContainersLeftRenamed(t *testing.T) {
 
 	client := mockUpdate.NewMockClient(t)
 	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	client.EXPECT().ListAllContainersWithLabel(mock.Anything, labels.ReviveStopped).Return(nil, nil).Maybe()
 	mock.InOrder(
 		client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{renamed}, nil).Once(),
 		client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).
@@ -206,6 +208,7 @@ func TestUpdate_LeavesContainersUnderTemporaryName(t *testing.T) {
 
 	client := mockUpdate.NewMockClient(t)
 	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	client.EXPECT().ListAllContainersWithLabel(mock.Anything, labels.ReviveStopped).Return(nil, nil).Maybe()
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{renamed}, nil).Once()
 	client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).
 		Return([]*container.Container{renamed}, nil).Once()
@@ -1118,4 +1121,111 @@ func TestUpdate_warnsOnIgnoredScheduleLabel(t *testing.T) {
 			assert.Empty(t, session(), "the label was warned about again")
 		})
 	}
+}
+
+// Test_reportIgnoredReviveLabels verifies which containers a session reports
+// for a revive-stopped label that has no effect. It warns once about a
+// stopped container whose label is true in any accepted spelling, that the
+// filter selects and that neither the include-stopped option nor the
+// container's own label includes. Later sessions log it at debug.
+func Test_reportIgnoredReviveLabels(t *testing.T) {
+	t.Parallel()
+
+	exited := dockerContainer.State{Status: dockerContainer.StateExited}
+	running := dockerContainer.State{Running: true, Status: dockerContainer.StateRunning}
+
+	tests := []struct {
+		name string
+		// state is the state of the container with the revive-stopped label.
+		state dockerContainer.State
+		// reviveLabel is the container's revive-stopped label, "" for "true".
+		reviveLabel string
+		// includeLabel is the container's include-stopped label, "" for none.
+		includeLabel string
+		params       updateParams.Params
+		wantWarn     bool
+	}{
+		{name: "stopped and left out", state: exited, wantWarn: true},
+		{name: "stopped and left out, with the label spelled True", state: exited, reviveLabel: "True", wantWarn: true},
+		{name: "stopped and left out, with the label spelled 1", state: exited, reviveLabel: "1", wantWarn: true},
+		{name: "stopped and left out, with the label off", state: exited, reviveLabel: "false"},
+		{name: "stopped and left out, with a label that is no boolean", state: exited, reviveLabel: "yes"},
+		{
+			name:        "stopped and left out, with the label off and the revive-stopped option on",
+			state:       exited,
+			reviveLabel: "false",
+			params:      updateParams.Params{ReviveStopped: true},
+		},
+		{name: "stopped, with the include-stopped label", state: exited, includeLabel: "true"},
+		{name: "stopped, with the include-stopped option", state: exited, params: updateParams.Params{IncludeStopped: true}},
+		{
+			name:         "stopped, with the option and the label off under label precedence",
+			state:        exited,
+			includeLabel: "false",
+			params:       updateParams.Params{IncludeStopped: true, LabelPrecedence: true},
+			wantWarn:     true,
+		},
+		{name: "running", state: running},
+		{
+			name:   "stopped, left out and outside the filter",
+			state:  exited,
+			params: updateParams.Params{Filter: func(filters.FilterableContainer) bool { return false }},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			containerLabels := map[string]string{labels.ReviveStopped: cmp.Or(tt.reviveLabel, "true")}
+			if tt.includeLabel != "" {
+				containerLabels[labels.IncludeStopped] = tt.includeLabel
+			}
+
+			// The session warns about a problem once per process. A fresh ID
+			// keeps an earlier run from hiding this warning.
+			labeled := modelfixture.Container(
+				containerfixture.WithID(containerfixture.RandomID()),
+				containerfixture.WithName("/init"),
+				containerfixture.WithContainerState(tt.state),
+				containerfixture.WithLabels(containerLabels),
+			)
+
+			client := mockUpdate.NewMockClient(t)
+			client.EXPECT().ListAllContainersWithLabel(mock.Anything, labels.ReviveStopped).
+				Return([]*container.Container{labeled}, nil)
+
+			report := func() []string {
+				log, buf := logcapture.NewJSON(zerolog.DebugLevel)
+
+				reportIgnoredReviveLabels(log, t.Context(), client, tt.params)
+
+				return logcapture.Messages(t, buf.String(), "warn")
+			}
+
+			if tt.wantWarn {
+				assert.Equal(t, []string{logging.IgnoredReviveStoppedLabel}, report())
+			} else {
+				assert.Empty(t, report())
+			}
+
+			assert.Empty(t, report(), "the label was warned about again")
+		})
+	}
+}
+
+// Test_reportIgnoredReviveLabels_failedListing verifies that the report
+// doesn't warn when the listing of the labeled containers fails.
+func Test_reportIgnoredReviveLabels_failedListing(t *testing.T) {
+	t.Parallel()
+
+	client := mockUpdate.NewMockClient(t)
+	client.EXPECT().ListAllContainersWithLabel(mock.Anything, labels.ReviveStopped).
+		Return(nil, errors.New("list failed")).Once()
+
+	log, buf := logcapture.NewJSON(zerolog.DebugLevel)
+
+	reportIgnoredReviveLabels(log, t.Context(), client, updateParams.Params{})
+
+	assert.Empty(t, logcapture.Messages(t, buf.String(), "warn"))
 }

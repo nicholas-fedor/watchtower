@@ -91,6 +91,7 @@ var legacyTemplateMessages = []string{
 	logging.InvalidPostCheckTimeout,
 	logging.InvalidScheduleLabel,
 	logging.IgnoredScheduleLabel,
+	logging.IgnoredReviveStoppedLabel,
 	logging.UpdatePanicked,
 	logging.UpdateFailed,
 	logging.UpdateCheckFailed,
@@ -360,6 +361,11 @@ func goldenEntryData(message string) map[string]any {
 			"container": "app",
 			"label":     "com.centurylinklabs.watchtower.schedule",
 			"value":     "0 0 4 * * *",
+		}
+	case logging.IgnoredReviveStoppedLabel:
+		return map[string]any{
+			"container": "init",
+			"label":     "com.centurylinklabs.watchtower.revive-stopped",
 		}
 	case logging.StartingAPIServer, logging.APIServerEnabled:
 		return map[string]any{"host": "0.0.0.0", "port": "8080", "tls": true}

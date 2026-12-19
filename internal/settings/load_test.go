@@ -992,7 +992,7 @@ func TestValidate(t *testing.T) {
 		{
 			name:  "revive-stopped without include-stopped warns",
 			cfg:   Config{Client: client.Client{ReviveStopped: true}},
-			warns: []string{"Revive-stopped has no effect without include-stopped"},
+			warns: []string{"Revive-stopped has no effect without include-stopped or a container's include-stopped label"},
 		},
 		{
 			name: "revive-stopped with include-stopped",

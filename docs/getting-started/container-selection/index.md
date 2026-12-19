@@ -51,6 +51,57 @@ Two configuration options extend this to include additional states:
 !!! Note "Podman compatibility"
     The `restarting` state is not available on Podman and is automatically excluded when Podman is detected.
 
+### Stopped Containers by Label
+
+The following labels apply the stopped-container options to one container.
+With the include-stopped configuration option off, Watchtower then updates no other stopped container:
+
+| Label                                            | Effect                                                                         |
+|--------------------------------------------------|--------------------------------------------------------------------------------|
+| `com.centurylinklabs.watchtower.include-stopped` | Watchtower checks and updates the container while it's `created` or `exited`   |
+| `com.centurylinklabs.watchtower.revive-stopped`  | Watchtower starts the container's replacement after it updates the container   |
+
+Each label combines with its configuration option as [Label Precedence](#label_precedence) describes.
+The configuration options are [Include Stopped Containers](../../configuration/container-selection/index.md#include_stopped_containers) and [Revive Stopped Containers](../../configuration/container-selection/index.md#revive_stopped_containers).
+
+The revive-stopped label needs the include-stopped label or configuration option.
+Without one of them, Watchtower never updates the stopped container, so it ignores the revive-stopped label.
+It logs a warning once for such a container when it monitors the container.
+
+Watchtower still recreates a stopped container without these labels when the container joins the network of a container it recreates or has a legacy link to one.
+Watchtower doesn't update or start the recreated container (see [Linked Containers](../../advanced-features/linked-containers/index.md)).
+
+### One-Shot Containers
+
+Some applications run a container that does its work and exits, such as one that migrates a database before the other services start.
+When that container shares its image with services that keep running, Watchtower updates the running services and leaves the exited container on the old image.
+The services then start on the new image without the step that prepares for it.
+
+Put both labels on the one-shot container.
+Watchtower then updates it in the same session as the other services and runs it again:
+
+```yaml
+services:
+  app:
+    image: IMAGE
+
+  migrate:
+    image: IMAGE
+    command: ["migrate"]
+    restart: on-failure
+    labels:
+      com.centurylinklabs.watchtower.include-stopped: "true"
+      com.centurylinklabs.watchtower.revive-stopped: "true"
+```
+
+Replace *`IMAGE`* with the image that the services share.
+
+Watchtower leaves the one-shot container stopped until its own image has an update.
+Watchtower doesn't wait for the container to finish before it starts the other services, so each service has to wait for that work on its own.
+A service's entrypoint can do that by waiting until no database migrations are pending.
+Checking that the database accepts connections isn't enough, because the database does so before the migration finishes.
+See [Linked Containers](../../advanced-features/linked-containers/index.md) for the order in which Watchtower starts the replacements.
+
 ## Enable/Disable Labels
 
 The `com.centurylinklabs.watchtower.enable` label controls whether Watchtower manages a container.
@@ -515,7 +566,7 @@ With [label precedence](../../configuration/container-selection/index.md#label_p
 | true                                                                                  | true            | false         | true              |
 | true                                                                                  | false           | true          | false             |
 
-This applies to the [`monitor-only`](../../configuration/update-behavior/index.md#monitor_only), [`no-pull`](../../configuration/update-behavior/index.md#disable_image_pulling), [`enable-changelog`](../../configuration/update-behavior/index.md#changelog_links), and [`cleanup`](../../configuration/update-behavior/index.md#cleanup_old_images) configuration options.
+This applies to the [`monitor-only`](../../configuration/update-behavior/index.md#monitor_only), [`no-pull`](../../configuration/update-behavior/index.md#disable_image_pulling), [`enable-changelog`](../../configuration/update-behavior/index.md#changelog_links), [`cleanup`](../../configuration/update-behavior/index.md#cleanup_old_images), [`include-stopped`](../../configuration/container-selection/index.md#include_stopped_containers), and [`revive-stopped`](../../configuration/container-selection/index.md#revive_stopped_containers) configuration options.
 
 ## Complete Configuration Reference
 
@@ -543,6 +594,8 @@ This applies to the [`monitor-only`](../../configuration/update-behavior/index.m
 | `com.centurylinklabs.watchtower.monitor-only`                                             | true / false                    | Monitor without updating                                                                                                   |
 | `com.centurylinklabs.watchtower.no-pull`                                                  | true / false                    | Skip image pulls                                                                                                           |
 | `com.centurylinklabs.watchtower.cleanup`                                                  | true / false                    | Remove the container's old image after an update                                                                           |
+| `com.centurylinklabs.watchtower.include-stopped`                                          | true / false                    | Check and update the container while it's created or exited                                                                |
+| `com.centurylinklabs.watchtower.revive-stopped`                                           | true / false                    | Start the container's replacement after an update of the stopped container                                                 |
 | `com.centurylinklabs.watchtower.update-on-container-start`                                | true / false                    | Set to false to skip the update when the container first starts                                                            |
 | `com.centurylinklabs.watchtower.schedule`                                                 | cron expression                 | Check this container on its own schedule (requires `--container-schedules`)                                                |
 | `com.centurylinklabs.watchtower.scope`                                                    | any string                      | Assign to a monitoring scope                                                                                               |

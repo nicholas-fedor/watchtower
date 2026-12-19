@@ -11,6 +11,10 @@ Environment Variable: WATCHTOWER_INCLUDE_STOPPED
              Default: false
 ```
 
+!!! Note
+    The `com.centurylinklabs.watchtower.include-stopped` label sets this option for one container.
+    See [Stopped Containers by Label](../../getting-started/container-selection/index.md#stopped_containers_by_label) and [Label Precedence](../../getting-started/container-selection/index.md#label_precedence).
+
 ## Revive Stopped Containers
 
 Restarts stopped containers after their images are updated.
@@ -23,9 +27,12 @@ Environment Variable: WATCHTOWER_REVIVE_STOPPED
 ```
 
 !!! Note
-    Requires the [include-stopped](#include_stopped_containers) configuration option. Without it, Watchtower updates no stopped containers, so this option has no effect. Watchtower logs a warning at startup when it is set alone.
+    Requires the [include-stopped](#include_stopped_containers) configuration option or a container's own include-stopped label. Without either, Watchtower updates no stopped containers, so this option has no effect. Watchtower logs a warning at startup when you set this option without the include-stopped configuration option.
 
     A stopped container whose own image is unchanged stays stopped, even when Watchtower recreates it because a container it depends on was updated.
+
+    The `com.centurylinklabs.watchtower.revive-stopped` label sets this option for one container.
+    See [Stopped Containers by Label](../../getting-started/container-selection/index.md#stopped_containers_by_label) and [Label Precedence](../../getting-started/container-selection/index.md#label_precedence).
 
 ## Include Restarting Containers
 

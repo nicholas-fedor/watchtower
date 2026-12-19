@@ -896,7 +896,7 @@ func TestRestartStaleContainer_replacement(t *testing.T) {
 //   - Watchtower removes a stopped container whose name belongs to a started
 //     replacement, or to one that never started when the update leaves it
 //     stopped: under the no-restart option, and for a container that was not
-//     running unless the revive-stopped option is on
+//     running unless the revive-stopped option or label applies to it
 //   - Watchtower leaves a running container, one whose name lookup fails and
 //     one whose name a container in another scope has in place
 //   - recovery never forces a removal, so a replacement that started after
@@ -908,6 +908,9 @@ func TestRestartStaleContainer_replacement(t *testing.T) {
 func TestRecoverReplaced(t *testing.T) {
 	t.Parallel()
 
+	// oldImage is the image the vpn container ran before the update.
+	const oldImage = "sha256:old"
+
 	listErr := errors.New("list failed")
 
 	// aside returns the vpn container under the temporary name of a container
@@ -916,6 +919,7 @@ func TestRecoverReplaced(t *testing.T) {
 		return modelfixture.Container(append([]containerfixture.Update{
 			containerfixture.WithName("/vpn-replaced-0123456789ab"),
 			containerfixture.WithID("0123456789abcdef"),
+			containerfixture.WithImageID(oldImage),
 			containerfixture.WithContainerState(state),
 		}, updates...)...)
 	}
@@ -931,11 +935,36 @@ func TestRecoverReplaced(t *testing.T) {
 	exited := dockerContainer.State{Status: dockerContainer.StateExited}
 	created := dockerContainer.State{Status: dockerContainer.StateCreated}
 
-	holder := func(state dockerContainer.State) *container.Container {
-		return modelfixture.Container(
+	// holder returns the container that has the vpn name, on the image an
+	// update of the vpn container pulled.
+	holder := func(state dockerContainer.State, updates ...containerfixture.Update) *container.Container {
+		return modelfixture.Container(append([]containerfixture.Update{
 			containerfixture.WithName("/vpn"),
 			containerfixture.WithID("holder-id"),
+			containerfixture.WithImageID("sha256:new"),
 			containerfixture.WithContainerState(state),
+		}, updates...)...)
+	}
+
+	// reboundHolder returns the unstarted replacement of a vpn container that
+	// Watchtower recreated because of another container, which keeps the
+	// image the vpn container ran.
+	reboundHolder := func() *container.Container {
+		return holder(created, containerfixture.WithImageID(oldImage))
+	}
+
+	// reviveLabel turns the container's revive-stopped label on.
+	reviveLabel := containerfixture.WithLabels(map[string]string{labels.ReviveStopped: "true"})
+
+	// takesNameBack expects recovery to remove the unstarted replacement that
+	// has the vpn name and to give the name back to the container.
+	takesNameBack := func(client *mockRestart.MockClient, c *container.Container) {
+		replacement := holder(created)
+
+		mock.InOrder(
+			client.EXPECT().ListContainersNamed(mock.Anything, container.NamePattern("vpn")).Return([]*container.Container{replacement}, nil).Once(),
+			client.EXPECT().RemoveStoppedContainer(mock.Anything, replacement).Return(nil).Once(),
+			client.EXPECT().RenameContainer(mock.Anything, c.ID(), "vpn").Return(nil).Once(),
 		)
 	}
 
@@ -1065,17 +1094,46 @@ func TestRecoverReplaced(t *testing.T) {
 			name:     "container stopped before the update takes its name back from an unstarted replacement under revive-stopped",
 			leftover: stoppedAside,
 			revive:   true,
-			expect: func(client *mockRestart.MockClient, c *container.Container) {
-				replacement := holder(created)
-
-				mock.InOrder(
-					client.EXPECT().ListContainersNamed(mock.Anything, container.NamePattern("vpn")).Return([]*container.Container{replacement}, nil).Once(),
-					client.EXPECT().RemoveStoppedContainer(mock.Anything, replacement).Return(nil).Once(),
-					client.EXPECT().RenameContainer(mock.Anything, c.ID(), "vpn").Return(nil).Once(),
-				)
+			expect:   takesNameBack,
+			want:     true,
+			wantLog:  logging.ReplacedNameRestored,
+		},
+		{
+			name: "container stopped before the update takes its name back from an unstarted replacement under the revive-stopped label",
+			leftover: func() *container.Container {
+				return aside(exited, containerfixture.WithName("/vpn-replaced-stopped-0123456789ab"), reviveLabel)
 			},
+			expect:  takesNameBack,
 			want:    true,
 			wantLog: logging.ReplacedNameRestored,
+		},
+		{
+			// Watchtower recreated the stopped container because of another
+			// container and left the replacement stopped, since revive-stopped
+			// applies to a container with an update of its own.
+			name:     "container stopped before the update is removed when its replacement on the same image took over under revive-stopped",
+			leftover: stoppedAside,
+			revive:   true,
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				mock.InOrder(
+					client.EXPECT().ListContainersNamed(mock.Anything, container.NamePattern("vpn")).
+						Return([]*container.Container{reboundHolder()}, nil).Once(),
+					client.EXPECT().RemoveStoppedContainer(mock.Anything, c).Return(nil).Once(),
+				)
+			},
+		},
+		{
+			name: "container stopped before the update is removed when its replacement on the same image took over under the revive-stopped label",
+			leftover: func() *container.Container {
+				return aside(exited, containerfixture.WithName("/vpn-replaced-stopped-0123456789ab"), reviveLabel)
+			},
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				mock.InOrder(
+					client.EXPECT().ListContainersNamed(mock.Anything, container.NamePattern("vpn")).
+						Return([]*container.Container{reboundHolder()}, nil).Once(),
+					client.EXPECT().RemoveStoppedContainer(mock.Anything, c).Return(nil).Once(),
+				)
+			},
 		},
 		{
 			// The old container doesn't start, so recovery doesn't run a

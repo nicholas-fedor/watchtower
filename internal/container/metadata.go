@@ -449,6 +449,38 @@ func (c *Container) IsCleanupEnabled(policy updateConfig.Policy) bool {
 	return c.getContainerOrGlobalBool(policy.Cleanup, labels.Cleanup, policy.LabelPrecedence)
 }
 
+// IsIncludedWhenStopped reports whether updates cover the container while it
+// is stopped.
+//
+// The include-stopped label and the include-stopped configuration option
+// decide it together, with label precedence applied.
+//
+// Parameters:
+//   - includeStopped: The include-stopped configuration option.
+//   - labelPrecedence: The label-take-precedence configuration option.
+//
+// Returns:
+//   - bool: True when updates cover the stopped container.
+func (c *Container) IsIncludedWhenStopped(includeStopped, labelPrecedence bool) bool {
+	return c.getContainerOrGlobalBool(includeStopped, labels.IncludeStopped, labelPrecedence)
+}
+
+// IsRevivedWhenStopped reports whether an update starts the container's
+// replacement although the container was stopped.
+//
+// The revive-stopped label and the revive-stopped configuration option decide
+// it together, with label precedence applied.
+//
+// Parameters:
+//   - reviveStopped: The revive-stopped configuration option.
+//   - labelPrecedence: The label-take-precedence configuration option.
+//
+// Returns:
+//   - bool: True when the replacement of the stopped container is started.
+func (c *Container) IsRevivedWhenStopped(reviveStopped, labelPrecedence bool) bool {
+	return c.getContainerOrGlobalBool(reviveStopped, labels.ReviveStopped, labelPrecedence)
+}
+
 // IsNoPull determines if image pulls should be skipped.
 //
 // It uses Policy.NoPull and label precedence.

@@ -22,6 +22,7 @@ import (
 	dockerClient "github.com/moby/moby/client"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	mockContainer "github.com/nicholas-fedor/watchtower/internal/container/mocks"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
@@ -257,6 +258,30 @@ func expectImagesInUse(api *mockContainer.MockAPIClient, imageIDs ...string) *mo
 
 	return api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).
 		Return(dockerClient.ContainerListResult{Items: items}, nil)
+}
+
+// expectLabeledStopped expects the list of stopped containers with an
+// include-stopped label that a listing makes while the include-stopped
+// configuration option is off. It answers each such list with the containers
+// passed to it.
+//
+// Parameters:
+//   - api: Mocked Docker API.
+//   - stopped: The created and exited containers that have the label.
+//
+// Returns:
+//   - *mockContainer.MockAPIClient_ContainerList_Call: The expectation, for a
+//     caller that makes it optional or changes its answer.
+func expectLabeledStopped(
+	api *mockContainer.MockAPIClient,
+	stopped ...dockerContainer.Summary,
+) *mockContainer.MockAPIClient_ContainerList_Call {
+	listOptions := dockerClient.ContainerListOptions{
+		Filters: statusFilters("created", "exited").Add("label", labels.IncludeStopped),
+	}
+
+	return api.EXPECT().ContainerList(mock.Anything, listOptions).
+		Return(dockerClient.ContainerListResult{Items: stopped}, nil)
 }
 
 // expectContainerFixtures expects one inspect of each container, of each
