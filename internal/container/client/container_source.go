@@ -278,21 +278,25 @@ func listSourceContainers(log *zerolog.Logger,
 	// Fetch containers with status filters always applied based on ClientOptions.
 	images := newImageLookup(imagesInUse)
 
-	hostContainers, err := inspectListedContainers(clog, ctx, api, dockerClient.ContainerListOptions{Filters: filterArgs}, filter, images)
+	summaries, found, err := listSummaries(clog, ctx, api, dockerClient.ContainerListOptions{Filters: filterArgs})
 	if err != nil {
 		return nil, err
 	}
 
-	// A stopped container's own label can include it.
-	if !opts.IncludeStopped {
-		listOptions := dockerClient.ContainerListOptions{Filters: labeledStoppedFilterArgs()}
-
-		stopped, err := inspectListedContainers(clog, ctx, api, listOptions, filter, images)
+	// A stopped container's own label can include it. A daemon that answers
+	// the first list with not found is not asked again.
+	if found && !opts.IncludeStopped {
+		stopped, err := listLabeledStopped(ctx, api)
 		if err != nil {
 			return nil, err
 		}
 
-		hostContainers = append(hostContainers, stopped...)
+		summaries = append(summaries, stopped...)
+	}
+
+	hostContainers, err := inspectSummaries(clog, ctx, api, summaries, filter, images)
+	if err != nil {
+		return nil, err
 	}
 
 	hostContainers = includedContainers(hostContainers, opts)
@@ -375,6 +379,86 @@ func includedContainers(listed []*container.Container, opts ClientOptions) []*co
 	})
 }
 
+// listLabeledStopped lists the stopped containers that have the
+// include-stopped label, whatever its value.
+//
+// Parameters:
+//   - ctx: Context for cancellation and timeout control.
+//   - api: Docker API client.
+//
+// Returns:
+//   - []dockerContainer.Summary: The created and exited containers with the
+//     label.
+//   - error: Non-nil if listing fails, including a not-found answer.
+func listLabeledStopped(ctx context.Context, api dockerClient.APIClient) ([]dockerContainer.Summary, error) {
+	filterArgs := make(dockerClient.Filters).Add("label", labels.IncludeStopped)
+
+	for _, state := range container.StoppedStates() {
+		filterArgs.Add("status", string(state))
+	}
+
+	// An update without these containers would recreate the others and skip
+	// the ones their labels include, so no failure counts as an empty list.
+	listed, err := api.ContainerList(ctx, dockerClient.ContainerListOptions{Filters: filterArgs})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errListContainersFailed, err)
+	}
+
+	return listed.Items, nil
+}
+
+// listSummaries lists the containers that match the given list options.
+//
+// Parameters:
+//   - log: Logger for list diagnostics.
+//   - ctx: Context for cancellation and timeout control.
+//   - api: Docker API client.
+//   - listOptions: Docker list options, such as the states and labels to list.
+//
+// Returns:
+//   - []dockerContainer.Summary: The listed containers.
+//   - bool: False if the daemon answered the list itself with a 404, which
+//     counts as no containers.
+//   - error: Non-nil if listing fails for another reason.
+func listSummaries(log *zerolog.Logger,
+	ctx context.Context,
+	api dockerClient.APIClient,
+	listOptions dockerClient.ContainerListOptions,
+) ([]dockerContainer.Summary, bool, error) {
+	containers, err := api.ContainerList(ctx, listOptions)
+	if err != nil {
+		// Log detailed error information for debugging
+		log.Debug().
+			Err(err).
+			Str("error_type", fmt.Sprintf("%T", err)).
+			Str("endpoint", "/containers/json").
+			Str("api_version", strings.Trim(api.ClientVersion(), "\"")).
+			Str("docker_host", api.DaemonHost()).
+			Str("list_options", fmt.Sprintf("%+v", listOptions)).
+			Msg("ContainerList API call failed")
+
+		// Check for 404 responses and return an empty container list instead of failing.
+		if cerrdefs.IsNotFound(err) {
+			log.Warn().
+				Err(err).
+				Str("endpoint", "/containers/json").
+				Str("api_version", strings.Trim(api.ClientVersion(), "\"")).
+				Str("docker_host", api.DaemonHost()).
+				Msg("Docker API returned 404 for container list. Treating as empty list")
+
+			return nil, false, nil
+		}
+
+		log.Debug().
+			Err(err).
+			Msg("Failed to list containers")
+
+		return nil, false, fmt.Errorf("%w: %w", errListContainersFailed, err)
+	}
+
+	return containers.Items, true, nil
+}
+
 // inspectListedContainers lists containers with the given list options and
 // inspects each one.
 //
@@ -397,38 +481,12 @@ func inspectListedContainers(log *zerolog.Logger,
 	filter filters.Filter,
 	images *imageLookup,
 ) ([]*container.Container, error) {
-	containers, err := api.ContainerList(ctx, listOptions)
+	summaries, _, err := listSummaries(log, ctx, api, listOptions)
 	if err != nil {
-		// Log detailed error information for debugging
-		log.Debug().
-			Err(err).
-			Str("error_type", fmt.Sprintf("%T", err)).
-			Str("endpoint", "/containers/json").
-			Str("api_version", strings.Trim(api.ClientVersion(), "\"")).
-			Str("docker_host", api.DaemonHost()).
-			Str("list_options", fmt.Sprintf("%+v", listOptions)).
-			Msg("ContainerList API call failed")
-
-		// Check for 404 responses and return an empty container list instead of failing.
-		if cerrdefs.IsNotFound(err) {
-			log.Warn().
-				Err(err).
-				Str("endpoint", "/containers/json").
-				Str("api_version", strings.Trim(api.ClientVersion(), "\"")).
-				Str("docker_host", api.DaemonHost()).
-				Msg("Docker API returned 404 for container list. Treating as empty list")
-
-			return []*container.Container{}, nil
-		}
-
-		log.Debug().
-			Err(err).
-			Msg("Failed to list containers")
-
-		return nil, fmt.Errorf("%w: %w", errListContainersFailed, err)
+		return nil, err
 	}
 
-	return inspectSummaries(log, ctx, api, containers.Items, filter, images)
+	return inspectSummaries(log, ctx, api, summaries, filter, images)
 }
 
 // inspectSummaries inspects each listed container that the daemon is neither
@@ -1257,22 +1315,6 @@ func buildListFilterArgs(opts ClientOptions, isPodman bool) dockerClient.Filters
 
 	for _, status := range statuses {
 		filterArgs.Add("status", status)
-	}
-
-	return filterArgs
-}
-
-// labeledStoppedFilterArgs builds the filter arguments for the stopped
-// containers that have the include-stopped label, whatever its value.
-//
-// Returns:
-//   - dockerClient.Filters: Arguments that select the created and exited
-//     containers with the label.
-func labeledStoppedFilterArgs() dockerClient.Filters {
-	filterArgs := make(dockerClient.Filters).Add("label", labels.IncludeStopped)
-
-	for _, state := range container.StoppedStates() {
-		filterArgs.Add("status", string(state))
 	}
 
 	return filterArgs

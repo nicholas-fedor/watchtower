@@ -651,13 +651,13 @@ func (c *Client) ListContainersWithLabel(
 	summaries := listed.Items
 
 	if !c.IncludeStopped {
-		stopped, err := c.api.ContainerList(ctx, dockerClient.ContainerListOptions{Filters: labeledStoppedFilterArgs()})
+		stopped, err := listLabeledStopped(ctx, c.api)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", errListContainersFailed, err)
+			return nil, err
 		}
 
 		// The daemon selected these containers by the include-stopped label.
-		for _, summary := range stopped.Items {
+		for _, summary := range stopped {
 			if _, labeled := summary.Labels[label]; labeled {
 				summaries = append(summaries, summary)
 			}

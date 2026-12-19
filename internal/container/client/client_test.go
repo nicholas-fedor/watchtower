@@ -1268,7 +1268,6 @@ func TestClient(t *testing.T) {
 
 			api := newDockerAPI(t)
 			expectImagesInUse(api)
-			expectLabeledStopped(api)
 			api.EXPECT().ContainerList(mock.Anything, mock.Anything).
 				Return(dockerClient.ContainerListResult{}, notFoundError("page not found")).Once()
 
@@ -1340,6 +1339,7 @@ func TestClient(t *testing.T) {
 			t.Parallel()
 
 			api := newDockerAPI(t)
+			expectLabeledStopped(api).Once()
 			api.EXPECT().ContainerList(mock.Anything, mock.Anything).
 				Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
 					{ID: "container1", Names: []string{"/test1"}},
@@ -2510,6 +2510,13 @@ func TestClientThroughDockerSDK(t *testing.T) {
 				httpstub.VerifyQuery(t, `filters={"status":{"running":true}}`),
 				httpstub.RespondWithJSONEncoded(t, http.StatusOK, running, nil),
 			),
+			// No stopped container has the include-stopped label.
+			httpstub.CombineHandlers(
+				httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v1.47/containers/json")),
+				httpstub.VerifyQuery(t,
+					`filters={"label":{"com.centurylinklabs.watchtower.include-stopped":true},"status":{"created":true,"exited":true}}`),
+				httpstub.RespondWithJSONEncoded(t, http.StatusOK, []dockerContainer.Summary{}, nil),
+			),
 			httpstub.CombineHandlers(
 				httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v1.47/containers/"+string(fixtureWatchtower.id)+"/json")),
 				respondWithFixture(t, "container_watchtower.json"),
@@ -2525,13 +2532,6 @@ func TestClientThroughDockerSDK(t *testing.T) {
 			httpstub.CombineHandlers(
 				httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v1.47/images/"+string(fixtureRunning.image.id)+"/json")),
 				respondWithFixture(t, "image_running.json"),
-			),
-			// No stopped container has the include-stopped label.
-			httpstub.CombineHandlers(
-				httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v1.47/containers/json")),
-				httpstub.VerifyQuery(t,
-					`filters={"label":{"com.centurylinklabs.watchtower.include-stopped":true},"status":{"created":true,"exited":true}}`),
-				httpstub.RespondWithJSONEncoded(t, http.StatusOK, []dockerContainer.Summary{}, nil),
 			),
 			httpstub.CombineHandlers(
 				httpstub.VerifyRequest(t, http.MethodGet, httpstub.Path("/v1.47/containers/json")),
