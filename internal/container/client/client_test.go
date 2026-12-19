@@ -1902,6 +1902,34 @@ func TestListLabeledContainers(t *testing.T) {
 	assert.Equal(t, fixtureStopped.id, labeled[1].ID())
 }
 
+// TestClient_ListAllContainersWithLabel verifies that the listing asks Docker
+// for the containers that have the label, whatever its value, in every state
+// and inspects them, apart from containers the daemon is removing or left
+// dead.
+func TestClient_ListAllContainersWithLabel(t *testing.T) {
+	t.Parallel()
+
+	api := newDockerAPI(t)
+	api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{
+		All:     true,
+		Filters: dockerClient.Filters{"label": {labels.ReviveStopped: true}},
+	}).Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
+		{ID: string(fixtureRunning.id), State: dockerContainer.StateRunning},
+		{ID: string(fixtureStopped.id), State: dockerContainer.StateExited},
+		{ID: "removing", State: dockerContainer.StateRemoving},
+		{ID: "dead", State: dockerContainer.StateDead},
+	}}, nil).Once()
+	expectContainerFixtures(t, api, fixtureRunning, fixtureStopped)
+
+	client := &Client{log: newTestLogger(t), api: api}
+
+	labeled, err := client.ListAllContainersWithLabel(t.Context(), labels.ReviveStopped)
+	require.NoError(t, err)
+	require.Len(t, labeled, 2)
+	assert.Equal(t, fixtureRunning.id, labeled[0].ID())
+	assert.Equal(t, fixtureStopped.id, labeled[1].ID())
+}
+
 // TestListDependents verifies which containers the listing returns as
 // dependents: those that join another container's network namespace and
 // those with a legacy link to another container.

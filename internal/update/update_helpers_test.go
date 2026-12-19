@@ -90,7 +90,7 @@ func newMockClient(t *testing.T) *mockUpdate.MockClient {
 	client.EXPECT().DiscardCopyFiles(mock.Anything).Maybe()
 	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
 	client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil).Maybe()
-	client.EXPECT().ListLabeledContainers(mock.Anything, labels.ReviveStopped).Return(nil, nil).Maybe()
+	client.EXPECT().ListAllContainersWithLabel(mock.Anything, labels.ReviveStopped).Return(nil, nil).Maybe()
 
 	return client
 }

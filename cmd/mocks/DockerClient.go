@@ -889,6 +889,74 @@ func (_c *MockDockerClient_IsContainerStale_Call) RunAndReturn(run func(ctx cont
 	return _c
 }
 
+// ListAllContainersWithLabel provides a mock function for the type MockDockerClient
+func (_mock *MockDockerClient) ListAllContainersWithLabel(ctx context.Context, label string) ([]*container.Container, error) {
+	ret := _mock.Called(ctx, label)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListAllContainersWithLabel")
+	}
+
+	var r0 []*container.Container
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) ([]*container.Container, error)); ok {
+		return returnFunc(ctx, label)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) []*container.Container); ok {
+		r0 = returnFunc(ctx, label)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*container.Container)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, label)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockDockerClient_ListAllContainersWithLabel_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListAllContainersWithLabel'
+type MockDockerClient_ListAllContainersWithLabel_Call struct {
+	*mock.Call
+}
+
+// ListAllContainersWithLabel is a helper method to define mock.On call
+//   - ctx context.Context
+//   - label string
+func (_e *MockDockerClient_Expecter) ListAllContainersWithLabel(ctx any, label any) *MockDockerClient_ListAllContainersWithLabel_Call {
+	return &MockDockerClient_ListAllContainersWithLabel_Call{Call: _e.mock.On("ListAllContainersWithLabel", ctx, label)}
+}
+
+func (_c *MockDockerClient_ListAllContainersWithLabel_Call) Run(run func(ctx context.Context, label string)) *MockDockerClient_ListAllContainersWithLabel_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockDockerClient_ListAllContainersWithLabel_Call) Return(containers []*container.Container, err error) *MockDockerClient_ListAllContainersWithLabel_Call {
+	_c.Call.Return(containers, err)
+	return _c
+}
+
+func (_c *MockDockerClient_ListAllContainersWithLabel_Call) RunAndReturn(run func(ctx context.Context, label string) ([]*container.Container, error)) *MockDockerClient_ListAllContainersWithLabel_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListContainerIDs provides a mock function for the type MockDockerClient
 func (_mock *MockDockerClient) ListContainerIDs(ctx context.Context) ([]container.ContainerID, error) {
 	ret := _mock.Called(ctx)

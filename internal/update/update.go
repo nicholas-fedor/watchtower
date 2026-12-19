@@ -64,6 +64,9 @@ type Client interface {
 	GetImageAnnotations(ctx context.Context, imageRef string) oci.Annotations
 	// GetImageDiskUsage returns the daemon's image storage usage.
 	GetImageDiskUsage(ctx context.Context) (containerClient.ImageDiskUsage, error)
+	// ListAllContainersWithLabel returns the containers that have the label,
+	// whatever its value, in every state but removing and dead.
+	ListAllContainersWithLabel(ctx context.Context, label string) ([]*container.Container, error)
 	// ListDependents returns the containers that join another container's
 	// network namespace or have a legacy link to another container, apart
 	// from those the caller listed.
@@ -418,7 +421,8 @@ func reportIgnoredSchedules(log *zerolog.Logger, config updateParams.Params, mon
 }
 
 // reportIgnoredReviveLabels warns about each stopped container whose
-// revive-stopped label has no effect because updates leave the container out.
+// revive-stopped label is true and has no effect because updates leave the
+// container out.
 // It warns about a container once and logs it at debug after that.
 //
 // A container is left out while it is stopped unless the include-stopped
@@ -432,17 +436,23 @@ func reportIgnoredSchedules(log *zerolog.Logger, config updateParams.Params, mon
 //   - client: Container client for the labeled containers.
 //   - config: Session parameters.
 func reportIgnoredReviveLabels(log *zerolog.Logger, ctx context.Context, client Client, config updateParams.Params) {
-	revived, err := client.ListLabeledContainers(ctx, labels.ReviveStopped)
+	labeled, err := client.ListAllContainersWithLabel(ctx, labels.ReviveStopped)
 	if err != nil {
 		log.Debug().Err(err).Msg("Failed to list the containers with a revive-stopped label")
 
 		return
 	}
 
-	for _, c := range revived {
+	for _, c := range labeled {
 		if !c.IsStopped() ||
-			c.IsIncludedWhenStopped(config.IncludeStopped, config.LabelPrecedence) ||
-			(config.Filter != nil && !config.Filter(c)) {
+			(config.Filter != nil && !config.Filter(c)) ||
+			c.IsIncludedWhenStopped(config.IncludeStopped, config.LabelPrecedence) {
+			continue
+		}
+
+		// Only a true label is ignored. Passing the revive-stopped option as
+		// off leaves the label's own value.
+		if !c.IsRevivedWhenStopped(false, config.LabelPrecedence) {
 			continue
 		}
 

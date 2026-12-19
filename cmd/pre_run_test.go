@@ -414,7 +414,7 @@ func TestPreRun_loadsSettingsOnce(t *testing.T) {
 	mockClient.EXPECT().GetVersion().Return("1.47")
 	mockClient.EXPECT().ListContainers(mock.Anything, withFilter).Return(nil, nil)
 	mockClient.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil)
-	mockClient.EXPECT().ListLabeledContainers(mock.Anything, reviveStoppedLabelKey).Return(nil, nil)
+	mockClient.EXPECT().ListAllContainersWithLabel(mock.Anything, reviveStoppedLabelKey).Return(nil, nil)
 
 	proc := newPreRunProcess(t, mockClient, selfDetection{})
 
@@ -447,7 +447,7 @@ func TestPreRun_scopeLabel(t *testing.T) {
 	mockClient.EXPECT().GetVersion().Return("1.47").Maybe()
 	mockClient.EXPECT().ListContainers(mock.Anything, withFilter).Return(nil, nil).Maybe()
 	mockClient.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil).Maybe()
-	mockClient.EXPECT().ListLabeledContainers(mock.Anything, reviveStoppedLabelKey).Return(nil, nil).Maybe()
+	mockClient.EXPECT().ListAllContainersWithLabel(mock.Anything, reviveStoppedLabelKey).Return(nil, nil).Maybe()
 	mockClient.EXPECT().ListLabeledContainers(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
 	mockClient.EXPECT().SetRestartPolicy(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 

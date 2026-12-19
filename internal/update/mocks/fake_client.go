@@ -223,6 +223,24 @@ func (client FakeClient) ListLabeledContainers(ctx context.Context, label string
 	return labeled, nil
 }
 
+// ListAllContainersWithLabel returns the containers in TestData that have the
+// label, whatever its value.
+func (client FakeClient) ListAllContainersWithLabel(ctx context.Context, label string) ([]*container.Container, error) {
+	if err := client.checkContextCancellation(ctx); err != nil {
+		return nil, err
+	}
+
+	var labeled []*container.Container
+
+	for _, c := range client.TestData.Containers {
+		if _, ok := c.GetLabel(label); ok {
+			labeled = append(labeled, c)
+		}
+	}
+
+	return labeled, nil
+}
+
 // ListContainersNamed simulates listing the containers whose name matches a
 // pattern. It lists none, since the fake leaves no container under a
 // temporary name.

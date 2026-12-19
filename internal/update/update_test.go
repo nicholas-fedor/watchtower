@@ -1,6 +1,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -161,7 +162,7 @@ func TestUpdate_RecoversContainersLeftRenamed(t *testing.T) {
 
 	client := mockUpdate.NewMockClient(t)
 	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
-	client.EXPECT().ListLabeledContainers(mock.Anything, labels.ReviveStopped).Return(nil, nil).Maybe()
+	client.EXPECT().ListAllContainersWithLabel(mock.Anything, labels.ReviveStopped).Return(nil, nil).Maybe()
 	mock.InOrder(
 		client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{renamed}, nil).Once(),
 		client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).
@@ -207,7 +208,7 @@ func TestUpdate_LeavesContainersUnderTemporaryName(t *testing.T) {
 
 	client := mockUpdate.NewMockClient(t)
 	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
-	client.EXPECT().ListLabeledContainers(mock.Anything, labels.ReviveStopped).Return(nil, nil).Maybe()
+	client.EXPECT().ListAllContainersWithLabel(mock.Anything, labels.ReviveStopped).Return(nil, nil).Maybe()
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{renamed}, nil).Once()
 	client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).
 		Return([]*container.Container{renamed}, nil).Once()
@@ -1124,9 +1125,9 @@ func TestUpdate_warnsOnIgnoredScheduleLabel(t *testing.T) {
 
 // Test_reportIgnoredReviveLabels verifies which containers a session reports
 // for a revive-stopped label that has no effect. It warns once about a
-// stopped container that has the label, that the filter selects and that
-// neither the include-stopped option nor the container's own label includes.
-// Later sessions log it at debug.
+// stopped container whose label is true in any accepted spelling, that the
+// filter selects and that neither the include-stopped option nor the
+// container's own label includes. Later sessions log it at debug.
 func Test_reportIgnoredReviveLabels(t *testing.T) {
 	t.Parallel()
 
@@ -1137,12 +1138,24 @@ func Test_reportIgnoredReviveLabels(t *testing.T) {
 		name string
 		// state is the state of the container with the revive-stopped label.
 		state dockerContainer.State
+		// reviveLabel is the container's revive-stopped label, "" for "true".
+		reviveLabel string
 		// includeLabel is the container's include-stopped label, "" for none.
 		includeLabel string
 		params       updateParams.Params
 		wantWarn     bool
 	}{
 		{name: "stopped and left out", state: exited, wantWarn: true},
+		{name: "stopped and left out, with the label spelled True", state: exited, reviveLabel: "True", wantWarn: true},
+		{name: "stopped and left out, with the label spelled 1", state: exited, reviveLabel: "1", wantWarn: true},
+		{name: "stopped and left out, with the label off", state: exited, reviveLabel: "false"},
+		{name: "stopped and left out, with a label that is no boolean", state: exited, reviveLabel: "yes"},
+		{
+			name:        "stopped and left out, with the label off and the revive-stopped option on",
+			state:       exited,
+			reviveLabel: "false",
+			params:      updateParams.Params{ReviveStopped: true},
+		},
 		{name: "stopped, with the include-stopped label", state: exited, includeLabel: "true"},
 		{name: "stopped, with the include-stopped option", state: exited, params: updateParams.Params{IncludeStopped: true}},
 		{
@@ -1164,7 +1177,7 @@ func Test_reportIgnoredReviveLabels(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			containerLabels := map[string]string{labels.ReviveStopped: "true"}
+			containerLabels := map[string]string{labels.ReviveStopped: cmp.Or(tt.reviveLabel, "true")}
 			if tt.includeLabel != "" {
 				containerLabels[labels.IncludeStopped] = tt.includeLabel
 			}
@@ -1179,7 +1192,7 @@ func Test_reportIgnoredReviveLabels(t *testing.T) {
 			)
 
 			client := mockUpdate.NewMockClient(t)
-			client.EXPECT().ListLabeledContainers(mock.Anything, labels.ReviveStopped).
+			client.EXPECT().ListAllContainersWithLabel(mock.Anything, labels.ReviveStopped).
 				Return([]*container.Container{labeled}, nil)
 
 			report := func() []string {
@@ -1207,7 +1220,7 @@ func Test_reportIgnoredReviveLabels_failedListing(t *testing.T) {
 	t.Parallel()
 
 	client := mockUpdate.NewMockClient(t)
-	client.EXPECT().ListLabeledContainers(mock.Anything, labels.ReviveStopped).
+	client.EXPECT().ListAllContainersWithLabel(mock.Anything, labels.ReviveStopped).
 		Return(nil, errors.New("list failed")).Once()
 
 	log, buf := logcapture.NewJSON(zerolog.DebugLevel)

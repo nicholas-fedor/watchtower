@@ -593,6 +593,29 @@ func (c *Client) ListLabeledContainers(ctx context.Context, label string) ([]*co
 	return inspectListedContainers(c.logger(), ctx, c.api, listOptions, nil, newImageLookup(&c.imagesInUse))
 }
 
+// ListAllContainersWithLabel returns the containers that have a label,
+// whatever its value, in any state except one the daemon is removing or
+// failed to remove.
+//
+// The include-stopped and include-restarting configuration options do not
+// apply, so the listing holds the containers that updates leave out.
+//
+// Parameters:
+//   - ctx: Context for cancellation and timeout control.
+//   - label: Key of the label.
+//
+// Returns:
+//   - []*container.Container: The containers with the label.
+//   - error: Non-nil if listing fails, nil on success.
+func (c *Client) ListAllContainersWithLabel(ctx context.Context, label string) ([]*container.Container, error) {
+	listOptions := dockerClient.ContainerListOptions{
+		All:     true,
+		Filters: make(dockerClient.Filters).Add("label", label),
+	}
+
+	return inspectListedContainers(c.logger(), ctx, c.api, listOptions, nil, newImageLookup(&c.imagesInUse))
+}
+
 // ListContainersWithLabel returns the containers of an update's listing that
 // have a label and pass the filter.
 //
