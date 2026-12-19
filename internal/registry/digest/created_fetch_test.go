@@ -425,7 +425,7 @@ func TestFetchImageCreationTime_Failures(t *testing.T) {
 				fakeManifestTagPath: respondWith(http.StatusOK, "application/vnd.docker.distribution.manifest.v2+json",
 					strings.Repeat(" ", maxManifestSize+1)),
 			},
-			wantErr: errManifestTooLarge,
+			wantErr: errResponseTooLarge,
 		},
 		{
 			name:  "no manifest for the platform",

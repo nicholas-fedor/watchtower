@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -16,6 +17,7 @@ import (
 	dockerClient "github.com/moby/moby/client"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/image/trust"
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/registry"
@@ -130,6 +132,9 @@ type Client struct {
 	// digest checks and image age requests. It is nil for a client that makes
 	// no registry requests.
 	session *auth.Session
+	// signatures is the image signature policy that new images are checked
+	// against, or nil without one.
+	signatures *trust.Policy
 }
 
 // PullError reports that the container engine could not pull an image.
@@ -181,6 +186,8 @@ func (e *PullError) Unwrap() error { return e.Err }
 //   - log: Logger for debug output.
 //   - session: Registry session for the client's registry requests, or nil
 //     for a client that makes none.
+//   - signatures: Image signature policy for the client's staleness checks,
+//     or nil without one.
 //
 // Returns:
 //   - Client: Initialized client for image operations.
@@ -188,12 +195,14 @@ func NewClient(
 	api dockerClient.APIClient,
 	log *zerolog.Logger,
 	session *auth.Session,
+	signatures *trust.Policy,
 ) Client {
 	return Client{
 		api:        api,
 		log:        log,
 		daemonInfo: sharedDaemonInfoCache,
 		session:    session,
+		signatures: signatures,
 	}
 }
 
@@ -206,12 +215,13 @@ func NewClient(
 // the result with the running image. An image the engine cannot find is
 // current, unless the registry denied the digest check access to it.
 // When a cooldown holds the update back, it returns false with a
-// [CooldownError].
+// [CooldownError]. When the image signature policy blocks it, it returns
+// false with a [SignatureError].
 //
 // Parameters:
 //   - ctx: Context for operation control.
 //   - sourceContainer: Container to check.
-//   - policy: Update policy for the no-pull and cooldown checks.
+//   - policy: Update policy for the no-pull, cooldown and signature checks.
 //   - warnOnHeadFailed: Strategy for logging warnings on HEAD request failures.
 //
 // Returns:
@@ -232,7 +242,7 @@ func (c Client) IsContainerStale(
 	clog := &clogVal
 
 	if reason := c.localCheckReason(ctx, sourceContainer, policy); reason != "" {
-		return c.checkLocalImageStaleness(ctx, sourceContainer, reason, clog)
+		return c.verifiedLocalStaleness(ctx, sourceContainer, policy, reason, clog)
 	}
 
 	// Pinned digests cannot receive tag-based updates.
@@ -260,7 +270,7 @@ func (c Client) IsContainerStale(
 
 	switch {
 	case errors.Is(digestErr, digest.ErrLocalOnlyImage):
-		return c.checkLocalImageStaleness(ctx, sourceContainer, localOnlyReason, clog)
+		return c.verifiedLocalStaleness(ctx, sourceContainer, policy, localOnlyReason, clog)
 	case ratelimit.Is(digestErr):
 		clog.Debug().
 			Err(digestErr).
@@ -293,7 +303,7 @@ func (c Client) IsContainerStale(
 			Msg("Digest mismatch, proceeding with pull")
 	}
 
-	stale, latestID, latestDigest, err := c.pullLatestImage(ctx, sourceContainer, opts, policy, clog)
+	stale, latestID, latestDigest, err := c.pullLatestImage(ctx, sourceContainer, opts, policy, remoteDigest, clog)
 
 	// Moby reports a denied pull as not found, so a not-found pull fails the
 	// check when the registry also denied the digest check access. Otherwise
@@ -317,7 +327,8 @@ func (c Client) IsContainerStale(
 // When no-pull applies or the daemon built the image without pushing or
 // pulling it, it inspects the local Docker cache only. Otherwise it compares
 // the container's local digests against the registry (HEAD with GET fallback).
-// Cooldown is not applied. It remains an apply-time gate for updates.
+// Neither the cooldown nor the image signature policy is applied. Both are
+// checked when an update is applied.
 //
 // Parameters:
 //   - ctx: Context for operation control.
@@ -725,24 +736,32 @@ func (c Client) logger() *zerolog.Logger {
 // pulled image differs from the running one.
 //
 // When a cooldown defers the pull, it returns false with a [CooldownError].
+// When the image signature policy does not accept the registry's image, it
+// returns false with a [SignatureError] before any layer is pulled. The
+// pulled image is checked instead when the registry's digest is unknown, and
+// also when it is another image than the verified one, since a tag can move
+// between the check and the pull.
 //
 // Parameters:
 //   - ctx: Context for operation control.
 //   - sourceContainer: Container whose image to pull.
 //   - opts: Pull options with the registry credentials.
-//   - policy: Update policy for the cooldown check.
+//   - policy: Update policy for the cooldown and signature checks.
+//   - remoteDigest: The registry's digest for the tag, or empty when unknown.
 //   - clog: Logger with the container's fields.
 //
 // Returns:
 //   - bool: True if the pulled image differs from the running one.
 //   - container.ImageID: Latest image ID (or current if not pulled).
 //   - string: Latest registry manifest digest (empty if unavailable).
-//   - error: Non-nil if the pull or inspection fails or cooldown defers it.
+//   - error: Non-nil if the pull or inspection fails, or if the cooldown or
+//     the signature policy blocks the update.
 func (c Client) pullLatestImage(
 	ctx context.Context,
 	sourceContainer *container.Container,
 	opts dockerClient.ImagePullOptions,
 	policy updateConfig.Policy,
+	remoteDigest string,
 	clog *zerolog.Logger,
 ) (bool, container.ImageID, string, error) {
 	// Check the cooldown first, so Watchtower doesn't download any layer of
@@ -763,12 +782,135 @@ func (c Client) pullLatestImage(
 		return false, sourceContainer.ImageID(), "", err
 	}
 
+	// The signature check follows the cooldown, which also covers the moment
+	// between an image's push and its signing. It comes before the pull, so
+	// that no layer of an image the policy does not accept is downloaded.
+	// Without the registry's digest there is nothing to verify yet.
+	if remoteDigest != "" {
+		err = c.verifySignature(ctx, sourceContainer, policy, []string{remoteDigest}, clog)
+		if err != nil {
+			return false, sourceContainer.ImageID(), "", err
+		}
+	}
+
 	err = c.performImagePull(ctx, sourceContainer.ImageName(), opts)
 	if err != nil {
 		return false, sourceContainer.ImageID(), "", err
 	}
 
-	return c.HasNewImage(ctx, sourceContainer)
+	stale, latestID, latestDigest, err := c.HasNewImage(ctx, sourceContainer)
+	if err != nil || !stale {
+		return stale, latestID, latestDigest, err
+	}
+
+	if remoteDigest != "" && latestDigest == remoteDigest {
+		return stale, latestID, latestDigest, nil
+	}
+
+	digests := c.localDigests(ctx, latestID, latestDigest)
+	if remoteDigest != "" && slices.Contains(digests, remoteDigest) {
+		return stale, latestID, latestDigest, nil
+	}
+
+	// The pulled image is not the verified one. The registry's digest was
+	// unknown, or the tag moved after the check.
+	err = c.verifySignature(ctx, sourceContainer, policy, digests, clog)
+	if err != nil {
+		return false, sourceContainer.ImageID(), "", err
+	}
+
+	return stale, latestID, latestDigest, nil
+}
+
+// localDigests returns the registry digests of an image in the local store.
+//
+// An image can have several digests, as it does after its tag was pushed
+// again with another manifest for the same content.
+//
+// Parameters:
+//   - ctx: Context for operation control.
+//   - imageID: ID of the image to inspect.
+//   - reported: The digest the client reports for the image, or empty
+//     without one.
+//
+// Returns:
+//   - []string: The reported digest, followed by the image's other digests.
+//     It is the reported digest alone for a client without a signature
+//     policy and for an image that cannot be inspected.
+func (c Client) localDigests(ctx context.Context, imageID container.ImageID, reported string) []string {
+	// Only a signature check reads the other digests.
+	if c.signatures == nil {
+		return []string{reported}
+	}
+
+	// The image is inspected by its ID, since its tag can name another image
+	// by now.
+	info, err := c.api.ImageInspect(ctx, string(imageID))
+	if err != nil {
+		return []string{reported}
+	}
+
+	return digestsOf(info.RepoDigests, reported)
+}
+
+// digestsOf returns the digests of an image's repo digests without
+// duplicates, with one digest first.
+//
+// Parameters:
+//   - repoDigests: Repo digests, each a repository name and a digest with
+//     an "@" between them.
+//   - first: The digest to put first, which the repo digests need not hold.
+//
+// Returns:
+//   - []string: The first digest, followed by every other one in order.
+func digestsOf(repoDigests []string, first string) []string {
+	digests := []string{first}
+
+	for _, repoDigest := range repoDigests {
+		_, imageDigest, found := strings.Cut(repoDigest, "@")
+		if found && imageDigest != "" && !slices.Contains(digests, imageDigest) {
+			digests = append(digests, imageDigest)
+		}
+	}
+
+	return digests
+}
+
+// verifiedLocalStaleness reports whether the image the container's tag points
+// to in the local store differs from the running one, and checks a differing
+// image against the image signature policy.
+//
+// Parameters:
+//   - ctx: Context for operation control.
+//   - sourceContainer: Container to check.
+//   - policy: Update policy for the signature check.
+//   - reason: Why only the local store is checked, for the log.
+//   - clog: Logger with the container's fields.
+//
+// Returns:
+//   - bool: True if the local image differs from the running one.
+//   - container.ImageID: Latest image ID.
+//   - string: Latest registry manifest digest (empty if unavailable).
+//   - error: Non-nil if the inspection fails, or a [SignatureError] when the
+//     signature policy blocks the update.
+func (c Client) verifiedLocalStaleness(
+	ctx context.Context,
+	sourceContainer *container.Container,
+	policy updateConfig.Policy,
+	reason string,
+	clog *zerolog.Logger,
+) (bool, container.ImageID, string, error) {
+	stale, latestID, latestDigest, err := c.checkLocalImageStaleness(ctx, sourceContainer, reason, clog)
+	if err != nil || !stale {
+		return stale, latestID, latestDigest, err
+	}
+
+	err = c.verifySignature(ctx, sourceContainer, policy, c.localDigests(ctx, latestID, latestDigest), clog)
+	if err != nil {
+		return false, sourceContainer.ImageID(), "", err
+	}
+
+	return stale, latestID, latestDigest, nil
 }
 
 // compareRegistryDigest reports whether the registry's digest for the

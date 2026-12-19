@@ -23,6 +23,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	containerClient "github.com/nicholas-fedor/watchtower/internal/container/client"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
+	"github.com/nicholas-fedor/watchtower/internal/container/image/trust"
 	"github.com/nicholas-fedor/watchtower/internal/container/watch"
 	"github.com/nicholas-fedor/watchtower/internal/git"
 	"github.com/nicholas-fedor/watchtower/internal/meta"
@@ -394,8 +395,20 @@ func (p *process) preRun(cmd *cobra.Command, args []string) error {
 	// the check API.
 	p.rateLimiter = ratelimit.New()
 
+	clientOptions := p.cfg.ClientOptions()
+
+	// A policy that cannot be used ends the startup, since running without it
+	// would update images it was meant to hold back. A health check updates
+	// nothing, and a policy file edited since the startup must not fail it.
+	if path := p.cfg.Update.ImageSignaturePolicy; path != "" && !p.cfg.Mode.HealthCheck {
+		clientOptions.SignaturePolicy, err = trust.LoadPolicy(path)
+		if err != nil {
+			return &exitError{err: err, msg: "Failed to load the image signature policy", code: 1}
+		}
+	}
+
 	// Initialize the Docker client from the resolved ClientOptions projection.
-	p.client, err = p.newClient(ctx, p.log, p.cfg.ClientOptions())
+	p.client, err = p.newClient(ctx, p.log, clientOptions)
 	if err != nil {
 		p.clientErr = err
 

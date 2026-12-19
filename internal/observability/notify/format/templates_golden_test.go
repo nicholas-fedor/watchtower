@@ -96,6 +96,8 @@ var legacyTemplateMessages = []string{
 	logging.UpdateFailed,
 	logging.UpdateCheckFailed,
 	logging.ImagePullFailed,
+	logging.ImageNotVerified,
+	logging.ImageSignatureWarning,
 	logging.ContainerRebindFailed,
 	logging.EphemeralSelfUpdateStarting,
 	logging.OrchestratorCleanupFailed,
@@ -320,6 +322,20 @@ func goldenEntryData(message string) map[string]any {
 			"image":     "org/app:latest",
 			"engine":    "Docker",
 			"error":     `Get "https://registry.example.com/v2/org/app/manifests/latest": net/http: timeout awaiting response headers`,
+		}
+	case logging.ImageNotVerified:
+		return map[string]any{
+			"container": "app",
+			"image":     "ghcr.io/example/app:latest",
+			"digest":    "sha256:9d46211c4dcdb089b8a7e5245feb4be86e5c7c8ea099c13366cbd73db46106b6",
+			"error":     "image signature verification failed: rule 1: authority 1: no valid signature: none stored",
+		}
+	case logging.ImageSignatureWarning:
+		return map[string]any{
+			"container": "app",
+			"image":     "ghcr.io/example/app:latest",
+			"digest":    "sha256:9d46211c4dcdb089b8a7e5245feb4be86e5c7c8ea099c13366cbd73db46106b6",
+			"error":     "rule 2: release key: no valid signature: none stored",
 		}
 	case logging.InvalidPreUpdateTimeout:
 		return map[string]any{

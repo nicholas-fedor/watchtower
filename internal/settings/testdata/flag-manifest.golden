@@ -167,6 +167,22 @@
   list-parse: none
   hidden: false
   deprecated: ""
+--image-signature-policy
+  shorthand: ""
+  kind: string
+  default: ""
+  env: WATCHTOWER_IMAGE_SIGNATURE_POLICY
+  list-parse: none
+  hidden: false
+  deprecated: ""
+--require-image-signature
+  shorthand: ""
+  kind: bool
+  default: false
+  env: WATCHTOWER_REQUIRE_IMAGE_SIGNATURE
+  list-parse: none
+  hidden: false
+  deprecated: ""
 --enable-changelog
   shorthand: ""
   kind: bool

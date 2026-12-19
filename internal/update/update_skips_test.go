@@ -36,6 +36,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
 	mockUpdate "github.com/nicholas-fedor/watchtower/internal/update/mocks"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
+	"github.com/nicholas-fedor/watchtower/internal/update/rebuild"
 	"github.com/nicholas-fedor/watchtower/internal/update/state"
 )
 
@@ -751,6 +752,14 @@ func TestUpdate_FailedCheckWarnsOnce(t *testing.T) {
 			},
 			want: [][]string{nil, nil},
 		},
+		{
+			name: "an image the signature policy does not accept",
+			checkErrs: []error{
+				&containerImage.SignatureError{Err: errors.New("no valid signature: none stored"), Digest: "sha256:abc"},
+				&containerImage.SignatureError{Err: errors.New("no valid signature: none stored"), Digest: "sha256:abc"},
+			},
+			want: [][]string{nil, nil},
+		},
 	}
 
 	for _, tt := range tests {
@@ -841,6 +850,231 @@ func TestUpdate_FailedPullWarnsOnce(t *testing.T) {
 	}
 
 	assert.Equal(t, []string{"warn", "debug"}, levels)
+}
+
+// TestUpdate_UnverifiedImageWarnsOnce verifies that an update blocked by the
+// image signature policy is reported in a line with the digest and the
+// policy's reason. It warns once per container and digest, and warns again
+// for the next digest the policy does not accept.
+func TestUpdate_UnverifiedImageWarnsOnce(t *testing.T) {
+	t.Parallel()
+
+	// A fresh ID per run keeps the process-wide record of reported problems
+	// from carrying over between test runs.
+	app := skipTestContainer(containerfixture.RandomID(), "app", nil)
+
+	// signatureEntry is the line reporting the held back update.
+	type signatureEntry struct {
+		Message   string `json:"message"`
+		Level     string `json:"level"`
+		Container string `json:"container"`
+		Digest    string `json:"digest"`
+		Error     string `json:"error"`
+	}
+
+	levels := make([]string, 0, 3)
+
+	for scan, imageDigest := range []string{"sha256:aaa", "sha256:aaa", "sha256:bbb"} {
+		signatureErr := &containerImage.SignatureError{
+			Err:    errors.New("image signature verification failed: rule 1: authority 1: no valid signature: none stored"),
+			Digest: imageDigest,
+		}
+
+		client := newMockClient(t)
+		client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{app}, nil).Once()
+		client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			Return(false, app.ImageID(), "", signatureErr).Once()
+
+		var out bytes.Buffer
+
+		log := zerolog.New(&out).Level(zerolog.DebugLevel)
+
+		report, _, err := update(&log, t.Context(), client, updateParams.Params{}, ratelimit.New())
+		require.NoError(t, err)
+
+		assert.Equal(t, map[string]string{"app": signatureErr.Error()}, reportErrors(report.Skipped()))
+		assert.Empty(t, report.Updated())
+
+		entries := slices.DeleteFunc(logcapture.Entries[signatureEntry](t, out.String()), func(e signatureEntry) bool {
+			return e.Message != logging.ImageNotVerified
+		})
+		require.Len(t, entries, 1, "scan %d", scan)
+		assert.Equal(t, "app", entries[0].Container)
+		assert.Equal(t, imageDigest, entries[0].Digest)
+		assert.Equal(t, signatureErr.Error(), entries[0].Error)
+
+		levels = append(levels, entries[0].Level)
+	}
+
+	assert.Equal(t, []string{"warn", "debug", "warn"}, levels)
+}
+
+// Test_holdUnverifiedImages verifies that a stale container stays in the
+// update only when the image its tag points to after the checks is accepted.
+// A container whose image is refused or cannot be checked is reported as
+// skipped, and a fresh container is not checked.
+func Test_holdUnverifiedImages(t *testing.T) {
+	t.Parallel()
+
+	const checked = container.ImageID("sha256:new")
+
+	refused := &containerImage.SignatureError{
+		Err:    errors.New("image signature verification failed: rule 1: authority 1: no valid signature: none stored"),
+		Digest: "sha256:aaa",
+	}
+
+	tests := map[string]struct {
+		// fresh leaves the container out of the update before the check.
+		fresh bool
+		// verifyErr is the outcome of checking the image under the tag.
+		verifyErr error
+		// wantSkipped is the reason the container is skipped for, or empty
+		// when it stays in the update.
+		wantSkipped string
+	}{
+		"accepted image":                {},
+		"refused image":                 {verifyErr: refused, wantSkipped: refused.Error()},
+		"image that cannot be checked":  {verifyErr: errors.New("inspect failed"), wantSkipped: "inspect failed"},
+		"container that is not updated": {fresh: true},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			log := newTestLogger(t)
+			config := updateParams.Params{}
+
+			app := skipTestContainer(containerfixture.RandomID(), "app", nil)
+			app.SetStale(!test.fresh)
+
+			progress := &state.Progress{}
+			progress.AddScanned(log, app, checked, config)
+
+			client := mockUpdate.NewMockClient(t)
+			if !test.fresh {
+				client.EXPECT().VerifyUpdateImage(mock.Anything, app, config.Policy, checked, mock.Anything).
+					Return(test.verifyErr).Once()
+			}
+
+			err := holdUnverifiedImages(log, t.Context(), client, config, nil, nil, progress, []*container.Container{app})
+			require.NoError(t, err)
+
+			skipped := reportErrors(progress.Report(log).Skipped())
+
+			if test.wantSkipped == "" {
+				assert.Empty(t, skipped)
+				assert.Equal(t, !test.fresh, app.IsStale())
+
+				return
+			}
+
+			assert.Equal(t, map[string]string{"app": test.wantSkipped}, skipped)
+			assert.False(t, app.IsStale())
+		})
+	}
+}
+
+// Test_holdUnverifiedImages_gitWatched verifies that a stale Git-watched
+// container is not checked, since its image is built and no rule covers it.
+// The client mock fails the test on any call it receives.
+func Test_holdUnverifiedImages_gitWatched(t *testing.T) {
+	t.Parallel()
+
+	log := newTestLogger(t)
+	config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+
+	app, gitClient, _ := gitWatchedTestContainer(t, nil)
+	app.SetStale(true)
+
+	progress := &state.Progress{}
+	progress.AddScanned(log, app, "sha256:built", config)
+
+	err := holdUnverifiedImages(log, t.Context(), mockUpdate.NewMockClient(t), config, nil,
+		rebuild.NewSession(gitClient, nil), progress, []*container.Container{app})
+
+	require.NoError(t, err)
+	assert.True(t, app.IsStale())
+}
+
+// TestUpdate_StopDuringImageRecheckKeepsTheChecks verifies that a session
+// stopped while it checks the images under the tags again returns the stop
+// with the report of its staleness checks, and recreates nothing.
+func TestUpdate_StopDuringImageRecheckKeepsTheChecks(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+
+	errStop := errors.New("terminated signal received")
+
+	app := skipTestContainer(containerfixture.RandomID(), "app", nil)
+
+	client := mockUpdate.NewMockClient(t)
+	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{app}, nil).Once()
+	client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil).Once()
+	client.EXPECT().ListAllContainersWithLabel(mock.Anything, labels.ReviveStopped).Return(nil, nil).Once()
+	client.EXPECT().IsContainerStale(mock.Anything, app, mock.Anything, mock.Anything).
+		Return(true, container.ImageID("sha256:new"), "", nil).Once()
+	client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Once()
+	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
+	client.EXPECT().VerifyUpdateImage(mock.Anything, app, mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
+		func(ctx context.Context, _ *container.Container, _ updateConfig.Policy, _ container.ImageID, _ *auth.Session) error {
+			cancel(errStop)
+
+			return fmt.Errorf("inspect image: %w", context.Cause(ctx))
+		},
+	).Once()
+
+	report, _, err := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New())
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotNil(t, report)
+	assert.Len(t, report.Stale(), 1)
+	assert.Empty(t, report.Updated())
+}
+
+// Test_holdUnverifiedImages_unrecorded verifies that a stale container the
+// session has no status for is left alone.
+func Test_holdUnverifiedImages_unrecorded(t *testing.T) {
+	t.Parallel()
+
+	app := skipTestContainer(containerfixture.RandomID(), "app", nil)
+	app.SetStale(true)
+
+	err := holdUnverifiedImages(newTestLogger(t), t.Context(), mockUpdate.NewMockClient(t), updateParams.Params{}, nil, nil,
+		&state.Progress{}, []*container.Container{app})
+
+	require.NoError(t, err)
+	assert.True(t, app.IsStale())
+}
+
+// Test_holdUnverifiedImages_canceled verifies that a session that ends during
+// the checks returns the cancellation and leaves the container as it was.
+func Test_holdUnverifiedImages_canceled(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	log := newTestLogger(t)
+	config := updateParams.Params{}
+
+	app := skipTestContainer(containerfixture.RandomID(), "app", nil)
+	app.SetStale(true)
+
+	progress := &state.Progress{}
+	progress.AddScanned(log, app, "sha256:new", config)
+
+	client := mockUpdate.NewMockClient(t)
+	client.EXPECT().VerifyUpdateImage(mock.Anything, app, mock.Anything, mock.Anything, mock.Anything).
+		Return(&containerImage.SignatureError{Err: ctx.Err(), Digest: ""}).Once()
+
+	err := holdUnverifiedImages(log, ctx, client, config, nil, nil, progress, []*container.Container{app})
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Empty(t, progress.Report(log).Skipped())
+	assert.True(t, app.IsStale())
 }
 
 // TestUpdate_UnparsableImageWarnsOnce verifies that a container whose image
@@ -979,6 +1213,55 @@ func TestUpdate_InvalidGitLabelWarnsOnce(t *testing.T) {
 			}
 
 			assert.Equal(t, [][]string{{"warn"}, {"debug"}}, got)
+		})
+	}
+}
+
+// TestUpdate_BlockedSelfUpdateDoesNotDelayExit verifies that a run-once
+// session delays its exit after a failed check of Watchtower's own image, and
+// not after the signature policy blocked that image, which is no failed pull.
+func TestUpdate_BlockedSelfUpdateDoesNotDelayExit(t *testing.T) {
+	t.Parallel()
+
+	const delayed = "Watchtower self-update pull failed - sleeping to prevent rapid restarts"
+
+	tests := map[string]struct {
+		checkErr  error
+		wantDelay bool
+	}{
+		"a failed check": {checkErr: errors.New("dial tcp: i/o timeout"), wantDelay: true},
+		"an image the signature policy blocks": {
+			checkErr: &containerImage.SignatureError{Err: errors.New("no valid signature: none stored"), Digest: "sha256:abc"},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			watchtower := skipTestContainer(containerfixture.RandomID(), "watchtower",
+				map[string]string{labels.Watchtower: "true"})
+
+			client := newMockClient(t)
+			client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{watchtower}, nil).Once()
+			client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+				Return(false, watchtower.ImageID(), "", test.checkErr).Once()
+			// The session also looks for older Watchtower instances to remove.
+			client.EXPECT().ListLabeledContainers(mock.Anything, labels.Watchtower).
+				Return([]*container.Container{watchtower}, nil).Maybe()
+
+			var out bytes.Buffer
+
+			log := zerolog.New(&out).Level(zerolog.DebugLevel)
+
+			_, _, err := update(&log, t.Context(), client, updateParams.Params{
+				RunOnce:            true,
+				PullFailureDelay:   time.Millisecond,
+				CurrentContainerID: watchtower.ID(),
+			}, ratelimit.New())
+			require.NoError(t, err)
+
+			assert.Equal(t, test.wantDelay, strings.Contains(out.String(), delayed))
 		})
 	}
 }

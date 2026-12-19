@@ -576,23 +576,45 @@
     },
     {
       "data": {
+        "container": "app",
+        "digest": "sha256:9d46211c4dcdb089b8a7e5245feb4be86e5c7c8ea099c13366cbd73db46106b6",
+        "error": "image signature verification failed: rule 1: authority 1: no valid signature: none stored",
+        "image": "ghcr.io/example/app:latest"
+      },
+      "level": "warning",
+      "message": "Image is not verified by the signature policy - not eligible for update",
+      "time": "2026-10-07T12:01:01Z"
+    },
+    {
+      "data": {
+        "container": "app",
+        "digest": "sha256:9d46211c4dcdb089b8a7e5245feb4be86e5c7c8ea099c13366cbd73db46106b6",
+        "error": "rule 2: release key: no valid signature: none stored",
+        "image": "ghcr.io/example/app:latest"
+      },
+      "level": "error",
+      "message": "Image fails a signature policy rule in warn mode",
+      "time": "2026-10-07T12:01:02Z"
+    },
+    {
+      "data": {
         "container": "torrent",
         "error": "failed to create container: Conflict. The container name \"/torrent\" is already in use",
         "image": "org/torrent:latest",
         "network_container": "vpn"
       },
-      "level": "warning",
+      "level": "debug",
       "message": "Could not reconnect container to a recreated container",
-      "time": "2026-10-07T12:01:01Z"
+      "time": "2026-10-07T12:01:03Z"
     },
     {
       "data": {
         "container": "watchtower",
         "orchestrator_id": "0dd0dd000000"
       },
-      "level": "error",
+      "level": "info",
       "message": "Starting Watchtower ephemeral self-update",
-      "time": "2026-10-07T12:01:02Z"
+      "time": "2026-10-07T12:01:04Z"
     },
     {
       "data": {
@@ -602,9 +624,9 @@
         "source_container": "watchtower",
         "source_id": "c0ffee000000"
       },
-      "level": "debug",
+      "level": "warning",
       "message": "Failed to clean up ephemeral orchestrator after start failure",
-      "time": "2026-10-07T12:01:03Z"
+      "time": "2026-10-07T12:01:05Z"
     },
     {
       "data": {
@@ -612,27 +634,27 @@
         "error": "no image info available",
         "image": "org/app:latest"
       },
-      "level": "info",
+      "level": "error",
       "message": "Could not update container. Its configuration cannot be recreated",
-      "time": "2026-10-07T12:01:04Z"
+      "time": "2026-10-07T12:01:06Z"
     },
     {
       "data": {
         "container_id": "abcdef123456",
         "error": "failed to inspect container: daemon unavailable"
       },
-      "level": "warning",
+      "level": "debug",
       "message": "Could not inspect a container Compose created. It may lose its network if it joins a recreated container",
-      "time": "2026-10-07T12:01:05Z"
+      "time": "2026-10-07T12:01:07Z"
     },
     {
       "data": {
         "container": "vpn",
         "id": "abcdef123456"
       },
-      "level": "error",
+      "level": "info",
       "message": "Restored container name after an interrupted update",
-      "time": "2026-10-07T12:01:06Z"
+      "time": "2026-10-07T12:01:08Z"
     },
     {
       "data": {
@@ -640,9 +662,9 @@
         "error": "failed to rename container: Conflict. The container name \"/vpn\" is already in use",
         "id": "abcdef123456"
       },
-      "level": "debug",
+      "level": "warning",
       "message": "Could not restore container name after an interrupted update",
-      "time": "2026-10-07T12:01:07Z"
+      "time": "2026-10-07T12:01:09Z"
     },
     {
       "data": {
@@ -650,18 +672,18 @@
         "error": "failed to start container abcdef123456: driver failed programming external connectivity",
         "id": "abcdef123456"
       },
-      "level": "info",
+      "level": "error",
       "message": "Could not start container after an interrupted update",
-      "time": "2026-10-07T12:01:08Z"
+      "time": "2026-10-07T12:01:10Z"
     },
     {
       "data": {
         "container": "vpn",
         "dependent": "backup-job"
       },
-      "level": "warning",
+      "level": "debug",
       "message": "Skipping container update (a container that depends on it is not recreated)",
-      "time": "2026-10-07T12:01:09Z"
+      "time": "2026-10-07T12:01:11Z"
     },
     {
       "data": {

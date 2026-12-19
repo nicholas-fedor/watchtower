@@ -35,6 +35,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	containerImage "github.com/nicholas-fedor/watchtower/internal/container/image"
+	"github.com/nicholas-fedor/watchtower/internal/container/image/trust"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	mockContainer "github.com/nicholas-fedor/watchtower/internal/container/mocks"
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
@@ -2268,6 +2269,40 @@ func TestClientWrappers(t *testing.T) {
 			t.Context(), runningImage("sha256:"+containerfixture.RandomID()), updateConfig.Policy{NoPull: true}, auth.NewSession(registryConfig.Registry{}, ratelimit.New()),
 		)
 		require.EqualError(t, err, "failed to inspect image: test-image:latest: Error response from daemon: inspect failed")
+	})
+
+	// Only a client with a signature policy looks at the image under the tag.
+	t.Run("VerifyUpdateImage checks the tagged image against the client's policy", func(t *testing.T) {
+		t.Parallel()
+
+		session := auth.NewSession(registryConfig.Registry{}, ratelimit.New())
+		running := runningImage("sha256:" + containerfixture.RandomID())
+		checked := container.ImageID("sha256:" + containerfixture.RandomID())
+
+		require.NoError(t, (&Client{log: newTestLogger(t), api: newImageAPI(t)}).VerifyUpdateImage(
+			t.Context(), running, updateConfig.Policy{}, checked, session,
+		))
+
+		path := filepath.Join(t.TempDir(), "policy.yaml")
+		require.NoError(t, os.WriteFile(path, []byte("rules:\n  - images: [ghcr.io/example/*]\n    authorities:\n"+
+			"      - keyless: {issuer: https://issuer.example.com, identity: release@example.com}\n"), 0o600))
+
+		policy, err := trust.LoadPolicy(path)
+		require.NoError(t, err)
+
+		api := newImageAPI(t)
+		api.EXPECT().ImageInspect(mock.Anything, "test-image:latest").
+			Return(inspected("sha256:"+containerfixture.RandomID()), nil).Twice()
+
+		client := &Client{log: newTestLogger(t), api: api, SignaturePolicy: policy}
+
+		// No rule covers the image, so another image under the tag passes.
+		require.NoError(t, client.VerifyUpdateImage(t.Context(), running, updateConfig.Policy{}, checked, session))
+
+		err = client.VerifyUpdateImage(t.Context(), running, updateConfig.Policy{RequireImageSignature: true}, checked, session)
+
+		_, blocked := errors.AsType[*containerImage.SignatureError](err)
+		assert.True(t, blocked, "error %v", err)
 	})
 
 	t.Run("CheckContainerUpdate checks the local image with no-pull", func(t *testing.T) {
