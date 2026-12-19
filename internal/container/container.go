@@ -556,6 +556,27 @@ func (c *Container) ImageID() ImageID {
 	return ImageID(c.imageInfo.ID)
 }
 
+// RunsImageOf reports whether the container runs the image that another
+// container runs.
+//
+// It compares the image IDs of the two container inspects, so it also works
+// for a container whose image the daemon no longer has.
+//
+// Parameters:
+//   - other: The container to compare with.
+//
+// Returns:
+//   - bool: True when both containers run the same image. False when either
+//     image ID is unknown.
+func (c *Container) RunsImageOf(other *Container) bool {
+	info, otherInfo := c.ContainerInfo(), other.ContainerInfo()
+	if info == nil || otherInfo == nil || info.Image == "" {
+		return false
+	}
+
+	return info.Image == otherInfo.Image
+}
+
 // ImageName returns the cached name of the container's image.
 //
 // The value is resolved once in NewContainer from the Zodiac label or Config.Image.

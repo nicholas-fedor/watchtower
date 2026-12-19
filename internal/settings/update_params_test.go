@@ -31,7 +31,8 @@ func TestUpdateParamsAssignsEveryField(t *testing.T) {
 
 	cfg := Config{
 		Client: client.Client{
-			ReviveStopped: true,
+			IncludeStopped: true,
+			ReviveStopped:  true,
 		},
 		Compatibility: compatibility.Compatibility{
 			CPUCopyMode: "auto",
@@ -109,6 +110,7 @@ func TestUpdateParamsAssignsEveryField(t *testing.T) {
 	assert.NotNil(t, params.Filter)
 	assert.True(t, params.Cleanup)
 	assert.True(t, params.NoRestart)
+	assert.True(t, params.IncludeStopped)
 	assert.True(t, params.ReviveStopped)
 	assert.Equal(t, 30*time.Second, params.Timeout)
 	assert.True(t, params.MonitorOnly)

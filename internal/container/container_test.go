@@ -1909,6 +1909,38 @@ func TestContainer_IsStopped(t *testing.T) {
 	}
 }
 
+// TestContainer_RunsImageOf verifies that two containers on one image ID
+// count as running the same image, whether or not their image info is
+// present, and that an unknown image ID never matches.
+func TestContainer_RunsImageOf(t *testing.T) {
+	t.Parallel()
+
+	on := func(imageID string) *Container {
+		return NewContainer(nil, &dockerContainer.InspectResponse{Image: imageID}, nil)
+	}
+
+	tests := []struct {
+		name  string
+		c     *Container
+		other *Container
+		want  bool
+	}{
+		{name: "same image", c: on("sha256:old"), other: on("sha256:old"), want: true},
+		{name: "another image", c: on("sha256:new"), other: on("sha256:old")},
+		{name: "unknown image on both", c: on(""), other: on("")},
+		{name: "no inspect data", c: NewContainer(nil, nil, nil), other: on("sha256:old")},
+		{name: "other without inspect data", c: on("sha256:old"), other: NewContainer(nil, nil, nil)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, tt.c.RunsImageOf(tt.other))
+		})
+	}
+}
+
 // TestIsLocalBuild verifies that only an image whose identity lists a build
 // and no registry location counts as locally built. An image without identity,
 // as the classic image store reports it, does not, and neither does missing

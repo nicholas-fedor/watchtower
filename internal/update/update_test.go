@@ -1124,32 +1124,39 @@ func TestUpdate_warnsOnIgnoredScheduleLabel(t *testing.T) {
 
 // Test_reportIgnoredReviveLabels verifies which containers a session reports
 // for a revive-stopped label that has no effect. It warns once about a
-// stopped container that has the label, that the filter selects and that the
-// listing left out. Later sessions log it at debug.
+// stopped container that has the label, that the filter selects and that
+// neither the include-stopped option nor the container's own label includes.
+// Later sessions log it at debug.
 func Test_reportIgnoredReviveLabels(t *testing.T) {
 	t.Parallel()
 
-	exited := containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited})
-	running := containerfixture.WithContainerState(dockerContainer.State{Running: true, Status: dockerContainer.StateRunning})
-	revive := containerfixture.WithLabels(map[string]string{labels.ReviveStopped: "true"})
+	exited := dockerContainer.State{Status: dockerContainer.StateExited}
+	running := dockerContainer.State{Running: true, Status: dockerContainer.StateRunning}
 
 	tests := []struct {
 		name string
-		// state is the state of the container with the label.
-		state containerfixture.Update
-		// listed puts the container in the session's listing.
-		listed bool
-		// filter is the session's container filter, nil for every container.
-		filter   filters.Filter
-		wantWarn bool
+		// state is the state of the container with the revive-stopped label.
+		state dockerContainer.State
+		// includeLabel is the container's include-stopped label, "" for none.
+		includeLabel string
+		params       updateParams.Params
+		wantWarn     bool
 	}{
 		{name: "stopped and left out", state: exited, wantWarn: true},
-		{name: "stopped and listed", state: exited, listed: true},
+		{name: "stopped, with the include-stopped label", state: exited, includeLabel: "true"},
+		{name: "stopped, with the include-stopped option", state: exited, params: updateParams.Params{IncludeStopped: true}},
+		{
+			name:         "stopped, with the option and the label off under label precedence",
+			state:        exited,
+			includeLabel: "false",
+			params:       updateParams.Params{IncludeStopped: true, LabelPrecedence: true},
+			wantWarn:     true,
+		},
 		{name: "running", state: running},
 		{
 			name:   "stopped, left out and outside the filter",
 			state:  exited,
-			filter: func(filters.FilterableContainer) bool { return false },
+			params: updateParams.Params{Filter: func(filters.FilterableContainer) bool { return false }},
 		},
 	}
 
@@ -1157,19 +1164,19 @@ func Test_reportIgnoredReviveLabels(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
+			containerLabels := map[string]string{labels.ReviveStopped: "true"}
+			if tt.includeLabel != "" {
+				containerLabels[labels.IncludeStopped] = tt.includeLabel
+			}
+
 			// The session warns about a problem once per process. A fresh ID
 			// keeps an earlier run from hiding this warning.
 			labeled := modelfixture.Container(
 				containerfixture.WithID(containerfixture.RandomID()),
 				containerfixture.WithName("/init"),
-				tt.state,
-				revive,
+				containerfixture.WithContainerState(tt.state),
+				containerfixture.WithLabels(containerLabels),
 			)
-
-			var listed []*container.Container
-			if tt.listed {
-				listed = []*container.Container{labeled}
-			}
 
 			client := mockUpdate.NewMockClient(t)
 			client.EXPECT().ListLabeledContainers(mock.Anything, labels.ReviveStopped).
@@ -1178,7 +1185,7 @@ func Test_reportIgnoredReviveLabels(t *testing.T) {
 			report := func() []string {
 				log, buf := logcapture.NewJSON(zerolog.DebugLevel)
 
-				reportIgnoredReviveLabels(log, t.Context(), client, updateParams.Params{Filter: tt.filter}, listed)
+				reportIgnoredReviveLabels(log, t.Context(), client, tt.params)
 
 				return logcapture.Messages(t, buf.String(), "warn")
 			}
@@ -1205,7 +1212,7 @@ func Test_reportIgnoredReviveLabels_failedListing(t *testing.T) {
 
 	log, buf := logcapture.NewJSON(zerolog.DebugLevel)
 
-	reportIgnoredReviveLabels(log, t.Context(), client, updateParams.Params{}, nil)
+	reportIgnoredReviveLabels(log, t.Context(), client, updateParams.Params{})
 
 	assert.Empty(t, logcapture.Messages(t, buf.String(), "warn"))
 }

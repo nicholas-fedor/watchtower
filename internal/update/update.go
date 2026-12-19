@@ -280,7 +280,7 @@ func update(
 	}
 
 	reportIgnoredSchedules(log, config, filteredContainers)
-	reportIgnoredReviveLabels(log, ctx, client, config, allContainers)
+	reportIgnoredReviveLabels(log, ctx, client, config)
 
 	// Run the pre-check lifecycle hooks just before the containers are
 	// checked. A session that ends earlier runs neither these hooks nor the
@@ -431,14 +431,7 @@ func reportIgnoredSchedules(log *zerolog.Logger, config updateParams.Params, mon
 //   - ctx: Context for cancellation and timeout control.
 //   - client: Container client for the labeled containers.
 //   - config: Session parameters.
-//   - listed: Every container of the session's listing.
-func reportIgnoredReviveLabels(
-	log *zerolog.Logger,
-	ctx context.Context,
-	client Client,
-	config updateParams.Params,
-	listed []*container.Container,
-) {
+func reportIgnoredReviveLabels(log *zerolog.Logger, ctx context.Context, client Client, config updateParams.Params) {
 	revived, err := client.ListLabeledContainers(ctx, labels.ReviveStopped)
 	if err != nil {
 		log.Debug().Err(err).Msg("Failed to list the containers with a revive-stopped label")
@@ -447,8 +440,9 @@ func reportIgnoredReviveLabels(
 	}
 
 	for _, c := range revived {
-		included := slices.ContainsFunc(listed, func(other *container.Container) bool { return other.ID() == c.ID() })
-		if included || !c.IsStopped() || (config.Filter != nil && !config.Filter(c)) {
+		if !c.IsStopped() ||
+			c.IsIncludedWhenStopped(config.IncludeStopped, config.LabelPrecedence) ||
+			(config.Filter != nil && !config.Filter(c)) {
 			continue
 		}
 

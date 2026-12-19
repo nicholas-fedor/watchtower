@@ -72,7 +72,9 @@ var (
 // as the update would have done next. A replacement that never started counts
 // as one that took over when the update leaves it stopped: under the
 // no-restart option, and for a container that was not running unless the
-// revive-stopped option or label applies to it.
+// revive-stopped option or label applies to it and the replacement runs
+// another image. A replacement on the container's own image was recreated
+// because of another container, which revive-stopped leaves stopped.
 // Recovery also removes a replacement that never started and still waits
 // under its own temporary name, while the container it replaces exists and
 // Docker is not removing it.
@@ -722,12 +724,16 @@ func recoverSource(
 
 	// A replacement the update meant to leave stopped took over although it
 	// never started. The update leaves every replacement stopped under the
-	// no-restart option, and the replacement of a container that was not
-	// running unless the revive-stopped option or label applies to it.
-	if err == nil && holder != nil &&
-		(config.NoRestart ||
-			(c.StoppedBeforeReplacement() && !c.IsRevivedWhenStopped(config.ReviveStopped, config.LabelPrecedence))) {
-		err = errNameTaken
+	// no-restart option. It also leaves the replacement of a container that
+	// was not running stopped, unless revive-stopped applies to the container
+	// and the container had an update of its own. A replacement on the image
+	// the container ran was recreated because of another container.
+	if err == nil && holder != nil {
+		revived := c.IsRevivedWhenStopped(config.ReviveStopped, config.LabelPrecedence) && !holder.RunsImageOf(c)
+
+		if config.NoRestart || (c.StoppedBeforeReplacement() && !revived) {
+			err = errNameTaken
+		}
 	}
 
 	switch {

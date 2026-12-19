@@ -53,7 +53,8 @@ Two configuration options extend this to include additional states:
 
 ### Stopped Containers by Label
 
-The following labels apply the stopped-container options to one container, so Watchtower leaves every other stopped container alone:
+The following labels apply the stopped-container options to one container.
+With the include-stopped configuration option off, Watchtower then updates no other stopped container:
 
 | Label                                            | Effect                                                                         |
 |--------------------------------------------------|--------------------------------------------------------------------------------|
@@ -64,7 +65,11 @@ Each label combines with its configuration option as [Label Precedence](#label_p
 The configuration options are [Include Stopped Containers](../../configuration/container-selection/index.md#include_stopped_containers) and [Revive Stopped Containers](../../configuration/container-selection/index.md#revive_stopped_containers).
 
 The revive-stopped label needs the include-stopped label or configuration option.
-Without one of them, Watchtower never updates the stopped container, so it ignores the revive-stopped label and logs a warning once.
+Without one of them, Watchtower never updates the stopped container, so it ignores the revive-stopped label.
+It logs a warning once for such a container when it monitors the container.
+
+Watchtower still recreates a stopped container without these labels when the container joins the network of a container it recreates or has a legacy link to one.
+Watchtower doesn't update or start the recreated container (see [Linked Containers](../../advanced-features/linked-containers/index.md)).
 
 ### One-Shot Containers
 
