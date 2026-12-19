@@ -533,6 +533,16 @@ func Test_compileImagePattern(t *testing.T) {
 			matches: []string{"ghcr.io/example/app-web_v2"},
 			misses:  []string{"ghcr.io/example/app-web"},
 		},
+		"star for the registry port": {
+			pattern: "registry.example.com:*/app",
+			matches: []string{"registry.example.com:5000/app", "registry.example.com:443/app"},
+			misses:  []string{"registry.example.com/app", "mirror.example.com:5000/app"},
+		},
+		"star for part of the registry port": {
+			pattern: "registry.example.com:50*/app",
+			matches: []string{"registry.example.com:5000/app", "registry.example.com:50/app"},
+			misses:  []string{"registry.example.com:6000/app"},
+		},
 	}
 
 	for name, test := range tests {

@@ -756,9 +756,10 @@ func compileImagePattern(pattern string) (*regexp.Regexp, error) {
 	}
 
 	// A pattern with stars can only match when it reads as a repository name
-	// with a letter in place of each star.
+	// with a digit in place of each star. A digit is valid in every part of a
+	// name, including the registry port.
 	if strings.Contains(lowered, "*") {
-		sample := strings.ReplaceAll(lowered, "*", "a")
+		sample := strings.ReplaceAll(lowered, "*", "0")
 
 		_, err := reference.ParseNormalizedNamed(sample)
 		if err != nil {
