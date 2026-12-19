@@ -3219,7 +3219,7 @@ See <a href="../../advanced-features/git-monitoring/#interaction_with_other_upda
 <ol>
 <li>Watchtower creates the replacement while the old container still runs.</li>
 <li>Watchtower stops the old container and renames it aside.</li>
-<li>The replacement takes the container's name. Watchtower starts it when the old container was running, unless you set the no-restart configuration option. The revive-stopped configuration option also starts the replacement of a stopped container that has an update of its own. Watchtower leaves a stopped container stopped when it recreates that container because another container changed.</li>
+<li>The replacement takes the container's name. Watchtower starts it when the old container was running, unless you set the no-restart configuration option. Watchtower also starts the replacement of a stopped container that has an update of its own when revive-stopped applies to that container. The revive-stopped configuration option and the container's revive-stopped label decide that together, as <a href="../../getting-started/container-selection/#label_precedence">Label Precedence</a> describes. Watchtower leaves a stopped container stopped when it recreates that container because another container changed.</li>
 <li>Watchtower removes the old container once every replacement has taken over, including one it leaves stopped. With <a href="#rolling_restart">rolling restarts</a>, it removes the old containers after their replacements' health waits.</li>
 </ol>
 <p>A replacement that refers to another container recreated in the same update, through its network, a link or volumes-from, waits for that container's replacement. Watchtower creates it at step 3 instead of step 1.</p>
@@ -3301,9 +3301,10 @@ See <a href="../../advanced-features/git-monitoring/#interaction_with_other_upda
 <p>The update leaves a replacement stopped in these cases:</p>
 <ul>
 <li>You set the no-restart configuration option.</li>
-<li>The old container is under <code>NAME-replaced-stopped-ID</code>, and you didn't set the revive-stopped configuration option.</li>
+<li>The old container is under <code>NAME-replaced-stopped-ID</code>, and revive-stopped doesn't apply to it. The revive-stopped configuration option and the container's revive-stopped label decide that together, as <a href="../../getting-started/container-selection/#label_precedence">Label Precedence</a> describes.</li>
+<li>The old container is under <code>NAME-replaced-stopped-ID</code>, and the replacement runs the image the old container ran. Watchtower recreated that container because another container changed.</li>
 </ul>
-<p>The next session reads both options from its own configuration, not from the interrupted update. Turning on the no-restart configuration option before that session makes a replacement that never started take over without starting.</p>
+<p>The next session reads both options from its own configuration, not from the interrupted update. It reads the revive-stopped label from the old container. Turning on the no-restart configuration option before that session makes a replacement that never started take over without starting.</p>
 <p>For a replacement under <code>NAME-replacement-ID</code> that never started, the next session removes it while its old container exists. When the old container no longer exists or Docker is removing it, the session keeps the replacement as the last copy of its configuration. To restore the container, rename the replacement to <code>NAME</code> and start it.</p>
 <h2 id="disable_container_restart">Disable Container Restart<a class="headerlink" href="#disable_container_restart" title="Permanent link">&para;</a></h2>
 <p>Stops and removes the old containers and creates new ones with the updated image, but does not start the new containers.
@@ -3537,7 +3538,7 @@ See <a href="../../advanced-features/ephemeral-self-updates/">Advanced Features 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 17, 2026 20:09:23 UTC"><span class="timeago" datetime="2026-12-17T20:09:23+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 17, 2026 20:09:23 UTC">2026-12-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 19, 2026 05:14:11 UTC"><span class="timeago" datetime="2026-12-19T05:14:11+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 19, 2026 05:14:11 UTC">2026-12-19</span>
   </span>
 
     
