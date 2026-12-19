@@ -1463,3 +1463,30 @@ func Test_followRedirect(t *testing.T) {
 		require.ErrorIs(t, err, errRedirectWithoutLocation)
 	})
 }
+
+// Test_followRedirect_invalidLocation verifies that a redirect whose Location
+// is no URL is refused without another request.
+func Test_followRedirect_invalidLocation(t *testing.T) {
+	t.Parallel()
+
+	source, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+		"https://registry.example.com/v2/app/blobs/sha256:abc", nil)
+	require.NoError(t, err)
+
+	redirect := &http.Response{
+		StatusCode: http.StatusTemporaryRedirect,
+		Header:     http.Header{"Location": {"%zz"}},
+		Body:       http.NoBody,
+		Request:    source,
+	}
+
+	client := &recordingClient{}
+
+	resp, err := followRedirect(newTestLogger(t), t.Context(), client, ratelimit.New(), redirect, "")
+	if resp != nil {
+		require.NoError(t, resp.Body.Close())
+	}
+
+	require.ErrorIs(t, err, errRedirectWithoutLocation)
+	assert.Nil(t, client.received)
+}

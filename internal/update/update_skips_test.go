@@ -997,6 +997,57 @@ func Test_holdUnverifiedImages_gitWatched(t *testing.T) {
 	assert.True(t, app.IsStale())
 }
 
+// TestUpdate_StopDuringImageRecheckKeepsTheChecks verifies that a session
+// stopped while it checks the images under the tags again returns the stop
+// with the report of its staleness checks, and recreates nothing.
+func TestUpdate_StopDuringImageRecheckKeepsTheChecks(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+
+	errStop := errors.New("terminated signal received")
+
+	app := skipTestContainer(containerfixture.RandomID(), "app", nil)
+
+	client := mockUpdate.NewMockClient(t)
+	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{app}, nil).Once()
+	client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil).Once()
+	client.EXPECT().ListAllContainersWithLabel(mock.Anything, labels.ReviveStopped).Return(nil, nil).Once()
+	client.EXPECT().IsContainerStale(mock.Anything, app, mock.Anything, mock.Anything).
+		Return(true, container.ImageID("sha256:new"), "", nil).Once()
+	client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Once()
+	client.EXPECT().VerifyUpdateImage(mock.Anything, app, mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
+		func(ctx context.Context, _ *container.Container, _ updateConfig.Policy, _ container.ImageID, _ *auth.Session) error {
+			cancel(errStop)
+
+			return fmt.Errorf("inspect image: %w", context.Cause(ctx))
+		},
+	).Once()
+
+	report, _, err := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New())
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotNil(t, report)
+	assert.Len(t, report.Stale(), 1)
+	assert.Empty(t, report.Updated())
+}
+
+// Test_holdUnverifiedImages_unrecorded verifies that a stale container the
+// session has no status for is left alone.
+func Test_holdUnverifiedImages_unrecorded(t *testing.T) {
+	t.Parallel()
+
+	app := skipTestContainer(containerfixture.RandomID(), "app", nil)
+	app.SetStale(true)
+
+	err := holdUnverifiedImages(newTestLogger(t), t.Context(), mockUpdate.NewMockClient(t), updateParams.Params{}, nil, nil,
+		&state.Progress{}, []*container.Container{app})
+
+	require.NoError(t, err)
+	assert.True(t, app.IsStale())
+}
+
 // Test_holdUnverifiedImages_canceled verifies that a session that ends during
 // the checks returns the cancellation and leaves the container as it was.
 func Test_holdUnverifiedImages_canceled(t *testing.T) {

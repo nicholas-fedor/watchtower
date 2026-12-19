@@ -331,6 +331,103 @@ func TestRepository_redirectHostFallsBackToOriginal(t *testing.T) {
 	}, registry.served())
 }
 
+// TestRepository_authenticationFailure verifies that a referrers list and a
+// blob are not requested from a registry whose authentication fails.
+func TestRepository_authenticationFailure(t *testing.T) {
+	t.Parallel()
+
+	registry := newFakeRegistry(t)
+	registry.handle("/v2/", respondWith(http.StatusInternalServerError, "", ""))
+
+	repository := openFakeRepository(t, registry)
+
+	_, err := repository.Referrers(t.Context(), fakeOtherManifest)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrNotFound)
+
+	_, err = repository.Blob(t.Context(), fakeOtherManifest, 1024)
+	require.Error(t, err)
+
+	assert.Equal(t, []string{"GET /v2/", "GET /v2/"}, registry.served())
+}
+
+// TestRepository_invalidImage verifies that a repository of an image
+// reference that cannot be parsed fails its reads without a request.
+func TestRepository_invalidImage(t *testing.T) {
+	t.Parallel()
+
+	session := auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+	repository := NewRepository(newTestLogger(t), "registry.example.com/Not A Repository", "", session)
+
+	_, err := repository.Manifest(t.Context(), "signed")
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrNotFound)
+}
+
+// TestRepository_Referrers_invalidList verifies that an image index that
+// cannot be decoded is a failed read and not a registry without the
+// referrers API.
+func TestRepository_Referrers_invalidList(t *testing.T) {
+	t.Parallel()
+
+	registry := newFakeRegistry(t)
+	registry.handle(fakeRepositoryPath+"/referrers/"+fakeOtherManifest,
+		respondWith(http.StatusOK, ocispec.MediaTypeImageIndex, "not an index"))
+
+	_, err := openFakeRepository(t, registry).Referrers(t.Context(), fakeOtherManifest)
+	require.ErrorIs(t, err, errRepositoryRequestFailed)
+	require.NotErrorIs(t, err, ErrNotFound)
+}
+
+// TestRepository_registryUnreachable verifies that a read from a registry
+// that stopped answering is a failed read.
+func TestRepository_registryUnreachable(t *testing.T) {
+	t.Parallel()
+
+	registry := newFakeRegistry(t)
+	registry.handle(fakeRepositoryPath+"/manifests/signed",
+		respondWith(http.StatusOK, ocispec.MediaTypeImageManifest, fakeArtifactManifest))
+
+	repository := openFakeRepository(t, registry)
+
+	_, err := repository.Manifest(t.Context(), "signed")
+	require.NoError(t, err)
+
+	registry.server.Close()
+
+	_, err = repository.Manifest(t.Context(), "signed")
+	require.ErrorIs(t, err, errRepositoryRequestFailed)
+	require.NotErrorIs(t, err, ErrNotFound)
+}
+
+// TestRepository_redirectHostAndOriginalFail verifies that a read the
+// redirect host and the image registry both fail returns the failure, and
+// that later reads still start on the redirect host.
+func TestRepository_redirectHostAndOriginalFail(t *testing.T) {
+	t.Parallel()
+
+	redirectHost := newFakeRegistry(t)
+	redirectHost.handle("/v2/", bearerChallenge(t, redirectHost))
+	redirectHost.handle("/token", tokenEndpoint())
+
+	registry := newFakeRegistry(t)
+	registry.handle("/v2/", challengeRedirectHandler(t, redirectHost.host()))
+
+	repository := openFakeRepository(t, registry)
+
+	for range 2 {
+		_, err := repository.Manifest(t.Context(), "missing")
+		require.ErrorIs(t, err, ErrNotFound)
+	}
+
+	assert.Equal(t, []string{
+		"GET /v2/",
+		"GET /token",
+		"GET " + fakeRepositoryPath + "/manifests/missing (authorized)",
+		"GET " + fakeRepositoryPath + "/manifests/missing (authorized)",
+	}, redirectHost.served())
+}
+
 // Test_nextPage verifies that the following page comes from the Link header
 // entry with the next relation and from no other entry.
 func Test_nextPage(t *testing.T) {

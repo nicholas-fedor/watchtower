@@ -2,6 +2,10 @@ package trust
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"iter"
 	"os"
@@ -97,6 +101,11 @@ type storedSignatures struct {
 	legacy []signature.LegacySignature
 	// bundlesRead is how many bundles a caller took.
 	bundlesRead int
+	// bundlesErr ends the bundles with a failed registry read, or is nil.
+	bundlesErr error
+	// legacyErr ends the legacy signatures with a failed registry read, or
+	// is nil.
+	legacyErr error
 }
 
 // Bundles serves the bundles stored for the predicate type.
@@ -109,6 +118,10 @@ func (s *storedSignatures) Bundles(_ context.Context, predicateType string) iter
 				return
 			}
 		}
+
+		if s.bundlesErr != nil {
+			yield(nil, s.bundlesErr)
+		}
 	}
 }
 
@@ -119,6 +132,10 @@ func (s *storedSignatures) LegacySignatures(context.Context) iter.Seq2[signature
 			if !yield(legacy, nil) {
 				return
 			}
+		}
+
+		if s.legacyErr != nil {
+			yield(signature.LegacySignature{}, s.legacyErr)
 		}
 	}
 }
@@ -178,6 +195,16 @@ func TestLoadPolicy_invalid(t *testing.T) {
           issuer: https://issuer.example.com
           identity: release@example.com
 `
+
+	// A key for key exchange parses as a public key and cannot verify a
+	// signature.
+	exchange, err := ecdh.X25519().GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	der, err := x509.MarshalPKIXPublicKey(exchange.PublicKey())
+	require.NoError(t, err)
+
+	exchangeKey := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
 
 	tests := map[string]struct {
 		content string
@@ -311,6 +338,18 @@ func TestLoadPolicy_invalid(t *testing.T) {
 			content: "trustRoots: {internal: missing.json}\nrules: []\n",
 			want:    "trust root internal",
 		},
+		"trust root file that is no trusted root": {
+			content: "trustRoots: {internal: key.pub}\nrules: []\n",
+			want:    "trust root internal",
+		},
+		"source that is no repository": {
+			content: "rules:\n  - images: [ghcr.io/example/*]\n    authorities:\n      - source: registry.example.com/Signatures" + keyless,
+			want:    `source "registry.example.com/Signatures"`,
+		},
+		"key of an unsupported type": {
+			content: "rules:\n  - images: [ghcr.io/example/*]\n    authorities:\n      - key: {path: x25519.pub}\n",
+			want:    "key:",
+		},
 		"missing key file": {
 			content: "rules:\n  - images: [ghcr.io/example/*]\n    authorities:\n      - key: {path: missing.pub}\n",
 			want:    "missing.pub",
@@ -348,6 +387,7 @@ func TestLoadPolicy_invalid(t *testing.T) {
 				"unlogged-root.json": "unlogged-root.json",
 				"key.pub":            "key.pub",
 			})
+			require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "x25519.pub"), exchangeKey, 0o600))
 
 			_, err := LoadPolicy(path)
 			require.ErrorIs(t, err, errInvalidPolicy)

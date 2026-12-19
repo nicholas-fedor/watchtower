@@ -508,6 +508,36 @@ func TestLookup_Envelopes(t *testing.T) {
 	}, envelopes)
 }
 
+// TestLookup_Envelopes_stopsEarly verifies that a caller that stops at the
+// first envelope leaves the other envelopes unread.
+func TestLookup_Envelopes_stopsEarly(t *testing.T) {
+	t.Parallel()
+
+	repository := newFakeRepository()
+
+	first := artifact{
+		annotations:    nil,
+		artifactType:   notationArtifactType,
+		layerMediaType: joseMediaType,
+		content:        "first envelope",
+		subject:        imageDigest,
+		legacyForm:     false,
+	}
+	second := first
+	second.content = "second envelope"
+
+	repository.referrers = []ocispec.Descriptor{repository.add(t, first), repository.add(t, second)}
+
+	for envelope, err := range newTestLookup(t, repository).Envelopes(t.Context()) {
+		require.NoError(t, err)
+		assert.Equal(t, "first envelope", string(envelope.Content))
+
+		break
+	}
+
+	assert.NotContains(t, repository.reads, "blob "+godigest.FromString("second envelope").String())
+}
+
 // TestLookup_LegacySignatures verifies that the signatures under the image's
 // .sig tag are returned newest first with their annotations, that layers of
 // another kind are skipped and that the tag is read once.
@@ -655,6 +685,67 @@ func TestLookup_LegacySignatures_missingPayloads(t *testing.T) {
 
 	assert.Empty(t, collect(t, newTestLookup(t, repository).LegacySignatures(t.Context())))
 	assert.Len(t, repository.limits, maxLegacySignatures)
+}
+
+// TestLookup_LegacySignatures_payloads verifies that a caller that stops at
+// the first signature leaves the older payloads unread, and that a payload
+// whose read fails ends the signatures with that failure.
+func TestLookup_LegacySignatures_payloads(t *testing.T) {
+	t.Parallel()
+
+	older := godigest.FromString("older payload")
+	newer := godigest.FromString("newer payload")
+
+	// stored returns a repository whose .sig tag has both signatures.
+	stored := func(t *testing.T) *fakeRepository {
+		t.Helper()
+
+		repository := newFakeRepository()
+		manifest := ocispec.Manifest{MediaType: ocispec.MediaTypeImageManifest, Config: ocispec.DescriptorEmptyJSON}
+
+		for _, payload := range []string{"older payload", "newer payload"} {
+			repository.blobs[godigest.FromString(payload).String()] = []byte(payload)
+			manifest.Layers = append(manifest.Layers, ocispec.Descriptor{
+				MediaType:   simpleSigningMediaType,
+				Digest:      godigest.FromString(payload),
+				Size:        int64(len(payload)),
+				Annotations: map[string]string{legacySignatureAnnotation: "c2ln"},
+			})
+		}
+
+		body, err := json.Marshal(manifest)
+		require.NoError(t, err)
+
+		repository.manifests["sha256-"+imageDigest.Encoded()+".sig"] = body
+
+		return repository
+	}
+
+	t.Run("caller stops early", func(t *testing.T) {
+		t.Parallel()
+
+		repository := stored(t)
+
+		for legacy, err := range newTestLookup(t, repository).LegacySignatures(t.Context()) {
+			require.NoError(t, err)
+			assert.Equal(t, "newer payload", string(legacy.Payload))
+
+			break
+		}
+
+		assert.Contains(t, repository.reads, "blob "+newer.String())
+		assert.NotContains(t, repository.reads, "blob "+older.String())
+	})
+
+	t.Run("payload read fails", func(t *testing.T) {
+		t.Parallel()
+
+		repository := stored(t)
+		repository.failing[newer.String()] = true
+
+		require.ErrorIs(t, failure(newTestLookup(t, repository).LegacySignatures(t.Context())), errRegistryDown)
+		assert.NotContains(t, repository.reads, "blob "+older.String())
+	})
 }
 
 // TestLookup_referrersTag verifies the tags of a digest longer than sha256.

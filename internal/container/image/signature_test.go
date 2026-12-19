@@ -340,6 +340,61 @@ func TestImageClient_IsContainerStale_signatureTagMoved(t *testing.T) {
 	assert.True(t, slices.Contains(signatureReads(registry), "/referrers/"+pulledDigest))
 }
 
+// TestImageClient_IsContainerStale_signaturePulledImage verifies two outcomes
+// of the pull that follows a verified digest. When the running image is still
+// under the tag, there is no update. When the pulled image's digests cannot
+// be read by its ID, the image is verified by the digest the client reports
+// for it.
+func TestImageClient_IsContainerStale_signaturePulledImage(t *testing.T) {
+	t.Parallel()
+
+	t.Run("pull leaves the running image", func(t *testing.T) {
+		t.Parallel()
+
+		registry := signedRegistry(t, signedDigest)
+		image := registry.Addr() + "/test/image:latest"
+		runningID := "sha256:" + containerfixture.RandomID()
+
+		api := newImageAPI(t)
+		api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).Return(pullResponse(t, nil), nil).Once()
+		api.EXPECT().ImageInspect(mock.Anything, image).
+			Return(inspected(runningID, registry.Addr()+"/test/image@"+signedDigest), nil).Once()
+
+		client := verifyingClient(api, newTestLogger(t), signaturePolicy(t, registry.Addr()+"/test/*", false))
+		running := runningImage(image, runningID, registry.Addr()+"/test/image@sha256:"+containerfixture.RandomID())
+
+		stale, latestID, _, err := client.IsContainerStale(t.Context(), running, updateConfig.Policy{}, "")
+		require.NoError(t, err)
+		assert.False(t, stale)
+		assert.Equal(t, runningID, string(latestID))
+	})
+
+	t.Run("pulled image cannot be inspected by its ID", func(t *testing.T) {
+		t.Parallel()
+
+		registry := signedRegistry(t, signedDigest)
+		image := registry.Addr() + "/test/image:latest"
+		pulledDigest := "sha256:" + containerfixture.RandomID()
+		pulled := inspected("sha256:"+containerfixture.RandomID(), registry.Addr()+"/test/image@"+pulledDigest)
+
+		api := newImageAPI(t)
+		api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).Return(pullResponse(t, nil), nil).Once()
+		api.EXPECT().ImageInspect(mock.Anything, image).Return(pulled, nil).Once()
+		api.EXPECT().ImageInspect(mock.Anything, pulled.ID).
+			Return(dockerClient.ImageInspectResult{}, errors.New("no such image")).Once()
+
+		client := verifyingClient(api, newTestLogger(t), signaturePolicy(t, registry.Addr()+"/test/*", false))
+		running := runningImage(image, "sha256:"+containerfixture.RandomID())
+
+		stale, _, _, err := client.IsContainerStale(t.Context(), running, updateConfig.Policy{}, "")
+
+		signatureErr, ok := errors.AsType[*SignatureError](err)
+		require.True(t, ok, "error %v", err)
+		assert.Equal(t, pulledDigest, signatureErr.Digest)
+		assert.False(t, stale)
+	})
+}
+
 // TestImageClient_IsContainerStale_signatureSeveralDigests verifies that a
 // pulled image is the verified one when any of its repo digests is the
 // verified digest, whichever digest the client reports for it.

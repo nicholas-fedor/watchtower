@@ -392,6 +392,147 @@ func TestSigstoreVerifier_signature_legacyKey(t *testing.T) {
 	}
 }
 
+// TestSigstoreVerifier_signature_legacyInvalid verifies that a legacy
+// signature with a part that cannot be decoded does not verify, and that the
+// failure says which part it is.
+func TestSigstoreVerifier_signature_legacyInvalid(t *testing.T) {
+	t.Parallel()
+
+	const releaseIdentity = "keyless: {issuer: https://accounts.google.com, identity: keyless@projectsigstore.iam.gserviceaccount.com}"
+
+	// withLogEntry returns the fixture with one field of its transparency
+	// log entry replaced.
+	withLogEntry := func(field string, value any) signature.LegacySignature {
+		legacy := legacyFixture(t)
+
+		var entry map[string]any
+
+		require.NoError(t, json.Unmarshal([]byte(legacy.Bundle), &entry))
+
+		logged, ok := entry["Payload"].(map[string]any)
+		require.True(t, ok)
+
+		logged[field] = value
+
+		changed, err := json.Marshal(entry)
+		require.NoError(t, err)
+
+		legacy.Bundle = string(changed)
+
+		return legacy
+	}
+
+	badSignature := legacyFixture(t)
+	badSignature.Signature = "not base64"
+
+	badTimestamp := legacyFixture(t)
+	badTimestamp.Timestamp = "not a timestamp"
+
+	badLogEntry := legacyFixture(t)
+	badLogEntry.Bundle = "not a log entry"
+
+	tests := map[string]struct {
+		legacy signature.LegacySignature
+		want   string
+	}{
+		"signature":              {legacy: badSignature, want: "signature:"},
+		"timestamp":              {legacy: badTimestamp, want: "timestamp:"},
+		"transparency log entry": {legacy: badLogEntry, want: "transparency log entry:"},
+		"transparency log ID":    {legacy: withLogEntry("logID", "not hex"), want: "transparency log ID:"},
+		"transparency log entry body": {
+			legacy: withLogEntry("body", base64.StdEncoding.EncodeToString([]byte("not an entry"))),
+			want:   "transparency log entry body:",
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := verifierFor(t, releaseIdentity).signature(t.Context(), legacyImage,
+				&storedSignatures{legacy: []signature.LegacySignature{test.legacy}})
+			require.ErrorIs(t, err, errInvalidLegacySignature)
+			assert.ErrorContains(t, err, test.want)
+		})
+	}
+}
+
+// TestSigstoreVerifier_signature_legacyPayload verifies that a validly signed
+// legacy payload that is no Cosign payload does not count as a signature of
+// the image.
+func TestSigstoreVerifier_signature_legacyPayload(t *testing.T) {
+	t.Parallel()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	require.NoError(t, err)
+
+	authority, err := json.Marshal(map[string]any{
+		"key":             map[string]string{"data": string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))},
+		"transparencyLog": false,
+	})
+	require.NoError(t, err)
+
+	payload := []byte("not a payload")
+	sum := sha256.Sum256(payload)
+
+	signed, err := ecdsa.SignASN1(rand.Reader, key, sum[:])
+	require.NoError(t, err)
+
+	err = verifierFor(t, string(authority)).signature(t.Context(), keyImage, &storedSignatures{
+		legacy: []signature.LegacySignature{{Signature: base64.StdEncoding.EncodeToString(signed), Payload: payload}},
+	})
+	require.ErrorIs(t, err, errInvalidLegacySignature)
+	assert.ErrorContains(t, err, "payload:")
+}
+
+// TestSigstoreVerifier_legacyBundle_timestamp verifies that the bundle made
+// from a legacy signature includes the RFC 3161 timestamp stored with it.
+func TestSigstoreVerifier_legacyBundle_timestamp(t *testing.T) {
+	t.Parallel()
+
+	checker, ok := verifierFor(t, "keyless: {issuer: https://accounts.google.com, identity: nobody@example.com}").(*sigstoreVerifier)
+	require.True(t, ok)
+
+	legacy := legacyFixture(t)
+	legacy.Timestamp = `{"SignedRFC3161Timestamp":"` + base64.StdEncoding.EncodeToString([]byte("timestamp")) + `"}`
+
+	converted, err := checker.legacyBundle(&legacy)
+	require.NoError(t, err)
+
+	timestamps := converted.GetVerificationMaterial().GetTimestampVerificationData().GetRfc3161Timestamps()
+	require.Len(t, timestamps, 1)
+	assert.Equal(t, []byte("timestamp"), timestamps[0].GetSignedTimestamp())
+}
+
+// TestSigstoreVerifier_readFailure verifies that a failed registry read ends
+// the check with that failure, so it is not reported as a missing signature,
+// and that a bundle that cannot be decoded counts as a signature that failed.
+func TestSigstoreVerifier_readFailure(t *testing.T) {
+	t.Parallel()
+
+	const identity = "keyless: {issuer: " + githubIssuer + ", identityRegexp: '.*'}"
+
+	err := verifierFor(t, identity).signature(t.Context(), keylessImage, &storedSignatures{bundlesErr: errStub})
+	require.ErrorIs(t, err, errStub)
+	require.NotErrorIs(t, err, errNoSignature)
+
+	err = verifierFor(t, identity).signature(t.Context(), keylessImage, &storedSignatures{legacyErr: errStub})
+	require.ErrorIs(t, err, errStub)
+	require.NotErrorIs(t, err, errNoSignature)
+
+	err = verifierFor(t, identity).attestation(t.Context(), keylessImage, slsaPredicateType,
+		&storedSignatures{bundlesErr: errStub})
+	require.ErrorIs(t, err, errStub)
+
+	err = verifierFor(t, identity).attestation(t.Context(), keylessImage, slsaPredicateType,
+		&storedSignatures{bundles: map[string][][]byte{slsaPredicateType: {[]byte("not a bundle")}}})
+	require.ErrorIs(t, err, errNoSignature)
+	assert.ErrorContains(t, err, "invalid bundle")
+}
+
 // TestSigstoreVerifier_namedTrustRoot verifies that an authority verifies
 // against the trust root it names without fetching the public one, and that a
 // file of one trust root per line is read.
