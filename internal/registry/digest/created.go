@@ -28,6 +28,9 @@ var (
 	errNoConfigDigest = errors.New("manifest does not contain config digest")
 	// errFetchConfigFailed indicates a failure to fetch the image config blob from the registry.
 	errFetchConfigFailed = errors.New("failed to fetch config blob from registry")
+	// errRedirectWithoutLocation indicates a redirect response whose Location
+	// header is missing or not a URL.
+	errRedirectWithoutLocation = errors.New("redirect response names no usable location")
 	// errParseConfigFailed indicates a failure to parse the image config JSON.
 	errParseConfigFailed = errors.New("failed to parse image config")
 	// errImageCreationTimeMissing indicates the image config does not contain a creation timestamp.
@@ -321,7 +324,7 @@ func fetchManifest(log *zerolog.Logger,
 		)
 	}
 
-	body, err := readManifestBody(resp.Body)
+	body, err := readBody(resp.Body, maxManifestSize)
 	if err != nil {
 		log.Debug().
 			Err(err).
@@ -813,73 +816,19 @@ func fetchConfigBlob(log *zerolog.Logger,
 			fmt.Errorf("%w: %w", errFetchConfigFailed, err)
 	}
 
-	if resp.StatusCode == http.StatusTemporaryRedirect || resp.StatusCode == http.StatusFound {
-		// Follow redirect.
-		location := resp.Header.Get("Location")
-		resp.Body.Close()
+	resp, err = followRedirect(log, ctx, client, limiter, resp, limitKey)
+	if err != nil {
+		log.Debug().
+			Err(err).
+			Fields(fields).
+			Msg("Failed to follow config blob redirect")
 
-		if location == "" {
-			log.Debug().
-				Fields(fields).
-				Msg("Redirect response missing Location header")
-
-			return nil, errFetchConfigFailed
+		if ratelimit.Is(err) {
+			return nil, err
 		}
 
-		// Resolve relative Location against the current request URL.
-		locationURL, err := url.Parse(location)
-		if err != nil {
-			log.Debug().
-				Err(err).
-				Fields(fields).
-				Msg("Failed to parse redirect Location header")
-
-			return nil, fmt.Errorf("%w: %w", errFetchConfigFailed, err)
-		}
-
-		resolvedURL := resp.Request.URL.ResolveReference(locationURL)
-
-		redirectReq, err := http.NewRequestWithContext(
-			ctx,
-			http.MethodGet,
-			resolvedURL.String(),
-			nil,
-		)
-		if err != nil {
-			log.Debug().
-				Err(err).
-				Fields(fields).
-				Msg("Failed to create redirect request")
-
-			return nil,
-				fmt.Errorf("%w: %w", errFetchConfigFailed, err)
-		}
-
-		redirectReq.Header.Set("User-Agent", meta.UserAgent)
-
-		// Copy Authorization header for same-origin redirects.
-		if resolvedURL.Scheme == resp.Request.URL.Scheme &&
-			resolvedURL.Host == resp.Request.URL.Host {
-			auth := resp.Request.Header.Get("Authorization")
-			if auth != "" {
-				redirectReq.Header.Set("Authorization", auth)
-			}
-		}
-
-		resp, err = doRegistryRequest(log, ctx, client, limiter, redirectReq, limitKey)
-		if err != nil {
-			log.Debug().
-				Err(err).
-				Fields(fields).
-				Msg("Failed to execute redirect request")
-
-			if ratelimit.Is(err) {
-				return nil, err
-			}
-
-			return nil,
-				fmt.Errorf("%w: %w", errFetchConfigFailed, err)
-		}
+		return nil,
+			fmt.Errorf("%w: %w", errFetchConfigFailed, err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -898,6 +847,74 @@ func fetchConfigBlob(log *zerolog.Logger,
 	}
 
 	return resp.Body, nil
+}
+
+// followRedirect requests the target of a 302 or 307 response.
+//
+// Registries such as GHCR and Docker Hub redirect blob requests to their
+// storage. The new request copies the Accept header. It copies the
+// Authorization header only when the target has the redirecting request's
+// origin, since a redirect can point anywhere.
+//
+// Parameters:
+//   - log: Logger for retry notices. May be nil.
+//   - ctx: Context for cancellation and timeout control.
+//   - client: HTTP client for registry requests.
+//   - limiter: Rate limiter shared by registry requests.
+//   - resp: Response to a GET request. The body of a redirect is closed.
+//   - limitKey: Rate-limit host key from [ratelimit.Scope].
+//
+// Returns:
+//   - *http.Response: The target's response, or resp when it is no redirect.
+//     The caller must close the body.
+//   - error: Non-nil if the redirect has no usable Location header or the
+//     request to its target fails.
+func followRedirect(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client auth.Client,
+	limiter *ratelimit.Limiter,
+	resp *http.Response,
+	limitKey string,
+) (*http.Response, error) {
+	if resp.StatusCode != http.StatusTemporaryRedirect && resp.StatusCode != http.StatusFound {
+		return resp, nil
+	}
+
+	location := resp.Header.Get("Location")
+	_ = resp.Body.Close()
+
+	if location == "" {
+		return nil, errRedirectWithoutLocation
+	}
+
+	// A relative Location resolves against the redirecting request's URL.
+	locationURL, err := url.Parse(location)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errRedirectWithoutLocation, err)
+	}
+
+	source := resp.Request
+	target := source.URL.ResolveReference(locationURL)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errFailedCreateRequest, err)
+	}
+
+	req.Header.Set("User-Agent", meta.UserAgent)
+
+	if accept := source.Header.Get("Accept"); accept != "" {
+		req.Header.Set("Accept", accept)
+	}
+
+	if sameOrigin(source.URL.String(), target.String()) {
+		if authorization := source.Header.Get("Authorization"); authorization != "" {
+			req.Header.Set("Authorization", authorization)
+		}
+	}
+
+	return doRegistryRequest(log, ctx, client, limiter, req, limitKey)
 }
 
 // doRegistryRequest executes req through [ratelimit.Limiter.Do] so 429s honor the retry window.

@@ -4262,7 +4262,7 @@ func TestExtractGetDigest_ManifestSizeLimits(t *testing.T) {
 		{
 			name:    "rejects body of maxManifestSize plus one",
 			size:    maxManifestSize + 1,
-			wantErr: errManifestTooLarge,
+			wantErr: errResponseTooLarge,
 		},
 	}
 
