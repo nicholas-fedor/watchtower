@@ -356,27 +356,18 @@ func listImagesInUse(ctx context.Context, api dockerClient.APIClient) (map[strin
 // the inspected state decides. It drops the stopped containers that neither
 // the include-stopped configuration option nor their own label includes in
 // updates, and the restarting containers while the include-restarting option
-// is off. It also drops a container that a later request returned again, as
-// one that stopped between two requests.
+// is off.
 //
 // Parameters:
-//   - listed: The containers the list requests returned, in request order.
+//   - listed: The inspected containers the list requests returned.
 //   - opts: Client options. The include-stopped and include-restarting
 //     options and label precedence apply.
 //
 // Returns:
 //   - []*container.Container: The running containers and the included
-//     stopped and restarting ones, each once.
+//     stopped and restarting ones.
 func includedContainers(listed []*container.Container, opts ClientOptions) []*container.Container {
-	seen := make(map[container.ContainerID]struct{}, len(listed))
-
 	return slices.DeleteFunc(listed, func(c *container.Container) bool {
-		if _, repeated := seen[c.ID()]; repeated {
-			return true
-		}
-
-		seen[c.ID()] = struct{}{}
-
 		if c.IsRestarting() {
 			return !opts.IncludeRestarting
 		}
@@ -500,7 +491,8 @@ func inspectListedContainers(log *zerolog.Logger,
 //
 // The listing leaves out a container the daemon removes or begins removing
 // between the list and its inspect. It keeps a container whose image inspect
-// fails, without image info.
+// fails, without image info. A container that the summaries hold more than
+// once is inspected and returned once.
 //
 // Parameters:
 //   - log: Logger for inspect diagnostics.
@@ -522,12 +514,21 @@ func inspectSummaries(log *zerolog.Logger,
 ) ([]*container.Container, error) {
 	// Convert and filter containers.
 	hostContainers := make([]*container.Container, 0, len(summaries))
+	inspected := make(map[string]struct{}, len(summaries))
 
 	for _, runningContainer := range summaries {
 		// A caller could only try to remove such a container again.
 		if container.IsRemovalState(runningContainer.State) {
 			continue
 		}
+
+		// Two list requests can both return a container, such as one that
+		// stops between them. One inspect gives the container a single state.
+		if _, repeated := inspected[runningContainer.ID]; repeated {
+			continue
+		}
+
+		inspected[runningContainer.ID] = struct{}{}
 
 		c, err := getSourceContainer(log, ctx, api, container.ContainerID(runningContainer.ID), images)
 		if err != nil {

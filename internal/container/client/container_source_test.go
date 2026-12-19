@@ -1421,8 +1421,10 @@ func Test_listSourceContainers_stoppedByLabel(t *testing.T) {
 }
 
 // Test_listSourceContainers_listsRepeatedContainerOnce verifies that a
-// container that both list requests return is listed once. A labeled
-// container that stops between the two requests is in both answers.
+// container that both list requests return is inspected and listed once, so
+// one inspected state decides whether it is listed. A labeled container that
+// stops between the two requests is in both answers. The strict mock fails
+// on a second inspect.
 func Test_listSourceContainers_listsRepeatedContainerOnce(t *testing.T) {
 	t.Parallel()
 
@@ -1435,8 +1437,7 @@ func Test_listSourceContainers_listsRepeatedContainerOnce(t *testing.T) {
 	api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{Filters: statusFilters("running")}).
 		Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{{ID: stoppedID}}}, nil).Once()
 	expectLabeledStopped(api, dockerContainer.Summary{ID: stoppedID, State: dockerContainer.StateExited}).Once()
-	api.EXPECT().ContainerInspect(mock.Anything, stoppedID, dockerClient.ContainerInspectOptions{}).
-		Return(dockerClient.ContainerInspectResult{Container: stoppedInspect(stoppedID, included)}, nil).Twice()
+	expectInspect(api, stoppedID, stoppedInspect(stoppedID, included), nil)
 	expectTestImage(api)
 
 	containers, err := listSourceContainers(newTestLogger(t), t.Context(), api, ClientOptions{}, nil, &imageInfoStore{})
