@@ -30,9 +30,9 @@ Mount the policy file into the Watchtower container and set the [`image-signatur
             image: nickfedor/watchtower
             volumes:
                 - /var/run/docker.sock:/var/run/docker.sock
-                - ./signature-policy.yaml:/etc/watchtower/signature-policy.yaml:ro
+                - ./signature-policy.yaml:/signature-policy.yaml:ro
             environment:
-                - WATCHTOWER_IMAGE_SIGNATURE_POLICY=/etc/watchtower/signature-policy.yaml
+                - WATCHTOWER_IMAGE_SIGNATURE_POLICY=/signature-policy.yaml
     ```
 
 === "Docker CLI"
@@ -41,11 +41,13 @@ Mount the policy file into the Watchtower container and set the [`image-signatur
     docker run -d \
         --name watchtower \
         -v /var/run/docker.sock:/var/run/docker.sock \
-        -v ./signature-policy.yaml:/etc/watchtower/signature-policy.yaml:ro \
+        -v ./signature-policy.yaml:/signature-policy.yaml:ro \
         --restart unless-stopped \
         nickfedor/watchtower \
-        --image-signature-policy /etc/watchtower/signature-policy.yaml
+        --image-signature-policy /signature-policy.yaml
     ```
+
+A policy that refers to key files or trust root files needs those files mounted as well.
 
 Watchtower reads the policy once at startup. Restart Watchtower after you change the file. A policy with a mistake ends the startup with a message that gives the rule and the mistake.
 
@@ -246,9 +248,9 @@ The policy file says who is trusted for an image. The option and the label only 
 
 ## Verifying Watchtower
 
-Watchtower's own images are signed by its release workflow. This rule covers the release tags on both registries.
+Watchtower's own images are signed by its release workflow. With this rule in the policy file, Watchtower verifies its own image before it updates itself. The rule covers the release tags on both registries.
 
-```yaml
+```yaml title="signature-policy.yaml"
 rules:
     - images:
           - docker.io/nickfedor/watchtower
@@ -257,6 +259,17 @@ rules:
           - keyless:
                 issuer: https://token.actions.githubusercontent.com
                 identityRegexp: https://github\.com/nicholas-fedor/watchtower/\.github/workflows/build\.yaml@refs/tags/v.*
+```
+
+```yaml title="docker-compose.yml"
+services:
+    watchtower:
+        image: nickfedor/watchtower
+        volumes:
+            - /var/run/docker.sock:/var/run/docker.sock
+            - ./signature-policy.yaml:/signature-policy.yaml:ro
+        environment:
+            - WATCHTOWER_IMAGE_SIGNATURE_POLICY=/signature-policy.yaml
 ```
 
 The `nightly` tag is signed from the main branch. Its identity ends with `@refs/heads/main`.
