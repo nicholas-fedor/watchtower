@@ -1017,6 +1017,7 @@ func TestUpdate_StopDuringImageRecheckKeepsTheChecks(t *testing.T) {
 	client.EXPECT().IsContainerStale(mock.Anything, app, mock.Anything, mock.Anything).
 		Return(true, container.ImageID("sha256:new"), "", nil).Once()
 	client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Once()
+	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
 	client.EXPECT().VerifyUpdateImage(mock.Anything, app, mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
 		func(ctx context.Context, _ *container.Container, _ updateConfig.Policy, _ container.ImageID, _ *auth.Session) error {
 			cancel(errStop)

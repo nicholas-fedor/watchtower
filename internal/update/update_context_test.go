@@ -847,8 +847,6 @@ func TestUpdate_StopDuringRestartPlanKeepsTheChecks(t *testing.T) {
 	client.EXPECT().IsContainerStale(mock.Anything, app, mock.Anything, mock.Anything).
 		Return(true, container.ImageID("sha256:new"), "", nil).Once()
 	client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Once()
-	client.EXPECT().VerifyUpdateImage(mock.Anything, app, mock.Anything, container.ImageID("sha256:new"), mock.Anything).
-		Return(nil).Once()
 	client.EXPECT().ListDependents(mock.Anything, mock.Anything).RunAndReturn(
 		func(ctx context.Context, _ []*container.Container) ([]*container.Container, error) {
 			cancel(errStop)

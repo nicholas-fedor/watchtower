@@ -325,18 +325,12 @@ func update(
 		return progress.Report(log), cleanupImageInfos, err
 	}
 
-	// Every pull of the session is done, so the image under each tag is now
-	// the one its container would be recreated from.
-	err = holdUnverifiedImages(log, ctx, client, config, registrySession, gitSession, progress, targets)
-	if err != nil {
-		return progress.Report(log), cleanupImageInfos, err
-	}
-
 	allContainersToRestart, err := planRestarts(
 		log,
 		ctx,
 		client,
 		config,
+		registrySession,
 		gitSession,
 		progress,
 		graph,
@@ -1079,7 +1073,8 @@ func recordStalenessCheck(
 //   - registrySession: The scan's registry session.
 //   - gitSession: The session's Git monitor.
 //   - progress: Session progress that receives the skips.
-//   - targets: The monitored containers the session targets.
+//   - monitored: The monitored containers, of which the stale ones are
+//     checked.
 //
 // Returns:
 //   - error: Non-nil when ctx ends during the checks. It wraps the context's
@@ -1092,12 +1087,13 @@ func holdUnverifiedImages(
 	registrySession *auth.Session,
 	gitSession *rebuild.Session,
 	progress *state.Progress,
-	targets []*container.Container,
+	monitored []*container.Container,
 ) error {
-	// A container's staleness check verifies the image it pulls. The pull for
-	// another container with the same tag can follow it and leave another
-	// image under the tag, which the container would then be recreated from.
-	for _, c := range targets {
+	// A container's staleness check verifies the image it pulls. The pull or
+	// the Git build for another container with the same tag can follow it and
+	// leave another image under the tag, which the container would then be
+	// recreated from.
+	for _, c := range monitored {
 		// An image built from Git is outside the signature policy.
 		if !c.IsStale() || gitSession.Watching(log, c, config) {
 			continue
@@ -1183,8 +1179,9 @@ func skipFailedUpdateCheck(
 // The restart list holds the containers to update and those that restart
 // because a container they depend on restarts. planRestarts runs the Git
 // rebuilds of the stale Git-watched containers on that list. A container whose
-// rebuild failed is no longer stale. The list is then worked out again without
-// it. The list leaves out the containers that Compose already recreated and
+// rebuild failed is no longer stale, and neither is one whose image tag now
+// points to an image the signature policy does not accept. The list is then
+// worked out again without them. The list leaves out the containers that Compose already recreated and
 // the no-restart Git builds. The containers the dependency phase skipped are
 // kept out of the sorts and the implicit restarts. They are placed after the
 // other monitored containers. Watchtower rebinds each container that joins
@@ -1200,6 +1197,7 @@ func skipFailedUpdateCheck(
 //     dependents outside the session's listing, and the inspection of the
 //     containers Compose created.
 //   - config: Update parameters.
+//   - registrySession: The scan's registry session.
 //   - gitSession: The session's Git monitor.
 //   - progress: Session progress that receives the rebuild results.
 //   - graph: The session's dependency graph.
@@ -1211,12 +1209,13 @@ func skipFailedUpdateCheck(
 // Returns:
 //   - []*container.Container: The containers to restart, in restart order.
 //   - error: Non-nil when a dependency sort or the listing of network
-//     dependents fails.
+//     dependents fails, or when ctx ends while the images are checked.
 func planRestarts(
 	log *zerolog.Logger,
 	ctx context.Context,
 	client Client,
 	config updateParams.Params,
+	registrySession *auth.Session,
 	gitSession *rebuild.Session,
 	progress *state.Progress,
 	graph *sorter.DependencyGraph,
@@ -1329,6 +1328,15 @@ func planRestarts(
 		gitFailed,
 	)
 	progress.UpdateFailed(log, gitFailed)
+
+	// The checks' pulls and the rebuilds are the session's last writes to
+	// image tags, so the image under each tag is now the one its container
+	// would be recreated from. A Git build also tags its image with the
+	// container's image name, which a registry container can share.
+	err = holdUnverifiedImages(log, ctx, client, config, registrySession, gitSession, progress, filteredContainers)
+	if err != nil {
+		return nil, err
+	}
 
 	// Work out the implicit restarts again without the failed rebuilds, which are no longer stale.
 	// Their dependents then stay running. The skipped and held containers stay out of the restarts.

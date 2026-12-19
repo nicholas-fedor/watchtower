@@ -85,9 +85,9 @@ func (s *signatureSource) Signatures(_ context.Context, repository string) (trus
 // VerifyUpdateImage checks the image a container is about to be recreated
 // from against the image signature policy.
 //
-// Callers run it once every staleness check of the session is done, since a
-// pull that follows a container's own check can leave another image under
-// the container's tag.
+// Callers run it once the session has made its last pull and its last build,
+// since either can leave another image under the container's tag after the
+// container's own check.
 //
 // Parameters:
 //   - ctx: Context for the image inspect and the registry reads.
@@ -132,7 +132,7 @@ func (c Client) VerifyUpdateImage(
 		ctx,
 		sourceContainer,
 		policy,
-		ExtractImageDigest(info.RepoDigests, sourceContainer.ImageName()),
+		digestsOf(info.RepoDigests, ExtractImageDigest(info.RepoDigests, sourceContainer.ImageName())),
 		&clogVal,
 	)
 }
@@ -142,33 +142,55 @@ func (c Client) VerifyUpdateImage(
 //
 // An image that a rule covers needs the signatures the rule requires. An
 // image without a rule passes unless the container requires one. A failed
-// rule in warn mode is logged and passes.
+// rule in warn mode is logged and passes. An image with several digests
+// passes when one of them does.
 //
 // Parameters:
 //   - ctx: Context for the registry reads.
 //   - sourceContainer: Container that would be updated.
 //   - policy: Update policy for the require-image-signature setting.
-//   - imageDigest: Registry digest of the new image, or empty when unknown.
+//   - digests: Registry digests of the new image. An image without one is
+//     given as one empty digest.
 //   - clog: Logger with the container's fields.
 //
 // Returns:
-//   - error: A [SignatureError] when the update is blocked.
+//   - error: A [SignatureError] with the first digest when the update is
+//     blocked.
 func (c Client) verifySignature(
 	ctx context.Context,
 	sourceContainer *container.Container,
 	policy updateConfig.Policy,
-	imageDigest string,
+	digests []string,
 	clog *zerolog.Logger,
 ) error {
+	// An empty digest makes the rules that cover the image fail.
+	if len(digests) == 0 {
+		digests = []string{""}
+	}
+
 	var (
 		result trust.Result
 		err    error
 	)
 
-	if c.signatures != nil {
-		source := &signatureSource{client: c, image: sourceContainer.ImageName(), digest: imageDigest}
+	imageDigest := digests[0]
 
-		result, err = c.signatures.Verify(ctx, sourceContainer.ImageName(), imageDigest, source)
+	if c.signatures != nil {
+		for i, candidate := range digests {
+			source := &signatureSource{client: c, image: sourceContainer.ImageName(), digest: candidate}
+
+			outcome, verifyErr := c.signatures.Verify(ctx, sourceContainer.ImageName(), candidate, source)
+
+			// A later digest replaces the outcome only when it passes where
+			// the outcome so far failed or warned.
+			if i == 0 || (verifyErr == nil && (err != nil || len(outcome.Warnings) < len(result.Warnings))) {
+				result, err, imageDigest = outcome, verifyErr, candidate
+			}
+
+			if (err == nil && len(result.Warnings) == 0) || ctx.Err() != nil {
+				break
+			}
+		}
 	}
 
 	// A monitor-only container is checked again at every poll without being

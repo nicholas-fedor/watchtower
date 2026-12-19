@@ -787,7 +787,7 @@ func (c Client) pullLatestImage(
 	// that no layer of an image the policy does not accept is downloaded.
 	// Without the registry's digest there is nothing to verify yet.
 	if remoteDigest != "" {
-		err = c.verifySignature(ctx, sourceContainer, policy, remoteDigest, clog)
+		err = c.verifySignature(ctx, sourceContainer, policy, []string{remoteDigest}, clog)
 		if err != nil {
 			return false, sourceContainer.ImageID(), "", err
 		}
@@ -803,13 +803,18 @@ func (c Client) pullLatestImage(
 		return stale, latestID, latestDigest, err
 	}
 
-	if remoteDigest != "" && (latestDigest == remoteDigest || c.hasRepoDigest(ctx, latestID, remoteDigest)) {
+	if remoteDigest != "" && latestDigest == remoteDigest {
+		return stale, latestID, latestDigest, nil
+	}
+
+	digests := c.localDigests(ctx, latestID, latestDigest)
+	if remoteDigest != "" && slices.Contains(digests, remoteDigest) {
 		return stale, latestID, latestDigest, nil
 	}
 
 	// The pulled image is not the verified one. The registry's digest was
 	// unknown, or the tag moved after the check.
-	err = c.verifySignature(ctx, sourceContainer, policy, latestDigest, clog)
+	err = c.verifySignature(ctx, sourceContainer, policy, digests, clog)
 	if err != nil {
 		return false, sourceContainer.ImageID(), "", err
 	}
@@ -817,31 +822,58 @@ func (c Client) pullLatestImage(
 	return stale, latestID, latestDigest, nil
 }
 
-// hasRepoDigest reports whether an image in the local store has a registry
-// digest.
+// localDigests returns the registry digests of an image in the local store.
 //
-// An image can have several digests for one repository, as it does after
-// its tag was pushed again with another manifest for the same content.
+// An image can have several digests, as it does after its tag was pushed
+// again with another manifest for the same content.
 //
 // Parameters:
 //   - ctx: Context for operation control.
 //   - imageID: ID of the image to inspect.
-//   - registryDigest: The digest to look for.
+//   - reported: The digest the client reports for the image, or empty
+//     without one.
 //
 // Returns:
-//   - bool: True when one of the image's repo digests is the digest. False
-//     when it has none or cannot be inspected.
-func (c Client) hasRepoDigest(ctx context.Context, imageID container.ImageID, registryDigest string) bool {
+//   - []string: The reported digest, followed by the image's other digests.
+//     It is the reported digest alone for a client without a signature
+//     policy and for an image that cannot be inspected.
+func (c Client) localDigests(ctx context.Context, imageID container.ImageID, reported string) []string {
+	// Only a signature check reads the other digests.
+	if c.signatures == nil {
+		return []string{reported}
+	}
+
 	// The image is inspected by its ID, since its tag can name another image
 	// by now.
 	info, err := c.api.ImageInspect(ctx, string(imageID))
 	if err != nil {
-		return false
+		return []string{reported}
 	}
 
-	return slices.ContainsFunc(info.RepoDigests, func(repoDigest string) bool {
-		return strings.HasSuffix(repoDigest, "@"+registryDigest)
-	})
+	return digestsOf(info.RepoDigests, reported)
+}
+
+// digestsOf returns the digests of an image's repo digests without
+// duplicates, with one digest first.
+//
+// Parameters:
+//   - repoDigests: Repo digests, each a repository name and a digest with
+//     an "@" between them.
+//   - first: The digest to put first, which the repo digests need not hold.
+//
+// Returns:
+//   - []string: The first digest, followed by every other one in order.
+func digestsOf(repoDigests []string, first string) []string {
+	digests := []string{first}
+
+	for _, repoDigest := range repoDigests {
+		_, imageDigest, found := strings.Cut(repoDigest, "@")
+		if found && imageDigest != "" && !slices.Contains(digests, imageDigest) {
+			digests = append(digests, imageDigest)
+		}
+	}
+
+	return digests
 }
 
 // verifiedLocalStaleness reports whether the image the container's tag points
@@ -873,7 +905,7 @@ func (c Client) verifiedLocalStaleness(
 		return stale, latestID, latestDigest, err
 	}
 
-	err = c.verifySignature(ctx, sourceContainer, policy, latestDigest, clog)
+	err = c.verifySignature(ctx, sourceContainer, policy, c.localDigests(ctx, latestID, latestDigest), clog)
 	if err != nil {
 		return false, sourceContainer.ImageID(), "", err
 	}

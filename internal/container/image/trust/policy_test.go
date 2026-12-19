@@ -270,6 +270,22 @@ func TestLoadPolicy_invalid(t *testing.T) {
 			content: "rules:\n  - images: ['ghcr.io*']\n    authorities:\n      -" + keyless,
 			want:    `image pattern "ghcr.io*" matches no repository`,
 		},
+		"wildcard pattern with a trailing slash": {
+			content: "rules:\n  - images: ['ghcr.io/example/*/']\n    authorities:\n      -" + keyless,
+			want:    `image pattern "ghcr.io/example/*/" matches no repository`,
+		},
+		"wildcard pattern of two stars and a slash": {
+			content: "rules:\n  - images: ['**/']\n    authorities:\n      -" + keyless,
+			want:    `image pattern "**/" matches no repository`,
+		},
+		"wildcard pattern with an empty path segment": {
+			content: "rules:\n  - images: ['ghcr.io//app*']\n    authorities:\n      -" + keyless,
+			want:    `image pattern "ghcr.io//app*" matches no repository`,
+		},
+		"wildcard pattern that is no repository name": {
+			content: "rules:\n  - images: ['registry.example.com/a+b*']\n    authorities:\n      -" + keyless,
+			want:    `image pattern "registry.example.com/a+b*" matches no repository`,
+		},
 		"pattern that is only a registry host": {
 			content: "rules:\n  - images: [ghcr.io]\n    authorities:\n      -" + keyless,
 			want:    `image pattern "ghcr.io" must name a repository, such as ghcr.io/example/app, or use a star`,
@@ -501,6 +517,21 @@ func Test_compileImagePattern(t *testing.T) {
 			pattern: "docker.io/library/*",
 			matches: []string{"docker.io/library/nginx"},
 			misses:  []string{"docker.io/example/app"},
+		},
+		"star in the registry host": {
+			pattern: "*.example.com:5000/team/**",
+			matches: []string{"registry.example.com:5000/team/app", "mirror.example.com:5000/team/a/b"},
+			misses:  []string{"example.com:5000/team/app"},
+		},
+		"two stars for the registry host": {
+			pattern: "**:5000/app",
+			matches: []string{"registry.example.com:5000/app"},
+			misses:  []string{"registry.example.com:5001/app"},
+		},
+		"stars beside separators": {
+			pattern: "ghcr.io/example/app-*_v*",
+			matches: []string{"ghcr.io/example/app-web_v2"},
+			misses:  []string{"ghcr.io/example/app-web"},
 		},
 	}
 

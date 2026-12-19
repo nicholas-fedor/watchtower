@@ -16,7 +16,7 @@ For each container, Watchtower does the following:
 The check normally happens before the pull, so Watchtower doesn't download any layer of an image that fails it. [Limitations](#limitations) describes the two cases in which the check follows the pull.
 
 !!! Warning "Verification fails closed."
-    When Watchtower can't read the signatures or can't download the Sigstore trust root, the rule fails. A missing signature and an unreadable one are both treated as not verified.
+    When Watchtower can't read the signatures or has no Sigstore trust root to verify them against, the rule fails. A missing signature and an unreadable one are both treated as not verified.
 
 ## Configuration
 
@@ -210,7 +210,7 @@ Watchtower reads that repository with the credentials it has for its registry.
 
 ### Trust Roots
 
-A keyless signature, and a key's signature in the transparency log, is verified against a Sigstore trust root. By default, that's the public Sigstore instance. Watchtower downloads its trust root from `tuf-repo-cdn.sigstore.dev` when it first needs it and again once a day.
+A keyless signature, and a key's signature in the transparency log, is verified against a Sigstore trust root. By default, that's the public Sigstore instance. Watchtower downloads its trust root from `tuf-repo-cdn.sigstore.dev` when it first needs it and again once a day. When a later download fails, Watchtower goes on verifying against the trust root it has and tries the download again. Only a Watchtower that never downloaded one has no trust root.
 
 For a private Sigstore deployment, or without access to that host, add a trusted root file under `trustRoots` and refer to it from an authority.
 
@@ -288,7 +288,7 @@ Watchtower remembers an image that passed for 24 hours and doesn't read its sign
 
 ### No-Pull Mode
 
-With [`no-pull`](../../configuration/update-behavior/index.md#disable_image_pulling), Watchtower updates to the image that's already in the local store. It still verifies that image by its registry digest, which means it reads the signatures from the registry. An image without a registry digest, such as a local build, fails a rule that covers it.
+With [`no-pull`](../../configuration/update-behavior/index.md#disable_image_pulling), Watchtower updates to the image that's already in the local store. It still verifies that image by its registry digest, which means it reads the signatures from the registry. For an image with several registry digests, one that passes is enough. An image without a registry digest, such as a local build, fails a rule that covers it.
 
 ### Monitor-Only Mode
 
@@ -299,7 +299,7 @@ Verification also runs in monitor-only mode, where Watchtower reports an image t
 - **Old-style attestations aren't read.** Attestations must be stored as Sigstore bundles, which Cosign 3 and GitHub's attestations with `push-to-registry` create. Signatures in the older Cosign format are verified.
 - **Rollbacks aren't detected.** A signature proves who published an image. It doesn't prove that the image is the newest one, so an older signed image under the tag is accepted.
 - **Without the registry's digest, the check follows the pull.** If Watchtower can't read the tag's digest from the registry, it pulls the image first and verifies the pulled image. An image that fails then stays in the local store, and the container isn't updated.
-- **A tag can move during an update.** Watchtower verifies the registry's digest and then pulls the tag. If the tag moved in between, it verifies the pulled image as well and skips the update when that fails. The pulled image then stays in the local store. Watchtower checks the local tag once more after its last pull, before it recreates any container. An image that another program pulls under the tag after that check isn't verified.
+- **A tag can move during an update.** Watchtower verifies the registry's digest and then pulls the tag. If the tag moved in between, it verifies the pulled image as well and skips the update when that fails. The pulled image then stays in the local store. Watchtower checks the local tag once more after its last pull and its last Git build, before it recreates any container. An image that another program pulls under the tag after that check isn't verified.
 - **Images built from Git aren't verified.** An image that Watchtower builds for [Git monitoring](../git-monitoring/index.md) has no registry signature, and the rules don't apply to it. A Git-watched container that requires a rule, by the option or its label, isn't rebuilt.
 - **Compose jobs pull on their own.** When a Compose job has to create a dependency whose image is missing, Compose pulls that image without this check.
 - **The HTTP API's check doesn't verify.** [`/v1/check`](../../http-api/endpoints/check/index.md) reports an update as available without verifying it. The update itself is verified.

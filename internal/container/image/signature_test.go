@@ -452,10 +452,12 @@ func TestImageClient_IsContainerStale_signatureUnknownDigest(t *testing.T) {
 				repoDigests = []string{registry.Addr() + "/test/image@" + test.pulledDigest}
 			}
 
+			pulled := inspected("sha256:"+containerfixture.RandomID(), repoDigests...)
+
 			api := newImageAPI(t)
 			api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).Return(pullResponse(t, nil), nil).Once()
-			api.EXPECT().ImageInspect(mock.Anything, image).
-				Return(inspected("sha256:"+containerfixture.RandomID(), repoDigests...), nil).Once()
+			api.EXPECT().ImageInspect(mock.Anything, image).Return(pulled, nil).Once()
+			api.EXPECT().ImageInspect(mock.Anything, pulled.ID).Return(pulled, nil).Once()
 
 			client := verifyingClient(api, newTestLogger(t), signaturePolicy(t, registry.Addr()+"/test/*", false))
 			running := runningImage(image, "sha256:"+containerfixture.RandomID())
@@ -492,16 +494,19 @@ func TestImageClient_VerifyUpdateImage(t *testing.T) {
 		// taggedID is the ID of the image the tag points to, or empty for
 		// a tag that cannot be inspected.
 		taggedID string
-		// taggedDigest is the registry digest of that image.
-		taggedDigest string
+		// taggedDigests are the registry digests of that image.
+		taggedDigests []string
 		// wantDigest is the digest of the refused image when wantErr is set.
 		wantDigest string
 		wantErr    bool
 	}{
-		"tag still points to the checked image": {taggedID: checked, taggedDigest: unsignedDigest},
-		"tag points to another signed image":    {taggedID: other, taggedDigest: signedDigest},
+		"tag still points to the checked image": {taggedID: checked, taggedDigests: []string{unsignedDigest}},
+		"tag points to another signed image":    {taggedID: other, taggedDigests: []string{signedDigest}},
+		"tag points to an image whose second digest is signed": {
+			taggedID: other, taggedDigests: []string{unsignedDigest, signedDigest},
+		},
 		"tag points to an unsigned image": {
-			taggedID: other, taggedDigest: unsignedDigest, wantDigest: unsignedDigest, wantErr: true,
+			taggedID: other, taggedDigests: []string{unsignedDigest}, wantDigest: unsignedDigest, wantErr: true,
 		},
 		"tag cannot be inspected": {wantErr: true},
 		"no policy":               {noPolicy: true},
@@ -522,8 +527,12 @@ func TestImageClient_VerifyUpdateImage(t *testing.T) {
 				api.EXPECT().ImageInspect(mock.Anything, image).
 					Return(dockerClient.ImageInspectResult{}, errors.New("no such image")).Once()
 			default:
-				api.EXPECT().ImageInspect(mock.Anything, image).
-					Return(inspected(test.taggedID, registry.Addr()+"/test/image@"+test.taggedDigest), nil).Once()
+				repoDigests := make([]string, 0, len(test.taggedDigests))
+				for _, taggedDigest := range test.taggedDigests {
+					repoDigests = append(repoDigests, registry.Addr()+"/test/image@"+taggedDigest)
+				}
+
+				api.EXPECT().ImageInspect(mock.Anything, image).Return(inspected(test.taggedID, repoDigests...), nil).Once()
 			}
 
 			var policy *trust.Policy
@@ -548,6 +557,61 @@ func TestImageClient_VerifyUpdateImage(t *testing.T) {
 	}
 }
 
+// TestImageClient_verifySignature_severalDigests verifies the check of an
+// image with several digests. A digest that passes is preferred to one that
+// fails or only warns, and an image none of whose digests pass is reported
+// with its first digest.
+func TestImageClient_verifySignature_severalDigests(t *testing.T) {
+	t.Parallel()
+
+	first := "sha256:" + containerfixture.RandomID()
+	second := "sha256:" + containerfixture.RandomID()
+
+	tests := map[string]struct {
+		digests []string
+		// warn puts the policy's rule in warn mode.
+		warn bool
+		// wantErrDigest is the digest of the blocked image, or empty when
+		// the image passes.
+		wantErrDigest string
+		// wantWarning reports that a warn mode failure is logged.
+		wantWarning bool
+	}{
+		"signed digest after an unsigned one":              {digests: []string{first, signedDigest}},
+		"signed digest after an unsigned one in warn mode": {digests: []string{first, signedDigest}, warn: true},
+		"no signed digest":                                 {digests: []string{first, second}, wantErrDigest: first},
+		"no signed digest in warn mode":                    {digests: []string{first, second}, warn: true, wantWarning: true},
+		"no digest":                                        {wantErrDigest: ""},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			registry := signedRegistry(t, signedDigest)
+			image := registry.Addr() + "/test/image:latest"
+
+			log, logbuf := logcapture.New(zerolog.DebugLevel)
+			client := verifyingClient(newImageAPI(t), log, signaturePolicy(t, registry.Addr()+"/test/*", test.warn))
+			running := runningImage(image, "sha256:"+containerfixture.RandomID())
+
+			err := client.verifySignature(t.Context(), running, updateConfig.Policy{}, test.digests, log)
+
+			assert.Equal(t, test.wantWarning, strings.Contains(logbuf.String(), logging.ImageSignatureWarning))
+
+			if test.wantErrDigest == "" && len(test.digests) > 0 {
+				require.NoError(t, err)
+
+				return
+			}
+
+			signatureErr, ok := errors.AsType[*SignatureError](err)
+			require.True(t, ok, "error %v", err)
+			assert.Equal(t, test.wantErrDigest, signatureErr.Digest)
+		})
+	}
+}
+
 // TestImageClient_verifySignature_warnsOnce verifies that a rule in warn mode
 // warns once for a container and image, and logs at debug level when the same
 // image is checked again.
@@ -565,7 +629,7 @@ func TestImageClient_verifySignature_warnsOnce(t *testing.T) {
 	running := runningImage(image, "sha256:"+containerfixture.RandomID())
 
 	for range 2 {
-		require.NoError(t, client.verifySignature(t.Context(), running, updateConfig.Policy{}, unsignedDigest, &log))
+		require.NoError(t, client.verifySignature(t.Context(), running, updateConfig.Policy{}, []string{unsignedDigest}, &log))
 	}
 
 	assert.Equal(t, []string{"warn", "debug"}, logcapture.Levels(t, out.String(), logging.ImageSignatureWarning))
@@ -573,21 +637,24 @@ func TestImageClient_verifySignature_warnsOnce(t *testing.T) {
 
 // TestImageClient_IsContainerStale_signatureNoPull verifies that a local image
 // a container would be updated to under no-pull is checked by its registry
-// digest, and that one without a registry digest fails a rule that covers it.
+// digests, that one signed digest is enough and that an image without a
+// registry digest fails a rule that covers it.
 func TestImageClient_IsContainerStale_signatureNoPull(t *testing.T) {
 	t.Parallel()
 
 	noPull := updateConfig.Policy{NoPull: true}
 
+	unsignedDigest := "sha256:" + containerfixture.RandomID()
+
 	tests := map[string]struct {
-		// repoDigest is the digest of the local image's repo digest, or empty
-		// for an image without one.
-		repoDigest string
-		wantErr    bool
+		// digests are the digests of the local image's repo digests.
+		digests []string
+		wantErr bool
 	}{
-		"signed local image":                    {repoDigest: signedDigest},
-		"unsigned local image":                  {repoDigest: "sha256:" + containerfixture.RandomID(), wantErr: true},
-		"local image without a registry digest": {wantErr: true},
+		"signed local image":                        {digests: []string{signedDigest}},
+		"unsigned local image":                      {digests: []string{unsignedDigest}, wantErr: true},
+		"local image without a registry digest":     {wantErr: true},
+		"local image whose second digest is signed": {digests: []string{unsignedDigest, signedDigest}},
 	}
 
 	for name, test := range tests {
@@ -597,14 +664,16 @@ func TestImageClient_IsContainerStale_signatureNoPull(t *testing.T) {
 			registry := signedRegistry(t, signedDigest)
 			image := registry.Addr() + "/test/image:latest"
 
-			var repoDigests []string
-			if test.repoDigest != "" {
-				repoDigests = []string{registry.Addr() + "/test/image@" + test.repoDigest}
+			repoDigests := make([]string, 0, len(test.digests))
+			for _, imageDigest := range test.digests {
+				repoDigests = append(repoDigests, registry.Addr()+"/test/image@"+imageDigest)
 			}
 
+			local := inspected("sha256:"+containerfixture.RandomID(), repoDigests...)
+
 			api := newImageAPI(t)
-			api.EXPECT().ImageInspect(mock.Anything, image).
-				Return(inspected("sha256:"+containerfixture.RandomID(), repoDigests...), nil).Once()
+			api.EXPECT().ImageInspect(mock.Anything, image).Return(local, nil).Once()
+			api.EXPECT().ImageInspect(mock.Anything, local.ID).Return(local, nil).Once()
 
 			client := verifyingClient(api, newTestLogger(t), signaturePolicy(t, registry.Addr()+"/test/*", false))
 			running := runningImage(image, "sha256:"+containerfixture.RandomID())

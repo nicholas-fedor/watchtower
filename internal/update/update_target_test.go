@@ -190,8 +190,10 @@ func TestPlanRestarts_reportsHeldUntargetedContainer(t *testing.T) {
 
 	client := mockUpdate.NewMockClient(t)
 	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
+	client.EXPECT().VerifyUpdateImage(mock.Anything, db, mock.Anything, container.ImageID("sha256:new"), mock.Anything).
+		Return(nil).Once()
 
-	restarts, err := planRestarts(log, t.Context(), client, config,
+	restarts, err := planRestarts(log, t.Context(), client, config, nil,
 		rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), progress,
 		graph, all, monitored, nil)
 	require.NoError(t, err)

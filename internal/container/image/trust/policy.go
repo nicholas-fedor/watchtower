@@ -685,6 +685,8 @@ func compileAuthority(entry *authorityFile, label string, roots *trustRoots) (*a
 //   - A pattern such as docker.io/*, since a Docker Hub name has two parts.
 //   - A pattern such as * or ghcr.io*, since one star stops at the slash after
 //     the registry host.
+//   - A pattern with a star whose other characters cannot be part of a
+//     repository name, such as ghcr.io/example/*/ with its trailing slash.
 //
 // Parameters:
 //   - pattern: The pattern as written, such as ghcr.io/example/**.
@@ -751,6 +753,21 @@ func compileImagePattern(pattern string) (*regexp.Regexp, error) {
 			pattern,
 		)
 	default:
+	}
+
+	// A pattern with stars can only match when it reads as a repository name
+	// with a letter in place of each star.
+	if strings.Contains(lowered, "*") {
+		sample := strings.ReplaceAll(lowered, "*", "a")
+
+		_, err := reference.ParseNormalizedNamed(sample)
+		if err != nil {
+			return nil, fmt.Errorf(
+				"%w: image pattern %q matches no repository, since its other characters cannot be part of a repository name",
+				errInvalidPolicy,
+				pattern,
+			)
+		}
 	}
 
 	var expression strings.Builder
