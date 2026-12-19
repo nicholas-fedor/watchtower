@@ -20,24 +20,14 @@ import (
 // fakeArtifactManifest is a manifest body the fake registries serve by digest.
 const fakeArtifactManifest = `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json"}`
 
-// openFakeRepository opens the library/app repository of a fake registry over
-// plain HTTP.
+// openFakeRepository returns a reader for the library/app repository of a
+// fake registry over plain HTTP.
 func openFakeRepository(t *testing.T, registry *fakeRegistry) *Repository {
 	t.Helper()
 
 	session := auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New())
 
-	repository, release, err := OpenRepository(
-		newTestLogger(t),
-		t.Context(),
-		newRegistryContainer(registry.host()+"/library/app:1.0"),
-		"",
-		session,
-	)
-	require.NoError(t, err)
-	t.Cleanup(release)
-
-	return repository
+	return NewRepository(newTestLogger(t), registry.host()+"/library/app:1.0", "", session)
 }
 
 // referrersIndex returns an image index body that lists one manifest per
@@ -364,4 +354,36 @@ func Test_nextPage(t *testing.T) {
 			assert.Equal(t, test.want, nextPage(test.link))
 		})
 	}
+}
+
+// TestRepository_opensOnFirstRead verifies that a repository sends nothing
+// until it is read, authenticates once and tries again after a failed
+// authentication.
+func TestRepository_opensOnFirstRead(t *testing.T) {
+	t.Parallel()
+
+	registry := newFakeRegistry(t)
+	registry.handle("/v2/", respondWith(http.StatusInternalServerError, "", ""))
+	registry.handle(fakeRepositoryPath+"/manifests/signed",
+		respondWith(http.StatusOK, ocispec.MediaTypeImageManifest, fakeArtifactManifest))
+
+	repository := openFakeRepository(t, registry)
+	assert.Empty(t, registry.served())
+
+	_, err := repository.Manifest(t.Context(), "signed")
+	require.Error(t, err)
+
+	registry.handle("/v2/", respondWith(http.StatusOK, "", "{}"))
+
+	for range 2 {
+		_, err = repository.Manifest(t.Context(), "signed")
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, []string{
+		"GET /v2/",
+		"GET /v2/",
+		"GET " + fakeRepositoryPath + "/manifests/signed",
+		"GET " + fakeRepositoryPath + "/manifests/signed",
+	}, registry.served())
 }

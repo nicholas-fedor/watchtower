@@ -12,6 +12,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	dockerContainer "github.com/moby/moby/api/types/container"
 	godigest "github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
@@ -22,16 +23,26 @@ import (
 )
 
 // Repository reads manifests, referrers and blobs from the registry repository
-// of a container's image.
+// of an image.
 //
-// Its requests share one authentication token and one rate-limit slot. A
-// Repository is not safe for concurrent use.
+// It authenticates on its first read, and its reads share that token. Each
+// read takes the registry's rate-limit slot for its own duration. A Repository
+// is not safe for concurrent use.
 type Repository struct {
-	// lookup holds the client, the session and the rate-limit key that the
-	// repository's requests share.
+	// log is the process logger.
+	log *zerolog.Logger
+	// session is the scan's registry session.
+	session *auth.Session
+	// lookup holds the client and the rate-limit key that the repository's
+	// reads share. It is nil until the first read.
 	lookup *digestLookup
 	// base is the repository's URL, whose path ends with the repository name.
+	// It is nil until the first read.
 	base *url.URL
+	// image is the image reference whose repository is read.
+	image string
+	// registryAuth is the base64-encoded registry credentials, or empty.
+	registryAuth string
 	// token is the Authorization header value, or empty when none is sent.
 	token string
 }
@@ -68,59 +79,28 @@ var (
 // maxReferrerPages bounds how many pages of a referrers list are read.
 const maxReferrerPages = 10
 
-// OpenRepository authenticates to the registry repository of a container's
-// image.
+// NewRepository returns a reader for the registry repository of an image.
 //
-// The repository occupies one rate-limit slot until release is called.
+// The registry is not contacted until the first read, which authenticates.
 //
 // Parameters:
 //   - log: Logger.
-//   - ctx: Context for the token request and the rate-limit hold.
-//   - c: Container whose image names the repository.
+//   - image: Image reference whose repository is read.
 //   - registryAuth: Base64-encoded registry credentials.
 //   - session: The scan's registry session. Must not be nil.
 //
 // Returns:
 //   - *Repository: The repository.
-//   - func(): Releases the rate-limit slot.
-//   - error: Non-nil if the repository's URL cannot be built or the token
-//     request fails.
-func OpenRepository(
-	log *zerolog.Logger,
-	ctx context.Context,
-	c *container.Container,
-	registryAuth string,
-	session *auth.Session,
-) (*Repository, func(), error) {
-	// Without a tag or mirror endpoints, the lookup addresses the container's
-	// own image reference on the canonical registry.
-	lookup, release, err := newDigestLookup(log, ctx, c, registryAuth, session, "", nil)
-	if err != nil {
-		return nil, nil, err
+func NewRepository(log *zerolog.Logger, image, registryAuth string, session *auth.Session) *Repository {
+	return &Repository{
+		log:          log,
+		session:      session,
+		lookup:       nil,
+		base:         nil,
+		image:        image,
+		registryAuth: registryAuth,
+		token:        "",
 	}
-
-	target, err := lookup.resolve(ctx, &lookup.endpoints[0])
-	if err != nil {
-		release()
-
-		return nil, nil, err
-	}
-
-	// A manifest URL's path is /v2/<name>/manifests/<reference>. The last
-	// separator is the real one for a name that contains "/manifests/" itself.
-	path, _, ok := strings.CutLast(target.parsedURL.Path, "/manifests/")
-	if !ok {
-		release()
-
-		return nil, nil, fmt.Errorf("%w: %s", errFailedBuildManifestURL, target.url)
-	}
-
-	base := *target.parsedURL
-	base.Path = path
-	base.RawPath = ""
-	base.RawQuery = ""
-
-	return &Repository{lookup: lookup, base: &base, token: target.token}, release, nil
 }
 
 // Manifest returns the manifest a tag or digest names.
@@ -136,6 +116,11 @@ func OpenRepository(
 //     and bytes that do not match a digest reference.
 func (r *Repository) Manifest(ctx context.Context, reference string) ([]byte, error) {
 	expected, err := referenceDigest(reference)
+	if err != nil {
+		return nil, err
+	}
+
+	err = r.open(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -170,6 +155,11 @@ func (r *Repository) Manifest(ctx context.Context, reference string) ([]byte, er
 //   - error: [ErrNotFound] when the registry does not serve the referrers API.
 //     Any other failed read returns another error.
 func (r *Repository) Referrers(ctx context.Context, subject string) ([]ocispec.Descriptor, error) {
+	err := r.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	var referrers []ocispec.Descriptor
 
 	page := r.resource("/referrers/" + subject)
@@ -240,6 +230,11 @@ func (r *Repository) Blob(ctx context.Context, blob string, limit int64) ([]byte
 		return nil, fmt.Errorf("%w: %q", errInvalidDigest, blob)
 	}
 
+	err = r.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	got, err := r.get(ctx, r.resource("/blobs/"+blob), "", limit)
 	if err != nil {
 		return nil, err
@@ -268,11 +263,62 @@ func (r *Repository) resource(suffix string) *url.URL {
 	return &target
 }
 
+// open authenticates to the repository before its first read.
+//
+// Parameters:
+//   - ctx: Context for the token request and the wait for the rate-limit
+//     slot.
+//
+// Returns:
+//   - error: Non-nil if the repository's URL cannot be built or the token
+//     request fails. A later read tries again.
+func (r *Repository) open(ctx context.Context) error {
+	if r.lookup != nil {
+		return nil
+	}
+
+	// The registry client addresses a repository through a container's
+	// image, which is all this container has. Without a tag or mirror
+	// endpoints, the lookup addresses that reference on the canonical
+	// registry.
+	target := container.NewContainer(r.log, &dockerContainer.InspectResponse{
+		Config: &dockerContainer.Config{Image: r.image},
+	}, nil)
+
+	lookup, release, err := newDigestLookup(r.log, ctx, target, r.registryAuth, r.session, "", nil)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	resolved, err := lookup.resolve(ctx, &lookup.endpoints[0])
+	if err != nil {
+		return err
+	}
+
+	// A manifest URL's path is /v2/<name>/manifests/<reference>. The last
+	// separator is the real one for a name that contains "/manifests/" itself.
+	path, _, ok := strings.CutLast(resolved.parsedURL.Path, "/manifests/")
+	if !ok {
+		return fmt.Errorf("%w: %s", errFailedBuildManifestURL, resolved.url)
+	}
+
+	base := *resolved.parsedURL
+	base.Path = path
+	base.RawPath = ""
+	base.RawQuery = ""
+
+	r.lookup, r.base, r.token = lookup, &base, resolved.token
+
+	return nil
+}
+
 // get reads one URL of the repository.
 //
-// A 401 or 404 from the host the registry's challenge redirected to is retried
-// on the registry's own host. That host then serves the URL and the
-// repository's later reads.
+// The read takes the registry's rate-limit slot, which for an anonymous
+// registry admits one holder, and frees it when it ends. A 401 or 404 from the
+// host the registry's challenge redirected to is retried on the registry's own
+// host. That host then serves the URL and the repository's later reads.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -286,6 +332,13 @@ func (r *Repository) resource(suffix string) *url.URL {
 //   - error: [ErrNotFound] for a 404. Any other failed read returns another
 //     error.
 func (r *Repository) get(ctx context.Context, target *url.URL, accept string, limit int64) (reply, error) {
+	_, release, err := r.session.Limiter.HoldAnonymous(ctx, r.lookup.original.Host, r.registryAuth != "")
+	if err != nil {
+		return reply{header: http.Header{}, served: target, body: nil, status: 0},
+			err //nolint:wrapcheck // The hold's error already names the canceled serial wait.
+	}
+	defer release()
+
 	got, err := r.getFrom(ctx, target, accept, limit)
 	if err == nil || !retriesOnOriginalHost(got.status, target.Host, r.lookup.original.Host) {
 		return got, err

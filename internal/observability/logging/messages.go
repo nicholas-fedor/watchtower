@@ -133,6 +133,13 @@ const (
 	// CooldownUnavailable is logged when the age of a new image is unknown,
 	// so the cooldown cannot be checked.
 	CooldownUnavailable = "Image creation time unavailable - update check unavailable"
+	// ImageNotVerified is logged when a container is not updated because the
+	// image signature policy does not accept the new image.
+	ImageNotVerified = "Image is not verified by the signature policy - not eligible for update"
+	// ImageSignatureWarning is logged when a new image fails a rule of the
+	// image signature policy that is in warn mode, which does not hold the
+	// update back.
+	ImageSignatureWarning = "Image fails a signature policy rule in warn mode"
 	// ImageDiskUsageQueryFailed is logged when Watchtower cannot read
 	// Docker's image disk usage.
 	ImageDiskUsageQueryFailed = "Failed to query Docker image disk usage"

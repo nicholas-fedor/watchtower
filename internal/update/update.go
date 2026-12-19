@@ -59,6 +59,18 @@ type Client interface {
 		policy updateConfig.Policy,
 		session *auth.Session,
 	) (bool, container.ImageID, string, error)
+	// VerifyUpdateImage checks the image the container is about to be
+	// recreated from against the image signature policy, given the ID of the
+	// image its staleness check accepted. It returns a
+	// [containerImage.SignatureError] when the container's tag points to
+	// another image that the policy does not accept.
+	VerifyUpdateImage(
+		ctx context.Context,
+		target *container.Container,
+		policy updateConfig.Policy,
+		checked container.ImageID,
+		session *auth.Session,
+	) error
 	// GetImageAnnotations returns the OCI annotations of an image, or none
 	// when they cannot be read.
 	GetImageAnnotations(ctx context.Context, imageRef string) oci.Annotations
@@ -119,6 +131,10 @@ var (
 	errCircularDependency = errors.New("circular dependency detected")
 	// errSelfDependency indicates a container has a self-dependency.
 	errSelfDependency = errors.New("container has self-dependency")
+	// errGitImageUnsigned indicates a Git-watched container that requires a
+	// rule of the image signature policy, which an image built from Git
+	// cannot have.
+	errGitImageUnsigned = errors.New("an image built from Git has no registry signature for the signature policy to verify")
 	// errDependentNotRecreated indicates a container is held for a dependent
 	// that is not recreated.
 	errDependentNotRecreated = errors.New("a container that depends on it is not recreated")
@@ -305,6 +321,13 @@ func update(
 		progress,
 		targets,
 	)
+	if err != nil {
+		return progress.Report(log), cleanupImageInfos, err
+	}
+
+	// Every pull of the session is done, so the image under each tag is now
+	// the one its container would be recreated from.
+	err = holdUnverifiedImages(log, ctx, client, config, registrySession, gitSession, progress, targets)
 	if err != nil {
 		return progress.Report(log), cleanupImageInfos, err
 	}
@@ -814,6 +837,15 @@ func checkContainerStaleness(
 		// rebuild instead of a registry image.
 		gitWatched = true
 
+		// An image built from Git has no registry signature, so no rule of
+		// the signature policy can cover it. A container that requires a
+		// rule is not rebuilt.
+		if sourceContainer.RequiresImageSignature(config.Policy) {
+			result.checkErr = &containerImage.SignatureError{Err: errGitImageUnsigned, Digest: ""}
+
+			break
+		}
+
 		result.stale, result.newestImage, result.checkErr = gitSession.Check(ctx, sourceContainer, config)
 	default:
 		// Any other container is checked against its registry. Unless no-pull
@@ -915,16 +947,18 @@ func recordStalenessCheck(
 	// Handle staleness check results, logging skips or adding to the progress report.
 	switch {
 	case result.checkErr != nil:
+		cooldownErr, isCooldownError := errors.AsType[*containerImage.CooldownError](result.checkErr)
+		pullErr, isPullError := errors.AsType[*containerImage.PullError](result.checkErr)
+		signatureErr, isSignatureError := errors.AsType[*containerImage.SignatureError](result.checkErr)
+
 		// Skip containers with staleness check errors, marking them as
-		// skipped. Every error except a cooldown deferral counts as a failed
-		// check. A failed cooldown age lookup counts too.
-		deferred := errors.Is(result.checkErr, containerImage.ErrImageCooldown)
+		// skipped. An error counts as a failed check unless it is a verdict
+		// on the image, which a cooldown deferral and a signature policy
+		// block are. A cooldown whose image age could not be read counts as failed.
+		deferred := errors.Is(result.checkErr, containerImage.ErrImageCooldown) || isSignatureError
 		if !deferred {
 			tally.failed++
 		}
-
-		cooldownErr, isCooldownError := errors.AsType[*containerImage.CooldownError](result.checkErr)
-		pullErr, isPullError := errors.AsType[*containerImage.PullError](result.checkErr)
 
 		// Each failure gets at most one line that reaches notifications.
 		// A failure that its own check already logged in such a line gets
@@ -954,6 +988,11 @@ func recordStalenessCheck(
 				cooldownErr.Remaining,
 				cooldownErr.EligibleAt,
 			)
+		case isSignatureError:
+			// The digest identifies the problem, so each image the policy
+			// does not accept is reported once however often it is checked.
+			progress.AddSkipped(log, sourceContainer, result.checkErr, config)
+			warnUnverifiedImage(clog, sourceContainer, signatureErr)
 		case isPullError:
 			// The line names the engine in a field and carries only the
 			// engine's error, since the container fields already name the
@@ -1025,6 +1064,93 @@ func recordStalenessCheck(
 	if result.stale {
 		tally.stale++
 	}
+}
+
+// holdUnverifiedImages takes out of the update each container whose image
+// tag no longer points to an image the signature policy accepts.
+//
+// A container that is held is reported as skipped and stays as it is.
+//
+// Parameters:
+//   - log: Process logger.
+//   - ctx: Context for cancellation and timeouts.
+//   - client: Container client for the image checks.
+//   - config: Update parameters.
+//   - registrySession: The scan's registry session.
+//   - gitSession: The session's Git monitor.
+//   - progress: Session progress that receives the skips.
+//   - targets: The monitored containers the session targets.
+//
+// Returns:
+//   - error: Non-nil when ctx ends during the checks. It wraps the context's
+//     error in an "update canceled" error.
+func holdUnverifiedImages(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	config updateParams.Params,
+	registrySession *auth.Session,
+	gitSession *rebuild.Session,
+	progress *state.Progress,
+	targets []*container.Container,
+) error {
+	// A container's staleness check verifies the image it pulls. The pull for
+	// another container with the same tag can follow it and leave another
+	// image under the tag, which the container would then be recreated from.
+	for _, c := range targets {
+		// An image built from Git is outside the signature policy.
+		if !c.IsStale() || gitSession.Watching(log, c, config) {
+			continue
+		}
+
+		status := progress.StatusOf(c.ID())
+		if status == nil {
+			continue
+		}
+
+		err := client.VerifyUpdateImage(ctx, c, config.Policy, status.LatestImageID(), registrySession)
+		if err == nil {
+			continue
+		}
+
+		if endedBy(ctx, err) {
+			return fmt.Errorf("update canceled: %w", ctx.Err())
+		}
+
+		// An image that could not be checked is not verified either.
+		signatureErr, ok := errors.AsType[*containerImage.SignatureError](err)
+		if !ok {
+			signatureErr = &containerImage.SignatureError{Err: err, Digest: ""}
+		}
+
+		clogVal := log.With().
+			Str("container", c.Name()).
+			Str("image", c.ImageName()).
+			Logger()
+
+		c.SetStale(false)
+		progress.UpdateSkipped(log, map[container.ContainerID]error{c.ID(): signatureErr})
+		warnUnverifiedImage(&clogVal, c, signatureErr)
+	}
+
+	return nil
+}
+
+// warnUnverifiedImage logs that the image signature policy holds a
+// container's update back.
+//
+// It warns the first time for the container and image digest and logs at
+// debug while the same image is held back.
+//
+// Parameters:
+//   - clog: Logger carrying the container and image fields.
+//   - c: Container whose update is held back.
+//   - signatureErr: Why the image is not accepted.
+func warnUnverifiedImage(clog *zerolog.Logger, c *container.Container, signatureErr *containerImage.SignatureError) {
+	clog.WithLevel(scanProblems.Level("unverified image", string(c.ID()), signatureErr.Digest)).
+		Str("digest", signatureErr.Digest).
+		Err(signatureErr.Err).
+		Msg(logging.ImageNotVerified)
 }
 
 // skipFailedUpdateCheck records a container whose update check failed as

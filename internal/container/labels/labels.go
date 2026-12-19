@@ -16,6 +16,9 @@ const (
 	NoPull = "com.centurylinklabs.watchtower.no-pull"
 	// Cleanup removes the container's old image after an update (true/false).
 	Cleanup = "com.centurylinklabs.watchtower.cleanup"
+	// RequireImageSignature refuses an update to an image that no rule of
+	// the image signature policy covers (true/false).
+	RequireImageSignature = "com.centurylinklabs.watchtower.require-image-signature"
 	// IncludeStopped includes the container in updates while it is created
 	// or exited (true/false).
 	IncludeStopped = "com.centurylinklabs.watchtower.include-stopped"

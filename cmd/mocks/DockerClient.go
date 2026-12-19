@@ -1968,6 +1968,81 @@ func (_c *MockDockerClient_StopContainer_Call) RunAndReturn(run func(ctx context
 	return _c
 }
 
+// VerifyUpdateImage provides a mock function for the type MockDockerClient
+func (_mock *MockDockerClient) VerifyUpdateImage(ctx context.Context, target *container.Container, policy update.Policy, checked container.ImageID, session *auth.Session) error {
+	ret := _mock.Called(ctx, target, policy, checked, session)
+
+	if len(ret) == 0 {
+		panic("no return value specified for VerifyUpdateImage")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, update.Policy, container.ImageID, *auth.Session) error); ok {
+		r0 = returnFunc(ctx, target, policy, checked, session)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockDockerClient_VerifyUpdateImage_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'VerifyUpdateImage'
+type MockDockerClient_VerifyUpdateImage_Call struct {
+	*mock.Call
+}
+
+// VerifyUpdateImage is a helper method to define mock.On call
+//   - ctx context.Context
+//   - target *container.Container
+//   - policy update.Policy
+//   - checked container.ImageID
+//   - session *auth.Session
+func (_e *MockDockerClient_Expecter) VerifyUpdateImage(ctx any, target any, policy any, checked any, session any) *MockDockerClient_VerifyUpdateImage_Call {
+	return &MockDockerClient_VerifyUpdateImage_Call{Call: _e.mock.On("VerifyUpdateImage", ctx, target, policy, checked, session)}
+}
+
+func (_c *MockDockerClient_VerifyUpdateImage_Call) Run(run func(ctx context.Context, target *container.Container, policy update.Policy, checked container.ImageID, session *auth.Session)) *MockDockerClient_VerifyUpdateImage_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 *container.Container
+		if args[1] != nil {
+			arg1 = args[1].(*container.Container)
+		}
+		var arg2 update.Policy
+		if args[2] != nil {
+			arg2 = args[2].(update.Policy)
+		}
+		var arg3 container.ImageID
+		if args[3] != nil {
+			arg3 = args[3].(container.ImageID)
+		}
+		var arg4 *auth.Session
+		if args[4] != nil {
+			arg4 = args[4].(*auth.Session)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
+		)
+	})
+	return _c
+}
+
+func (_c *MockDockerClient_VerifyUpdateImage_Call) Return(err error) *MockDockerClient_VerifyUpdateImage_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockDockerClient_VerifyUpdateImage_Call) RunAndReturn(run func(ctx context.Context, target *container.Container, policy update.Policy, checked container.ImageID, session *auth.Session) error) *MockDockerClient_VerifyUpdateImage_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // WaitForContainerHealthy provides a mock function for the type MockDockerClient
 func (_mock *MockDockerClient) WaitForContainerHealthy(ctx context.Context, containerID container.ContainerID, timeout time.Duration) error {
 	ret := _mock.Called(ctx, containerID, timeout)

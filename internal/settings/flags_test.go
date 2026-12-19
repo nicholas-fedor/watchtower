@@ -643,6 +643,7 @@ func TestFlagsArePresentInDocumentation(t *testing.T) {
 		"../../docs/configuration/docker-connection/index.md",
 		"../../docs/configuration/http-api/index.md",
 		"../../docs/configuration/image-cooldown/index.md",
+		"../../docs/configuration/image-signatures/index.md",
 		"../../docs/configuration/introduction/index.md",
 		"../../docs/configuration/lifecycle-hooks/index.md",
 		"../../docs/configuration/logging-and-output/index.md",

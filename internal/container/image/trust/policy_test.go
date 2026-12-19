@@ -7,7 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,6 +51,21 @@ func (v *stubVerifier) attestation(_ context.Context, _ godigest.Digest, predica
 	v.asked = append(v.asked, predicateType)
 
 	return v.attestationErrs[predicateType]
+}
+
+// slowVerifier is a [verifier] whose signature check takes a second.
+type slowVerifier struct{}
+
+// signature waits a second and passes.
+func (*slowVerifier) signature(context.Context, godigest.Digest, Signatures) error {
+	time.Sleep(time.Second)
+
+	return nil
+}
+
+// attestation passes.
+func (*slowVerifier) attestation(context.Context, godigest.Digest, string, Signatures) error {
+	return nil
 }
 
 // stubSource is a [Source] that records the repositories it is asked for.
@@ -216,6 +234,14 @@ func TestLoadPolicy_invalid(t *testing.T) {
 		"wildcard pattern with one Docker Hub part": {
 			content: "rules:\n  - images: ['docker.io/*']\n    authorities:\n      -" + keyless,
 			want:    `image pattern "docker.io/*" matches no Docker Hub repository`,
+		},
+		"wildcard pattern of one star": {
+			content: "rules:\n  - images: ['*']\n    authorities:\n      -" + keyless,
+			want:    `image pattern "*" matches no repository`,
+		},
+		"wildcard pattern without a path": {
+			content: "rules:\n  - images: ['ghcr.io*']\n    authorities:\n      -" + keyless,
+			want:    `image pattern "ghcr.io*" matches no repository`,
 		},
 		"pattern that is only a registry host": {
 			content: "rules:\n  - images: [ghcr.io]\n    authorities:\n      -" + keyless,
@@ -575,8 +601,12 @@ func TestPolicy_Verify_inputs(t *testing.T) {
 
 	result, err = policy.Verify(t.Context(), "ghcr.io/example/app", "", &stubSource{})
 	require.ErrorIs(t, err, ErrUnverified)
-	require.ErrorIs(t, err, errInvalidImage)
+	require.ErrorIs(t, err, errNoDigest)
 	assert.True(t, result.Matched)
+
+	_, err = policy.Verify(t.Context(), "ghcr.io/example/app", "latest", &stubSource{})
+	require.ErrorIs(t, err, ErrUnverified)
+	require.ErrorIs(t, err, errInvalidImage)
 
 	_, err = policy.Verify(t.Context(), "ghcr.io/example/app", testDigest.String(), &stubSource{err: errStub})
 	require.ErrorIs(t, err, ErrUnverified)
@@ -603,11 +633,116 @@ func TestPolicy_Verify_opensEachRepositoryOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"", "registry.example.com/signatures"}, source.repositories)
 
+	// A repository that fails to open is asked for once, by the rule's first
+	// authority that reads it.
+	unreadable := &Policy{rules: []rule{
+		ruleFor(t, "rule 1", "ghcr.io/example/*", signer("old key", nil), signer("new key", nil)),
+	}}
 	failing := &stubSource{err: errStub}
 
-	_, err = policy.Verify(t.Context(), "ghcr.io/example/app", testDigest.String(), failing)
+	_, err = unreadable.Verify(t.Context(), "ghcr.io/example/app", testDigest.String(), failing)
 	require.ErrorIs(t, err, ErrUnverified)
-	assert.Equal(t, []string{"", "registry.example.com/signatures"}, failing.repositories)
+	assert.Equal(t, []string{""}, failing.repositories)
+}
+
+// TestPolicy_Verify_remembersVerifiedDigests verifies what a policy remembers.
+// A digest that passed its rules is not checked again for a day and is
+// forgotten after it. A failure and a warning are checked again every time,
+// and another digest or repository is checked on its own.
+func TestPolicy_Verify_remembersVerifiedDigests(t *testing.T) {
+	t.Parallel()
+
+	const image = "ghcr.io/example/app"
+
+	otherDigest := godigest.FromString("other image").String()
+
+	synctest.Test(t, func(t *testing.T) {
+		policy := &Policy{rules: []rule{ruleFor(t, "rule 1", "ghcr.io/example/*", signer("signer", nil))}}
+		source := &stubSource{}
+
+		verify := func(image, digest string) {
+			t.Helper()
+
+			result, err := policy.Verify(t.Context(), image, digest, source)
+			require.NoError(t, err)
+			assert.True(t, result.Matched)
+		}
+
+		verify(image, testDigest.String())
+		verify(image+":latest", testDigest.String())
+		assert.Len(t, source.repositories, 1)
+
+		verify(image, otherDigest)
+		verify("ghcr.io/example/other", testDigest.String())
+		assert.Len(t, source.repositories, 3)
+
+		time.Sleep(verifiedMaxAge - time.Second)
+		verify(image, testDigest.String())
+		assert.Len(t, source.repositories, 3)
+
+		time.Sleep(time.Second)
+		verify(image, testDigest.String())
+		assert.Len(t, source.repositories, 4)
+
+		// Recording that digest dropped the two whose day was over.
+		remembered := 0
+
+		policy.verified.Range(func(_, _ any) bool {
+			remembered++
+
+			return true
+		})
+
+		assert.Equal(t, 1, remembered)
+	})
+
+	warnRule := ruleFor(t, "rule 1", "ghcr.io/example/*", signer("signer", errStub))
+	warnRule.warn = true
+
+	for name, policy := range map[string]*Policy{
+		"failure": {rules: []rule{ruleFor(t, "rule 1", "ghcr.io/example/*", signer("signer", errStub))}},
+		"warning": {rules: []rule{warnRule}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			source := &stubSource{}
+
+			for range 2 {
+				result, _ := policy.Verify(t.Context(), image, testDigest.String(), source)
+				assert.True(t, result.Matched)
+			}
+
+			assert.Len(t, source.repositories, 2)
+		})
+	}
+}
+
+// TestPolicy_Verify_sharesConcurrentChecks verifies that concurrent callers
+// for one digest share one check.
+func TestPolicy_Verify_sharesConcurrentChecks(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		slow := signer("signer", nil)
+		slow.verifier = &slowVerifier{}
+
+		policy := &Policy{rules: []rule{ruleFor(t, "rule 1", "ghcr.io/example/*", slow)}}
+		source := &stubSource{}
+
+		var waiting sync.WaitGroup
+
+		for range 5 {
+			waiting.Go(func() {
+				result, err := policy.Verify(t.Context(), "ghcr.io/example/app", testDigest.String(), source)
+				assert.NoError(t, err) //nolint:testifylint // A require in a goroutine cannot stop the test.
+				assert.True(t, result.Matched)
+			})
+		}
+
+		waiting.Wait()
+		assert.Len(t, source.repositories, 1)
+	})
 }
 
 // TestAuthority_verify verifies that an authority without attestations checks

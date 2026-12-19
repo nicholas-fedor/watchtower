@@ -294,6 +294,21 @@ func TestPreRun_SelfDetection(t *testing.T) {
 			wantName:  "watchtower-old-cccccccccccc",
 			wantCalls: []string{"GetCurrentWatchtowerContainer cccccccccccc"},
 		},
+		{
+			// A health check updates nothing, so it does not load the image
+			// signature policy. A policy file that became unreadable after
+			// the startup must not turn the container unhealthy.
+			name:      "health check with a signature policy that cannot be loaded",
+			args:      []string{"--health-check", "--image-signature-policy", "/nonexistent/policy.yaml"},
+			detection: selfDetection{mountinfo: mountinfoWithSelf()},
+			setup: func(client *mockCmd.MockDockerClient) {
+				client.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).
+					Return(selfContainer("/watchtower", ""), nil)
+			},
+			wantID:    selfID,
+			wantName:  "watchtower",
+			wantCalls: []string{"GetCurrentWatchtowerContainer cccccccccccc"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -681,6 +696,17 @@ func TestPreRun_Exit(t *testing.T) {
 			wantOnce:       []string{"newClient"},
 		},
 		{
+			// A policy file that cannot be loaded ends the startup, since
+			// running without it would update images it was meant to hold
+			// back.
+			helperCase:   "missing-signature-policy",
+			wantExitCode: 1,
+			wantOutput: []string{
+				"Failed to load the image signature policy",
+				"/nonexistent/policy.yaml",
+			},
+		},
+		{
 			// Without its own container ID, Watchtower cannot change its
 			// restart policy, so it reports that before the startup failure.
 			helperCase:   "invalid-log-format-without-container-id",
@@ -952,6 +978,8 @@ func preRunExitHelper(t *testing.T, helperCase string) {
 	case "docker-client-error":
 		args = []string{"--notification-url", "logger://"}
 		clientErr = errRunTestDocker
+	case "missing-signature-policy":
+		args = []string{"--image-signature-policy", "/nonexistent/policy.yaml"}
 	case "unknown-flag":
 		args = []string{"--not-a-watchtower-flag"}
 		execute = true

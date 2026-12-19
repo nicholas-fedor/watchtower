@@ -9,9 +9,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/distribution/reference"
 	"go.yaml.in/yaml/v4"
+	"golang.org/x/sync/singleflight"
 
 	godigest "github.com/opencontainers/go-digest"
 
@@ -48,7 +51,17 @@ type verifier interface {
 }
 
 // Policy is a loaded image signature policy.
+//
+// It remembers for a day each image digest that passed its matching rules,
+// so the containers that run one image, and the checks that
+// repeat while an update waits, verify it once.
 type Policy struct {
+	// checks shares one verification among concurrent callers for the same
+	// repository and digest.
+	checks singleflight.Group
+	// verified maps a repository and digest to the time the digest passed
+	// every matching rule.
+	verified sync.Map
 	// rules are the policy's rules in file order.
 	rules []rule
 }
@@ -194,7 +207,14 @@ var (
 	// errNoSignature indicates that no stored signature is valid for a
 	// signer.
 	errNoSignature = errors.New("no valid signature")
+	// errNoDigest indicates an image without a registry digest, which no
+	// signature can be about.
+	errNoDigest = errors.New("the image has no registry digest")
 )
+
+// verifiedMaxAge is how long a digest that passed its rules is not verified
+// again.
+const verifiedMaxAge = 24 * time.Hour
 
 // LoadPolicy reads and validates the file of an image signature policy.
 //
@@ -254,7 +274,8 @@ func LoadPolicy(path string) (*Policy, error) {
 //
 // Every matching rule must pass. A rule passes when one of its authorities
 // verifies the image. A failed rule in warn mode adds a warning to the result
-// instead of failing the verification.
+// instead of failing the verification. A digest that passed every matching
+// rule within the last day passes without another check.
 //
 // Parameters:
 //   - ctx: Context for the registry reads.
@@ -265,12 +286,10 @@ func LoadPolicy(path string) (*Policy, error) {
 // Returns:
 //   - Result: Whether a rule matched, with the warnings of rules in warn mode.
 //   - error: An error that matches [ErrUnverified] when a matching rule in
-//     enforce mode fails, which every matching rule does for a digest that
-//     cannot be parsed. An image reference that cannot be parsed returns
-//     another error.
+//     enforce mode fails, which every matching rule does for an image without
+//     a digest. An image reference that cannot be parsed returns another
+//     error.
 func (p *Policy) Verify(ctx context.Context, image, digest string, source Source) (Result, error) {
-	var result Result
-
 	// A registry host is case-insensitive, while a reference keeps the case
 	// it was written in and is a Docker Hub name only for the lowercase host.
 	// The repository path is left alone, as uppercase is invalid there.
@@ -282,30 +301,124 @@ func (p *Policy) Verify(ctx context.Context, image, digest string, source Source
 
 	named, err := reference.ParseNormalizedNamed(normalized)
 	if err != nil {
-		return result, fmt.Errorf("%w: %q: %w", errInvalidImage, image, err)
+		return Result{}, fmt.Errorf("%w: %q: %w", errInvalidImage, image, err)
 	}
 
-	// Only an image that a rule matches needs a digest, so an image without
-	// one passes a policy that has no rule for it. Without a digest every
-	// matching rule fails.
+	matching := make([]*rule, 0, len(p.rules))
+
+	for i := range p.rules {
+		if p.rules[i].matches(named.Name()) {
+			matching = append(matching, &p.rules[i])
+		}
+	}
+
+	// An image outside every rule's patterns is not checked, with or without
+	// a digest.
+	if len(matching) == 0 {
+		return Result{}, nil
+	}
+
+	key := named.Name() + "@" + digest
+
+	if p.verifiedRecently(key) {
+		return Result{Warnings: nil, Matched: true}, nil
+	}
+
+	checked, err, _ := p.checks.Do(key, func() (any, error) {
+		// A check that ended since this caller looked has recorded the digest.
+		if p.verifiedRecently(key) {
+			return Result{Warnings: nil, Matched: true}, nil
+		}
+
+		result, err := verifyRules(ctx, matching, digest, source)
+
+		// Only a digest that passed every rule is remembered. A failure can end
+		// when a signature is stored later, and a warning must be reported again.
+		if err == nil && len(result.Warnings) == 0 {
+			p.remember(key)
+		}
+
+		return result, err
+	})
+
+	result, _ := checked.(Result)
+
+	return result, err //nolint:wrapcheck // The verification's own error, shared among its callers.
+}
+
+// verifiedRecently reports whether a digest passed every matching rule within
+// the last day.
+//
+// Parameters:
+//   - key: The repository and the digest with an "@" between them.
+//
+// Returns:
+//   - bool: True when the digest passed that recently.
+func (p *Policy) verifiedRecently(key string) bool {
+	passed, ok := p.verified.Load(key)
+	if !ok {
+		return false
+	}
+
+	at, isTime := passed.(time.Time)
+
+	return isTime && time.Since(at) < verifiedMaxAge
+}
+
+// remember records that a digest passed every matching rule now. It also
+// drops the digests that passed more than a day ago.
+//
+// Parameters:
+//   - key: The repository and the digest with an "@" between them.
+func (p *Policy) remember(key string) {
+	now := time.Now()
+
+	// An image that was replaced is never looked up again, so its digest
+	// would otherwise stay for the life of the process.
+	p.verified.Range(func(stored, passed any) bool {
+		if at, isTime := passed.(time.Time); !isTime || now.Sub(at) >= verifiedMaxAge {
+			p.verified.Delete(stored)
+		}
+
+		return true
+	})
+
+	p.verified.Store(key, now)
+}
+
+// verifyRules checks an image's stored signatures against the rules that
+// match the image.
+//
+// Parameters:
+//   - ctx: Context for the registry reads.
+//   - matching: The rules that match the image.
+//   - digest: Digest of the image's manifest or index in its registry.
+//   - source: Opens the image's stored signatures.
+//
+// Returns:
+//   - Result: The warnings of failed rules in warn mode.
+//   - error: An error that matches [ErrUnverified] when a rule in enforce mode
+//     fails.
+func verifyRules(ctx context.Context, matching []*rule, digest string, source Source) (Result, error) {
+	result := Result{Warnings: nil, Matched: true}
+
+	// Without a digest every rule fails, each in its own mode.
 	parsed, digestErr := godigest.Parse(digest)
-	if digestErr != nil {
+
+	switch {
+	case digest == "":
+		digestErr = errNoDigest
+	case digestErr != nil:
 		digestErr = fmt.Errorf("%w: digest %q: %w", errInvalidImage, digest, digestErr)
+	default:
 	}
 
 	sources := &openedSources{source: source, opened: map[string]openedSource{}}
 
 	var failures []error
 
-	for i := range p.rules {
-		rule := &p.rules[i]
-		if !rule.matches(named.Name()) {
-			continue
-		}
-
-		result.Matched = true
-
-		err = digestErr
+	for _, rule := range matching {
+		err := digestErr
 		if err == nil {
 			err = rule.verify(ctx, parsed, sources)
 		}
@@ -570,6 +683,8 @@ func compileAuthority(entry *authorityFile, label string, roots *trustRoots) (*a
 //   - A pattern on the host index.docker.io, which is docker.io in a
 //     normalized name.
 //   - A pattern such as docker.io/*, since a Docker Hub name has two parts.
+//   - A pattern such as * or ghcr.io*, since one star stops at the slash after
+//     the registry host.
 //
 // Parameters:
 //   - pattern: The pattern as written, such as ghcr.io/example/**.
@@ -615,6 +730,14 @@ func compileImagePattern(pattern string) (*regexp.Regexp, error) {
 				named.Name(),
 			)
 		}
+	case path == "" && !strings.Contains(host, "**"):
+		// A normalized name has a path after its registry host, and only two
+		// stars match the slash between them.
+		return nil, fmt.Errorf(
+			"%w: image pattern %q matches no repository, since one star stops at the slash after the registry host. Use ** to match across it",
+			errInvalidPolicy,
+			pattern,
+		)
 	case host == "index.docker.io":
 		return nil, fmt.Errorf(
 			"%w: image pattern %q must use the registry host docker.io",

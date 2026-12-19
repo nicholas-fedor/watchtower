@@ -22,11 +22,15 @@ type Policy struct {
 	// Cleanup removes a container's old image after updating it
 	// (--cleanup / WATCHTOWER_CLEANUP).
 	Cleanup bool
+	// RequireImageSignature refuses an update to an image that no rule of the
+	// image signature policy covers
+	// (--require-image-signature / WATCHTOWER_REQUIRE_IMAGE_SIGNATURE).
+	RequireImageSignature bool
 	// LabelPrecedence lets the monitor-only, no-pull, enable-changelog,
-	// cleanup, include-stopped, and revive-stopped labels override the global
-	// settings. Without it, either one enabling a setting enables it. A
-	// cooldown-delay label applies whatever this setting is
-	// (--label-take-precedence / WATCHTOWER_LABEL_TAKE_PRECEDENCE).
+	// cleanup, require-image-signature, include-stopped, and revive-stopped
+	// labels override the global settings. Without it, either one enabling a
+	// setting enables it. A cooldown-delay label applies whatever this
+	// setting is (--label-take-precedence / WATCHTOWER_LABEL_TAKE_PRECEDENCE).
 	LabelPrecedence bool
 	// CooldownDelay is the minimum age a new image must have before an update is allowed,
 	// reducing risk from freshly pushed images (--cooldown-delay / WATCHTOWER_COOLDOWN_DELAY).
@@ -40,6 +44,10 @@ type Update struct {
 	DiskSpaceMax string
 	// DiskSpaceWarn is the raw --disk-space-warn / WATCHTOWER_DISK_SPACE_WARN value.
 	DiskSpaceWarn string
+	// ImageSignaturePolicy is the path of the file with the image signature
+	// policy, or empty without one
+	// (--image-signature-policy / WATCHTOWER_IMAGE_SIGNATURE_POLICY).
+	ImageSignaturePolicy string
 	// Policy holds the settings that a container's labels can override.
 	Policy
 	// StopTimeout is the maximum duration for container stop before a forceful kill

@@ -183,6 +183,7 @@ nav:
       - Registry and Authentication: configuration/registry-and-authentication/index.md
       - Git Monitoring: configuration/git-monitoring/index.md
       - Image Cooldown: configuration/image-cooldown/index.md
+      - Image Signatures: configuration/image-signatures/index.md
       - Update Behavior: configuration/update-behavior/index.md
       - Lifecycle Hooks: configuration/lifecycle-hooks/index.md
       - Logging and Output: configuration/logging-and-output/index.md
@@ -225,6 +226,7 @@ nav:
       - Ephemeral Self-Updates: advanced-features/ephemeral-self-updates/index.md
       - Git Monitoring: advanced-features/git-monitoring/index.md
       - Image Cooldown: advanced-features/image-cooldown/index.md
+      - Image Signatures: advanced-features/image-signatures/index.md
       - Disk Usage Monitor: advanced-features/disk-usage-monitor/index.md
       - Copy Files: advanced-features/copy-files/index.md
       - Compose Jobs: advanced-features/compose-jobs/index.md
