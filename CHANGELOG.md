@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/go-viper/mapstructure/v2 to v2.6.0 by @renovate[bot] in [#4428](https://github.com/nicholas-fedor/watchtower/pull/4428)
 - Update go-openapi packages by @renovate[bot] in [#4423](https://github.com/nicholas-fedor/watchtower/pull/4423)
 - Update github.com/sigstore/protobuf-specs digest to 7b8eb99 by @renovate[bot] in [#4421](https://github.com/nicholas-fedor/watchtower/pull/4421)
 - Update github.com/digitorus/timestamp digest to b4b58b9 by @renovate[bot] in [#4420](https://github.com/nicholas-fedor/watchtower/pull/4420)
