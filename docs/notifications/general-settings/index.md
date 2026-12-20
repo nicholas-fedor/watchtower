@@ -2,7 +2,7 @@
 
 ## Level
 
-Controls the log level for notifications.
+Sets the lowest level at which Watchtower sends a notification.
 
 ```text
             Argument: --notifications-level
@@ -12,6 +12,25 @@ Environment Variable: WATCHTOWER_NOTIFICATIONS_LEVEL
 ```
 
 Possible values: `panic`, `fatal`, `error`, `warn`, `info`, `debug`, `trace`.
+
+By default, a notification lists the log lines at this level or higher. With `warn`, an update doesn't notify, while a warning or a failed update does.
+
+With the [`notification-report`](../../configuration/notifications/index.md#notification_report) configuration option, Watchtower sends the report of each update session instead. Each container's result in the report has a level:
+
+| Result of a container                      | Level |
+|--------------------------------------------|-------|
+| Updated or restarted                       | info  |
+| Newer image available in monitor-only mode | info  |
+| Skipped during its update cooldown         | info  |
+| Update failed                              | error |
+
+Watchtower sends the report when a result is at or above the notifications level:
+
+- With `warn` or `error`, it sends a report only for a session with a failed update or for one that ended in an error. A session that ended in an error reports the containers it got to before the error.
+- With `fatal` or `panic`, it doesn't send a report.
+- A session without results sends its report at `info` or lower. The [`notification-report-skip-unchanged`](../../configuration/notifications/index.md#notification_report_skip_unchanged) configuration option turns that report off.
+
+A container can have its own level. See [Container Labels](#container_labels).
 
 ## Hostname
 
@@ -99,3 +118,62 @@ Environment Variable: WATCHTOWER_NOTIFICATION_SPLIT_BY_CONTAINER
         - a monitor-only container with a newer image
         - a container skipped during its update cooldown
     - Messages that none of these notifications carries are sent after them, one notification per container. A failed update check and a disk-space warning are examples. Messages that name no container are sent together. These notifications carry no report. A [report template](../templates/index.md#report_templates) shows them only if it lists `.Entries`.
+
+## Container Labels
+
+These labels change how Watchtower notifies about the container that has them.
+
+| Label                                                | Values            | Effect                                                                                                                                   |
+|------------------------------------------------------|-------------------|------------------------------------------------------------------------------------------------------------------------------------------|
+| `com.centurylinklabs.watchtower.notifications-level` | a [level](#level) | Overrides the notifications level for this container. It can be higher or lower than the level set for Watchtower.                       |
+| `com.centurylinklabs.watchtower.notify`              | `true` / `false`  | `false` turns off every notification about this container. `true` notifies about it from `info` up, whatever the notifications level is. |
+
+Watchtower notifies about a log line or a result of a container when its level is at or above that container's level.
+
+- A `notify` label of `false` wins over a level label.
+- With a `notify` label of `true`, a level label sets the level in place of `info`.
+- A message that isn't about a container, such as the startup message, follows the notifications level.
+- Watchtower ignores a label value that isn't valid and logs a warning.
+
+The labels change notifications only. Watchtower's log, its metrics and the HTTP API still record every update.
+
+### Quiet Updates
+
+To keep a container updating without a notification for each update, raise its level to `warn`. Watchtower still notifies when the container's update fails.
+
+```yaml title="docker-compose.yml"
+services:
+    app:
+        image: ghcr.io/example/app:latest
+        labels:
+            - com.centurylinklabs.watchtower.notifications-level=warn
+```
+
+A `notify` label of `false` goes further and also holds back a failed update.
+
+### Selected Containers Only
+
+To be notified about a few containers only, set the notifications level to `fatal` and enable those containers by label.
+
+```yaml title="docker-compose.yml"
+services:
+    watchtower:
+        image: nickfedor/watchtower
+        volumes:
+            - /var/run/docker.sock:/var/run/docker.sock
+        environment:
+            - WATCHTOWER_NOTIFICATIONS_LEVEL=fatal
+            - WATCHTOWER_NOTIFICATION_URL=gotify://gotify.example.com/TOKEN
+
+    database:
+        image: postgres:17
+        labels:
+            - com.centurylinklabs.watchtower.notify=true
+```
+
+At `fatal`, Watchtower's own messages are held back as well, such as its startup message.
+
+### With Other Notification Settings
+
+- **Report notifications.** A report that Watchtower sends because of another container covers the whole session. It also lists a container whose own result stayed below its level.
+- **Split notifications.** With the [`notification-split-by-container`](#split_by_container) configuration option, a container gets a notification of its own only when its result is at or above its level.

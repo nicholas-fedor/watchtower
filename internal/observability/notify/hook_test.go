@@ -6,10 +6,23 @@ import (
 	"testing"
 
 	"github.com/rs/zerolog"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/notify/format"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 )
+
+// labeledContainer returns a container with a name and labels.
+func labeledContainer(name string, containerLabels map[string]string) *container.Container {
+	return modelfixture.Container(
+		containerfixture.WithName("/"+name),
+		containerfixture.WithLabels(containerLabels),
+	)
+}
 
 // TestRun_EventFieldMapPreservesLargeIntegers ensures large integer fields such as
 // removed_orchestrators render exactly without float precision loss or scientific notation.
@@ -185,4 +198,258 @@ func TestRun_ConcurrentEnqueue(t *testing.T) {
 	require.Equal(t, workers, count, "every concurrent log must enqueue")
 
 	n.Close()
+}
+
+// TestNotifier_Notifies verifies which levels notify about a container. A
+// container whose labels set a level follows it, above or below the
+// notifications-level configuration option. Every other container follows the
+// option, as a line about no container does.
+func TestNotifier_Notifies(t *testing.T) {
+	t.Parallel()
+
+	inspected := func() []*container.Container {
+		return []*container.Container{
+			labeledContainer("plain", nil),
+			labeledContainer("problems-only", map[string]string{labels.NotificationsLevel: "warn"}),
+			labeledContainer("verbose", map[string]string{labels.NotificationsLevel: "debug"}),
+			labeledContainer("enabled", map[string]string{labels.Notify: "true"}),
+			labeledContainer("silent", map[string]string{labels.Notify: "false"}),
+		}
+	}
+
+	tests := map[string]struct {
+		global    zerolog.Level
+		container string
+		level     zerolog.Level
+		want      bool
+	}{
+		"a container without labels follows the option": {
+			global: zerolog.InfoLevel, container: "plain", level: zerolog.InfoLevel, want: true,
+		},
+		"a container without labels stays below the option": {
+			global: zerolog.WarnLevel, container: "plain", level: zerolog.InfoLevel, want: false,
+		},
+		"a container that was not inspected follows the option": {
+			global: zerolog.WarnLevel, container: "unknown", level: zerolog.WarnLevel, want: true,
+		},
+		"no container follows the option": {
+			global: zerolog.ErrorLevel, container: "", level: zerolog.WarnLevel, want: false,
+		},
+		"a higher label holds back an update": {
+			global: zerolog.InfoLevel, container: "problems-only", level: zerolog.InfoLevel, want: false,
+		},
+		"a higher label lets a warning through": {
+			global: zerolog.InfoLevel, container: "problems-only", level: zerolog.WarnLevel, want: true,
+		},
+		"a lower label notifies below the option": {
+			global: zerolog.ErrorLevel, container: "verbose", level: zerolog.DebugLevel, want: true,
+		},
+		"a lower label stops at its own level": {
+			global: zerolog.ErrorLevel, container: "verbose", level: zerolog.TraceLevel, want: false,
+		},
+		"notify on lets info through an option that holds it back": {
+			global: zerolog.FatalLevel, container: "enabled", level: zerolog.InfoLevel, want: true,
+		},
+		"notify on stops below info": {
+			global: zerolog.DebugLevel, container: "enabled", level: zerolog.DebugLevel, want: false,
+		},
+		"notify off holds back a failure": {
+			global: zerolog.InfoLevel, container: "silent", level: zerolog.ErrorLevel, want: false,
+		},
+		"notify off holds back a panic": {
+			global: zerolog.TraceLevel, container: "silent", level: zerolog.PanicLevel, want: false,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			n := createTestNotifier(t, newTestLogger(t), []string{}, test.global, false, format.StaticData{}, 0)
+			t.Cleanup(n.Close)
+
+			for _, c := range inspected() {
+				n.SetContainerLevel(c)
+			}
+
+			assert.Equal(t, test.want, n.Notifies(test.container, test.level))
+		})
+	}
+}
+
+// TestNotifier_SetContainerLevel verifies that a container follows the
+// notifications-level configuration option until it is inspected, and that
+// each inspect replaces its level. The inspect of another container leaves it
+// as it is.
+func TestNotifier_SetContainerLevel(t *testing.T) {
+	t.Parallel()
+
+	n := createTestNotifier(t, newTestLogger(t), []string{}, zerolog.WarnLevel, true, format.StaticData{}, 0)
+	t.Cleanup(n.Close)
+
+	assert.False(t, n.Notifies("app", zerolog.InfoLevel), "before an inspect")
+
+	n.SetContainerLevel(labeledContainer("app", map[string]string{labels.Notify: "true"}))
+	assert.True(t, n.Notifies("app", zerolog.InfoLevel), "after an inspect with the label")
+
+	n.SetContainerLevel(labeledContainer("other", map[string]string{labels.Notify: "false"}))
+	assert.True(t, n.Notifies("app", zerolog.InfoLevel), "after the inspect of another container")
+
+	n.SetContainerLevel(labeledContainer("app", nil))
+	assert.False(t, n.Notifies("app", zerolog.InfoLevel), "after an inspect without the label")
+	assert.Equal(t, zerolog.WarnLevel, n.levels.floor(zerolog.WarnLevel), "the lowest level in use")
+}
+
+// TestNotifier_SetContainerLevel_unnamed verifies that the labels of a
+// container without a name don't set a level. A level under the empty name
+// would apply to every line that is about no container.
+func TestNotifier_SetContainerLevel_unnamed(t *testing.T) {
+	t.Parallel()
+
+	n := createTestNotifier(t, newTestLogger(t), []string{}, zerolog.InfoLevel, true, format.StaticData{}, 0)
+	t.Cleanup(n.Close)
+
+	n.SetContainerLevel(labeledContainer("", map[string]string{labels.Notify: "false"}))
+
+	assert.True(t, n.Notifies("", zerolog.InfoLevel))
+}
+
+// TestNotifier_SetContainerLevel_expiry verifies how long a level lasts
+// without another inspect of its container. It lasts through the session that
+// inspected the container, which covers a container that an update stopped or
+// failed to start. It also lasts into the next session, which has yet to
+// inspect its containers when it starts. The session after that one removes
+// it, since the container is gone, and the lowest level in use rises again.
+func TestNotifier_SetContainerLevel_expiry(t *testing.T) {
+	t.Parallel()
+
+	n := createTestNotifier(t, newTestLogger(t), []string{}, zerolog.WarnLevel, true, format.StaticData{}, 0)
+	t.Cleanup(n.Close)
+
+	startSession := func() {
+		_, end := n.StartSessionNotification()
+		end()
+	}
+
+	startSession()
+	n.SetContainerLevel(labeledContainer("removed", map[string]string{labels.Notify: "true"}))
+	n.SetContainerLevel(labeledContainer("kept", map[string]string{labels.Notify: "false"}))
+	assert.True(t, n.Notifies("removed", zerolog.InfoLevel), "during the session that inspected it")
+	assert.Equal(t, zerolog.InfoLevel, n.levels.floor(zerolog.WarnLevel))
+
+	startSession()
+	n.SetContainerLevel(labeledContainer("kept", map[string]string{labels.Notify: "false"}))
+	assert.True(t, n.Notifies("removed", zerolog.InfoLevel), "during the next session")
+	assert.Equal(t, zerolog.InfoLevel, n.levels.floor(zerolog.WarnLevel))
+
+	startSession()
+	assert.False(t, n.Notifies("removed", zerolog.InfoLevel), "after a session without an inspect")
+	assert.False(t, n.Notifies("kept", zerolog.ErrorLevel), "a container that each session inspects")
+	assert.Equal(t, zerolog.WarnLevel, n.levels.floor(zerolog.WarnLevel))
+}
+
+// TestRun_containerLevel verifies that the hook queues a line about a
+// container at that container's notification level. It covers a line the
+// notifications-level configuration option alone would drop and one it alone
+// would keep.
+func TestRun_containerLevel(t *testing.T) {
+	t.Parallel()
+
+	root := zerolog.New(io.Discard).Level(zerolog.TraceLevel).With().Timestamp().Logger()
+	n := createTestNotifier(t, newTestLogger(t), []string{}, zerolog.WarnLevel, true, format.StaticData{}, 0)
+	t.Cleanup(n.Close)
+
+	n.RegisterHook(&root)
+	n.StartNotification()
+
+	n.SetContainerLevel(labeledContainer("plain", nil))
+	n.SetContainerLevel(labeledContainer("enabled", map[string]string{labels.Notify: "true"}))
+	n.SetContainerLevel(labeledContainer("failures-only", map[string]string{labels.NotificationsLevel: "error"}))
+	n.SetContainerLevel(labeledContainer("silent", map[string]string{labels.Notify: "false"}))
+
+	root.Info().Str("container", "plain").Msg("plain info")
+	root.Warn().Str("container", "plain").Msg("plain warn")
+	root.Debug().Str("container", "enabled").Msg("enabled debug")
+	root.Info().Str("container", "enabled").Msg("enabled info")
+	root.Info().Str("container_name", "enabled").Msg("enabled cleanup")
+	root.Warn().Str("container", "failures-only").Msg("failures-only warn")
+	root.Error().Str("container", "failures-only").Msg("failures-only error")
+	root.Error().Str("container", "silent").Msg("silent error")
+	root.Info().Msg("no container info")
+	root.Warn().Msg("no container warn")
+
+	entries := queuedEntries(t, n)
+	queued := make([]string, 0, len(entries))
+
+	for _, entry := range entries {
+		queued = append(queued, entry.Message)
+	}
+
+	assert.Equal(t, []string{
+		"plain warn",
+		"enabled info",
+		"enabled cleanup",
+		"failures-only error",
+		"no container warn",
+	}, queued)
+}
+
+// TestRun_containerLevel_session verifies a session's notification in log
+// mode with a quiet container. The message leaves out the lines below that
+// container's level. A session without any other line doesn't send a
+// message.
+func TestRun_containerLevel_session(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		// logs writes the session's log lines after its containers are
+		// inspected.
+		logs func(log *zerolog.Logger)
+		want []string
+	}{
+		"quiet and other containers update": {
+			logs: func(log *zerolog.Logger) {
+				log.Info().Str("container", "quiet").Msg("Quiet container updated")
+				log.Info().Str("container", "other").Msg("Other container updated")
+			},
+			want: []string{"Other container updated | container=other "},
+		},
+		"quiet container fails": {
+			logs: func(log *zerolog.Logger) {
+				log.Info().Str("container", "quiet").Msg("Quiet container updated")
+				log.Error().Str("container", "quiet").Msg("Quiet container failed")
+			},
+			want: []string{"Quiet container failed | container=quiet "},
+		},
+		"only the quiet container updates": {
+			logs: func(log *zerolog.Logger) {
+				log.Info().Str("container", "quiet").Msg("Quiet container updated")
+			},
+			want: nil,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			n := createTestNotifier(t, newTestLogger(t), []string{}, zerolog.InfoLevel, true, format.StaticData{}, 0)
+			t.Cleanup(n.Close)
+
+			// The hook is attached without the goroutine that sends messages.
+			// That goroutine would take the rendered messages before the test
+			// reads them.
+			root := zerolog.New(io.Discard).Level(zerolog.TraceLevel).With().Timestamp().Logger().Hook(n)
+
+			_, end := n.StartSessionNotification()
+
+			n.SetContainerLevel(labeledContainer("quiet", map[string]string{labels.NotificationsLevel: "warn"}))
+			n.SetContainerLevel(labeledContainer("other", nil))
+
+			test.logs(&root)
+			end()
+
+			assert.Equal(t, test.want, sentMessages(n))
+		})
+	}
 }

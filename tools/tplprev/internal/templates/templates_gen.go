@@ -146,6 +146,10 @@ var Templates = map[string]string{
     Invalid post-update timeout{{with (index $e.Data "value")}} "{{.}}"{{end}} for {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}. Using the default of 1 minute
 {{- else if eq $msg "Ignoring invalid schedule label" -}}
     Ignoring the invalid schedule{{with (index $e.Data "value")}} "{{.}}"{{end}} of {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}
+{{- else if eq $msg "Ignoring invalid notify label" -}}
+    Ignoring the invalid notify label{{with (index $e.Data "value")}} "{{.}}"{{end}} of {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}. Use true or false
+{{- else if eq $msg "Ignoring invalid notifications-level label" -}}
+    Ignoring the invalid notifications level{{with (index $e.Data "value")}} "{{.}}"{{end}} of {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}
 {{- else if eq $msg "Ignoring schedule label. The container-schedules option is off" -}}
     Ignoring the schedule{{with (index $e.Data "value")}} "{{.}}"{{end}} of {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}. The container-schedules option is off
 {{- else if eq $msg "Ignoring revive-stopped label. It has no effect without include-stopped" -}}

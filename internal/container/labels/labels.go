@@ -28,6 +28,12 @@ const (
 	// UpdateOnContainerStart set to false keeps Watchtower from updating this
 	// container when it first starts (true/false).
 	UpdateOnContainerStart = "com.centurylinklabs.watchtower.update-on-container-start"
+	// Notify turns notifications about this container on or off (true/false).
+	Notify = "com.centurylinklabs.watchtower.notify"
+	// NotificationsLevel is the lowest log level at which Watchtower notifies
+	// about this container. It overrides the notifications-level configuration
+	// option for the container.
+	NotificationsLevel = "com.centurylinklabs.watchtower.notifications-level"
 	// Schedule is a cron expression that replaces the schedule configuration
 	// option for this container when the container-schedules configuration
 	// option is on.

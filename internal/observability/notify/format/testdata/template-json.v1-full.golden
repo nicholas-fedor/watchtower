@@ -521,37 +521,59 @@
     {
       "data": {
         "container": "app",
+        "error": "strconv.ParseBool: parsing \"off\": invalid syntax",
+        "label": "com.centurylinklabs.watchtower.notify",
+        "value": "off"
+      },
+      "level": "debug",
+      "message": "Ignoring invalid notify label",
+      "time": "2026-10-07T12:00:55Z"
+    },
+    {
+      "data": {
+        "container": "app",
+        "error": "unknown log level: \"quiet\"",
+        "label": "com.centurylinklabs.watchtower.notifications-level",
+        "value": "quiet"
+      },
+      "level": "info",
+      "message": "Ignoring invalid notifications-level label",
+      "time": "2026-10-07T12:00:56Z"
+    },
+    {
+      "data": {
+        "container": "app",
         "label": "com.centurylinklabs.watchtower.schedule",
         "value": "0 0 4 * * *"
       },
-      "level": "debug",
+      "level": "warning",
       "message": "Ignoring schedule label. The container-schedules option is off",
-      "time": "2026-10-07T12:00:55Z"
+      "time": "2026-10-07T12:00:57Z"
     },
     {
       "data": {
         "container": "init",
         "label": "com.centurylinklabs.watchtower.revive-stopped"
       },
-      "level": "info",
+      "level": "error",
       "message": "Ignoring revive-stopped label. It has no effect without include-stopped",
-      "time": "2026-10-07T12:00:56Z"
+      "time": "2026-10-07T12:00:58Z"
     },
     {
       "data": {
         "error": "runtime error: invalid memory address or nil pointer dereference"
       },
-      "level": "warning",
+      "level": "debug",
       "message": "Update panicked",
-      "time": "2026-10-07T12:00:57Z"
+      "time": "2026-10-07T12:00:59Z"
     },
     {
       "data": {
         "error": "failed to list containers: context deadline exceeded"
       },
-      "level": "error",
+      "level": "info",
       "message": "Update execution failed",
-      "time": "2026-10-07T12:00:58Z"
+      "time": "2026-10-07T12:01:00Z"
     },
     {
       "data": {
@@ -559,9 +581,9 @@
         "error": "failed to inspect image: org/app:latest: Error response from daemon: No such image: org/app:latest",
         "image": "org/app:latest"
       },
-      "level": "debug",
+      "level": "warning",
       "message": "Could not check container for updates",
-      "time": "2026-10-07T12:00:59Z"
+      "time": "2026-10-07T12:01:01Z"
     },
     {
       "data": {
@@ -570,9 +592,9 @@
         "error": "Get \"https://registry.example.com/v2/org/app/manifests/latest\": net/http: timeout awaiting response headers",
         "image": "org/app:latest"
       },
-      "level": "info",
+      "level": "error",
       "message": "Could not pull image",
-      "time": "2026-10-07T12:01:00Z"
+      "time": "2026-10-07T12:01:02Z"
     },
     {
       "data": {
@@ -581,9 +603,9 @@
         "error": "image signature verification failed: rule 1: authority 1: no valid signature: none stored",
         "image": "ghcr.io/example/app:latest"
       },
-      "level": "warning",
+      "level": "debug",
       "message": "Image is not verified by the signature policy - not eligible for update",
-      "time": "2026-10-07T12:01:01Z"
+      "time": "2026-10-07T12:01:03Z"
     },
     {
       "data": {
@@ -592,9 +614,9 @@
         "error": "rule 2: release key: no valid signature: none stored",
         "image": "ghcr.io/example/app:latest"
       },
-      "level": "error",
+      "level": "info",
       "message": "Image fails a signature policy rule in warn mode",
-      "time": "2026-10-07T12:01:02Z"
+      "time": "2026-10-07T12:01:04Z"
     },
     {
       "data": {
@@ -603,18 +625,18 @@
         "image": "org/torrent:latest",
         "network_container": "vpn"
       },
-      "level": "debug",
+      "level": "warning",
       "message": "Could not reconnect container to a recreated container",
-      "time": "2026-10-07T12:01:03Z"
+      "time": "2026-10-07T12:01:05Z"
     },
     {
       "data": {
         "container": "watchtower",
         "orchestrator_id": "0dd0dd000000"
       },
-      "level": "info",
+      "level": "error",
       "message": "Starting Watchtower ephemeral self-update",
-      "time": "2026-10-07T12:01:04Z"
+      "time": "2026-10-07T12:01:06Z"
     },
     {
       "data": {
@@ -624,9 +646,9 @@
         "source_container": "watchtower",
         "source_id": "c0ffee000000"
       },
-      "level": "warning",
+      "level": "debug",
       "message": "Failed to clean up ephemeral orchestrator after start failure",
-      "time": "2026-10-07T12:01:05Z"
+      "time": "2026-10-07T12:01:07Z"
     },
     {
       "data": {
@@ -634,27 +656,27 @@
         "error": "no image info available",
         "image": "org/app:latest"
       },
-      "level": "error",
+      "level": "info",
       "message": "Could not update container. Its configuration cannot be recreated",
-      "time": "2026-10-07T12:01:06Z"
+      "time": "2026-10-07T12:01:08Z"
     },
     {
       "data": {
         "container_id": "abcdef123456",
         "error": "failed to inspect container: daemon unavailable"
       },
-      "level": "debug",
+      "level": "warning",
       "message": "Could not inspect a container Compose created. It may lose its network if it joins a recreated container",
-      "time": "2026-10-07T12:01:07Z"
+      "time": "2026-10-07T12:01:09Z"
     },
     {
       "data": {
         "container": "vpn",
         "id": "abcdef123456"
       },
-      "level": "info",
+      "level": "error",
       "message": "Restored container name after an interrupted update",
-      "time": "2026-10-07T12:01:08Z"
+      "time": "2026-10-07T12:01:10Z"
     },
     {
       "data": {
@@ -662,9 +684,9 @@
         "error": "failed to rename container: Conflict. The container name \"/vpn\" is already in use",
         "id": "abcdef123456"
       },
-      "level": "warning",
+      "level": "debug",
       "message": "Could not restore container name after an interrupted update",
-      "time": "2026-10-07T12:01:09Z"
+      "time": "2026-10-07T12:01:11Z"
     },
     {
       "data": {
@@ -672,18 +694,18 @@
         "error": "failed to start container abcdef123456: driver failed programming external connectivity",
         "id": "abcdef123456"
       },
-      "level": "error",
+      "level": "info",
       "message": "Could not start container after an interrupted update",
-      "time": "2026-10-07T12:01:10Z"
+      "time": "2026-10-07T12:01:12Z"
     },
     {
       "data": {
         "container": "vpn",
         "dependent": "backup-job"
       },
-      "level": "debug",
+      "level": "warning",
       "message": "Skipping container update (a container that depends on it is not recreated)",
-      "time": "2026-10-07T12:01:11Z"
+      "time": "2026-10-07T12:01:13Z"
     },
     {
       "data": {

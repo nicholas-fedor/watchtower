@@ -3782,3 +3782,163 @@ func TestClient_WatchContainerChanges(t *testing.T) {
 		require.ErrorIs(t, <-ended, context.Canceled)
 	})
 }
+
+// TestClient_reportsInspectedContainers verifies that every client method
+// that inspects containers reports each one to the listener in the client's
+// options. The listener takes a container's notification level from its
+// labels, whichever method inspects the container first.
+func TestClient_reportsInspectedContainers(t *testing.T) {
+	t.Parallel()
+
+	// expectList answers one container list request, whatever its options,
+	// with a running container.
+	expectList := func(api *mockContainer.MockAPIClient, listed *dockerContainerFixture) {
+		api.EXPECT().ContainerList(mock.Anything, mock.Anything).
+			Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
+				{ID: string(listed.id), State: dockerContainer.StateRunning},
+			}}, nil).Once()
+	}
+
+	tests := map[string]struct {
+		// inspect sets the API's answers and calls the client method.
+		inspect func(t *testing.T, api *mockContainer.MockAPIClient, client *Client) error
+		want    []container.ContainerID
+	}{
+		"GetContainer": {
+			inspect: func(t *testing.T, api *mockContainer.MockAPIClient, client *Client) error {
+				t.Helper()
+				expectContainerFixtures(t, api, fixtureRunning)
+
+				_, err := client.GetContainer(t.Context(), fixtureRunning.id)
+
+				return err
+			},
+			want: []container.ContainerID{fixtureRunning.id},
+		},
+		"ListContainers with a filter that matches nothing": {
+			inspect: func(t *testing.T, api *mockContainer.MockAPIClient, client *Client) error {
+				t.Helper()
+				expectImagesInUse(api)
+				expectLabeledStopped(api)
+				expectContainerList(t, api, "running")
+				expectContainerFixtures(t, api, fixtureWatchtower, fixtureRunning)
+
+				_, err := client.ListContainers(t.Context(),
+					filters.FilterByNames(newTestLogger(t), []string{"lollercoaster"}, filters.NoFilter))
+
+				return err
+			},
+			want: []container.ContainerID{fixtureWatchtower.id, fixtureRunning.id},
+		},
+		"ListLabeledContainers": {
+			inspect: func(t *testing.T, api *mockContainer.MockAPIClient, client *Client) error {
+				t.Helper()
+				expectList(api, fixtureRunning)
+				expectContainerFixtures(t, api, fixtureRunning)
+
+				_, err := client.ListLabeledContainers(t.Context(), labels.EphemeralOrchestrator)
+
+				return err
+			},
+			want: []container.ContainerID{fixtureRunning.id},
+		},
+		"ListAllContainersWithLabel": {
+			inspect: func(t *testing.T, api *mockContainer.MockAPIClient, client *Client) error {
+				t.Helper()
+				expectList(api, fixtureRunning)
+				expectContainerFixtures(t, api, fixtureRunning)
+
+				_, err := client.ListAllContainersWithLabel(t.Context(), labels.ReviveStopped)
+
+				return err
+			},
+			want: []container.ContainerID{fixtureRunning.id},
+		},
+		"ListContainersWithLabel": {
+			inspect: func(t *testing.T, api *mockContainer.MockAPIClient, client *Client) error {
+				t.Helper()
+				api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{
+					Filters: make(dockerClient.Filters).Add("status", "running").Add("label", labels.Schedule),
+				}).Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
+					{ID: string(fixtureRunning.id), State: dockerContainer.StateRunning},
+				}}, nil).Once()
+				expectLabeledStopped(api)
+				expectContainerFixtures(t, api, fixtureRunning)
+
+				_, err := client.ListContainersWithLabel(t.Context(), labels.Schedule, nil)
+
+				return err
+			},
+			want: []container.ContainerID{fixtureRunning.id},
+		},
+		"ListContainersNamed": {
+			inspect: func(t *testing.T, api *mockContainer.MockAPIClient, client *Client) error {
+				t.Helper()
+				expectList(api, fixtureRunning)
+				expectContainerFixtures(t, api, fixtureRunning)
+
+				_, err := client.ListContainersNamed(t.Context(), container.TemporaryNamePattern)
+
+				return err
+			},
+			want: []container.ContainerID{fixtureRunning.id},
+		},
+		"ListDependents": {
+			inspect: func(t *testing.T, api *mockContainer.MockAPIClient, client *Client) error {
+				t.Helper()
+				api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).
+					Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{
+						networkSummary(
+							fixtureNetConsumer.id,
+							"container:"+string(fixtureNetSupplier.id),
+							dockerContainer.StateRunning,
+						),
+					}}, nil).Once()
+				expectContainerFixtures(t, api, fixtureNetConsumer)
+
+				_, err := client.ListDependents(t.Context(), nil)
+
+				return err
+			},
+			want: []container.ContainerID{fixtureNetConsumer.id},
+		},
+		"CreateContainer": {
+			inspect: func(t *testing.T, api *mockContainer.MockAPIClient, client *Client) error {
+				t.Helper()
+
+				const imageID = "sha256:created"
+
+				api.EXPECT().ContainerCreate(mock.Anything, mock.Anything).
+					Return(dockerClient.ContainerCreateResult{ID: testTargetID}, nil).Once()
+				api.EXPECT().ContainerInspect(mock.Anything, testTargetID, dockerClient.ContainerInspectOptions{}).
+					Return(dockerClient.ContainerInspectResult{
+						Container: dockerContainer.InspectResponse{ID: testTargetID, Image: imageID},
+					}, nil).Once()
+				api.EXPECT().ImageInspect(mock.Anything, imageID).Return(inspected(imageID), nil).Once()
+
+				source := modelfixture.Container(containerfixture.WithNetworkMode("bridge"))
+				_, err := client.CreateContainer(t.Context(), source, source.Name())
+
+				return err
+			},
+			want: []container.ContainerID{testTargetID},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var reported []container.ContainerID
+
+			api := newDockerAPI(t)
+			client := &Client{
+				log: newTestLogger(t), api: api,
+				OnContainerInspected: func(c *container.Container) { reported = append(reported, c.ID()) },
+			}
+
+			require.NoError(t, tt.inspect(t, api, client))
+			assert.Equal(t, tt.want, reported)
+		})
+	}
+}

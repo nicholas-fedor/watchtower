@@ -407,6 +407,15 @@ func (p *process) preRun(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// The notifier takes each container's notification level from its labels.
+	// It is created after the client, so an inspect before that reports to
+	// nobody.
+	clientOptions.OnContainerInspected = func(c *container.Container) {
+		if p.notifier != nil {
+			p.notifier.SetContainerLevel(c)
+		}
+	}
+
 	// Initialize the Docker client from the resolved ClientOptions projection.
 	p.client, err = p.newClient(ctx, p.log, clientOptions)
 	if err != nil {

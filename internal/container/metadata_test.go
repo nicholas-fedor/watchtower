@@ -734,6 +734,96 @@ func TestContainer_Schedule(t *testing.T) {
 	}
 }
 
+// TestContainer_NotificationLevel verifies the notifications level that the
+// notify and notifications-level labels set together. A notify label of false
+// wins over a level. A label that cannot be parsed counts as unset.
+func TestContainer_NotificationLevel(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// containerLabels holds the container's labels.
+		containerLabels map[string]string
+		want            zerolog.Level
+		wantSet         bool
+	}{
+		{name: "no labels", containerLabels: map[string]string{}, wantSet: false},
+		{
+			name:            "level",
+			containerLabels: map[string]string{labels.NotificationsLevel: "warn"},
+			want:            zerolog.WarnLevel,
+			wantSet:         true,
+		},
+		{
+			name:            "level in another case with spaces",
+			containerLabels: map[string]string{labels.NotificationsLevel: " Error "},
+			want:            zerolog.ErrorLevel,
+			wantSet:         true,
+		},
+		{
+			name:            "notify on",
+			containerLabels: map[string]string{labels.Notify: "true"},
+			want:            zerolog.InfoLevel,
+			wantSet:         true,
+		},
+		{
+			name:            "notify off",
+			containerLabels: map[string]string{labels.Notify: "false"},
+			want:            zerolog.Disabled,
+			wantSet:         true,
+		},
+		{
+			name:            "notify on with a level",
+			containerLabels: map[string]string{labels.Notify: "true", labels.NotificationsLevel: "debug"},
+			want:            zerolog.DebugLevel,
+			wantSet:         true,
+		},
+		{
+			name:            "notify off with a level",
+			containerLabels: map[string]string{labels.Notify: "false", labels.NotificationsLevel: "debug"},
+			want:            zerolog.Disabled,
+			wantSet:         true,
+		},
+		{name: "empty level", containerLabels: map[string]string{labels.NotificationsLevel: ""}, wantSet: false},
+		{name: "invalid level", containerLabels: map[string]string{labels.NotificationsLevel: "quiet"}, wantSet: false},
+		{name: "invalid notify", containerLabels: map[string]string{labels.Notify: "off"}, wantSet: false},
+		{
+			name:            "invalid notify with a level",
+			containerLabels: map[string]string{labels.Notify: "off", labels.NotificationsLevel: "error"},
+			want:            zerolog.ErrorLevel,
+			wantSet:         true,
+		},
+		{
+			name:            "notify on with an invalid level",
+			containerLabels: map[string]string{labels.Notify: "true", labels.NotificationsLevel: "quiet"},
+			want:            zerolog.InfoLevel,
+			wantSet:         true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := &Container{
+				containerInfo: &dockerContainer.InspectResponse{
+					ID:     containerfixture.RandomID(),
+					Name:   "/test-container",
+					Config: &dockerContainer.Config{Labels: tt.containerLabels},
+				},
+			}
+
+			got, set := c.NotificationLevel()
+
+			assert.Equal(t, tt.wantSet, set)
+
+			if tt.wantSet {
+				assert.Equal(t, tt.want, got)
+			}
+		})
+	}
+}
+
 func TestContainer_Scope(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -1537,6 +1627,18 @@ func TestContainer_InvalidLabelsWarnOnce(t *testing.T) {
 			labels:  map[string]string{labels.MonitorOnly: "maybe"},
 			message: "Failed to parse label value",
 			read:    func(c *Container) { c.IsMonitorOnly(updateConfig.Policy{}) },
+		},
+		{
+			name:    "notify label",
+			labels:  map[string]string{labels.Notify: "off"},
+			message: "Ignoring invalid notify label",
+			read:    func(c *Container) { c.NotificationLevel() },
+		},
+		{
+			name:    "notifications level",
+			labels:  map[string]string{labels.NotificationsLevel: "quiet"},
+			message: "Ignoring invalid notifications-level label",
+			read:    func(c *Container) { c.NotificationLevel() },
 		},
 	}
 

@@ -160,6 +160,8 @@ container labels:
   com.centurylinklabs.watchtower.lifecycle.uid
   com.centurylinklabs.watchtower.monitor-only
   com.centurylinklabs.watchtower.no-pull
+  com.centurylinklabs.watchtower.notifications-level
+  com.centurylinklabs.watchtower.notify
   com.centurylinklabs.watchtower.require-image-signature
   com.centurylinklabs.watchtower.revive-stopped
   com.centurylinklabs.watchtower.schedule

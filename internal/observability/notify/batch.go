@@ -3,8 +3,6 @@ package notify
 import (
 	"sync"
 
-	"github.com/rs/zerolog"
-
 	"github.com/nicholas-fedor/watchtower/internal/observability/notify/format"
 	"github.com/nicholas-fedor/watchtower/internal/update/state"
 )
@@ -55,6 +53,8 @@ func (n *Notifier) StartNotification() func() {
 //     send sends nothing.
 //   - func(): Ends the batch, as the end from [Notifier.StartNotification] does.
 func (n *Notifier) StartSessionNotification() (func(*state.Report), func()) {
+	n.levels.startSession()
+
 	owned := n.openBatch()
 
 	return func(report *state.Report) { n.sendReport(owned, report) },
@@ -121,42 +121,25 @@ func (n *Notifier) HoldNotifications() func() {
 	})
 }
 
-// entryContainer returns the name of the container a queued entry is about.
+// entryContainer returns the name of the container a log entry is about.
 //
 // The container field names it. Image cleanup lines name it in the
 // container_name field instead. An entry that names only an image is not
 // about a single container, since several containers can share an image.
 //
 // Parameters:
-//   - entry: A queued log entry.
+//   - data: The entry's fields.
 //
 // Returns:
 //   - string: The container's name. Empty when the entry names no container.
-func entryContainer(entry *format.Entry) string {
-	if container, _ := entry.Data["container"].(string); container != "" {
+func entryContainer(data map[string]any) string {
+	if container, _ := data["container"].(string); container != "" {
 		return container
 	}
 
-	container, _ := entry.Data["container_name"].(string)
+	container, _ := data["container_name"].(string)
 
 	return container
-}
-
-// ShouldSendNotification checks if a notification should be sent for the given report based on the notifier's log level.
-//
-// Parameters:
-//   - report: The report to check.
-//
-// Returns:
-//   - bool: True if notification should be sent, false otherwise.
-func (n *Notifier) ShouldSendNotification(report *state.Report) bool {
-	if report != nil && n.logLevel == zerolog.ErrorLevel {
-		if len(report.Failed()) == 0 {
-			return false
-		}
-	}
-
-	return true
 }
 
 // takeOpen ends the open batch, whoever owns it.
@@ -254,7 +237,7 @@ func (n *Notifier) sendReport(owned *batch, report *state.Report) {
 			rest := make([]*format.Entry, 0, len(owned.entries))
 
 			for _, e := range owned.entries {
-				if entryContainer(e) == name {
+				if entryContainer(e.Data) == name {
 					entries = append(entries, e)
 				} else {
 					rest = append(rest, e)
@@ -338,7 +321,7 @@ func (n *Notifier) sendByContainer(entries []*format.Entry) {
 	// Entries that name no container share the empty key. No container name
 	// can take it.
 	for _, entry := range entries {
-		container := entryContainer(entry)
+		container := entryContainer(entry.Data)
 		byContainer[container] = append(byContainer[container], entry)
 	}
 

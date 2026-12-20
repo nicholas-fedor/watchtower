@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerMount "github.com/moby/moby/api/types/mount"
 
@@ -549,6 +551,57 @@ func (c *Container) Schedule() string {
 	}
 
 	return value
+}
+
+// NotificationLevel returns the notifications level that the container's
+// labels set.
+//
+// A notify label of false turns notifications about the container off, which
+// the level [zerolog.Disabled] reports. Otherwise the notifications-level
+// label sets the level. A notify label of true without that label sets
+// [zerolog.InfoLevel]. A label that cannot be parsed counts as unset.
+//
+// Returns:
+//   - zerolog.Level: The lowest level at which Watchtower notifies about the
+//     container.
+//   - bool: False when the labels don't set a level, so the
+//     notifications-level configuration option applies.
+func (c *Container) NotificationLevel() (zerolog.Level, bool) {
+	level, set := zerolog.NoLevel, false
+
+	if raw, ok := c.getLabelValue(labels.Notify); ok {
+		enabled, err := strconv.ParseBool(strings.TrimSpace(raw))
+
+		switch {
+		case err != nil:
+			c.Logger().WithLevel(invalidLabels.Level(string(c.ID()), labels.Notify)).
+				Err(err).
+				Str("container", c.Name()).
+				Str("label", labels.Notify).
+				Str("value", raw).
+				Msg(logging.InvalidNotifyLabel)
+		case !enabled:
+			return zerolog.Disabled, true
+		default:
+			level, set = zerolog.InfoLevel, true
+		}
+	}
+
+	if raw := strings.TrimSpace(c.getLabelValueOrEmpty(labels.NotificationsLevel)); raw != "" {
+		own, err := logging.ParseLevel(raw)
+		if err == nil {
+			return own, true
+		}
+
+		c.Logger().WithLevel(invalidLabels.Level(string(c.ID()), labels.NotificationsLevel)).
+			Err(err).
+			Str("container", c.Name()).
+			Str("label", labels.NotificationsLevel).
+			Str("value", raw).
+			Msg(logging.InvalidNotificationsLevelLabel)
+	}
+
+	return level, set
 }
 
 // IsChangelogEnabled reports whether the changelog notification line and the

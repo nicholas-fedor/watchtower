@@ -6,6 +6,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -27,6 +28,8 @@ import (
 // container's old image is removed. A stop ends the session without a failed
 // scan, so subscribers get scan_completed. A passed deadline is an update
 // error, so the metric marks a failed scan and subscribers get scan_failed.
+// With the notifications level above error, the failed session's report is
+// held back, while the metric and the cleanup stay the same.
 func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) {
 	t.Parallel()
 
@@ -41,6 +44,10 @@ func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) 
 		// failed scan ends with scan_failed for subscribers, any other with
 		// scan_completed.
 		wantMetric *metrics.Metric
+		// level is the notifications level.
+		level zerolog.Level
+		// wantSent is whether the session's report is sent.
+		wantSent bool
 	}{
 		{
 			name: "stopped",
@@ -53,6 +60,8 @@ func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) 
 				return ctx, cancel
 			},
 			wantMetric: &metrics.Metric{Scanned: 1, Updated: 1, Skipped: 1},
+			level:      zerolog.InfoLevel,
+			wantSent:   true,
 		},
 		{
 			name: "past its deadline",
@@ -65,6 +74,22 @@ func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) 
 				return ctx, func() { time.Sleep(2 * time.Minute) }
 			},
 			wantMetric: &metrics.Metric{Scanned: 1, Updated: 1, Skipped: 1, ScanFailed: true},
+			level:      zerolog.InfoLevel,
+			wantSent:   true,
+		},
+		{
+			name: "past its deadline with the notifications level at fatal",
+			newContext: func(t *testing.T) (context.Context, func()) {
+				t.Helper()
+
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				t.Cleanup(cancel)
+
+				return ctx, func() { time.Sleep(2 * time.Minute) }
+			},
+			wantMetric: &metrics.Metric{Scanned: 1, Updated: 1, Skipped: 1, ScanFailed: true},
+			level:      zerolog.FatalLevel,
+			wantSent:   false,
 		},
 	}
 
@@ -121,9 +146,8 @@ func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) 
 					}).
 					Return(nil)
 
-				notifier := mockUpdate.NewMockNotifier(t)
+				notifier := notifierAt(t, tt.level, nil)
 				batch := expectSessionBatch(t, notifier)
-				notifier.EXPECT().ShouldSendNotification(mock.Anything).Return(true).Maybe()
 
 				broadcaster := events.NewBroadcaster()
 				published, _ := broadcaster.SubscribeWithDone()
@@ -141,14 +165,17 @@ func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) 
 				metric.Containers = nil
 				assert.Equal(t, tt.wantMetric, metric)
 
-				require.Len(t, batch.sent, 1, "one notification is sent")
-				require.Len(t, batch.sent[0].Updated(), 1, "the notification reports the replaced container")
-				assert.Len(t, batch.sent[0].Skipped(), 1, "the notification reports the container left unprocessed as skipped")
-				assert.Empty(t, batch.sent[0].Failed())
+				assert.Len(t, removed, 1, "the replaced container's old image is removed")
 
-				updated := batch.sent[0].Updated()[0]
-				assert.Equal(t, []container.ImageID{updated.CurrentImageID()}, removed,
-					"the replaced container's old image is removed")
+				if tt.wantSent {
+					require.Len(t, batch.sent, 1, "one notification is sent")
+					require.Len(t, batch.sent[0].Updated(), 1, "the notification reports the replaced container")
+					assert.Len(t, batch.sent[0].Skipped(), 1, "the notification reports the container left unprocessed as skipped")
+					assert.Empty(t, batch.sent[0].Failed())
+					assert.Equal(t, []container.ImageID{batch.sent[0].Updated()[0].CurrentImageID()}, removed)
+				} else {
+					assert.Empty(t, batch.sent, "the report is below the notifications level")
+				}
 
 				// Events are published synchronously into the subscriber's buffer.
 				var eventTypes []string

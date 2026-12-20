@@ -84,160 +84,38 @@ func TestNotifier_StartNotification_EndSendsQueued(t *testing.T) {
 	})
 }
 
-// TestShouldSendNotification verifies which reports are sent at each
-// notification level. At the error level, only a report with failed containers
-// is sent.
-func TestShouldSendNotification(t *testing.T) {
+// TestSessionSend_reportWithoutEntries verifies that a session's send
+// delivers a report while the notifications-level configuration option is
+// fatal and the batch is empty. The notifier doesn't check a report against
+// that option. The update session does that before it sends, which is how a
+// report about a container with its own level arrives. It covers the grouped
+// report and a split one.
+func TestSessionSend_reportWithoutEntries(t *testing.T) {
 	t.Parallel()
 
-	t.Run("notification level is error", func(t *testing.T) {
-		t.Parallel()
+	full := reportfixture.Report(state.UpdatedState)
+	require.NotEmpty(t, full.Updated())
 
-		t.Run("should return true when report has failed containers", func(t *testing.T) {
+	reports := map[string]*state.Report{
+		"grouped": full,
+		"split":   state.NewSingleContainerReport(full.Updated()[0], full),
+	}
+
+	for name, report := range reports {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			shoutrrr := createTestNotifier(
-				t,
-				newTestLogger(t),
-				[]string{"logger://"},
-				zerolog.ErrorLevel,
-				false,
-				format.StaticData{},
-				time.Duration(0),
-			)
+			n := createTestNotifier(t, newTestLogger(t), []string{}, zerolog.FatalLevel, false, format.StaticData{}, 0)
+			t.Cleanup(n.Close)
 
-			mockReport := reportfixture.Report(state.FailedState)
-			result := shoutrrr.ShouldSendNotification(mockReport)
-			assert.True(t, result)
+			send, _ := startSessionWith(n, nil)
+			send(report)
+
+			messages := sentMessages(n)
+			require.Len(t, messages, 1)
+			assert.Contains(t, messages[0], full.Updated()[0].Name())
 		})
-
-		t.Run("should return false when report has no failed containers", func(t *testing.T) {
-			t.Parallel()
-
-			shoutrrr := createTestNotifier(
-				t,
-				newTestLogger(t),
-				[]string{"logger://"},
-				zerolog.ErrorLevel,
-				false,
-				format.StaticData{},
-				time.Duration(0),
-			)
-
-			mockReport := reportfixture.Report(state.FreshState)
-			result := shoutrrr.ShouldSendNotification(mockReport)
-			assert.False(t, result)
-		})
-	})
-
-	t.Run("notification level is warn", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("should return true regardless of report content", func(t *testing.T) {
-			t.Parallel()
-
-			shoutrrr := createTestNotifier(
-				t,
-				newTestLogger(t),
-				[]string{"logger://"},
-				zerolog.WarnLevel,
-				false,
-				format.StaticData{},
-				time.Duration(0),
-			)
-
-			mockReport := reportfixture.Report(state.FreshState)
-			result := shoutrrr.ShouldSendNotification(mockReport)
-			assert.True(t, result)
-		})
-	})
-
-	t.Run("notification level is info", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("should return true regardless of report content", func(t *testing.T) {
-			t.Parallel()
-
-			shoutrrr := createTestNotifier(
-				t,
-				newTestLogger(t),
-				[]string{"logger://"},
-				zerolog.InfoLevel,
-				false,
-				format.StaticData{},
-				time.Duration(0),
-			)
-
-			mockReport := reportfixture.Report(state.FreshState)
-			result := shoutrrr.ShouldSendNotification(mockReport)
-			assert.True(t, result)
-		})
-	})
-
-	t.Run("notification level is debug", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("should return true regardless of report content", func(t *testing.T) {
-			t.Parallel()
-
-			shoutrrr := createTestNotifier(
-				t,
-				newTestLogger(t),
-				[]string{"logger://"},
-				zerolog.DebugLevel,
-				false,
-				format.StaticData{},
-				time.Duration(0),
-			)
-
-			mockReport := reportfixture.Report(state.FreshState)
-			result := shoutrrr.ShouldSendNotification(mockReport)
-			assert.True(t, result)
-		})
-	})
-
-	t.Run("notification level is trace", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("should return true regardless of report content", func(t *testing.T) {
-			t.Parallel()
-
-			shoutrrr := createTestNotifier(
-				t,
-				newTestLogger(t),
-				[]string{"logger://"},
-				zerolog.TraceLevel,
-				false,
-				format.StaticData{},
-				time.Duration(0),
-			)
-
-			mockReport := reportfixture.Report(state.FreshState)
-			result := shoutrrr.ShouldSendNotification(mockReport)
-			assert.True(t, result)
-		})
-	})
-
-	t.Run("report is nil", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("should return true", func(t *testing.T) {
-			t.Parallel()
-
-			shoutrrr := createTestNotifier(
-				t,
-				newTestLogger(t),
-				[]string{"logger://"},
-				zerolog.ErrorLevel,
-				false,
-				format.StaticData{},
-				time.Duration(0),
-			)
-
-			result := shoutrrr.ShouldSendNotification(nil)
-			assert.True(t, result)
-		})
-	})
+	}
 }
 
 // TestSessionSend_SingleFocusKeepsBatchingActive verifies that a split
@@ -310,7 +188,7 @@ func TestEntryContainer(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, tt.want, entryContainer(&format.Entry{Message: "Line", Data: tt.data}))
+			assert.Equal(t, tt.want, entryContainer(tt.data))
 		})
 	}
 }
