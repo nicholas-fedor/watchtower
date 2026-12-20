@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update github.com/sigstore/protobuf-specs digest to 7b8eb99 by @renovate[bot] in [#4421](https://github.com/nicholas-fedor/watchtower/pull/4421)
+- Update github.com/digitorus/timestamp digest to b4b58b9 by @renovate[bot] in [#4420](https://github.com/nicholas-fedor/watchtower/pull/4420)
 - Update github.com/digitorus/pkcs7 digest to 7cfcfa4 by @renovate[bot] in [#4418](https://github.com/nicholas-fedor/watchtower/pull/4418)
 - Update github.com/cyberphone/json-canonicalization digest to 32a4819 by @renovate[bot] in [#4417](https://github.com/nicholas-fedor/watchtower/pull/4417)
 - Update golangci/golangci-lint-action action to v10 by @renovate[bot] in [#4414](https://github.com/nicholas-fedor/watchtower/pull/4414)
