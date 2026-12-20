@@ -1,5 +1,10 @@
 [
   {
+    "version": "nightly",
+    "title": "nightly",
+    "aliases": []
+  },
+  {
     "version": "v1.25.1",
     "title": "v1.25.1",
     "aliases": [
