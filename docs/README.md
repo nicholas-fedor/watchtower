@@ -37,7 +37,7 @@ The preview runs at <http://localhost:1314/>.
 | `layouts/`    | The site's shortcodes and its overrides of the theme's partials       |
 | `assets/`     | The site's styles and the version selector's script                   |
 | `static/`     | Images, icons, and the template preview's form                        |
-| `site-root/`  | The pages at the site's root, outside every version                   |
+| `root/`       | The pages at the site's root, outside every version                   |
 | `hugo.yaml`   | The site's configuration                                              |
 | `go.mod`      | The theme's version, as a Hugo Module                                 |
 

@@ -13,7 +13,7 @@ type: docs
   {{< card link="container-details/" title="Container Details" icon="information-circle" subtitle="GET /v1/containers/details" >}}
   {{< card link="containers/" title="Containers" icon="collection" subtitle="GET /v1/containers" >}}
   {{< card link="events/" title="Events" icon="lightning-bolt" subtitle="GET /v1/events" >}}
-  {{< card link="health/" title="Health" icon="heart" subtitle="GET /v1/health" >}}
+  {{< card link="health/" title="Health" icon="heart" subtitle="/livez, /readyz, /startupz" >}}
   {{< card link="history/" title="History" icon="clock" subtitle="GET /v1/history" >}}
   {{< card link="images/" title="Images" icon="photograph" subtitle="GET /v1/images" >}}
   {{< card link="metrics/" title="Metrics" icon="chart-bar" subtitle="Prometheus metrics" >}}

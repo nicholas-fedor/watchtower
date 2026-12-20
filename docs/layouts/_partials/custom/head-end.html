@@ -78,12 +78,14 @@
         '.hextra-page-context-menu-dropdown button[data-action="copy-link"]',
       )
       .forEach((btn) => {
+        // Read before any click, so a click during the feedback restores the label, not the feedback.
+        const label = btn.querySelector(".hextra-copy-link-label");
+        const original = label ? label.textContent : "";
+
         btn.addEventListener("click", async (e) => {
           e.stopPropagation();
           const container = btn.closest(".hextra-page-context-menu");
           const url = btn.dataset.url || window.location.href;
-          const label = btn.querySelector(".hextra-copy-link-label");
-          const original = label ? label.textContent : "";
 
           try {
             await navigator.clipboard.writeText(url);

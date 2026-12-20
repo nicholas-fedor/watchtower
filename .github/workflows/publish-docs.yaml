@@ -72,7 +72,7 @@ jobs:
         with:
           version: ${{ env.VERSION }}
           base-url: https://watchtower.nickfedor.com
-          root: site-root
+          root: root
           source: docs
 
       - name: Check Theme Version

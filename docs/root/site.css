@@ -11,6 +11,7 @@
   --wt-border: hsl(199 75% 90% / 12%);
   --wt-link: hsl(199 45% 65%);
   --wt-accent: hsl(194 45% 50%);
+  --wt-accent-strong: hsl(194 45% 34%);
   --wt-primary: hsl(199 27% 35%);
 }
 
@@ -91,9 +92,10 @@ a {
   text-decoration: none;
 }
 
+/* The darker accent keeps the text at a contrast of at least 4.5:1. */
 .button:hover,
 .button:focus-visible {
-  background: var(--wt-accent);
+  background: var(--wt-accent-strong);
 }
 
 .actions {
