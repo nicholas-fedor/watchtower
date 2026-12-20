@@ -10,7 +10,6 @@ on:
       - "docs/**/*.md"
       - "examples/**/*.md"
       - "internal/**/*.md"
-      - "build/mkdocs/**/*.md"
       - ".github/**/*.md"
       - "README.md"
       - "CONTRIBUTING.md"

@@ -18,6 +18,7 @@ Fedor
 [Gg]oldens
 [Gg]otify
 GHCR's
+[Hh]extra
 [Hh]ttptest
 [Hh]uma
 [Ii]ndegree

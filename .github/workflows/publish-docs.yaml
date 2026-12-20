@@ -3,29 +3,28 @@ name: Publish Documentation
 
 on:
   workflow_call:
-    inputs:
-      version:
-        description: "Version to deploy (e.g., v1.21.1). Leave empty for dev."
-        required: false
-        type: string
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Version to deploy (e.g., v1.21.1). Leave empty for dev."
-        required: false
-        type: string
   push:
     branches: [main]
     paths:
       - docs/**
-      - build/mkdocs/**
       - tools/tplprev/**
-  release:
-    types: [published]
+      - .github/actions/build-tplprev/**
+      - .github/actions/build-versioned-docs/**
+      - .github/actions/publish-versioned-docs/**
+      - .github/workflows/publish-docs.yaml
+  pull_request:
+    paths:
+      - docs/**
+      - tools/tplprev/**
+      - .github/actions/build-tplprev/**
+      - .github/actions/build-versioned-docs/**
+      - .github/actions/publish-versioned-docs/**
+      - .github/workflows/publish-docs.yaml
 
 concurrency:
-  group: publish-docs
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && github.ref || 'publish-docs' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read # Set default read-only permissions
@@ -35,8 +34,9 @@ jobs:
     name: Publish Docs
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      actions: read
+      contents: write # Pushes the built site to cf-pages.
+    env:
+      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'nightly' }}
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -46,70 +46,41 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 0 # The build needs the cf-pages branch.
           persist-credentials: false
-
-      - name: Configure Git Credentials
-        run: |
-          git config user.name github-actions[bot]
-          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           cache: false
-          go-version-file: go.mod
+          go-version-file: docs/go.mod # Hugo Modules need Go to fetch the theme.
 
-      - name: Make Script Executable
-        run: chmod +x ./scripts/build-tplprev.sh
-
-      - name: Build tplprev
-        run: |
-          go mod download
-          go clean -cache  # Clear build cache
-          ./scripts/build-tplprev.sh
-
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Setup Hugo
+        uses: peaceiris/actions-hugo@2752ce1d29631191ea3f27c23495fa06139a5b78 # v3.2.1
         with:
-          python-version: "3.15.3"
+          hugo-version: "0.172.3"
+          extended: true
 
-      - name: Install mkdocs
-        run: |
-          pip install -r build/mkdocs/docs-requirements.txt
+      - name: Build Template Preview
+        uses: ./.github/actions/build-tplprev
+        with:
+          output: docs/static
 
-      - name: Determine Mike Version and Aliases
-        id: mike
-        env:
-          TAG_NAME: ${{ github.event.release.tag_name }}
-          INPUT_VERSION: ${{ inputs.version }}
-        run: |
-          if [[ "${{ github.event_name }}" == "release" ]]; then
-            echo "version=${TAG_NAME}" >> "$GITHUB_OUTPUT"
-            echo "aliases=latest" >> "$GITHUB_OUTPUT"
-          elif [[ -n "${INPUT_VERSION}" ]]; then
-            echo "version=${INPUT_VERSION}" >> "$GITHUB_OUTPUT"
-            echo "aliases=latest" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=dev" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Build Site
+        id: build
+        uses: ./.github/actions/build-versioned-docs
+        with:
+          version: ${{ env.VERSION }}
+          base-url: https://watchtower.nickfedor.com
+          root: site-root
+          source: docs
 
-      - name: Build and Deploy
-        env:
-          ALIASES: ${{ steps.mike.outputs.aliases }}
-          VERSION: ${{ steps.mike.outputs.version }}
-        run: |
-          if [ -n "${ALIASES}" ]; then
-            mike deploy \
-              --config-file build/mkdocs/mkdocs.yaml \
-              --push \
-              --update-aliases "${VERSION}" "${ALIASES}"
-          else
-            mike deploy \
-              --config-file build/mkdocs/mkdocs.yaml \
-              --push \
-              "${VERSION}"
-          fi
+      - name: Check Theme Version
+        run: git diff --exit-code -- docs/go.mod # Hugo adds the newest theme when the requirement is missing.
+
+      - name: Publish Site
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        uses: ./.github/actions/publish-versioned-docs
+        with:
+          path: ${{ steps.build.outputs.path }}
+          version: ${{ env.VERSION }}

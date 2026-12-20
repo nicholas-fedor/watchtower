@@ -1,0 +1,115 @@
+/* Styles for the pages at the site root, outside the version directories.
+   The colors match the palette in assets/css/custom.css. */
+
+:root {
+  color-scheme: dark;
+  --wt-bg: hsl(199 15% 21%);
+  --wt-bg-soft: hsl(199 15% 17%);
+  --wt-bg-elevated: hsl(199 15% 25%);
+  --wt-fg: hsl(199 75% 95%);
+  --wt-fg-muted: hsl(199 75% 90% / 62%);
+  --wt-border: hsl(199 75% 90% / 12%);
+  --wt-link: hsl(199 45% 65%);
+  --wt-accent: hsl(194 45% 50%);
+  --wt-primary: hsl(199 27% 35%);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Keeps elements with the hidden attribute hidden, even when a class sets display. */
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: radial-gradient(circle at 50% 30%, var(--wt-bg-elevated) 0%, var(--wt-bg) 45%, var(--wt-bg-soft) 100%);
+  color: var(--wt-fg);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  line-height: 1.5;
+  text-align: center;
+}
+
+main {
+  width: 100%;
+  max-width: 28rem;
+}
+
+.logo {
+  display: block;
+  width: 7.5rem;
+  height: 7.5rem;
+  margin: 0 auto 1.5rem;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--wt-border), 0 0 3rem hsl(194 45% 50% / 25%);
+}
+
+.code {
+  margin: 0;
+  color: var(--wt-accent);
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+h1 {
+  margin: 0.25rem 0 0.75rem;
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+p {
+  margin: 0 0 1.5rem;
+  color: var(--wt-fg-muted);
+}
+
+a {
+  color: var(--wt-link);
+}
+
+.button {
+  display: inline-block;
+  padding: 0.625rem 1.25rem;
+  border: 1px solid var(--wt-border);
+  border-radius: 0.5rem;
+  background: var(--wt-primary);
+  color: var(--wt-fg);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.button:hover,
+.button:focus-visible {
+  background: var(--wt-accent);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  justify-content: center;
+  margin: 0;
+}
+
+.button.secondary {
+  background: transparent;
+  color: var(--wt-link);
+}
+
+.button.secondary:hover,
+.button.secondary:focus-visible {
+  background: var(--wt-bg-elevated);
+}

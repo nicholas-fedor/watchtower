@@ -1,8 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:best-practices", ":semanticCommits"],
-  "postUpdateOptions": ["gomodTidy"],
   "packageRules": [
+    {
+      "description": "Tidy every Go module except the docs module. It only pins the Hugo theme, which no Go package imports, so go mod tidy removes the requirement.",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["!docs/go.mod"],
+      "postUpdateOptions": ["gomodTidy"]
+    },
     {
       "matchManagers": ["gomod"],
       "semanticCommitType": "chore"

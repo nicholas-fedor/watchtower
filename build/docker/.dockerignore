@@ -15,8 +15,6 @@ build/golangci-lint/*
 # Ignore documentation and examples
 *.md
 docs/
-docs-requirements.txt
-mkdocs.yml
 examples/
 
 # Ignore test directories and data

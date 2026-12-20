@@ -1,0 +1,14 @@
+{{ define "main" }}
+  <div class="hx:mx-auto hx:flex hextra-max-page-width">
+    {{ partial "sidebar.html" (dict "context" . "disableSidebar" true) }}
+    <main id="content" class="hx:w-full hx:break-words hx:min-h-[calc(100vh-var(--hextra-navbar-height))] hx:min-w-0 hx:pb-8 hx:pt-4 hx:md:pt-8 hx:pl-[max(env(safe-area-inset-left),1.5rem)] hx:pr-[max(env(safe-area-inset-right),1.5rem)]">
+      {{ partial "custom/page-begin.html" . }}
+      <div class="wt-home hx:flex hx:flex-col hx:items-center">
+        {{ partial "custom/content-begin.html" . }}
+        {{ .Content }}
+        {{ partial "custom/content-end.html" . }}
+      </div>
+      {{ partial "custom/page-end.html" . }}
+    </main>
+  </div>
+{{ end }}
