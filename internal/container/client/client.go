@@ -140,6 +140,10 @@ type ClientOptions struct {
 	// Fs is the filesystem rooted at "/" that holds the container runtime
 	// marker files. The host filesystem is used when it is nil.
 	Fs fs.FS
+	// OnContainerInspected is called with each container the client inspects,
+	// before the client logs a line about it by name. It must neither keep
+	// nor change the container. Nil calls nothing.
+	OnContainerInspected func(c *container.Container)
 	// SignaturePolicy is the image signature policy that a staleness check
 	// verifies a new image against, or nil without one.
 	SignaturePolicy *trust.Policy
@@ -594,7 +598,7 @@ func (c *Client) ListLabeledContainers(ctx context.Context, label string) ([]*co
 		Filters: make(dockerClient.Filters).Add("label", label+"=true"),
 	}
 
-	return inspectListedContainers(c.logger(), ctx, c.api, listOptions, nil, newImageLookup(&c.imagesInUse))
+	return inspectListedContainers(c.logger(), ctx, c.api, listOptions, nil, newImageLookup(&c.imagesInUse), c.OnContainerInspected)
 }
 
 // ListAllContainersWithLabel returns the containers that have a label,
@@ -617,7 +621,7 @@ func (c *Client) ListAllContainersWithLabel(ctx context.Context, label string) (
 		Filters: make(dockerClient.Filters).Add("label", label),
 	}
 
-	return inspectListedContainers(c.logger(), ctx, c.api, listOptions, nil, newImageLookup(&c.imagesInUse))
+	return inspectListedContainers(c.logger(), ctx, c.api, listOptions, nil, newImageLookup(&c.imagesInUse), c.OnContainerInspected)
 }
 
 // ListContainersWithLabel returns the containers of an update's listing that
@@ -668,7 +672,7 @@ func (c *Client) ListContainersWithLabel(
 		}
 	}
 
-	containers, err := inspectSummaries(c.logger(), ctx, c.api, summaries, filter, newImageLookup(&c.imagesInUse))
+	containers, err := inspectSummaries(c.logger(), ctx, c.api, summaries, filter, newImageLookup(&c.imagesInUse), c.OnContainerInspected)
 	if err != nil {
 		return nil, err
 	}
@@ -696,7 +700,7 @@ func (c *Client) ListContainersNamed(ctx context.Context, pattern string) ([]*co
 		Filters: make(dockerClient.Filters).Add("name", pattern),
 	}
 
-	return inspectListedContainers(c.logger(), ctx, c.api, listOptions, nil, newImageLookup(&c.imagesInUse))
+	return inspectListedContainers(c.logger(), ctx, c.api, listOptions, nil, newImageLookup(&c.imagesInUse), c.OnContainerInspected)
 }
 
 // ListDependents returns the containers that join another container's
@@ -787,7 +791,7 @@ func (c *Client) ListDependents(
 		}
 	}
 
-	dependents, err := inspectSummaries(c.logger(), ctx, c.api, candidates, nil, newImageLookup(&c.imagesInUse))
+	dependents, err := inspectSummaries(c.logger(), ctx, c.api, candidates, nil, newImageLookup(&c.imagesInUse), c.OnContainerInspected)
 	if err != nil {
 		return nil, err
 	}
@@ -899,7 +903,7 @@ func (c *Client) WatchContainerChanges(ctx context.Context) (<-chan container.Ch
 //   - error: Non-nil if retrieval fails, nil on success.
 func (c *Client) GetContainer(ctx context.Context, containerID container.ContainerID) (*container.Container, error) {
 	// Retrieve target details using helper function.
-	target, err := getSourceContainer(c.logger(), ctx, c.api, containerID, newImageLookup(&c.imagesInUse))
+	target, err := getSourceContainer(c.logger(), ctx, c.api, containerID, newImageLookup(&c.imagesInUse), c.OnContainerInspected)
 	if err != nil {
 		c.logger().Debug().
 			Err(err).
@@ -1166,7 +1170,7 @@ func (c *Client) CreateContainer(
 
 	// A rebuild before the next listing would otherwise delete the new
 	// container's image along with the only copy of its image info.
-	created, err := getSourceContainer(clog, ctx, c.api, newID, newImageLookup(&c.imagesInUse))
+	created, err := getSourceContainer(clog, ctx, c.api, newID, newImageLookup(&c.imagesInUse), c.OnContainerInspected)
 	if err == nil && created.HasImageInfo() {
 		c.imagesInUse.add(created.ContainerInfo().Image, created.ImageInfo())
 	}

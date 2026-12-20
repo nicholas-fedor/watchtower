@@ -6,6 +6,7 @@ package mocks
 
 import (
 	"github.com/nicholas-fedor/watchtower/internal/update/state"
+	"github.com/rs/zerolog"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -45,53 +46,59 @@ func (_m *MockNotifier) EXPECT() *MockNotifier_Expecter {
 	return &MockNotifier_Expecter{mock: &_m.Mock}
 }
 
-// ShouldSendNotification provides a mock function for the type MockNotifier
-func (_mock *MockNotifier) ShouldSendNotification(report *state.Report) bool {
-	ret := _mock.Called(report)
+// Notifies provides a mock function for the type MockNotifier
+func (_mock *MockNotifier) Notifies(containerName string, level zerolog.Level) bool {
+	ret := _mock.Called(containerName, level)
 
 	if len(ret) == 0 {
-		panic("no return value specified for ShouldSendNotification")
+		panic("no return value specified for Notifies")
 	}
 
 	var r0 bool
-	if returnFunc, ok := ret.Get(0).(func(*state.Report) bool); ok {
-		r0 = returnFunc(report)
+	if returnFunc, ok := ret.Get(0).(func(string, zerolog.Level) bool); ok {
+		r0 = returnFunc(containerName, level)
 	} else {
 		r0 = ret.Get(0).(bool)
 	}
 	return r0
 }
 
-// MockNotifier_ShouldSendNotification_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ShouldSendNotification'
-type MockNotifier_ShouldSendNotification_Call struct {
+// MockNotifier_Notifies_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Notifies'
+type MockNotifier_Notifies_Call struct {
 	*mock.Call
 }
 
-// ShouldSendNotification is a helper method to define mock.On call
-//   - report *state.Report
-func (_e *MockNotifier_Expecter) ShouldSendNotification(report any) *MockNotifier_ShouldSendNotification_Call {
-	return &MockNotifier_ShouldSendNotification_Call{Call: _e.mock.On("ShouldSendNotification", report)}
+// Notifies is a helper method to define mock.On call
+//   - containerName string
+//   - level zerolog.Level
+func (_e *MockNotifier_Expecter) Notifies(containerName any, level any) *MockNotifier_Notifies_Call {
+	return &MockNotifier_Notifies_Call{Call: _e.mock.On("Notifies", containerName, level)}
 }
 
-func (_c *MockNotifier_ShouldSendNotification_Call) Run(run func(report *state.Report)) *MockNotifier_ShouldSendNotification_Call {
+func (_c *MockNotifier_Notifies_Call) Run(run func(containerName string, level zerolog.Level)) *MockNotifier_Notifies_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 *state.Report
+		var arg0 string
 		if args[0] != nil {
-			arg0 = args[0].(*state.Report)
+			arg0 = args[0].(string)
+		}
+		var arg1 zerolog.Level
+		if args[1] != nil {
+			arg1 = args[1].(zerolog.Level)
 		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
 }
 
-func (_c *MockNotifier_ShouldSendNotification_Call) Return(b bool) *MockNotifier_ShouldSendNotification_Call {
+func (_c *MockNotifier_Notifies_Call) Return(b bool) *MockNotifier_Notifies_Call {
 	_c.Call.Return(b)
 	return _c
 }
 
-func (_c *MockNotifier_ShouldSendNotification_Call) RunAndReturn(run func(report *state.Report) bool) *MockNotifier_ShouldSendNotification_Call {
+func (_c *MockNotifier_Notifies_Call) RunAndReturn(run func(containerName string, level zerolog.Level) bool) *MockNotifier_Notifies_Call {
 	_c.Call.Return(run)
 	return _c
 }

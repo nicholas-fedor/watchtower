@@ -107,7 +107,7 @@ Environment Variable: WATCHTOWER_NOTIFICATION_REPORT_SKIP_UNCHANGED
 
 ## Notifications Level
 
-The log level used for sending notifications. Possible values: panic, fatal, error, warn, info or debug.
+The lowest level at which Watchtower sends a notification. Possible values: panic, fatal, error, warn, info, debug or trace.
 
 ```text
             Argument: --notifications-level
@@ -115,6 +115,10 @@ Environment Variable: WATCHTOWER_NOTIFICATIONS_LEVEL
                 Type: String
              Default: info
 ```
+
+!!! Note
+    - [Level](../../notifications/general-settings/index.md#level) describes what each value sends, with and without the [`notification-report`](#notification_report) configuration option.
+    - A container can have its own level through its [labels](../../notifications/general-settings/index.md#container_labels).
 
 ## Notifications Hostname
 

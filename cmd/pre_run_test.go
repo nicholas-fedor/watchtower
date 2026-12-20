@@ -25,9 +25,12 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	containerClient "github.com/nicholas-fedor/watchtower/internal/container/client"
 	"github.com/nicholas-fedor/watchtower/internal/container/ephemeral"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/settings"
 	dockerConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 )
 
 // preRunExitHelperEnv selects a preRun exit case when the test binary is
@@ -417,6 +420,40 @@ func TestPreRun_Configuration(t *testing.T) {
 	assert.Equal(t, "1", os.Getenv("DOCKER_TLS_VERIFY"))
 	assert.Equal(t, "1.47", os.Getenv("DOCKER_API_VERSION"))
 	assert.Equal(t, "/certs", os.Getenv("DOCKER_CERT_PATH"))
+}
+
+// TestPreRun_inspectsSetNotificationLevels verifies that preRun connects the
+// Docker client's inspects to the notifier, which takes each container's
+// notification level from its labels. An inspect before the notifier exists
+// reports to nobody.
+func TestPreRun_inspectsSetNotificationLevels(t *testing.T) {
+	mockClient := mockCmd.NewMockDockerClient(t)
+	proc := newPreRunProcess(t, mockClient, selfDetection{})
+
+	silent := modelfixture.Container(
+		containerfixture.WithName("/silent"),
+		containerfixture.WithLabels(map[string]string{labels.Notify: "false"}),
+	)
+
+	var gotOpts containerClient.ClientOptions
+
+	proc.newClient = func(_ context.Context, _ *zerolog.Logger, opts containerClient.ClientOptions) (DockerClient, error) {
+		gotOpts = opts
+
+		require.NotNil(t, opts.OnContainerInspected)
+		require.Nil(t, proc.notifier, "the notifier is created after the client")
+		require.NotPanics(t, func() { opts.OnContainerInspected(silent) })
+
+		return mockClient, nil
+	}
+
+	require.NoError(t, proc.preRun(newTestRootCommand(t), nil))
+	require.NotNil(t, proc.notifier)
+	assert.True(t, proc.notifier.Notifies("silent", zerolog.ErrorLevel), "before an inspect")
+
+	gotOpts.OnContainerInspected(silent)
+
+	assert.False(t, proc.notifier.Notifies("silent", zerolog.ErrorLevel), "after an inspect")
 }
 
 // TestPreRun_loadsSettingsOnce verifies that a run of the root command loads

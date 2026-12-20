@@ -368,7 +368,7 @@ func TestRunUpdatesWithNotifications_keepsOldInstanceImageWithoutCleanup(t *test
 
 	notifier := mockUpdate.NewMockNotifier(t)
 	expectSessionBatch(t, notifier)
-	notifier.EXPECT().ShouldSendNotification(mock.Anything).Return(false).Maybe()
+	notifier.EXPECT().Notifies(mock.Anything, mock.Anything).Return(false).Maybe()
 
 	RunUpdatesWithNotifications(t.Context(), RunUpdatesWithNotificationsParams{
 		Logger:   newTestLogger(t),
@@ -404,7 +404,7 @@ func TestRunUpdatesWithNotifications_RemovesOldInstanceImageOnce(t *testing.T) {
 
 	notifier := mockUpdate.NewMockNotifier(t)
 	expectSessionBatch(t, notifier)
-	notifier.EXPECT().ShouldSendNotification(mock.Anything).Return(false).Maybe()
+	notifier.EXPECT().Notifies(mock.Anything, mock.Anything).Return(false).Maybe()
 
 	broadcaster := events.NewBroadcaster()
 	published, _ := broadcaster.SubscribeWithDone()

@@ -140,11 +140,6 @@ func NewContainer(
 	}
 	// Cache the resolved image name at construct time.
 	c.imageName = c.resolveImageName()
-	c.Logger().Debug().
-		Str("container", c.Name()).
-		Str("id", c.ID().ShortID()).
-		Str("image", string(c.ImageID())).
-		Msg("Created new container instance")
 
 	return c
 }

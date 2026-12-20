@@ -180,6 +180,29 @@ func Test_listSourceContainers(t *testing.T) {
 			assert.NotContains(t, logBuf.String(), "Failed to retrieve image info")
 		})
 
+		// The listener gets a container that the filter leaves out.
+		t.Run("should report a container that the filter leaves out", func(t *testing.T) {
+			t.Parallel()
+
+			api := newDockerAPI(t)
+			expectListed(api, "running")
+			expectMissingImage(api)
+
+			log := newTestLogger(t)
+			excludeAll := filters.FilterByDisableNames(log, []string{"test-container"}, filters.NoFilter)
+
+			var reported []string
+
+			opts := ClientOptions{OnContainerInspected: func(c *container.Container) {
+				reported = append(reported, c.Name())
+			}}
+
+			containers, err := listSourceContainers(log, t.Context(), api, opts, excludeAll, &imageInfoStore{})
+			require.NoError(t, err)
+			assert.Empty(t, containers)
+			assert.Equal(t, []string{"test-container"}, reported)
+		})
+
 		t.Run("should warn for containers that pass the filter", func(t *testing.T) {
 			t.Parallel()
 
@@ -401,7 +424,7 @@ func TestGetSourceContainer(t *testing.T) {
 			expectInspect(api, testContainerID, sourceInspect("/test-watchtower", true, &dockerContainer.HostConfig{}), nil)
 			expectTestImage(api)
 
-			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}))
+			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}), nil)
 			require.NoError(t, err)
 			require.NotNil(t, c)
 			assert.Equal(t, container.ContainerID(testContainerID), c.ID())
@@ -421,7 +444,7 @@ func TestGetSourceContainer(t *testing.T) {
 			api.EXPECT().ImageInspect(mock.Anything, "test-image:latest").
 				Return(dockerClient.ImageInspectResult{}, daemonError("image not found")).Once()
 
-			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}))
+			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}), nil)
 			require.NoError(t, err)
 			require.NotNil(t, c)
 			assert.Equal(t, container.ContainerID(testContainerID), c.ID())
@@ -444,7 +467,7 @@ func TestGetSourceContainer(t *testing.T) {
 			expectNamed(api, parentID, "/parent-container")
 			expectTestImage(api)
 
-			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}))
+			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}), nil)
 			require.NoError(t, err)
 			require.NotNil(t, c)
 			assert.Equal(t, dockerContainer.NetworkMode("container:parent-container"), c.ContainerInfo().HostConfig.NetworkMode)
@@ -472,7 +495,7 @@ func TestGetSourceContainer(t *testing.T) {
 
 				log, logBuf := logcapture.NewJSON(zerolog.DebugLevel)
 
-				c, err := getSourceContainer(log, t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}))
+				c, err := getSourceContainer(log, t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}), nil)
 				require.NoError(t, err)
 				assert.Equal(t, dockerContainer.NetworkMode("container:"+parentID), c.ContainerInfo().HostConfig.NetworkMode)
 
@@ -487,6 +510,47 @@ func TestGetSourceContainer(t *testing.T) {
 		}
 	})
 
+	// The listener gets the container before the client logs a line about it
+	// by name, at any level. The lines of the failed image inspect and of
+	// the failed resolutions all follow it.
+	t.Run("container is reported before a line names it", func(t *testing.T) {
+		t.Parallel()
+
+		const parentID = "removed-container-id"
+
+		api := newDockerAPI(t)
+		expectInspect(api, testContainerID, sourceInspect("/torrent", true, &dockerContainer.HostConfig{
+			NetworkMode: dockerContainer.NetworkMode("container:" + parentID),
+			VolumesFrom: []string{parentID},
+		}), nil)
+		expectMissing(api, parentID)
+		expectMissing(api, parentID)
+		api.EXPECT().ImageInspect(mock.Anything, "test-image:latest").
+			Return(dockerClient.ImageInspectResult{}, notFoundError("No such image")).Once()
+
+		log, logBuf := logcapture.New(zerolog.DebugLevel)
+
+		var (
+			reported     []string
+			loggedBefore string
+		)
+
+		c, err := getSourceContainer(log, t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}),
+			func(c *container.Container) {
+				reported = append(reported, c.Name())
+				loggedBefore = logBuf.String()
+			})
+		require.NoError(t, err)
+		assert.Equal(t, []string{c.Name()}, reported)
+		assert.NotContains(t, loggedBefore, c.Name())
+
+		logged := logBuf.String()
+		assert.Contains(t, logged, "Created new container instance")
+		assert.Contains(t, logged, "Failed to retrieve image info")
+		assert.Contains(t, logged, "Unable to resolve network container")
+		assert.Contains(t, logged, "Unable to resolve volumes-from container")
+	})
+
 	t.Run("container has volumes-from requiring resolution", func(t *testing.T) {
 		t.Parallel()
 
@@ -498,7 +562,7 @@ func TestGetSourceContainer(t *testing.T) {
 			expectNamed(api, appID, "/nextcloud-app")
 			expectTestImage(api)
 
-			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}))
+			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}), nil)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"nextcloud-app:rw"}, c.ContainerInfo().HostConfig.VolumesFrom)
 			assert.Equal(t, []string{"nextcloud-app:rw"}, c.GetCreateHostConfig().VolumesFrom)
@@ -512,7 +576,7 @@ func TestGetSourceContainer(t *testing.T) {
 			expectMissing(api, appID)
 			expectTestImage(api)
 
-			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}))
+			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}), nil)
 			require.NoError(t, err)
 			assert.Equal(t, []string{appID}, c.ContainerInfo().HostConfig.VolumesFrom)
 		})
@@ -525,7 +589,7 @@ func TestGetSourceContainer(t *testing.T) {
 			expectNamed(api, appID, "/nextcloud-app")
 			expectTestImage(api)
 
-			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}))
+			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}), nil)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"nextcloud-app:ro"}, c.ContainerInfo().HostConfig.VolumesFrom)
 		})
@@ -539,7 +603,7 @@ func TestGetSourceContainer(t *testing.T) {
 			expectNamed(api, dbID, "/nextcloud-db")
 			expectTestImage(api)
 
-			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}))
+			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}), nil)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"nextcloud-app:rw", "nextcloud-db"}, c.ContainerInfo().HostConfig.VolumesFrom)
 		})
@@ -560,7 +624,7 @@ func TestGetSourceContainer(t *testing.T) {
 			expectMissing(api, missingID)
 			expectTestImage(api)
 
-			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}))
+			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}), nil)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"/var/www/html", "/config"}, c.VolumesFromDestinations())
 		})
@@ -574,7 +638,7 @@ func TestGetSourceContainer(t *testing.T) {
 			expectMissing(api, missingID)
 			expectTestImage(api)
 
-			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}))
+			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}), nil)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"nextcloud-app:rw", missingID}, c.ContainerInfo().HostConfig.VolumesFrom)
 		})
@@ -589,7 +653,7 @@ func TestGetSourceContainer(t *testing.T) {
 			api := newDockerAPI(t)
 			expectInspect(api, "invalid-container-id", dockerContainer.InspectResponse{}, notFoundError("No such container"))
 
-			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, "invalid-container-id", newImageLookup(&imageInfoStore{}))
+			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, "invalid-container-id", newImageLookup(&imageInfoStore{}), nil)
 			require.ErrorContains(t, err, "failed to inspect container")
 			assert.Nil(t, c)
 		})
@@ -604,7 +668,7 @@ func TestGetSourceContainer(t *testing.T) {
 			api := newDockerAPI(t)
 			expectInspect(api, testContainerID, dockerContainer.InspectResponse{}, daemonError("gateway timeout"))
 
-			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}))
+			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}), nil)
 			require.ErrorContains(t, err, "failed to inspect container")
 			assert.Nil(t, c)
 		})
@@ -621,7 +685,7 @@ func TestGetSourceContainer(t *testing.T) {
 			expectInspect(api, testContainerID, dockerContainer.InspectResponse{},
 				errors.New("invalid character 'j' looking for beginning of value"))
 
-			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}))
+			c, err := getSourceContainer(newTestLogger(t), t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}), nil)
 			require.ErrorContains(t, err, "failed to inspect container")
 			assert.Nil(t, c)
 		})

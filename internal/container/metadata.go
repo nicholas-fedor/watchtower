@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerMount "github.com/moby/moby/api/types/mount"
 
@@ -549,6 +551,73 @@ func (c *Container) Schedule() string {
 	}
 
 	return value
+}
+
+// NotificationLevel returns the notifications level that the container's
+// labels set.
+//
+// A notify label of false turns notifications about the container off, which
+// the level [zerolog.Disabled] reports. Otherwise the notifications-level
+// label sets the level. A notify label of true without that label sets
+// [zerolog.InfoLevel]. A label that cannot be parsed counts as unset.
+//
+// Returns:
+//   - zerolog.Level: The lowest level at which Watchtower notifies about the
+//     container.
+//   - bool: False when the labels don't set a level, so the
+//     notifications-level configuration option applies.
+//   - func(): Logs each label value that cannot be parsed. The first read of
+//     one warns, while later reads log it at debug. The caller runs it after
+//     it has applied the level, which decides whether the warning notifies.
+func (c *Container) NotificationLevel() (zerolog.Level, bool, func()) {
+	var invalid []func()
+
+	// reject keeps the log line about a label value that cannot be parsed.
+	reject := func(label, value, message string, err error) {
+		invalid = append(invalid, func() {
+			c.Logger().WithLevel(invalidLabels.Level(string(c.ID()), label)).
+				Err(err).
+				Str("container", c.Name()).
+				Str("label", label).
+				Str("value", value).
+				Msg(message)
+		})
+	}
+
+	logInvalid := func() {
+		for _, log := range invalid {
+			log()
+		}
+	}
+
+	var (
+		level zerolog.Level
+		set   bool
+	)
+
+	if raw, ok := c.getLabelValue(labels.Notify); ok {
+		enabled, err := strconv.ParseBool(strings.TrimSpace(raw))
+
+		switch {
+		case err != nil:
+			reject(labels.Notify, raw, logging.InvalidNotifyLabel, err)
+		case !enabled:
+			return zerolog.Disabled, true, logInvalid
+		default:
+			level, set = zerolog.InfoLevel, true
+		}
+	}
+
+	if raw := strings.TrimSpace(c.getLabelValueOrEmpty(labels.NotificationsLevel)); raw != "" {
+		own, err := logging.ParseLevel(raw)
+		if err == nil {
+			return own, true, logInvalid
+		}
+
+		reject(labels.NotificationsLevel, raw, logging.InvalidNotificationsLevelLabel, err)
+	}
+
+	return level, set, logInvalid
 }
 
 // IsChangelogEnabled reports whether the changelog notification line and the

@@ -90,6 +90,8 @@ var legacyTemplateMessages = []string{
 	logging.InvalidPreCheckTimeout,
 	logging.InvalidPostCheckTimeout,
 	logging.InvalidScheduleLabel,
+	logging.InvalidNotifyLabel,
+	logging.InvalidNotificationsLevelLabel,
 	logging.IgnoredScheduleLabel,
 	logging.IgnoredReviveStoppedLabel,
 	logging.UpdatePanicked,
@@ -371,6 +373,20 @@ func goldenEntryData(message string) map[string]any {
 			"label":     "com.centurylinklabs.watchtower.schedule",
 			"value":     "every day",
 			"error":     `invalid schedule "every day": expected 5 to 6 fields, found 2: [every day]`,
+		}
+	case logging.InvalidNotifyLabel:
+		return map[string]any{
+			"container": "app",
+			"label":     "com.centurylinklabs.watchtower.notify",
+			"value":     "off",
+			"error":     `strconv.ParseBool: parsing "off": invalid syntax`,
+		}
+	case logging.InvalidNotificationsLevelLabel:
+		return map[string]any{
+			"container": "app",
+			"label":     "com.centurylinklabs.watchtower.notifications-level",
+			"value":     "quiet",
+			"error":     `unknown log level: "quiet"`,
 		}
 	case logging.IgnoredScheduleLabel:
 		return map[string]any{

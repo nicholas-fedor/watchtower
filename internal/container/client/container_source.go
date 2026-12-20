@@ -294,7 +294,7 @@ func listSourceContainers(log *zerolog.Logger,
 		summaries = append(summaries, stopped...)
 	}
 
-	hostContainers, err := inspectSummaries(clog, ctx, api, summaries, filter, images)
+	hostContainers, err := inspectSummaries(clog, ctx, api, summaries, filter, images, opts.OnContainerInspected)
 	if err != nil {
 		return nil, err
 	}
@@ -465,6 +465,9 @@ func listSummaries(log *zerolog.Logger,
 //   - api: Docker API client.
 //   - listOptions: Docker list options, such as the states and labels to list.
 //   - filter: Function to filter containers, nil to keep every container.
+//   - images: The listing's image lookup.
+//   - onInspected: Called with each inspected container, whatever the filter.
+//     Nil calls nothing.
 //
 // Returns:
 //   - []*container.Container: The inspected containers that pass the filter.
@@ -477,13 +480,14 @@ func inspectListedContainers(log *zerolog.Logger,
 	listOptions dockerClient.ContainerListOptions,
 	filter filters.Filter,
 	images *imageLookup,
+	onInspected func(*container.Container),
 ) ([]*container.Container, error) {
 	summaries, _, err := listSummaries(log, ctx, api, listOptions)
 	if err != nil {
 		return nil, err
 	}
 
-	return inspectSummaries(log, ctx, api, summaries, filter, images)
+	return inspectSummaries(log, ctx, api, summaries, filter, images, onInspected)
 }
 
 // inspectSummaries inspects each listed container that the daemon is neither
@@ -500,6 +504,9 @@ func inspectListedContainers(log *zerolog.Logger,
 //   - api: Docker API client.
 //   - summaries: The containers a list returned.
 //   - filter: Function to filter containers, nil to keep every container.
+//   - images: The listing's image lookup.
+//   - onInspected: Called with each inspected container, whatever the filter.
+//     Nil calls nothing.
 //
 // Returns:
 //   - []*container.Container: The inspected containers that pass the filter.
@@ -511,6 +518,7 @@ func inspectSummaries(log *zerolog.Logger,
 	summaries []dockerContainer.Summary,
 	filter filters.Filter,
 	images *imageLookup,
+	onInspected func(*container.Container),
 ) ([]*container.Container, error) {
 	// Convert and filter containers.
 	hostContainers := make([]*container.Container, 0, len(summaries))
@@ -530,7 +538,7 @@ func inspectSummaries(log *zerolog.Logger,
 
 		inspected[runningContainer.ID] = struct{}{}
 
-		c, err := getSourceContainer(log, ctx, api, container.ContainerID(runningContainer.ID), images)
+		c, err := getSourceContainer(log, ctx, api, container.ContainerID(runningContainer.ID), images, onInspected)
 		if err != nil {
 			// Log detailed error information for debugging container inspect failures
 			log.Debug().
@@ -582,6 +590,8 @@ func inspectSummaries(log *zerolog.Logger,
 //   - api: Docker API client.
 //   - containerID: ID of the container to inspect.
 //   - images: The listing's image lookup.
+//   - onInspected: Called with the container before any line is logged
+//     about it by name. Nil calls nothing.
 //
 // Returns:
 //   - *container.Container: Container object if successful. It has no image info when only the image inspect fails.
@@ -591,6 +601,7 @@ func getSourceContainer(log *zerolog.Logger,
 	api dockerClient.APIClient,
 	containerID container.ContainerID,
 	images *imageLookup,
+	onInspected func(*container.Container),
 ) (*container.Container, error) {
 	clogVal := log.With().
 		Str("container_id", string(containerID)).
@@ -622,6 +633,49 @@ func getSourceContainer(log *zerolog.Logger,
 	}
 
 	containerInfo := &containerResult.Container
+
+	// A canceled or timed-out image inspect ends the listing.
+	imageInfo, err := images.inspect(ctx, api, containerInfo.Image)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
+	}
+
+	// The listener gets the container before any line is logged about it by
+	// name. The container is built before its network and volumes-from
+	// containers are resolved for that reason, and the resolution changes
+	// the container's own inspect result.
+	c := container.NewContainer(log, containerInfo, imageInfo)
+
+	if onInspected != nil {
+		onInspected(c)
+	}
+
+	clog.Debug().
+		Str("container", c.Name()).
+		Str("id", c.ID().ShortID()).
+		Str("image", string(c.ImageID())).
+		Msg("Created new container instance")
+
+	switch {
+	case err != nil && imageInfo != nil:
+		clog.Debug().
+			Err(err).
+			Str("container", container.NormalizeContainerName(containerInfo.Name)).
+			Str("image", containerInfo.Image).
+			Msg("Using image info from an earlier listing")
+	case err != nil:
+		// Other failures, such as a removed image, leave the container
+		// without image info.
+		clog.Debug().
+			Err(err).
+			Str("container", container.NormalizeContainerName(containerInfo.Name)).
+			Str("image", containerInfo.Image).
+			Msg("Failed to retrieve image info")
+	default:
+		clog.Debug().
+			Str("image", containerInfo.Image).
+			Msg("Retrieved container and image info")
+	}
 
 	// Resolve network mode if it references another container.
 	if containerInfo.HostConfig != nil {
@@ -660,36 +714,7 @@ func getSourceContainer(log *zerolog.Logger,
 	}
 
 	// Rewrite volumes-from IDs to names while the sources still exist.
-	inherited := resolveVolumesFrom(ctx, api, clog, containerInfo)
-
-	imageInfo, err := images.inspect(ctx, api, containerInfo.Image)
-
-	switch {
-	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
-		// A canceled or timed-out inspect ends the listing.
-		return nil, err
-	case err != nil && imageInfo != nil:
-		clog.Debug().
-			Err(err).
-			Str("container", container.NormalizeContainerName(containerInfo.Name)).
-			Str("image", containerInfo.Image).
-			Msg("Using image info from an earlier listing")
-	case err != nil:
-		// Other failures, such as a removed image, leave the container
-		// without image info.
-		clog.Debug().
-			Err(err).
-			Str("container", container.NormalizeContainerName(containerInfo.Name)).
-			Str("image", containerInfo.Image).
-			Msg("Failed to retrieve image info")
-	default:
-		clog.Debug().
-			Str("image", containerInfo.Image).
-			Msg("Retrieved container and image info")
-	}
-
-	c := container.NewContainer(log, containerInfo, imageInfo)
-	c.SetVolumesFromDestinations(inherited)
+	c.SetVolumesFromDestinations(resolveVolumesFrom(ctx, api, clog, containerInfo))
 
 	return c, nil
 }

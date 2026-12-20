@@ -262,7 +262,7 @@ func TestRunUpdatesWithNotifications_StopDuringSessionIsNoFailure(t *testing.T) 
 
 			notifier := mockUpdate.NewMockNotifier(t)
 			batch := expectSessionBatch(t, notifier)
-			notifier.EXPECT().ShouldSendNotification(mock.Anything).Return(true).Maybe()
+			notifier.EXPECT().Notifies(mock.Anything, mock.Anything).Return(true).Maybe()
 
 			broadcaster := events.NewBroadcaster()
 			published, _ := broadcaster.SubscribeWithDone()
@@ -548,7 +548,7 @@ func TestRunUpdates(t *testing.T) {
 
 				notifier := mockUpdate.NewMockNotifier(t)
 				// The session ends its batch after its split notification.
-				notifier.EXPECT().ShouldSendNotification(mock.Anything).Return(true)
+				notifier.EXPECT().Notifies("", zerolog.InfoLevel).Return(true)
 				batch := expectSessionBatch(t, notifier)
 
 				params := RunUpdatesWithNotificationsParams{
@@ -752,8 +752,7 @@ func TestRunUpdates(t *testing.T) {
 			t.Parallel()
 
 			report := reportfixture.Report()
-			notifier := mockUpdate.NewMockNotifier(t)
-			notifier.EXPECT().ShouldSendNotification(report).Return(true)
+			notifier := notifierAt(t, zerolog.InfoLevel)
 
 			var batch sessionBatch
 
@@ -761,16 +760,14 @@ func TestRunUpdates(t *testing.T) {
 			assert.Len(t, batch.sent, 1)
 		})
 
-		// A report below the notifications level, such as one without failures
-		// at the error level, is not sent. The session's end then sends its
-		// queued lines without the report. The mock fails the test on any other
-		// notifier call.
+		// A report without a result that reaches its container's level, such
+		// as one without failures at the error level, is not sent. The
+		// session's end then sends its queued lines without the report.
 		t.Run("should leave the batch to the session's end when the report is below the notifications level", func(t *testing.T) {
 			t.Parallel()
 
 			report := reportfixture.Report()
-			notifier := mockUpdate.NewMockNotifier(t)
-			notifier.EXPECT().ShouldSendNotification(report).Return(false)
+			notifier := notifierAt(t, zerolog.ErrorLevel)
 
 			var batch sessionBatch
 
@@ -818,7 +815,13 @@ func TestRunUpdates(t *testing.T) {
 
 				var batch sessionBatch
 
-				sendSplitNotifications(newTestLogger(t), batch.record, tt.notificationReport, reportfixture.Report(tt.states...))
+				sendSplitNotifications(
+					newTestLogger(t),
+					notifierAt(t, zerolog.InfoLevel),
+					batch.record,
+					tt.notificationReport,
+					reportfixture.Report(tt.states...),
+				)
 				assert.Len(t, batch.sent, tt.wantSent)
 			})
 		}
@@ -832,7 +835,7 @@ func TestRunUpdates(t *testing.T) {
 
 			var batch sessionBatch
 
-			sendSplitNotifications(newTestLogger(t), batch.record, true, session)
+			sendSplitNotifications(newTestLogger(t), notifierAt(t, zerolog.InfoLevel), batch.record, true, session)
 			assert.Empty(t, batch.sent)
 		})
 	})
@@ -846,9 +849,8 @@ func TestRunUpdates(t *testing.T) {
 			t.Run("should not send notifications when no errors occur", func(t *testing.T) {
 				t.Parallel()
 
-				notifier := mockUpdate.NewMockNotifier(t)
-				notifier.EXPECT().ShouldSendNotification(mock.Anything).Return(false)
 				// With notification level set to error and no errors, no notification should be sent
+				notifier := notifierAt(t, zerolog.ErrorLevel)
 
 				var batch sessionBatch
 
@@ -1947,11 +1949,13 @@ func Test_newScanMetric_copiesText(t *testing.T) {
 	assert.NotSame(t, unsafe.StringData(failedStatus.Error()), unsafe.StringData(failedOutcome.Error))
 }
 
-// TestNeedsNotification verifies which sessions have a container that needs a
-// notification of its own, which are the containers that split notifications
+// TestSendNotifications_results verifies which sessions have a container with
+// a result to notify about, which are the containers that split notifications
 // cover. Neither a stale container that Watchtower would have updated nor a
-// container skipped for a reason other than its cooldown needs one.
-func TestNeedsNotification(t *testing.T) {
+// container skipped for a reason other than its cooldown has one. With the
+// notification-report-skip-unchanged configuration option, the report is sent
+// only for a session with such a container.
+func TestSendNotifications_results(t *testing.T) {
 	t.Parallel()
 
 	log := newTestLogger(t)
@@ -1990,54 +1994,287 @@ func TestNeedsNotification(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, tt.want, needsNotification(tt.report))
-		})
-	}
-}
-
-// TestSendNotifications_ReportSkipUnchanged verifies that the
-// notification-report-skip-unchanged configuration option skips the grouped
-// report of a session in which no container needs a notification of its own.
-// The mock notifier fails the test on a call the case does not expect.
-func TestSendNotifications_ReportSkipUnchanged(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		report        *state.Report
-		name          string
-		skipUnchanged bool
-		wantSent      bool
-	}{
-		{name: "unchanged session", report: reportfixture.Report(state.FreshState), skipUnchanged: true, wantSent: false},
-		{name: "session with an updated container", report: reportfixture.Report(state.UpdatedState), skipUnchanged: true, wantSent: true},
-		{name: "unchanged session without the option", report: reportfixture.Report(state.FreshState), skipUnchanged: false, wantSent: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			notifier := mockUpdate.NewMockNotifier(t)
-			if tt.wantSent {
-				notifier.EXPECT().ShouldSendNotification(tt.report).Return(true)
-			}
-
 			var batch sessionBatch
 
 			sendNotifications(RunUpdatesWithNotificationsParams{
 				Logger:                          newTestLogger(t),
-				Notifier:                        notifier,
+				Notifier:                        notifierAt(t, zerolog.InfoLevel),
 				NotificationReport:              true,
-				NotificationReportSkipUnchanged: tt.skipUnchanged,
+				NotificationReportSkipUnchanged: true,
 			}, batch.record, tt.report)
 
-			if tt.wantSent {
+			if tt.want {
 				assert.Equal(t, []*state.Report{tt.report}, batch.sent)
 			} else {
 				assert.Empty(t, batch.sent)
 			}
 		})
 	}
+}
+
+// TestSendNotifications_levels verifies when a grouped report is sent at each
+// notifications level. It is sent when a container's result is at or above
+// that container's level, with an update at info and a failure at error. A
+// level from a container's own labels applies above and below the
+// notifications-level configuration option. When every result of a session
+// is below its container's level, the report is held back. Without results,
+// the report is sent at info or lower.
+func TestSendNotifications_levels(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		containerLabels map[string]map[string]string
+		name            string
+		states          []state.State
+		global          zerolog.Level
+		wantSent        bool
+	}{
+		{name: "update at info", states: []state.State{state.UpdatedState}, global: zerolog.InfoLevel, wantSent: true},
+		{name: "update at warn", states: []state.State{state.UpdatedState}, global: zerolog.WarnLevel, wantSent: false},
+		{name: "restart at warn", states: []state.State{state.RestartedState}, global: zerolog.WarnLevel, wantSent: false},
+		{name: "available update at warn", states: []state.State{state.StaleState}, global: zerolog.WarnLevel, wantSent: false},
+		{name: "failure at warn", states: []state.State{state.FailedState}, global: zerolog.WarnLevel, wantSent: true},
+		{name: "failure at error", states: []state.State{state.FailedState}, global: zerolog.ErrorLevel, wantSent: true},
+		{name: "failure at fatal", states: []state.State{state.FailedState}, global: zerolog.FatalLevel, wantSent: false},
+		{name: "failure at panic", states: []state.State{state.FailedState}, global: zerolog.PanicLevel, wantSent: false},
+		{name: "no results at debug", states: []state.State{state.FreshState}, global: zerolog.DebugLevel, wantSent: true},
+		{name: "no results at info", states: []state.State{state.FreshState}, global: zerolog.InfoLevel, wantSent: true},
+		{name: "no results at warn", states: []state.State{state.FreshState}, global: zerolog.WarnLevel, wantSent: false},
+		{
+			name:            "update of a container with a higher level",
+			states:          []state.State{state.UpdatedState},
+			global:          zerolog.InfoLevel,
+			containerLabels: map[string]map[string]string{"updt1": {labels.NotificationsLevel: "warn"}},
+			wantSent:        false,
+		},
+		{
+			name:            "failure of a container with a higher level",
+			states:          []state.State{state.FailedState},
+			global:          zerolog.InfoLevel,
+			containerLabels: map[string]map[string]string{"fail1": {labels.NotificationsLevel: "warn"}},
+			wantSent:        true,
+		},
+		{
+			name:            "update of a container with a lower level",
+			states:          []state.State{state.UpdatedState},
+			global:          zerolog.FatalLevel,
+			containerLabels: map[string]map[string]string{"updt1": {labels.Notify: "true"}},
+			wantSent:        true,
+		},
+		{
+			name:            "failure of a container with notifications off",
+			states:          []state.State{state.FailedState},
+			global:          zerolog.InfoLevel,
+			containerLabels: map[string]map[string]string{"fail1": {labels.Notify: "false"}},
+			wantSent:        false,
+		},
+		{
+			name:            "updates of a quiet container and another one",
+			states:          []state.State{state.UpdatedState, state.UpdatedState},
+			global:          zerolog.InfoLevel,
+			containerLabels: map[string]map[string]string{"updt1": {labels.NotificationsLevel: "warn"}},
+			wantSent:        true,
+		},
+		{
+			name:            "update of a quiet container beside unchanged ones",
+			states:          []state.State{state.UpdatedState, state.FreshState, state.SkippedState},
+			global:          zerolog.InfoLevel,
+			containerLabels: map[string]map[string]string{"updt1": {labels.NotificationsLevel: "warn"}},
+			wantSent:        false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			report := reportfixture.LabeledReport(tt.containerLabels, tt.states...)
+
+			var batch sessionBatch
+
+			sendNotifications(RunUpdatesWithNotificationsParams{
+				Logger:             newTestLogger(t),
+				Notifier:           notifierAt(t, tt.global),
+				NotificationReport: true,
+			}, batch.record, report)
+
+			if tt.wantSent {
+				assert.Equal(t, []*state.Report{report}, batch.sent, "the whole session's report is sent")
+			} else {
+				assert.Empty(t, batch.sent)
+			}
+		})
+	}
+}
+
+// TestSendSplitNotifications_levels verifies that a container gets a
+// notification of its own only when its result is at or above its
+// notification level.
+func TestSendSplitNotifications_levels(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		containerLabels map[string]map[string]string
+		name            string
+		states          []state.State
+		want            []string
+		global          zerolog.Level
+	}{
+		{
+			name:   "updates at info",
+			states: []state.State{state.UpdatedState, state.UpdatedState},
+			global: zerolog.InfoLevel,
+			want:   []string{"updt1", "updt2"},
+		},
+		{
+			name:            "a quiet container among updates",
+			states:          []state.State{state.UpdatedState, state.UpdatedState},
+			global:          zerolog.InfoLevel,
+			containerLabels: map[string]map[string]string{"updt1": {labels.NotificationsLevel: "warn"}},
+			want:            []string{"updt2"},
+		},
+		{
+			name:   "an update and a failure at error",
+			states: []state.State{state.UpdatedState, state.FailedState},
+			global: zerolog.ErrorLevel,
+			want:   []string{"fail1"},
+		},
+		{
+			name:            "one enabled container while the option holds everything back",
+			states:          []state.State{state.UpdatedState, state.UpdatedState, state.FailedState},
+			global:          zerolog.FatalLevel,
+			containerLabels: map[string]map[string]string{"updt2": {labels.Notify: "true"}},
+			want:            []string{"updt2"},
+		},
+		{
+			name:            "a failed container with notifications off",
+			states:          []state.State{state.FailedState, state.FailedState},
+			global:          zerolog.InfoLevel,
+			containerLabels: map[string]map[string]string{"fail1": {labels.Notify: "false"}},
+			want:            []string{"fail2"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var batch sessionBatch
+
+			sendSplitNotifications(
+				newTestLogger(t),
+				notifierAt(t, tt.global),
+				batch.record,
+				true,
+				reportfixture.LabeledReport(tt.containerLabels, tt.states...),
+			)
+
+			notified := make([]string, 0, len(batch.sent))
+			for _, report := range batch.sent {
+				notified = append(notified, report.Focus().Name())
+			}
+
+			assert.ElementsMatch(t, tt.want, notified)
+		})
+	}
+}
+
+// TestFailedSessionSend verifies when the report of a session that ended in
+// an error is sent. It is sent when the notifications-level configuration
+// option is error or lower, since the session's failure is an error about no
+// container. Above that, it is sent only when a container's result is at or
+// above that container's own level.
+func TestFailedSessionSend(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		containerLabels map[string]map[string]string
+		name            string
+		global          zerolog.Level
+		wantSent        bool
+	}{
+		{name: "at info", global: zerolog.InfoLevel, wantSent: true},
+		{name: "at error", global: zerolog.ErrorLevel, wantSent: true},
+		{name: "at fatal", global: zerolog.FatalLevel, wantSent: false},
+		{
+			name:            "at fatal with an enabled container",
+			global:          zerolog.FatalLevel,
+			containerLabels: map[string]map[string]string{"updt1": {labels.Notify: "true"}},
+			wantSent:        true,
+		},
+		{
+			name:            "at info with notifications off for the container",
+			global:          zerolog.InfoLevel,
+			containerLabels: map[string]map[string]string{"updt1": {labels.Notify: "false"}},
+			wantSent:        true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			report := reportfixture.LabeledReport(tt.containerLabels, state.UpdatedState)
+
+			var batch sessionBatch
+
+			send := failedSessionSend(notifierAt(t, tt.global), batch.record)
+			require.NotNil(t, send)
+			send(report)
+
+			if tt.wantSent {
+				assert.Equal(t, []*state.Report{report}, batch.sent)
+			} else {
+				assert.Empty(t, batch.sent)
+			}
+		})
+	}
+
+	t.Run("without notifications", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Nil(t, failedSessionSend(nil, nil))
+	})
+}
+
+// TestRunUpdatesWithNotifications_containerLevels verifies that a session
+// holds back its report when its only update is below its container's
+// notification level. The update itself is still applied and counted.
+func TestRunUpdatesWithNotifications_containerLevels(t *testing.T) {
+	t.Parallel()
+
+	quiet := mockUpdate.CreateMockContainerWithConfig(
+		"quiet",
+		"quiet",
+		"image:latest",
+		true,
+		false,
+		time.Now().Add(-time.Hour),
+		&dockerContainer.Config{Labels: map[string]string{labels.NotificationsLevel: "warn"}},
+	)
+	client := mockUpdate.CreateFakeClient(
+		&mockUpdate.TestData{
+			Containers: []*container.Container{quiet},
+			Staleness:  map[string]bool{"quiet": true},
+		},
+		false,
+		false,
+	)
+
+	notifier := notifierAt(t, zerolog.InfoLevel)
+	batch := expectSessionBatch(t, notifier)
+
+	metric := RunUpdatesWithNotifications(t.Context(), RunUpdatesWithNotificationsParams{
+		Logger:             newTestLogger(t),
+		Client:             client,
+		Notifier:           notifier,
+		NotificationReport: true,
+		Update:             defaultTestUpdateParams(filters.NoFilter),
+	})
+
+	require.NotNil(t, metric)
+	assert.Equal(t, 1, metric.Updated, "the container is updated")
+	assert.Empty(t, batch.sent, "the report is below the container's level")
 }
 
 // TestSendSplitNotifications_CooldownSkipped verifies that a container skipped
@@ -2077,7 +2314,7 @@ func TestSendSplitNotifications_CooldownSkipped(t *testing.T) {
 
 			var batch sessionBatch
 
-			sendSplitNotifications(log, batch.record, notificationReport, session)
+			sendSplitNotifications(log, notifierAt(t, zerolog.InfoLevel), batch.record, notificationReport, session)
 
 			// One notification each for the updated, restarted and cooldown containers.
 			require.Len(t, batch.sent, 3)
@@ -2147,7 +2384,7 @@ func TestSendSplitNotifications_OwnNotification(t *testing.T) {
 
 				var batch sessionBatch
 
-				sendSplitNotifications(log, batch.record, notificationReport, session)
+				sendSplitNotifications(log, notifierAt(t, zerolog.InfoLevel), batch.record, notificationReport, session)
 
 				require.Len(t, batch.sent, len(tt.states))
 				assert.Equal(t, state.NewSingleContainerReport(focus, session), batch.sent[tt.index])

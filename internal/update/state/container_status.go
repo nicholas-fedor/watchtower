@@ -4,6 +4,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/provenance"
 )
@@ -66,8 +68,29 @@ type ContainerStatus struct {
 	currentImageRevision string                // OCI revision annotation of the running image.
 	latestImageRevision  string                // OCI revision annotation of the new image.
 	state                State                 // Current state.
+	notificationLevel    zerolog.Level         // Notification level that the container's labels set.
+	ownNotificationLevel bool                  // Whether the container's labels set a notification level.
 	monitorOnly          bool                  // Monitor-only flag.
 	unchecked            bool                  // Whether the session left the container's image unchecked.
+}
+
+// NotificationLevel returns the notification level that the labels of a
+// session's container set.
+//
+// A container that takes the name later can have other labels, which this
+// level does not follow. It is a function, since the methods of a status are
+// the fields that notification templates can read.
+//
+// Parameters:
+//   - status: A container's status in the session.
+//
+// Returns:
+//   - zerolog.Level: The lowest level at which Watchtower notifies about the
+//     container's result.
+//   - bool: False when the labels don't set a level, so the
+//     notifications-level configuration option applies.
+func NotificationLevel(status *ContainerStatus) (zerolog.Level, bool) {
+	return status.notificationLevel, status.ownNotificationLevel
 }
 
 // ID returns the container ID.
@@ -284,6 +307,8 @@ func (u *ContainerStatus) mapText(mapping func(string) string) *ContainerStatus 
 		currentImageRevision: mapping(u.currentImageRevision),
 		latestImageRevision:  mapping(u.latestImageRevision),
 		state:                u.state,
+		notificationLevel:    u.notificationLevel,
+		ownNotificationLevel: u.ownNotificationLevel,
 		monitorOnly:          u.monitorOnly,
 		unchecked:            u.unchecked,
 	}

@@ -3,6 +3,7 @@ package state
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1873,4 +1874,45 @@ func reportTestContainer(t *testing.T, labels map[string]string) *container.Cont
 		Config:   cfg,
 		RepoTags: []string{"myapp:latest"},
 	})
+}
+
+// TestNotificationLevel verifies that a status keeps the notification level
+// that the labels of the session's container set, and that a copy with
+// mapped text keeps it too. A report decision then follows the container the
+// session worked on, whatever labels a later container of the same name has.
+func TestNotificationLevel(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		containerLabels map[string]string
+		want            zerolog.Level
+		wantSet         bool
+	}{
+		"no labels":                 {},
+		"a level label":             {containerLabels: map[string]string{labels.NotificationsLevel: "warn"}, want: zerolog.WarnLevel, wantSet: true},
+		"notifications off":         {containerLabels: map[string]string{labels.Notify: "false"}, want: zerolog.Disabled, wantSet: true},
+		"notifications on":          {containerLabels: map[string]string{labels.Notify: "true"}, want: zerolog.InfoLevel, wantSet: true},
+		"a value that is not valid": {containerLabels: map[string]string{labels.Notify: "maybe"}},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			log := new(zerolog.Nop())
+			c := modelfixture.Container(containerfixture.WithLabels(tt.containerLabels))
+
+			progress := Progress{}
+			progress.AddScanned(log, c, c.ImageID(), updateParams.Params{})
+
+			report := progress.Report(log)
+			require.Len(t, report.All(), 1)
+
+			for _, status := range []*ContainerStatus{report.All()[0], MapText(report, strings.ToUpper).All()[0]} {
+				got, set := NotificationLevel(status)
+				assert.Equal(t, tt.wantSet, set)
+				assert.Equal(t, tt.want, got)
+			}
+		})
+	}
 }

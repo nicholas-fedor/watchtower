@@ -105,6 +105,12 @@ const (
 	// InvalidScheduleLabel is logged when a container's schedule label is not
 	// a valid cron expression.
 	InvalidScheduleLabel = "Ignoring invalid schedule label"
+	// InvalidNotifyLabel is logged when a container's notify label is neither
+	// true nor false.
+	InvalidNotifyLabel = "Ignoring invalid notify label"
+	// InvalidNotificationsLevelLabel is logged when a container's
+	// notifications-level label is not a log level.
+	InvalidNotificationsLevelLabel = "Ignoring invalid notifications-level label"
 	// IgnoredScheduleLabel is logged when a container has a schedule label
 	// while the container-schedules configuration option is off.
 	IgnoredScheduleLabel = "Ignoring schedule label. The container-schedules option is off"

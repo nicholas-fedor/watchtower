@@ -50,13 +50,15 @@ type Notifier struct {
 	localLog *zerolog.Logger
 	// batch holds the queued log entries of the open batch. Nil when log
 	// entries are sent as they are logged.
-	batch        *batch
-	data         format.StaticData // Static notification data.
-	urls         []string          // Notification service URLs.
-	delay        time.Duration     // Delay between sends.
-	entriesMutex sync.RWMutex      // Guards batch and its entries.
-	hookOnce     sync.Once         // Ensures RegisterHook executes only once.
-	closeOnce    sync.Once         // Ensures Close executes only once.
+	batch *batch
+	data  format.StaticData // Static notification data.
+	urls  []string          // Notification service URLs.
+	// levels holds the notification levels that container labels set.
+	levels       containerLevels
+	delay        time.Duration // Delay between sends.
+	entriesMutex sync.RWMutex  // Guards batch and its entries.
+	hookOnce     sync.Once     // Ensures RegisterHook executes only once.
+	closeOnce    sync.Once     // Ensures Close executes only once.
 	// extractWarnOnce ensures the eventFieldMap failure warning is emitted only once.
 	extractWarnOnce sync.Once // Guards the first extraction failure warning.
 	// These fields must only be accessed via sync/atomic (e.g., atomic.Load/atomic.Store) to avoid data races.

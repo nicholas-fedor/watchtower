@@ -33,9 +33,10 @@ type Notifier interface {
 	// ended, the returned end sends the entries no notification took, without a
 	// report.
 	StartSessionNotification() (send func(*state.Report), end func())
-	// ShouldSendNotification reports whether report is worth a notification at
-	// the configured notifications level.
-	ShouldSendNotification(report *state.Report) bool
+	// Notifies reports whether Watchtower notifies at a level about the
+	// container with a name. For an empty name, the notifications-level
+	// configuration option decides.
+	Notifies(containerName string, level zerolog.Level) bool
 }
 
 // RunUpdatesWithNotificationsParams holds runtime dependencies and update policy.
@@ -111,26 +112,30 @@ func (e reportedError) Unwrap() error {
 	return e.err
 }
 
-// notificationPass is one category of a session's containers that need a
-// notification of their own, such as the updated containers.
+// notificationPass is one category of a session's containers that have a
+// result to notify about, such as the updated containers.
 type notificationPass struct {
-	// include selects the containers of the category that need one. Nil
+	// include selects the containers of the category that have one. Nil
 	// selects every container.
 	include func(*state.ContainerStatus) bool
 	// category names the category in log lines.
 	category string
 	// reports are the session's containers in the category.
 	reports []*state.ContainerStatus
+	// level is the level of the category's results. A container is notified
+	// about its result when this level is at or above the container's
+	// notification level.
+	level zerolog.Level
 }
 
-// notifies reports whether the container needs a notification of its own.
+// selects reports whether the container has a result to notify about.
 //
 // Parameters:
 //   - status: A container in the pass's category.
 //
 // Returns:
 //   - bool: True when the pass selects the container.
-func (p notificationPass) notifies(status *state.ContainerStatus) bool {
+func (p notificationPass) selects(status *state.ContainerStatus) bool {
 	return p.include == nil || p.include(status)
 }
 
@@ -294,7 +299,7 @@ func RunUpdatesWithNotifications(
 	}
 
 	// Process update result, return metric on failure
-	metric = handleUpdateResult(log, result, err, send)
+	metric = handleUpdateResult(log, result, err, failedSessionSend(params.Notifier, send))
 	if metric != nil {
 		if params.EventBroadcaster != nil {
 			errMsg := "unknown error"
@@ -611,11 +616,15 @@ func logUpdateReport(log *zerolog.Logger, result *state.Report) {
 // sendNotifications handles sending notifications about update results.
 //
 // It supports both grouped and per-container notifications based on the
-// session's notification settings. A grouped report below the notifications
-// level is not sent. With the notification-report-skip-unchanged configuration
-// option, neither is a grouped report of a session in which no container
-// needs a notification of its own. The session's end then sends the lines it
-// queued, without the report.
+// session's notification settings.
+//
+// A grouped report is sent when a container's result is at or above that
+// container's notification level. It is held back when the session has
+// results and all of them are below. The report of a session without results
+// is sent when the notifications-level configuration option is info or lower
+// and the notification-report-skip-unchanged configuration option is off.
+// After a report is held back, the session's end sends the lines it queued,
+// without the report.
 //
 // Parameters:
 //   - params: The session's notifier and notification settings. A session
@@ -631,27 +640,107 @@ func sendNotifications(params RunUpdatesWithNotificationsParams, send func(*stat
 
 	log := params.Logger
 
-	// notify sends a report through the session's batch when it is worth a
-	// notification at the configured notifications level.
-	notify := func(report *state.Report) {
-		if notifier.ShouldSendNotification(report) {
+	if params.NotificationSplitByContainer {
+		sendSplitNotifications(log, notifier, send, params.NotificationReport, result)
+
+		return
+	}
+
+	results, reached := resultLevels(notifier, result)
+
+	switch {
+	case reached:
+		send(result)
+	case results:
+		log.Debug().Msg("Session report skipped because every result is below its container's notification level")
+	case params.NotificationReportSkipUnchanged:
+		log.Debug().Msg("Session report skipped because no container needs a notification")
+	case notifier.Notifies("", zerolog.InfoLevel):
+		// The report of a session without results is an info-level
+		// notification about no container.
+		send(result)
+	default:
+	}
+}
+
+// failedSessionSend returns the send for the report of a session that ended
+// in an error.
+//
+// That report is sent when the session's error notifies, which the
+// notifications-level configuration option decides at error. It is also sent
+// when a container's result is at or above that container's notification
+// level.
+//
+// Parameters:
+//   - notifier: The session's notifier. Nil without notifications.
+//   - send: Sends a report through the session's notification batch. Nil
+//     without notifications.
+//
+// Returns:
+//   - func(*state.Report): The send, or nil without notifications.
+func failedSessionSend(notifier Notifier, send func(*state.Report)) func(*state.Report) {
+	if notifier == nil || send == nil {
+		return nil
+	}
+
+	return func(report *state.Report) {
+		if _, reached := resultLevels(notifier, report); reached || notifier.Notifies("", zerolog.ErrorLevel) {
 			send(report)
 		}
 	}
+}
 
-	if params.NotificationSplitByContainer {
-		sendSplitNotifications(log, notify, params.NotificationReport, result)
+// resultLevels compares the results of a session with their containers'
+// notification levels.
+//
+// Parameters:
+//   - notifier: Reports whether a result is at or above its container's
+//     notification level.
+//   - result: The session's report.
+//
+// Returns:
+//   - results: True when a container has a result to notify about.
+//   - reached: True when one of those results is at or above its container's
+//     notification level.
+//
+//nolint:nonamedreturns // Same-type returns need names.
+func resultLevels(notifier Notifier, result *state.Report) (results, reached bool) {
+	for _, pass := range notificationPasses(result) {
+		for _, status := range pass.reports {
+			if !pass.selects(status) {
+				continue
+			}
 
-		return
+			results = true
+			reached = reached || resultNotifies(notifier, status, pass.level)
+		}
 	}
 
-	if params.NotificationReportSkipUnchanged && !needsNotification(result) {
-		log.Debug().Msg("Session report skipped because no container needs a notification")
+	return results, reached
+}
 
-		return
+// resultNotifies reports whether a container's result at a level notifies.
+//
+// The level that the labels of the session's container set applies to the
+// result. A container that took the name during the session can have other
+// labels, which apply to its own log lines only. Without such a level, the
+// notifications-level configuration option applies.
+//
+// Parameters:
+//   - notifier: Reports whether a level is at or above the
+//     notifications-level configuration option.
+//   - status: The container's result.
+//   - level: Level of the result.
+//
+// Returns:
+//   - bool: True when the level is at or above the level that applies to the
+//     container.
+func resultNotifies(notifier Notifier, status *state.ContainerStatus, level zerolog.Level) bool {
+	if own, set := state.NotificationLevel(status); set {
+		return level >= own
 	}
 
-	notify(result)
+	return notifier.Notifies("", level)
 }
 
 // sendSplitNotifications handles sending notifications when split by container is enabled.
@@ -664,10 +753,14 @@ func sendNotifications(params RunUpdatesWithNotificationsParams, send func(*stat
 // lists each container in one category. No container is notified twice.
 //
 // Parameters:
-//   - notify: Sends a report that is worth a notification through the session's notification batch.
+//   - notifier: Reports whether a container's result is at or above the
+//     container's notification level.
+//   - send: Sends a report through the session's notification batch.
 //   - notificationReport: Boolean flag enabling report-based notifications.
 //   - result: The report containing the results of the update operation.
-func sendSplitNotifications(log *zerolog.Logger, notify func(*state.Report),
+func sendSplitNotifications(log *zerolog.Logger,
+	notifier Notifier,
+	send func(*state.Report),
 	notificationReport bool,
 	result *state.Report,
 ) {
@@ -684,7 +777,8 @@ func sendSplitNotifications(log *zerolog.Logger, notify func(*state.Report),
 	for _, pass := range notificationPasses(result) {
 		notifyContainers(notifyContainersParams{
 			log:           log,
-			notify:        notify,
+			notifier:      notifier,
+			send:          send,
 			result:        result,
 			pass:          pass,
 			logBeforeSend: !notificationReport,
@@ -697,7 +791,8 @@ func sendSplitNotifications(log *zerolog.Logger, notify func(*state.Report),
 // notifyContainersParams groups inputs for notifyContainers.
 type notifyContainersParams struct {
 	result        *state.Report
-	notify        func(*state.Report)
+	notifier      Notifier
+	send          func(*state.Report)
 	log           *zerolog.Logger
 	pass          notificationPass
 	logBeforeSend bool
@@ -705,8 +800,8 @@ type notifyContainersParams struct {
 
 // notifyContainers sends per-container notifications for a report collection.
 //
-// It skips a container without a name. It also skips one that the pass does
-// not select.
+// It skips a container without a name and one whose result is below its
+// notification level.
 //
 // Parameters:
 //   - params: Named inputs for the category-specific notification pass.
@@ -720,7 +815,7 @@ func notifyContainers(params notifyContainersParams) {
 			continue
 		}
 
-		if !params.pass.notifies(report) {
+		if !params.pass.selects(report) || !resultNotifies(params.notifier, report, params.pass.level) {
 			continue
 		}
 
@@ -731,16 +826,17 @@ func notifyContainers(params notifyContainersParams) {
 				Msg("Sending individual notification for " + params.pass.category + " container")
 		}
 
-		params.notify(state.NewSingleContainerReport(report, params.result))
+		params.send(state.NewSingleContainerReport(report, params.result))
 	}
 }
 
 // notificationPasses returns the categories of a session's containers that
-// need a notification of their own.
+// have a result to notify about, with each category's level.
 //
-// Every updated, restarted, or failed container needs one. So does a stale
-// container whose monitor-only setting kept Watchtower from updating it and a
-// skipped container that waits out an update cooldown.
+// An updated or restarted container has one at info, as does a stale
+// container whose monitor-only setting kept Watchtower from updating it and
+// a skipped container that waits out an update cooldown. A failed container
+// has one at error.
 //
 // Parameters:
 //   - result: The session's report.
@@ -755,30 +851,17 @@ func notificationPasses(result *state.Report) []notificationPass {
 	}
 
 	return []notificationPass{
-		{include: nil, category: "updated", reports: result.Updated()},
-		{include: nil, category: "restarted", reports: result.Restarted()},
-		{include: nil, category: "failed", reports: result.Failed()},
-		{include: (*state.ContainerStatus).IsMonitorOnly, category: "monitor-only stale", reports: result.Stale()},
-		{include: inCooldown, category: "cooldown-skipped", reports: result.Skipped()},
+		{include: nil, category: "updated", reports: result.Updated(), level: zerolog.InfoLevel},
+		{include: nil, category: "restarted", reports: result.Restarted(), level: zerolog.InfoLevel},
+		{include: nil, category: "failed", reports: result.Failed(), level: zerolog.ErrorLevel},
+		{
+			include:  (*state.ContainerStatus).IsMonitorOnly,
+			category: "monitor-only stale",
+			reports:  result.Stale(),
+			level:    zerolog.InfoLevel,
+		},
+		{include: inCooldown, category: "cooldown-skipped", reports: result.Skipped(), level: zerolog.InfoLevel},
 	}
-}
-
-// needsNotification reports whether any container in the session needs a
-// notification of its own.
-//
-// Parameters:
-//   - result: The session's report.
-//
-// Returns:
-//   - bool: True when a notification pass selects a container.
-func needsNotification(result *state.Report) bool {
-	for _, pass := range notificationPasses(result) {
-		if slices.ContainsFunc(pass.reports, pass.notifies) {
-			return true
-		}
-	}
-
-	return false
 }
 
 // generateAndLogMetric creates a metric from the update results and logs it.

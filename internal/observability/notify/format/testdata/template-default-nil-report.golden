@@ -53,6 +53,8 @@ Invalid post-update timeout value, using default: lifecycle hook timeout must be
 Invalid pre-check timeout value, using default: lifecycle hook timeout must be a whole number of minutes of 0 or more: strconv.Atoi: parsing "1.5": invalid syntax
 Invalid post-check timeout value, using default: lifecycle hook timeout must be a whole number of minutes of 0 or more: got -5
 Ignoring invalid schedule label: invalid schedule "every day": expected 5 to 6 fields, found 2: [every day]
+Ignoring invalid notify label: strconv.ParseBool: parsing "off": invalid syntax
+Ignoring invalid notifications-level label: unknown log level: "quiet"
 Ignoring schedule label. The container-schedules option is off
 Ignoring revive-stopped label. It has no effect without include-stopped
 Update panicked: runtime error: invalid memory address or nil pointer dereference
