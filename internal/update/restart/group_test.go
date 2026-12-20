@@ -31,6 +31,14 @@ var liveContext = mock.MatchedBy(func(ctx context.Context) bool {
 	return ctx.Err() == nil
 })
 
+// boundedLiveContext matches a context that is not canceled and has a
+// deadline, as a step of a repair receives.
+var boundedLiveContext = mock.MatchedBy(func(ctx context.Context) bool {
+	_, bounded := ctx.Deadline()
+
+	return ctx.Err() == nil && bounded
+})
+
 // newNetworkGroup returns a stale, running vpn container, a running torrent
 // container rebound to vpn's network namespace, and a stopped chain container
 // rebound to torrent's, in restart order.
@@ -315,7 +323,7 @@ func TestStopContainersInReversedOrder_networkGroup(t *testing.T) {
 			tt.expect(client, vpn, torrent, chain)
 
 			failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
-				group, client, updateParams.Params{})
+				group, nil, client, updateParams.Params{})
 
 			assert.Equal(t, tt.wantStepped, replacementIDs(stepped))
 			assert.ElementsMatch(t, tt.wantOutcomes, slices.Collect(maps.Keys(failed)))
@@ -390,7 +398,7 @@ func TestStopContainersInReversedOrder_networkGroupAutoRemove(t *testing.T) {
 			},
 		)...)
 
-		failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, client, updateParams.Params{})
+		failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, nil, client, updateParams.Params{})
 
 		assert.Empty(t, failed)
 		assert.Equal(t, map[container.ContainerID]container.ContainerID{
@@ -427,7 +435,7 @@ func TestStopContainersInReversedOrder_networkGroupAutoRemove(t *testing.T) {
 			},
 		)...)
 
-		failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, client, updateParams.Params{})
+		failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, nil, client, updateParams.Params{})
 
 		assert.Empty(t, failed)
 		assert.Equal(t, map[container.ContainerID]container.ContainerID{
@@ -456,7 +464,7 @@ func TestStopContainersInReversedOrder_networkGroupAutoRemove(t *testing.T) {
 			},
 		)...)
 
-		failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, client, updateParams.Params{})
+		failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, nil, client, updateParams.Params{})
 
 		require.ErrorIs(t, failed[vpn.ID()], errContainerGone)
 		assert.True(t, isSkip(failed[vpn.ID()]))
@@ -503,7 +511,7 @@ func TestStopContainersInReversedOrder_networkGroupAfterDependency(t *testing.T)
 	)...)
 
 	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
-		[]*container.Container{gateway, vpn, torrent}, client, updateParams.Params{})
+		[]*container.Container{gateway, vpn, torrent}, nil, client, updateParams.Params{})
 
 	assert.Empty(t, failed)
 	assert.Equal(t, map[container.ContainerID]container.ContainerID{
@@ -550,7 +558,7 @@ func TestStopContainersInReversedOrder_networkGroupStopFails(t *testing.T) {
 	)
 
 	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
-		[]*container.Container{gateway, vpn, torrent}, client, updateParams.Params{})
+		[]*container.Container{gateway, vpn, torrent}, nil, client, updateParams.Params{})
 
 	assert.Empty(t, stepped)
 	require.ErrorIs(t, failed[torrent.ID()], stopErr)
@@ -618,7 +626,7 @@ func TestStopContainersInReversedOrder_networkGroupPausedContainer(t *testing.T)
 
 			mock.InOrder(calls...)
 
-			failed, _ := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, client, updateParams.Params{})
+			failed, _ := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, nil, client, updateParams.Params{})
 
 			require.ErrorIs(t, failed[paused.ID()], stopErr)
 			assert.True(t, isSkip(failed[paused.ID()]))
@@ -677,7 +685,7 @@ func TestStopContainersInReversedOrder_networkGroupWithWaitingDependent(t *testi
 	)...)
 
 	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
-		[]*container.Container{vpn, db, proxy}, client, updateParams.Params{})
+		[]*container.Container{vpn, db, proxy}, nil, client, updateParams.Params{})
 
 	assert.Equal(t, map[container.ContainerID]container.ContainerID{"vpn-id": "new-vpn", "torrent-id": ""},
 		replacementIDs(stepped))
@@ -739,7 +747,7 @@ func TestStopContainersInReversedOrder_mergedGroup(t *testing.T) {
 		[]*mock.Call{expectPlaced(client, vpn, "new-vpn")},
 	)...)
 
-	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, client, updateParams.Params{})
+	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, nil, client, updateParams.Params{})
 
 	assert.Empty(t, failed)
 	assert.Equal(t, map[container.ContainerID]container.ContainerID{
@@ -772,7 +780,7 @@ func TestStopContainersInReversedOrder_mergedGroupHeld(t *testing.T) {
 		},
 	)...)
 
-	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, client, updateParams.Params{})
+	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(), group, nil, client, updateParams.Params{})
 
 	assert.Equal(t, map[container.ContainerID]container.ContainerID{"r2-id": ""}, replacementIDs(stepped))
 	require.ErrorIs(t, failed["vpn-id"], errRebindNotStopped)
@@ -809,7 +817,7 @@ func TestStopContainersInReversedOrder_linkDependentHeld(t *testing.T) {
 	)
 
 	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
-		[]*container.Container{db, reader}, client, updateParams.Params{})
+		[]*container.Container{db, reader}, nil, client, updateParams.Params{})
 
 	assert.Empty(t, stepped)
 	require.ErrorIs(t, failed[db.ID()], errRebindNotStopped)
@@ -874,7 +882,7 @@ func TestStopContainersInReversedOrder_mergedGroupCanceled(t *testing.T) {
 				wantStepped[c.ID()] = ""
 			}
 
-			failed, stepped := stopContainersInReversedOrder(newTestLogger(t), ctx, group, client, updateParams.Params{})
+			failed, stepped := stopContainersInReversedOrder(newTestLogger(t), ctx, group, nil, client, updateParams.Params{})
 
 			assert.Equal(t, wantStepped, replacementIDs(stepped))
 			assert.Len(t, failed, len(group)-len(wantStepped))
@@ -908,7 +916,7 @@ func TestStopContainersInReversedOrder_networkGroupCanceled(t *testing.T) {
 	client.EXPECT().StopContainer(liveContext, mock.Anything, mock.Anything).Return(nil).Times(3)
 	client.EXPECT().RenameContainer(liveContext, mock.Anything, mock.Anything).Return(nil).Times(4)
 
-	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), ctx, group, client, updateParams.Params{})
+	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), ctx, group, nil, client, updateParams.Params{})
 
 	assert.Empty(t, failed)
 	assert.Equal(t, map[container.ContainerID]container.ContainerID{
@@ -965,7 +973,7 @@ func TestStopContainersInReversedOrder_heldByNetworkDependent(t *testing.T) {
 	)...)
 
 	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
-		[]*container.Container{vpn, db, app}, client, updateParams.Params{})
+		[]*container.Container{vpn, db, app}, nil, client, updateParams.Params{})
 
 	assert.Equal(t, map[container.ContainerID]container.ContainerID{"db-id": "new-db"}, replacementIDs(stepped))
 	require.ErrorIs(t, failed[app.ID()], stopErr)
@@ -1010,7 +1018,7 @@ func TestRun_networkGroup(t *testing.T) {
 				client.EXPECT().RemoveContainer(mock.Anything, vpn).Return(nil).Once(),
 			)
 
-			err := Run(newTestLogger(t), t.Context(), group, client,
+			err := Run(newTestLogger(t), t.Context(), group, nil, client,
 				updateParams.Params{RollingRestart: rolling}, &[]cleanup.RemovedImageInfo{}, &state.Progress{})
 			require.NoError(t, err)
 		})
@@ -1081,7 +1089,7 @@ func TestRun_restoresFailedReplacement(t *testing.T) {
 			progress.AddScanned(newTestLogger(t), db, "new-image", updateParams.Params{})
 			progress.AddScanned(newTestLogger(t), app, "", updateParams.Params{})
 
-			err := Run(newTestLogger(t), t.Context(), []*container.Container{db, app}, client,
+			err := Run(newTestLogger(t), t.Context(), []*container.Container{db, app}, nil, client,
 				updateParams.Params{RollingRestart: rolling}, &[]cleanup.RemovedImageInfo{}, &progress)
 			require.NoError(t, err)
 
@@ -1173,7 +1181,7 @@ func TestRun_reboundWatchtower(t *testing.T) {
 						Return(container.ContainerID("orchestrator-id"), nil).Once()
 				}
 
-				err := Run(newTestLogger(t), t.Context(), containers, client,
+				err := Run(newTestLogger(t), t.Context(), containers, nil, client,
 					updateParams.Params{
 						RollingRestart:      rolling,
 						EphemeralSelfUpdate: true,
@@ -1184,6 +1192,52 @@ func TestRun_reboundWatchtower(t *testing.T) {
 				require.NoError(t, err)
 			})
 		}
+	}
+}
+
+// TestRun_reboundWatchtowerAfterCancel verifies that in both restart modes a
+// canceled update still replaces a rebound Watchtower container whose network
+// container Compose replaced, since the running container joins a namespace
+// that is gone. Each step of its self-update runs on a context the
+// cancellation doesn't end, and the rename has a deadline of its own. The
+// strict mock fails on a step with a canceled context.
+func TestRun_reboundWatchtowerAfterCancel(t *testing.T) {
+	t.Parallel()
+
+	for _, rolling := range []bool{true, false} {
+		t.Run(fmt.Sprintf("rolling restart %t", rolling), func(t *testing.T) {
+			t.Parallel()
+
+			vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"))
+			watchtower := rebound("watchtower", "vpn",
+				containerfixture.WithContainerState(dockerContainer.State{Running: true}),
+				containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"}))
+
+			client := mockRestart.NewMockClient(t)
+			client.EXPECT().RenameContainer(boundedLiveContext, watchtower.ID(), watchtower.OldWatchtowerName()).
+				Return(nil).Once()
+			client.EXPECT().CreateContainer(liveContext, watchtower, watchtower.Name()).
+				Return(container.ContainerID("new-watchtower"), nil).Once()
+			client.EXPECT().StartContainerByID(liveContext, container.ContainerID("new-watchtower")).Return(nil).Once()
+			client.EXPECT().SetRestartPolicy(liveContext, watchtower.ID(), mock.Anything).Return(nil).Maybe()
+
+			if rolling {
+				client.EXPECT().WaitForContainerHealthy(liveContext, container.ContainerID("new-watchtower"), mock.Anything).
+					Return(nil).Once()
+			}
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			progress := state.Progress{}
+			progress.AddScanned(newTestLogger(t), watchtower, "", updateParams.Params{})
+
+			err := Run(newTestLogger(t), ctx, []*container.Container{watchtower}, []*container.Container{vpn}, client,
+				updateParams.Params{RollingRestart: rolling, CurrentContainerID: watchtower.ID()},
+				&[]cleanup.RemovedImageInfo{}, &progress)
+			require.NoError(t, err)
+			assert.Equal(t, container.ContainerID("new-watchtower"), progress.StatusOf(watchtower.ID()).NewContainerID())
+		})
 	}
 }
 
@@ -1229,7 +1283,7 @@ func TestRun_rollingMonitoredNetworkDependent(t *testing.T) {
 		},
 	)...)
 
-	err := Run(newTestLogger(t), t.Context(), []*container.Container{vpn, app}, client,
+	err := Run(newTestLogger(t), t.Context(), []*container.Container{vpn, app}, nil, client,
 		updateParams.Params{RollingRestart: true}, &[]cleanup.RemovedImageInfo{}, &state.Progress{})
 	require.NoError(t, err)
 }
@@ -1284,7 +1338,7 @@ func TestPerformRollingRestart_spanKeepsGroupReplacement(t *testing.T) {
 	)...)
 
 	failed, err := performRollingRestart(newTestLogger(t), t.Context(),
-		[]*container.Container{vpn, db, observer, app}, client,
+		[]*container.Container{vpn, db, observer, app}, nil, client,
 		updateParams.Params{RollingRestart: true}, &[]cleanup.RemovedImageInfo{}, nil)
 	require.NoError(t, err)
 
@@ -1409,4 +1463,33 @@ func TestStopOne_failedStop(t *testing.T) {
 			assert.Equal(t, tt.wantSkip, isSkip(err))
 		})
 	}
+}
+
+// Test_needingReplaced verifies which containers need a replaced container:
+// one that joins the replaced container's network namespace, and one with a
+// legacy link to that first container. The result leaves out a container that
+// doesn't depend on a replaced one, and it's nil when nothing was replaced.
+func Test_needingReplaced(t *testing.T) {
+	t.Parallel()
+
+	vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"))
+	torrent := modelfixture.Container(
+		containerfixture.WithName("/torrent"),
+		containerfixture.WithID("torrent-id"),
+		containerfixture.WithNetworkMode("container:vpn"),
+	)
+	indexer := modelfixture.Container(
+		containerfixture.WithName("/indexer"),
+		containerfixture.WithID("indexer-id"),
+		containerfixture.WithLinks([]string{"/torrent:/indexer/torrent"}),
+	)
+	web := modelfixture.Container(containerfixture.WithName("/web"), containerfixture.WithID("web-id"))
+
+	containers := []*container.Container{indexer, web, torrent}
+
+	assert.Nil(t, needingReplaced(containers, nil))
+	assert.Equal(t, map[container.ContainerID]struct{}{
+		torrent.ID(): {},
+		indexer.ID(): {},
+	}, needingReplaced(containers, []*container.Container{vpn}))
 }

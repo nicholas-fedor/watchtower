@@ -1050,7 +1050,10 @@ func Test_holdUnverifiedImages_unrecorded(t *testing.T) {
 }
 
 // Test_holdUnverifiedImages_canceled verifies that a session that ends during
-// the checks returns the cancellation and leaves the container as it was.
+// the checks returns the cancellation and clears the staleness of the
+// containers it did not check, the one whose check the end cut short included.
+// A rebind then recreates them from the images they run. The report doesn't
+// list them as skipped.
 func Test_holdUnverifiedImages_canceled(t *testing.T) {
 	t.Parallel()
 
@@ -1059,22 +1062,27 @@ func Test_holdUnverifiedImages_canceled(t *testing.T) {
 
 	log := newTestLogger(t)
 	config := updateParams.Params{}
+	progress := &state.Progress{}
 
 	app := skipTestContainer(containerfixture.RandomID(), "app", nil)
-	app.SetStale(true)
+	later := skipTestContainer(containerfixture.RandomID(), "later", nil)
 
-	progress := &state.Progress{}
-	progress.AddScanned(log, app, "sha256:new", config)
+	for _, c := range []*container.Container{app, later} {
+		c.SetStale(true)
+		progress.AddScanned(log, c, "sha256:new", config)
+	}
 
+	// The strict mock fails on a check of the later container.
 	client := mockUpdate.NewMockClient(t)
 	client.EXPECT().VerifyUpdateImage(mock.Anything, app, mock.Anything, mock.Anything, mock.Anything).
 		Return(&containerImage.SignatureError{Err: ctx.Err(), Digest: ""}).Once()
 
-	err := holdUnverifiedImages(log, ctx, client, config, nil, nil, progress, []*container.Container{app})
+	err := holdUnverifiedImages(log, ctx, client, config, nil, nil, progress, []*container.Container{app, later})
 
 	require.ErrorIs(t, err, context.Canceled)
+	assert.False(t, app.IsStale())
+	assert.False(t, later.IsStale())
 	assert.Empty(t, progress.Report(log).Skipped())
-	assert.True(t, app.IsStale())
 }
 
 // TestUpdate_UnparsableImageWarnsOnce verifies that a container whose image

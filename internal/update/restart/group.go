@@ -335,6 +335,72 @@ func stopMembers(
 	return true
 }
 
+// needingReplaced returns the containers that need a replaced container,
+// directly or through another of the returned containers.
+//
+// Parameters:
+//   - containers: The containers to restart.
+//   - replaced: Containers the session replaced before the restart phase.
+//
+// Returns:
+//   - map[container.ContainerID]struct{}: IDs of the containers, or nil when
+//     nothing was replaced.
+func needingReplaced(containers, replaced []*container.Container) map[container.ContainerID]struct{} {
+	if len(replaced) == 0 {
+		return nil
+	}
+
+	needing := make(map[container.ContainerID]struct{})
+
+	// The queue starts with the replaced containers. Each container found to
+	// need one of them joins the queue's end.
+	providers := slices.Clone(replaced)
+
+	for i := 0; i < len(providers); i++ {
+		for _, c := range containers {
+			if _, found := needing[c.ID()]; found || !c.NeedsRunning(providers[i]) {
+				continue
+			}
+
+			needing[c.ID()] = struct{}{}
+			providers = append(providers, c)
+		}
+	}
+
+	return needing
+}
+
+// groupContext returns the context for the steps of one group of the
+// restart.
+//
+// A group with a repair among its containers gets a context that ignores the
+// end of ctx, since a container of it uses an instance that is gone already.
+// Any other group gets ctx, and the restart skips it once ctx has ended.
+//
+// Parameters:
+//   - ctx: The update's context.
+//   - group: The group's containers.
+//   - repairs: IDs of the containers whose group runs to its end.
+//
+// Returns:
+//   - context.Context: The context for the group's steps.
+//   - bool: False when the group is skipped.
+func groupContext(
+	ctx context.Context,
+	group []*container.Container,
+	repairs map[container.ContainerID]struct{},
+) (context.Context, bool) {
+	if slices.ContainsFunc(group, func(c *container.Container) bool {
+		_, repair := repairs[c.ID()]
+
+		return repair
+	}) {
+		return context.WithoutCancel(ctx), true
+	}
+
+	return ctx, ctx.Err() == nil
+}
+
 // skipCanceled skips the containers a canceled update did not stop.
 //
 // Parameters:

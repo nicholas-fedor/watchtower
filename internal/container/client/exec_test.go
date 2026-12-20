@@ -17,22 +17,40 @@ import (
 )
 
 // TestExecuteCommand_TimeoutBoundsOutputCapture verifies that a command's
-// timeout bounds starting the command and reading its output. The command
-// stops at the timeout instead of blocking the update when the daemon never
-// answers the attach. It also stops when the hook never exits or closes its
-// output.
+// timeout bounds creating and starting the command and reading its output.
+// The command stops at the timeout instead of blocking the update when the
+// create or the attach hangs. It also stops when the hook never exits or
+// closes its output.
 func TestExecuteCommand_TimeoutBoundsOutputCapture(t *testing.T) {
 	t.Parallel()
 
 	const execID = "hanging-exec-id"
+
+	// created expects the exec's create, which the daemon answers.
+	created := func(api *mockContainer.MockAPIClient) {
+		api.EXPECT().ExecCreate(mock.Anything, mockContainerID, mock.Anything).
+			Return(dockerClient.ExecCreateResult{ID: execID}, nil).Once()
+	}
 
 	tests := []struct {
 		expect func(t *testing.T, api *mockContainer.MockAPIClient)
 		name   string
 	}{
 		{
+			name: "create never answers",
+			expect: func(_ *testing.T, api *mockContainer.MockAPIClient) {
+				api.EXPECT().ExecCreate(mock.Anything, mockContainerID, mock.Anything).
+					RunAndReturn(func(ctx context.Context, _ string, _ dockerClient.ExecCreateOptions) (dockerClient.ExecCreateResult, error) {
+						<-ctx.Done()
+
+						return dockerClient.ExecCreateResult{}, ctx.Err()
+					}).Once()
+			},
+		},
+		{
 			name: "attach never answers",
 			expect: func(_ *testing.T, api *mockContainer.MockAPIClient) {
+				created(api)
 				api.EXPECT().ExecAttach(mock.Anything, execID, dockerClient.ExecAttachOptions{TTY: true}).
 					RunAndReturn(func(ctx context.Context, _ string, _ dockerClient.ExecAttachOptions) (dockerClient.ExecAttachResult, error) {
 						<-ctx.Done()
@@ -48,6 +66,7 @@ func TestExecuteCommand_TimeoutBoundsOutputCapture(t *testing.T) {
 
 				// The attach starts the exec. Its output never arrives and the
 				// stream never closes.
+				created(api)
 				api.EXPECT().ExecAttach(mock.Anything, execID, dockerClient.ExecAttachOptions{TTY: true}).
 					Return(newExecOutput(t, nil), nil).Once()
 				api.EXPECT().ExecInspect(mock.Anything, execID, dockerClient.ExecInspectOptions{}).
@@ -62,8 +81,6 @@ func TestExecuteCommand_TimeoutBoundsOutputCapture(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				api := newDockerAPI(t)
-				api.EXPECT().ExecCreate(mock.Anything, mockContainerID, mock.Anything).
-					Return(dockerClient.ExecCreateResult{ID: execID}, nil).Once()
 				tt.expect(t, api)
 
 				start := time.Now()

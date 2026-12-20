@@ -52,7 +52,7 @@ var (
 // The command's output is written inside the container and is untrusted text.
 // When the command exits with a code other than 0 or 75, the error ends with
 // the end of that output, made printable. The timeout bounds the whole run of
-// the command, from its start to its exit.
+// the command, from the exec's creation to its exit.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -106,9 +106,17 @@ func (c *Client) ExecuteCommand(
 		AttachStderr: true,
 	}
 
-	// Create the exec instance using the parent context.
+	execCtx := ctx
+
+	if timeout > 0 {
+		var cancel context.CancelFunc
+
+		execCtx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Minute)
+		defer cancel()
+	}
+
 	exec, err := c.api.ExecCreate(
-		ctx,
+		execCtx,
 		string(target.ID()),
 		execConfig,
 	)
@@ -118,16 +126,6 @@ func (c *Client) ExecuteCommand(
 			Msg("Failed to create exec instance")
 
 		return false, fmt.Errorf("%w: %w", errCreateExecFailed, err)
-	}
-
-	// The timeout bounds the attach, the output read and the exit wait.
-	execCtx := ctx
-
-	if timeout > 0 {
-		var cancel context.CancelFunc
-
-		execCtx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Minute)
-		defer cancel()
 	}
 
 	// ExecAttach starts the exec and streams its output.

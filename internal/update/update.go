@@ -325,7 +325,7 @@ func update(
 		return progress.Report(log), cleanupImageInfos, err
 	}
 
-	allContainersToRestart, err := planRestarts(
+	allContainersToRestart, planErr := planRestarts(
 		log,
 		ctx,
 		client,
@@ -338,15 +338,17 @@ func update(
 		filteredContainers,
 		skipped,
 	)
-	if err != nil {
-		return progress.Report(log), cleanupImageInfos, err
-	}
 
 	// Perform updates and restarts, either with rolling restarts or in batches.
+	// The restart phase also runs after a planner error. A planner that failed
+	// before the Git rebuilds returns no containers. After them, the restart
+	// phase recreates the containers that need a container a Compose apply
+	// replaced.
 	err = restart.Run(
 		log,
 		ctx,
 		allContainersToRestart,
+		gitSession.IncludeApplied(nil, allContainers),
 		client,
 		config,
 		&cleanupImageInfos,
@@ -355,6 +357,10 @@ func update(
 
 	// A restarted container without image cleanup keeps the image it ran.
 	cleanupImageInfos = cleanup.RemovableImages(cleanupImageInfos, allContainersToRestart, config.Policy)
+
+	if planErr != nil {
+		return progress.Report(log), cleanupImageInfos, planErr
+	}
 
 	if err != nil {
 		return progress.Report(log), cleanupImageInfos, err
@@ -1063,7 +1069,10 @@ func recordStalenessCheck(
 // holdUnverifiedImages takes out of the update each container whose image
 // tag no longer points to an image the signature policy accepts.
 //
-// A container that is held is reported as skipped and stays as it is.
+// A container that is held is reported as skipped and stays as it is. When ctx
+// ends during the checks, each stale container left unchecked is no longer
+// stale. It then restarts only for another container, which keeps the image
+// it runs.
 //
 // Parameters:
 //   - log: Process logger.
@@ -1093,7 +1102,7 @@ func holdUnverifiedImages(
 	// the Git build for another container with the same tag can follow it and
 	// leave another image under the tag, which the container would then be
 	// recreated from.
-	for _, c := range monitored {
+	for i, c := range monitored {
 		// An image built from Git is outside the signature policy.
 		if !c.IsStale() || gitSession.Watching(log, c, config) {
 			continue
@@ -1110,6 +1119,12 @@ func holdUnverifiedImages(
 		}
 
 		if endedBy(ctx, err) {
+			for _, unchecked := range monitored[i:] {
+				if !gitSession.Watching(log, unchecked, config) {
+					unchecked.SetStale(false)
+				}
+			}
+
 			return fmt.Errorf("update canceled: %w", ctx.Err())
 		}
 
@@ -1190,6 +1205,11 @@ func skipFailedUpdateCheck(
 // selection. That includes a container that Compose created in the
 // rebuilds.
 //
+// When ctx ends while the images are checked, planRestarts still returns the
+// plan with the error. The containers it didn't check keep the images they
+// run. A Compose apply has already replaced its containers by then, and the
+// restart phase recreates the containers that need them.
+//
 // Parameters:
 //   - log: Process logger.
 //   - ctx: Context for cancellation and timeouts.
@@ -1208,6 +1228,7 @@ func skipFailedUpdateCheck(
 //
 // Returns:
 //   - []*container.Container: The containers to restart, in restart order.
+//     Nil when a dependency sort or the listing of network dependents fails.
 //   - error: Non-nil when a dependency sort or the listing of network
 //     dependents fails, or when ctx ends while the images are checked.
 func planRestarts(
@@ -1333,10 +1354,7 @@ func planRestarts(
 	// image tags, so the image under each tag is now the one its container
 	// would be recreated from. A Git build also tags its image with the
 	// container's image name, which a registry container can share.
-	err = holdUnverifiedImages(log, ctx, client, config, registrySession, gitSession, progress, filteredContainers)
-	if err != nil {
-		return nil, err
-	}
+	recheckErr := holdUnverifiedImages(log, ctx, client, config, registrySession, gitSession, progress, filteredContainers)
 
 	// Work out the implicit restarts again without the failed rebuilds, which are no longer stale.
 	// Their dependents then stay running. The skipped and held containers stay out of the restarts.
@@ -1394,7 +1412,7 @@ func planRestarts(
 	var composeCreated []*container.Container
 
 	if ids := gitSession.ComposeContainerIDs(); len(ids) > 0 && len(allContainersToRestart) > 0 {
-		composeCreated = inspectUnlisted(log, ctx, client, ids, allContainers)
+		composeCreated = inspectUnlisted(log, ctx, client, config, ids, allContainers)
 		if len(composeCreated) > 0 {
 			allContainersToRestart = implicitrestart.Rebind(log, graph, allContainersToRestart, composeCreated, config, heldIDs)
 		}
@@ -1424,7 +1442,7 @@ func planRestarts(
 
 	progress.UpdateSkipped(log, skips)
 
-	return allContainersToRestart, nil
+	return allContainersToRestart, recheckErr
 }
 
 // sortFailed logs a failure to order the containers by dependency and returns
@@ -1450,12 +1468,15 @@ func sortFailed(log *zerolog.Logger, msg string, err error) error {
 // A container removed since Compose created it is left out, since it has no
 // network left to rebind. A container whose inspection fails otherwise is
 // left out with a warning, since it may keep the network of a container that
-// is recreated. The inspections stop when ctx ends.
+// is recreated. The inspections go on after ctx ends, each bounded by the
+// stop timeout plus 30 seconds, because the restart phase still recreates
+// the containers that need a container Compose replaced.
 //
 // Parameters:
 //   - log: Process logger.
-//   - ctx: Context for the inspections.
+//   - ctx: The session's context.
 //   - client: Container client.
+//   - config: Update parameters holding the stop timeout.
 //   - ids: IDs of the containers to inspect.
 //   - listed: Containers already listed, which are not inspected again.
 //
@@ -1465,6 +1486,7 @@ func inspectUnlisted(
 	log *zerolog.Logger,
 	ctx context.Context,
 	client Client,
+	config updateParams.Params,
 	ids []container.ContainerID,
 	listed []*container.Container,
 ) []*container.Container {
@@ -1482,7 +1504,10 @@ func inspectUnlisted(
 
 		held[containerID] = true
 
-		c, err := client.GetContainer(ctx, containerID)
+		inspectCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedTimeout())
+		c, err := client.GetContainer(inspectCtx, containerID)
+
+		cancel()
 
 		switch {
 		case err == nil:
@@ -1490,9 +1515,6 @@ func inspectUnlisted(
 		case cerrdefs.IsNotFound(err):
 			// The container was removed since Compose created it, so there is
 			// no network to rebind.
-		case endedBy(ctx, err):
-			// The restarts report the session's end for every container.
-			return inspected
 		default:
 			log.Warn().
 				Err(err).

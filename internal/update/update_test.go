@@ -28,6 +28,7 @@ import (
 	dockerConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
 	gitConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/git"
 	registryConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
+	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
@@ -1029,10 +1030,80 @@ func TestPlanRestarts_rebindsToComposeReplacements(t *testing.T) {
 	}
 }
 
+// TestPlanRestarts_canceledAfterComposeApply verifies the plan of a session
+// that ends during the image checks, after a Compose apply replaced the vpn
+// container. The plan still rebinds torrent, which joins the network namespace
+// of vpn, and proxy, which Compose created in the namespace of torrent,
+// because the restart phase recreates them whatever the session's end. The
+// stale indexer container, whose image the session didn't check, is recreated
+// for vpn instead of for an update of its own, which keeps the image it runs.
+func TestPlanRestarts_canceledAfterComposeApply(t *testing.T) {
+	t.Parallel()
+
+	log := newTestLogger(t)
+	config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+	progress := &state.Progress{}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	applier := mockRebuild.NewMockApplier(t)
+	applier.EXPECT().Apply(mock.Anything, mock.Anything).
+		RunAndReturn(func(context.Context, composeApply.Request) ([]composeApply.Container, error) {
+			cancel()
+
+			return []composeApply.Container{
+				{Service: "vpn", Name: "/vpn", ID: "new-vpn-id"},
+				{Service: "proxy", Name: "/proxy", ID: "new-proxy-id"},
+			}, nil
+		}).Once()
+
+	members, session := staleComposeServices(t, config, progress, applier,
+		composeService{name: "vpn"}, composeService{name: "proxy", networkMode: "container:torrent"})
+	proxy := modelfixture.Container(
+		containerfixture.WithName("/proxy"),
+		containerfixture.WithID("new-proxy-id"),
+		containerfixture.WithNetworkMode("container:torrent-id"),
+	)
+
+	joiner := vpnNetworkTestContainer("torrent", "torrent-id", nil)
+	staleJoiner := vpnNetworkTestContainer("indexer", "indexer-id", nil)
+	staleJoiner.SetStale(true)
+	progress.AddScanned(log, staleJoiner, container.ImageID("sha256:new"), config)
+
+	client := mockUpdate.NewMockClient(t)
+	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
+	client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-vpn-id")).
+		Return(modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("new-vpn-id")), nil).
+		Once()
+	client.EXPECT().GetContainer(mock.Anything, proxy.ID()).
+		RunAndReturn(func(ctx context.Context, _ container.ContainerID) (*container.Container, error) {
+			return proxy, ctx.Err()
+		}).Once()
+	client.EXPECT().VerifyUpdateImage(mock.Anything, staleJoiner, mock.Anything, container.ImageID("sha256:new"), mock.Anything).
+		RunAndReturn(func(ctx context.Context, _ *container.Container, _ updateConfig.Policy, _ container.ImageID, _ *auth.Session) error {
+			return ctx.Err()
+		}).Once()
+
+	monitored := append([]*container.Container{staleJoiner}, members...)
+
+	graph, err := sorter.NewDependencyGraph(log, monitored, nil, false)
+	require.NoError(t, err)
+
+	restarts, err := planRestarts(log, ctx, client, config, nil, session, progress,
+		graph, append(slices.Clone(monitored), joiner), monitored, nil)
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, []*container.Container{staleJoiner, joiner, proxy}, restarts)
+	assert.False(t, staleJoiner.IsStale())
+	assert.True(t, staleJoiner.RestartsForAnother())
+	assert.True(t, proxy.IsRebinding())
+}
+
 // TestInspectUnlisted verifies that only the containers the listing does not
 // hold are inspected, each once and in the given order. A removed container is
-// left out quietly. A failed inspection warns and moves on, and an ended
-// session stops the inspections without a warning.
+// left out quietly. A failed inspection warns and moves on. The inspections
+// go on after the session ends.
 func TestInspectUnlisted(t *testing.T) {
 	t.Parallel()
 
@@ -1048,7 +1119,7 @@ func TestInspectUnlisted(t *testing.T) {
 		client.EXPECT().GetContainer(mock.Anything, first.ID()).Return(first, nil).Once()
 		client.EXPECT().GetContainer(mock.Anything, second.ID()).Return(second, nil).Once()
 
-		got := inspectUnlisted(newTestLogger(t), t.Context(), client,
+		got := inspectUnlisted(newTestLogger(t), t.Context(), client, updateParams.Params{},
 			[]container.ContainerID{first.ID(), listed.ID(), second.ID(), first.ID()},
 			[]*container.Container{listed})
 		assert.Equal(t, []*container.Container{first, second}, got)
@@ -1083,35 +1154,40 @@ func TestInspectUnlisted(t *testing.T) {
 
 			log, logs := logcapture.NewJSON(zerolog.DebugLevel)
 
-			got := inspectUnlisted(log, t.Context(), client, []container.ContainerID{"lost-id", kept.ID()}, nil)
+			got := inspectUnlisted(log, t.Context(), client, updateParams.Params{}, []container.ContainerID{"lost-id", kept.ID()}, nil)
 			assert.Equal(t, []*container.Container{kept}, got)
 			assert.Equal(t, tt.wantWarn, logcapture.Messages(t, logs.String(), "warn"))
 		})
 	}
 
-	t.Run("an ended session stops the inspections", func(t *testing.T) {
+	t.Run("inspects after the session ends", func(t *testing.T) {
 		t.Parallel()
 
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
-		// The strict mock fails on a second inspection.
+		first := skipTestContainer("first-id", "first", nil)
+		second := skipTestContainer("second-id", "second", nil)
+
 		client := mockUpdate.NewMockClient(t)
-		client.EXPECT().GetContainer(mock.Anything, container.ContainerID("first-id")).
-			Return(nil, fmt.Errorf("failed to inspect container: %w", context.Canceled)).Once()
 
-		log, logs := logcapture.NewJSON(zerolog.DebugLevel)
+		for _, c := range []*container.Container{first, second} {
+			client.EXPECT().GetContainer(mock.Anything, c.ID()).
+				RunAndReturn(func(ctx context.Context, _ container.ContainerID) (*container.Container, error) {
+					return c, ctx.Err()
+				}).Once()
+		}
 
-		got := inspectUnlisted(log, ctx, client, []container.ContainerID{"first-id", "second-id"}, nil)
-		assert.Empty(t, got)
-		assert.Empty(t, logcapture.Messages(t, logs.String(), "warn"))
+		got := inspectUnlisted(newTestLogger(t), ctx, client, updateParams.Params{},
+			[]container.ContainerID{first.ID(), second.ID()}, nil)
+		assert.Equal(t, []*container.Container{first, second}, got)
 	})
 
 	t.Run("inspects nothing without IDs", func(t *testing.T) {
 		t.Parallel()
 
 		// The strict mock fails on any call.
-		got := inspectUnlisted(newTestLogger(t), t.Context(), mockUpdate.NewMockClient(t), nil,
+		got := inspectUnlisted(newTestLogger(t), t.Context(), mockUpdate.NewMockClient(t), updateParams.Params{}, nil,
 			[]*container.Container{listed})
 		assert.Empty(t, got)
 	})

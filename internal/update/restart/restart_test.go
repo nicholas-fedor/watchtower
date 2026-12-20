@@ -985,6 +985,7 @@ func Test_stopContainersInReversedOrder(t *testing.T) {
 				failed, stopped := stopContainersInReversedOrder(log,
 					ctx,
 					containers,
+					nil,
 					client,
 					updateParams.Params{},
 				)
@@ -1070,6 +1071,7 @@ func Test_stopContainersInReversedOrder(t *testing.T) {
 			failed, stopped := stopContainersInReversedOrder(newTestLogger(t),
 				canceledCtx,
 				containers,
+				nil,
 				client,
 				updateParams.Params{},
 			)
@@ -1144,6 +1146,7 @@ func Test_stopContainersInReversedOrder(t *testing.T) {
 			_, _ = stopContainersInReversedOrder(log,
 				canceledCtx,
 				containers,
+				nil,
 				client,
 				updateParams.Params{},
 			)
@@ -1221,6 +1224,7 @@ func Test_stopContainersInReversedOrder(t *testing.T) {
 			failed, stopped := stopContainersInReversedOrder(log,
 				t.Context(),
 				containers,
+				nil,
 				client,
 				updateParams.Params{},
 			)
@@ -1280,6 +1284,7 @@ func Test_stopContainersInReversedOrder(t *testing.T) {
 			_, _ = stopContainersInReversedOrder(newTestLogger(t),
 				t.Context(),
 				containers,
+				nil,
 				client,
 				updateParams.Params{},
 			)
@@ -1349,6 +1354,7 @@ func TestRestartContainersInSortedOrderCancelRecovery(t *testing.T) {
 		failed := restartContainersInSortedOrder(newTestLogger(t),
 			ctx,
 			containers,
+			nil,
 			client,
 			updateParams.Params{Timeout: 0},
 			stepped,
@@ -1494,6 +1500,7 @@ func Test_performRollingRestart(t *testing.T) {
 				failed, err := performRollingRestart(log,
 					ctx,
 					containers,
+					nil,
 					client,
 					updateParams.Params{},
 					&cleanupImageInfos,
@@ -1588,6 +1595,7 @@ func Test_performRollingRestart(t *testing.T) {
 			failed, err := performRollingRestart(newTestLogger(t),
 				canceledCtx,
 				containers,
+				nil,
 				client,
 				updateParams.Params{},
 				&cleanupImageInfos,
@@ -1669,6 +1677,7 @@ func Test_performRollingRestart(t *testing.T) {
 			_, _ = performRollingRestart(log,
 				canceledCtx,
 				containers,
+				nil,
 				client,
 				updateParams.Params{},
 				&cleanupImageInfos,
@@ -1750,6 +1759,7 @@ func Test_performRollingRestart(t *testing.T) {
 			failed, err := performRollingRestart(log,
 				t.Context(),
 				containers,
+				nil,
 				client,
 				updateParams.Params{},
 				&cleanupImageInfos,
@@ -1814,6 +1824,7 @@ func Test_performRollingRestart(t *testing.T) {
 			_, _ = performRollingRestart(newTestLogger(t),
 				t.Context(),
 				containers,
+				nil,
 				client,
 				updateParams.Params{},
 				&cleanupImageInfos,
@@ -1865,6 +1876,7 @@ func Test_performRollingRestart(t *testing.T) {
 			failed, err := performRollingRestart(newTestLogger(t),
 				t.Context(),
 				[]*container.Container{watchtower},
+				nil,
 				client,
 				updateParams.Params{RollingRestart: true},
 				&cleanupImageInfos,
@@ -1917,6 +1929,7 @@ func Test_performRollingRestart(t *testing.T) {
 			failed, err := performRollingRestart(log,
 				t.Context(),
 				[]*container.Container{watchtower},
+				nil,
 				client,
 				updateParams.Params{RollingRestart: true, EphemeralSelfUpdate: true},
 				&cleanupImageInfos,
@@ -1975,6 +1988,7 @@ func Test_performRollingRestart(t *testing.T) {
 			failed, err := performRollingRestart(newTestLogger(t),
 				canceledCtx,
 				containers,
+				nil,
 				client,
 				updateParams.Params{},
 				&cleanupImageInfos,
@@ -2036,6 +2050,7 @@ func Test_performRollingRestart(t *testing.T) {
 			failed, err := performRollingRestart(newTestLogger(t),
 				deadlineCtx,
 				containers,
+				nil,
 				client,
 				updateParams.Params{},
 				&cleanupImageInfos,
@@ -2113,7 +2128,7 @@ func TestRun(t *testing.T) {
 
 			var cleanupImageInfos []cleanup.RemovedImageInfo
 
-			err := Run(log, ctx, []*container.Container{c}, client, config, &cleanupImageInfos, &progress)
+			err := Run(log, ctx, []*container.Container{c}, nil, client, config, &cleanupImageInfos, &progress)
 			if tt.wantErr {
 				require.ErrorIs(t, err, context.Canceled)
 			} else {
@@ -2564,6 +2579,21 @@ func rebound(name, provider string, updates ...containerfixture.Update) *contain
 	return c
 }
 
+// TestPrepareStop_boundsSnapshot verifies that the copy-file snapshot has a
+// deadline of its own when the container's preparation runs on a context
+// without one, as a repair's does after the update is canceled.
+func TestPrepareStop_boundsSnapshot(t *testing.T) {
+	t.Parallel()
+
+	c := modelfixture.Container(containerfixture.WithName("/app"), containerfixture.WithID("app-id"))
+
+	client := mockRestart.NewMockClient(t)
+	client.EXPECT().SnapshotCopyFiles(boundedLiveContext, c).Return(nil).Once()
+
+	err := prepareStop(newTestLogger(t), context.WithoutCancel(t.Context()), c, client, updateParams.Params{})
+	require.NoError(t, err)
+}
+
 // TestStopStaleContainer_rebinding verifies that a rebound container stops
 // and steps aside without its pre-update command, because Watchtower does not
 // update it. Its replacement waits for the container it joins. The strict mock
@@ -2773,6 +2803,109 @@ func Test_replacementStarts(t *testing.T) {
 			c.SetLinkedToRestarting(tt.forAnother)
 
 			assert.Equal(t, tt.want, replacementStarts(c, tt.params))
+		})
+	}
+}
+
+// TestRun_finishesRepairsAfterCancel verifies that a canceled update still
+// replaces a container that joins the network namespace of a container the
+// session replaced before the restart phase, such as through a Compose apply,
+// and skips the others. The container would otherwise keep using the removed
+// instance. It covers rolling restarts, which also wait for the replacement's
+// health and report the cancellation only when they skip a container, and
+// restarts in batches.
+func TestRun_finishesRepairsAfterCancel(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		rolling bool
+		others  int
+	}{
+		{rolling: true, others: 2},
+		{rolling: true, others: 0},
+		{rolling: false, others: 2},
+	} {
+		t.Run(fmt.Sprintf("rolling restart %t with %d others", tc.rolling, tc.others), func(t *testing.T) {
+			t.Parallel()
+
+			vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"))
+			repair := modelfixture.Container(
+				containerfixture.WithName("/torrent"),
+				containerfixture.WithID("torrent-id"),
+				containerfixture.WithNetworkMode("container:vpn"),
+				containerfixture.WithContainerState(dockerContainer.State{Running: true}),
+				containerfixture.WithHealthcheck(dockerContainer.HealthConfig{Test: []string{"CMD", "true"}}),
+			)
+
+			containers := make([]*container.Container, 0, tc.others+1)
+
+			for i := range tc.others {
+				containers = append(containers, mockUpdate.CreateMockContainerWithConfig(
+					fmt.Sprintf("container-%d", i),
+					fmt.Sprintf("/container-%d", i),
+					fmt.Sprintf("image-%d:latest", i),
+					true,
+					false,
+					time.Now(),
+					&dockerContainer.Config{Labels: map[string]string{}, ExposedPorts: dockerNetwork.PortSet{}},
+				))
+			}
+
+			containers = slices.Insert(containers, min(1, tc.others), repair)
+
+			for _, c := range containers {
+				c.SetStale(true)
+			}
+
+			client := mockUpdate.CreateFakeClient(
+				&mockUpdate.TestData{Containers: containers, Staleness: map[string]bool{}},
+				false,
+				false,
+			)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			var cleanupImageInfos []cleanup.RemovedImageInfo
+
+			progress := state.Progress{}
+
+			for _, c := range containers {
+				progress.AddScanned(newTestLogger(t), c, "sha256:new", updateParams.Params{})
+			}
+
+			log, logBuf := logcapture.NewJSON(zerolog.DebugLevel)
+
+			err := Run(log, ctx, containers, []*container.Container{vpn},
+				client, updateParams.Params{RollingRestart: tc.rolling}, &cleanupImageInfos, &progress)
+
+			if tc.rolling && tc.others > 0 {
+				require.ErrorIs(t, err, context.Canceled)
+			} else {
+				require.NoError(t, err)
+			}
+
+			if tc.rolling {
+				assert.Equal(t, int32(1), client.TestData.WaitForContainerHealthyCount.Load(), "the repair's health is awaited")
+				assert.NotContains(t, logBuf.String(), "Failed to wait for container to become healthy")
+			}
+
+			assert.Equal(t, int32(1), client.TestData.StopContainerCount.Load(), "only the repair stops")
+			assert.Equal(t, int32(1), client.TestData.CreateContainerCount.Load(), "only the repair is recreated")
+
+			for _, c := range containers {
+				status := progress.StatusOf(c.ID())
+				require.NotNil(t, status, c.Name())
+
+				if c == repair {
+					assert.NotEmpty(t, status.NewContainerID(), "the repair has a replacement")
+
+					continue
+				}
+
+				assert.Empty(t, status.NewContainerID(), c.Name())
+				assert.Contains(t, status.Error(), "skipped", c.Name())
+			}
 		})
 	}
 }
