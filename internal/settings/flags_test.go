@@ -639,19 +639,19 @@ func TestFlagsArePresentInDocumentation(t *testing.T) {
 	flags := cmd.PersistentFlags()
 
 	docFiles := []string{
-		"../../docs/configuration/container-selection/index.md",
-		"../../docs/configuration/docker-connection/index.md",
-		"../../docs/configuration/http-api/index.md",
-		"../../docs/configuration/image-cooldown/index.md",
-		"../../docs/configuration/image-signatures/index.md",
-		"../../docs/configuration/introduction/index.md",
-		"../../docs/configuration/lifecycle-hooks/index.md",
-		"../../docs/configuration/logging-and-output/index.md",
-		"../../docs/configuration/notifications/index.md",
-		"../../docs/configuration/registry-and-authentication/index.md",
-		"../../docs/configuration/scheduling/index.md",
-		"../../docs/configuration/update-behavior/index.md",
-		"../../docs/configuration/git-monitoring/index.md",
+		"../../docs/content/configuration/container-selection/index.md",
+		"../../docs/content/configuration/docker-connection/index.md",
+		"../../docs/content/configuration/http-api/index.md",
+		"../../docs/content/configuration/image-cooldown/index.md",
+		"../../docs/content/configuration/image-signatures/index.md",
+		"../../docs/content/configuration/introduction/index.md",
+		"../../docs/content/configuration/lifecycle-hooks/index.md",
+		"../../docs/content/configuration/logging-and-output/index.md",
+		"../../docs/content/configuration/notifications/index.md",
+		"../../docs/content/configuration/registry-and-authentication/index.md",
+		"../../docs/content/configuration/scheduling/index.md",
+		"../../docs/content/configuration/update-behavior/index.md",
+		"../../docs/content/configuration/git-monitoring/index.md",
 	}
 	allDocs := ""
 

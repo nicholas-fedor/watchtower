@@ -1,0 +1,106 @@
+{{- /* Force Watchtower dark theme; ignore stored light/system preference. */ -}}
+<script>
+  (function () {
+    try {
+      localStorage.removeItem("color-theme");
+    } catch (e) {}
+    document.documentElement.classList.remove("light");
+    document.documentElement.classList.add("dark");
+  })();
+</script>
+{{- /* Mermaid 12 measures HTML labels from foreignObject bounds, which Chrome reports as ~1200px and blows the layout apart. SVG text labels measure correctly. The neo look also paints a light drop shadow and a viewBox that clips the outer nodes. Registered before Hextra's mermaid init. */ -}}
+<script>
+  document.addEventListener("DOMContentLoaded", () => {
+    if (!window.mermaid || mermaid.__wtMermaidPatched) return;
+
+    const fitDiagrams = () => {
+      document.querySelectorAll("pre.mermaid svg").forEach((svg) => {
+        const box = svg.getBBox();
+        if (!box.width || !box.height) return;
+        const pad = 20;
+        const next = `${box.x - pad} ${box.y - pad} ${box.width + pad * 2} ${box.height + pad * 2}`;
+        if (svg.getAttribute("viewBox") === next) return;
+        svg.setAttribute("viewBox", next);
+        const px = Math.ceil(box.width + pad * 2);
+        svg.style.width = `${px}px`;
+        svg.style.maxWidth = "100%";
+        svg.style.height = "auto";
+      });
+    };
+
+    const initialize = mermaid.initialize.bind(mermaid);
+    mermaid.initialize = (config) => {
+      const result = initialize({
+        ...config,
+        htmlLabels: false,
+        look: "classic",
+      });
+      Promise.resolve(result).then(() => {
+        fitDiagrams();
+        requestAnimationFrame(fitDiagrams);
+      });
+      return result;
+    };
+
+    new MutationObserver(fitDiagrams).observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["viewBox"],
+    });
+
+    mermaid.__wtMermaidPatched = true;
+  });
+</script>
+<style>
+  html {
+    color-scheme: dark;
+    background-color: hsl(199deg 15% 21%);
+  }
+</style>
+{{- /* Extend Hextra page context menu with "Copy page link". */ -}}
+<script>
+  document.addEventListener("DOMContentLoaded", () => {
+    const closeDropdown = (container) => {
+      if (!container) return;
+      const toggle = container.querySelector(".hextra-page-context-menu-toggle");
+      const menu = container.querySelector(".hextra-page-context-menu-dropdown");
+      if (!toggle || !menu) return;
+      const chevron = toggle.querySelector("[data-chevron]");
+      toggle.dataset.state = "closed";
+      toggle.setAttribute("aria-expanded", "false");
+      menu.classList.add("hx:hidden");
+      if (chevron) chevron.style.transform = "";
+    };
+
+    document
+      .querySelectorAll(
+        '.hextra-page-context-menu-dropdown button[data-action="copy-link"]',
+      )
+      .forEach((btn) => {
+        // Read before any click, so a click during the feedback restores the label, not the feedback.
+        const label = btn.querySelector(".hextra-copy-link-label");
+        const original = label ? label.textContent : "";
+
+        btn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const container = btn.closest(".hextra-page-context-menu");
+          const url = btn.dataset.url || window.location.href;
+
+          try {
+            await navigator.clipboard.writeText(url);
+            if (label) {
+              label.textContent = {{ i18n "copiedPageLink" | jsonify }};
+              setTimeout(() => {
+                label.textContent = original;
+              }, 1200);
+            }
+          } catch (err) {
+            console.error("Failed to copy page link:", err);
+          }
+
+          closeDropdown(container);
+        });
+      });
+  });
+</script>

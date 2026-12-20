@@ -6,8 +6,7 @@ vars:
   BINARY_NAME: watchtower
   GOLANGCI_CONFIG: "{{.ROOT_DIR}}/build/golangci-lint/golangci-lint.yaml"
   MOCKERY_CONFIG: build/mockery/mockery.yaml
-  MKDOCS_CONFIG: build/mkdocs/mkdocs.yaml
-  DOCS_VENV: watchtower-docs
+  DOCS_DIR: docs
   TPLPREV_DIR: tools/tplprev
 
 tasks:
@@ -175,33 +174,37 @@ tasks:
 
   # Documentation
 
-  docs:
-    desc: Set up, build the template preview assets, and serve the documentation site locally
-    cmds:
-      - task: docs:setup
-      - task: docs:gen
-      - task: docs:serve
-
-  docs:setup:
-    desc: Create the MkDocs virtual environment and install dependencies
-    cmds:
-      - python3 -m venv {{.DOCS_VENV}}
-      - "{{.DOCS_VENV}}/bin/pip install -r build/mkdocs/docs-requirements.txt"
-
   docs:gen:
     desc: Build the template preview WASM assets for the docs
     cmds:
-      - bash ./scripts/build-tplprev.sh
+      - bash .github/actions/build-tplprev/build.sh --module {{.TPLPREV_DIR}} --output {{.DOCS_DIR}}/static
 
   docs:build:
-    desc: Build the MkDocs site
+    desc: Build the documentation site without versions into docs/public
     cmds:
-      - "{{.DOCS_VENV}}/bin/mkdocs build --config-file {{.MKDOCS_CONFIG}}"
+      - task: docs:gen
+      - hugo --source {{.DOCS_DIR}} --gc --minify
 
   docs:serve:
-    desc: Serve the MkDocs site locally with live reload
+    desc: Build the template preview assets and serve the documentation site locally (http://localhost:1313/)
+    aliases: [docs]
     cmds:
-      - "{{.DOCS_VENV}}/bin/mkdocs serve --config-file {{.MKDOCS_CONFIG}} --livereload"
+      - task: docs:gen
+      - hugo server --source {{.DOCS_DIR}} --disableFastRender
+
+  docs:preview:build:
+    desc: Assemble a local preview of the published site, with this checkout as nightly, into docs/public
+    cmds:
+      - task: docs:gen
+      - bash ./scripts/build-docs-preview.sh
+
+  docs:preview:serve:
+    desc: Serve the assembled preview (http://localhost:1314/)
+    cmds:
+      - python3 -m http.server 1314 --directory {{.DOCS_DIR}}/public
+    preconditions:
+      - sh: test -f {{.DOCS_DIR}}/public/versions.json
+        msg: Run task docs:preview:build first
 
   # Release and Docker
 

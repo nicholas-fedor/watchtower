@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Page Not Found | Watchtower Documentation</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="/bimi.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/site.css">
+</head>
+<body>
+  <main>
+    <img class="logo" src="/bimi.svg" alt="Watchtower logo">
+    <p class="code">404</p>
+    <h1>Page not found</h1>
+    <p id="message">This page isn't part of the Watchtower documentation. It may have moved or been renamed.</p>
+    <p class="actions">
+      <a id="version-home" class="button" href="/latest/" hidden></a>
+      <a id="latest-home" class="button" href="/latest/">Go to the latest documentation</a>
+    </p>
+  </main>
+  <script>
+    // This page answers every missing path on the site, including paths
+    // inside a version. A path inside a version keeps the visitor in that
+    // version. Any other path, such as an unversioned URL of the older docs,
+    // goes to the same page in the latest version when that page exists.
+    (function () {
+      var message = document.getElementById("message");
+      var notFound = message.textContent;
+      var segment = location.pathname.split("/")[1];
+
+      // The latest alias has the latest documentation button already. Any
+      // other version gets its own button ahead of it.
+      function showVersion(title) {
+        var home = document.getElementById("version-home");
+        message.textContent = "This page isn't in the " + title + " documentation. It may have moved or been renamed.";
+        if (segment === "latest") {
+          return;
+        }
+        home.href = "/" + segment + "/";
+        home.textContent = "Go to the " + title + " documentation";
+        home.hidden = false;
+        document.getElementById("latest-home").classList.add("secondary");
+      }
+
+      function findInLatest() {
+        var target = "/latest" + location.pathname;
+        message.textContent = "Looking for this page in the latest documentation…";
+        return fetch(target, { method: "HEAD" }).then(function (response) {
+          if (!response.ok) {
+            throw new Error("not in latest");
+          }
+          location.replace(target + location.search + location.hash);
+        });
+      }
+
+      fetch("/versions.json")
+        .then(function (response) {
+          return response.json();
+        })
+        .then(function (versions) {
+          var version = versions.find(function (entry) {
+            return entry.version === segment || (entry.aliases || []).indexOf(segment) !== -1;
+          });
+          if (version) {
+            showVersion(segment === "latest" ? "latest" : version.title);
+            return;
+          }
+          return findInLatest();
+        })
+        .catch(function () {
+          message.textContent = notFound;
+        });
+    })();
+  </script>
+</body>
+</html>

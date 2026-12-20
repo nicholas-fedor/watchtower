@@ -54,7 +54,4 @@ jobs:
     if: ${{ !inputs.DRY_RUN && github.ref_type == 'tag' }}
     permissions:
       contents: write
-      actions: read
     uses: ./.github/workflows/publish-docs.yaml
-    with:
-      version: ${{ github.ref_name }}

@@ -1,8 +1,8 @@
 // Package metadata holds compile-time build information for tplprev.
 package metadata
 
-// These values are populated via ldflags from scripts/build-tplprev.sh
-// and scripts/build-tplprev.ps1:
+// These values are set through ldflags when the module is built for the
+// docs site:
 //
 //	-X github.com/nicholas-fedor/tplprev/internal/metadata.Version=<version>
 //	-X github.com/nicholas-fedor/tplprev/internal/metadata.Commit=<commit>

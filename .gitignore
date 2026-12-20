@@ -53,11 +53,10 @@ dist/
 bin/
 
 # Generated documentation assets
-docs/assets/wasm_exec.js
-docs/assets/*.wasm
-/site
-/site/
-docs/build/
+docs/static/wasm_exec.js
+docs/static/tplprev.wasm
+docs/resources/
+.hugo_build.lock
 docs/public/
 
 # Visual Studio Code-specific ignores
@@ -175,27 +174,6 @@ build/vale/styles/*
 build/vale/styles/config/*
 !build/vale/styles/config/vocabularies/
 !build/vale/styles/config/vocabularies/Watchtower/
-
-# Python/mkdocs-specific ignores
-watchtower-docs/
-*.pyc
-*.pyo
-*.pyd
-__pycache__/
-*.egg-info/
-.pytest_cache/
-.venv/
-env/
-venv/
-pip-wheel-metadata/
-*.whl
-site/
-mkdocs-gen-files/
-.nojekyll
-404.html
-sitemap.xml
-sitemap.xml.gz
-search/search_index.json
 
 # CI/CD artifacts
 .github/cache/

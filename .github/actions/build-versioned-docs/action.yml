@@ -1,0 +1,53 @@
+---
+name: Build Versioned Docs
+description: >-
+  Builds a Hugo site as one version of a multi-version docs site kept on a
+  branch. The build lands in a worktree of that branch and is not committed.
+
+# The site branch uses mike's layout. Each version has its own directory, and
+# a versions.json beside them lists {version, title, aliases} entries. A
+# release, such as v1.24.0, also becomes latest when no newer release is
+# listed. It is then built a second time into latest/.
+#
+# The caller checks out the repository with fetch-depth: 0 and installs Hugo
+# first. The site reads its version from HUGO_PARAMS_VERSIONING_VERSION.
+#
+# With root set, the files of that directory become the site's only files
+# outside versions.json and the version directories, such as a landing page
+# and a 404 page. A 404.html among them replaces the 404.html of every version.
+
+inputs:
+  version:
+    description: Directory and versions.json entry to build, such as nightly or v1.24.0.
+    required: true
+  base-url:
+    description: URL the site branch is served from, such as https://example.org.
+    required: true
+  branch:
+    description: Branch that holds the published site.
+    default: cf-pages
+  root:
+    description: Directory, relative to source, whose files make up the site's root. Optional.
+    default: ""
+  source:
+    description: Directory of the checkout that holds the Hugo site.
+    default: .
+
+outputs:
+  path:
+    description: Worktree of the site branch that holds the build.
+    value: ${{ steps.build.outputs.path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Build Version
+      id: build
+      shell: bash
+      working-directory: ${{ inputs.source }}
+      env:
+        VERSION: ${{ inputs.version }}
+        BASE_URL: ${{ inputs.base-url }}
+        BRANCH: ${{ inputs.branch }}
+        ROOT: ${{ inputs.root }}
+      run: 'bash "$GITHUB_ACTION_PATH/build.sh" --version "$VERSION" --base-url "$BASE_URL" --branch "$BRANCH" ${ROOT:+--root "$ROOT"}'
