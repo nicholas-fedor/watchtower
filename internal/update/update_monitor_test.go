@@ -277,3 +277,48 @@ func TestUpdate_GitWatchedNoPullIsNotRebuilt(t *testing.T) {
 		})
 	}
 }
+
+// TestUpdate_GitWatchedRequiringSignatureIsNotRebuilt verifies that a
+// Git-watched container that requires a rule of the image signature policy,
+// by its label or by the option, is skipped. An image built from Git has no
+// registry signature, so no rule can cover it. The client mock expects only
+// the listing, so a stop, build or recreate fails the test.
+func TestUpdate_GitWatchedRequiringSignatureIsNotRebuilt(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		labels map[string]string
+		policy updateConfig.Policy
+	}{
+		{
+			name:   "require-image-signature label",
+			labels: map[string]string{labels.RequireImageSignature: "true"},
+		},
+		{
+			name:   "require-image-signature configuration option",
+			policy: updateConfig.Policy{RequireImageSignature: true},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			app, gitClient, _ := gitWatchedTestContainer(t, tt.labels)
+
+			client := newMockClient(t)
+			client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{app}, nil).Once()
+
+			report, _, err := update(newTestLogger(t), t.Context(), client,
+				updateParams.Params{Git: gitConfig.Defaults{Enable: true}, Policy: tt.policy},
+				ratelimit.New(), gitClient)
+			require.NoError(t, err)
+
+			assert.Equal(t, map[string]string{app.Name(): errGitImageUnsigned.Error()}, reportErrors(report.Skipped()))
+			assert.Empty(t, report.Stale())
+			assert.Empty(t, report.Updated())
+			assert.False(t, app.IsStale())
+		})
+	}
+}

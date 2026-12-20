@@ -1066,7 +1066,7 @@ func TestFetchManifestForAge_OversizedManifest(t *testing.T) {
 		map[string]any{"test": "oversized_manifest"},
 	)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, errManifestTooLarge)
+	assert.ErrorIs(t, err, errResponseTooLarge)
 }
 
 // TestFetchManifestForAge_retryOnOriginalScheme verifies that after a 404
@@ -1360,4 +1360,133 @@ func TestFetchManifestForAge_IndexWithoutMediaType_ContentTypeFallback(t *testin
 	)
 	require.NoError(t, err)
 	assert.Equal(t, configDigest, got)
+}
+
+// recordingClient is a registry client that records the request it receives
+// and answers it with an empty 200 response.
+type recordingClient struct {
+	// received is the last request.
+	received *http.Request
+}
+
+// Do records the request.
+func (c *recordingClient) Do(req *http.Request) (*http.Response, error) {
+	c.received = req
+
+	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+}
+
+// Test_followRedirect verifies which headers the request to the target of a
+// redirect gets. The token goes only to the redirecting request's origin,
+// which a default port or another letter case does not change.
+func Test_followRedirect(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		location  string
+		wantURL   string
+		wantToken bool
+	}{
+		"another host": {
+			location: "https://storage.example.com/blob",
+			wantURL:  "https://storage.example.com/blob",
+		},
+		"another scheme": {
+			location: "http://registry.example.com/blob",
+			wantURL:  "http://registry.example.com/blob",
+		},
+		"another port": {
+			location: "https://registry.example.com:8443/blob",
+			wantURL:  "https://registry.example.com:8443/blob",
+		},
+		"relative path": {
+			location:  "/storage/blob",
+			wantURL:   "https://registry.example.com/storage/blob",
+			wantToken: true,
+		},
+		"default port and another case": {
+			location:  "https://Registry.Example.com:443/blob",
+			wantURL:   "https://Registry.Example.com:443/blob",
+			wantToken: true,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			source, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+				"https://registry.example.com/v2/app/blobs/sha256:abc", nil)
+			require.NoError(t, err)
+
+			source.Header.Set("Authorization", "Bearer token")
+			source.Header.Set("Accept", "application/json")
+
+			redirect := &http.Response{
+				StatusCode: http.StatusTemporaryRedirect,
+				Header:     http.Header{"Location": {test.location}},
+				Body:       http.NoBody,
+				Request:    source,
+			}
+
+			client := &recordingClient{}
+
+			resp, err := followRedirect(newTestLogger(t), t.Context(), client, ratelimit.New(), redirect, "")
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			assert.Equal(t, test.wantURL, client.received.URL.String())
+			assert.Equal(t, "application/json", client.received.Header.Get("Accept"))
+			assert.Equal(t, test.wantToken, client.received.Header.Get("Authorization") != "")
+		})
+	}
+
+	t.Run("not a redirect", func(t *testing.T) {
+		t.Parallel()
+
+		client := &recordingClient{}
+		original := &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}
+
+		resp, err := followRedirect(newTestLogger(t), t.Context(), client, ratelimit.New(), original, "")
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		assert.Same(t, original, resp)
+		assert.Nil(t, client.received)
+	})
+
+	t.Run("no location", func(t *testing.T) {
+		t.Parallel()
+
+		redirect := &http.Response{StatusCode: http.StatusFound, Header: http.Header{}, Body: http.NoBody}
+
+		_, err := followRedirect(newTestLogger(t), t.Context(), &recordingClient{}, ratelimit.New(), redirect, "") //nolint:bodyclose // A failed redirect returns no response.
+		require.ErrorIs(t, err, errRedirectWithoutLocation)
+	})
+}
+
+// Test_followRedirect_invalidLocation verifies that a redirect whose Location
+// is no URL is refused without another request.
+func Test_followRedirect_invalidLocation(t *testing.T) {
+	t.Parallel()
+
+	source, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+		"https://registry.example.com/v2/app/blobs/sha256:abc", nil)
+	require.NoError(t, err)
+
+	redirect := &http.Response{
+		StatusCode: http.StatusTemporaryRedirect,
+		Header:     http.Header{"Location": {"%zz"}},
+		Body:       http.NoBody,
+		Request:    source,
+	}
+
+	client := &recordingClient{}
+
+	resp, err := followRedirect(newTestLogger(t), t.Context(), client, ratelimit.New(), redirect, "")
+	if resp != nil {
+		require.NoError(t, resp.Body.Close())
+	}
+
+	require.ErrorIs(t, err, errRedirectWithoutLocation)
+	assert.Nil(t, client.received)
 }

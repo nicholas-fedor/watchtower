@@ -162,6 +162,10 @@ var Templates = map[string]string{
     Could not remove ephemeral orchestrator {{with (index $e.Data "orchestrator_id")}}{{.}}{{else}}unknown{{end}} after it failed to start{{with (index $e.Data "error")}}: {{.}}{{end}}
 {{- else if eq $msg "Could not check container for updates" -}}
     Could not check {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}} for updates{{with (index $e.Data "error")}}: {{.}}{{end}}
+{{- else if eq $msg "Image is not verified by the signature policy - not eligible for update" -}}
+    {{with (index $e.Data "image")}}{{.}}{{else}}The image{{end}} for {{with (index $e.Data "container")}}{{.}}{{else}}a container{{end}} is not verified by the signature policy - not eligible for update{{with (index $e.Data "error")}}: {{.}}{{end}}
+{{- else if eq $msg "Image fails a signature policy rule in warn mode" -}}
+    {{with (index $e.Data "image")}}{{.}}{{else}}The image{{end}} for {{with (index $e.Data "container")}}{{.}}{{else}}a container{{end}} fails a signature policy rule in warn mode{{with (index $e.Data "error")}}: {{.}}{{end}}
 {{- else if eq $msg "Could not pull image" -}}
     {{with (index $e.Data "engine")}}{{.}}{{else}}The container engine{{end}} could not pull {{with (index $e.Data "image")}}{{.}}{{else}}the image{{end}} for {{with (index $e.Data "container")}}{{.}}{{else}}a container{{end}}{{with (index $e.Data "error")}}: {{.}}{{end}}
 {{- else if or (eq $msg "Could not identify Watchtower's own container. Self-updates are disabled and old instances will not be removed") (eq $msg "Could not inspect Watchtower's own container. Self-updates are disabled") (eq $msg "Could not inspect Watchtower's own container to read its scope label. Exiting rather than running without a scope") (eq $msg "Could not disable Watchtower's restart policy. The runtime may start it again") (eq $msg "Failed to build run configuration") (eq $msg "Rolling restart compatibility validation failed") (eq $msg "API setup failed") (eq $msg "Could not schedule updates") (eq $msg "Update panicked") (eq $msg "Update execution failed") -}}

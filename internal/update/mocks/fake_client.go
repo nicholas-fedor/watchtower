@@ -546,6 +546,21 @@ func (client FakeClient) IsContainerStale(
 	return stale, "", "", nil
 }
 
+// VerifyUpdateImage accepts the image a container is about to be recreated
+// from.
+//
+// Returns:
+//   - error: Always nil.
+func (client FakeClient) VerifyUpdateImage(
+	context.Context,
+	*container.Container,
+	updateConfig.Policy,
+	container.ImageID,
+	*auth.Session,
+) error {
+	return nil
+}
+
 // CheckContainerUpdate reports update availability using the same staleness map as IsContainerStale.
 func (client FakeClient) CheckContainerUpdate(
 	ctx context.Context,

@@ -7,7 +7,7 @@ The `v1/check` endpoint enables checking monitored containers for available imag
 Containers on the registry path are checked by querying the registry for the latest digest (HTTP HEAD with GET fallback).
 Containers associated for [Git monitoring](../../../advanced-features/git-monitoring/index.md) use the same watch split as scheduled updates. Watchtower reports whether the hosted Git ref is stale. It does not clone or build.
 
-It does **not** download image layers and does **not** check against the configured [image cooldown](../../../advanced-features/image-cooldown/index.md), as the cooldown functionality remains an apply-time gate for scheduled updates and `/v1/update`.
+It reads digests without downloading image layers and skips the configured [image cooldown](../../../advanced-features/image-cooldown/index.md) and the [image signature policy](../../../advanced-features/image-signatures/index.md). Scheduled updates and `/v1/update` apply both when they update a container.
 
 When [no-pull](../../../configuration/update-behavior/index.md#disable_image_pulling) is enabled globally or via the container label, a registry-path container is checked against the local image cache only. The registry is not contacted.
 A local build is also checked against the local image cache only. The [no-pull](../../../configuration/update-behavior/index.md#disable_image_pulling) section describes how Watchtower recognizes one.

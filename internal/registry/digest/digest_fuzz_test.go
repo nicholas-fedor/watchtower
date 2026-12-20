@@ -98,7 +98,7 @@ func FuzzExtractGetDigest(f *testing.F) {
 
 		if err != nil {
 			assert.True(t,
-				errors.Is(err, errInvalidRegistryResponse) || errors.Is(err, errManifestTooLarge),
+				errors.Is(err, errInvalidRegistryResponse) || errors.Is(err, errResponseTooLarge),
 				"unexpected error: %v", err)
 			assert.Empty(t, got)
 

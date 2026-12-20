@@ -27,6 +27,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/copyfile"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	containerImage "github.com/nicholas-fedor/watchtower/internal/container/image"
+	"github.com/nicholas-fedor/watchtower/internal/container/image/trust"
 	"github.com/nicholas-fedor/watchtower/internal/container/network"
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
 	"github.com/nicholas-fedor/watchtower/internal/container/recreate"
@@ -139,6 +140,9 @@ type ClientOptions struct {
 	// Fs is the filesystem rooted at "/" that holds the container runtime
 	// marker files. The host filesystem is used when it is nil.
 	Fs fs.FS
+	// SignaturePolicy is the image signature policy that a staleness check
+	// verifies a new image against, or nil without one.
+	SignaturePolicy *trust.Policy
 	// CPUCopyMode is the cpu-copy-mode configuration option.
 	CPUCopyMode string
 	// WarnOnHeadFailed is the warn-on-head-failure configuration option.
@@ -1362,7 +1366,7 @@ func (c *Client) IsContainerStale(
 	session *auth.Session,
 ) (bool, container.ImageID, string, error) {
 	// Use image client to perform staleness check.
-	imgClient := containerImage.NewClient(c.api, c.logger(), session)
+	imgClient := containerImage.NewClient(c.api, c.logger(), session, c.SignaturePolicy)
 
 	stale, newestImage, latestDigest, err := imgClient.IsContainerStale(
 		ctx,
@@ -1394,6 +1398,31 @@ func (c *Client) IsContainerStale(
 	return stale, newestImage, latestDigest, nil
 }
 
+// VerifyUpdateImage checks the image a container is about to be recreated
+// from against the image signature policy.
+//
+// Parameters:
+//   - ctx: Context for the image inspect and the registry reads.
+//   - target: Container that is about to be updated.
+//   - policy: Update policy for the require-image-signature setting.
+//   - checked: ID of the image the container's staleness check accepted.
+//   - session: The registry session the check's requests share.
+//
+// Returns:
+//   - error: A [containerImage.SignatureError] when the container's tag
+//     points to another image that the policy does not accept.
+func (c *Client) VerifyUpdateImage(
+	ctx context.Context,
+	target *container.Container,
+	policy updateConfig.Policy,
+	checked container.ImageID,
+	session *auth.Session,
+) error {
+	imgClient := containerImage.NewClient(c.api, c.logger(), session, c.SignaturePolicy)
+
+	return imgClient.VerifyUpdateImage(ctx, target, policy, checked) //nolint:wrapcheck // The image client's error already names its failure.
+}
+
 // CheckContainerUpdate reports whether a newer image is available without pulling.
 //
 // Parameters:
@@ -1413,7 +1442,7 @@ func (c *Client) CheckContainerUpdate(
 	policy updateConfig.Policy,
 	session *auth.Session,
 ) (bool, container.ImageID, string, error) {
-	imgClient := containerImage.NewClient(c.api, c.logger(), session)
+	imgClient := containerImage.NewClient(c.api, c.logger(), session, nil)
 
 	available, newestImage, latestDigest, err := imgClient.CheckContainerUpdate(
 		ctx,
@@ -1450,7 +1479,7 @@ func (c *Client) CheckContainerUpdate(
 // Returns:
 //   - oci.Annotations: Annotations from the image config labels, or empty.
 func (c *Client) GetImageAnnotations(ctx context.Context, imageRef string) oci.Annotations {
-	imgClient := containerImage.NewClient(c.api, c.logger(), nil)
+	imgClient := containerImage.NewClient(c.api, c.logger(), nil, nil)
 
 	return imgClient.GetImageAnnotations(ctx, imageRef)
 }
@@ -1469,7 +1498,7 @@ func (c *Client) RemoveImageByID(
 	imageName string,
 ) error {
 	// Use image client to remove the image.
-	imgClient := containerImage.NewClient(c.api, c.logger(), nil)
+	imgClient := containerImage.NewClient(c.api, c.logger(), nil, nil)
 
 	err := imgClient.RemoveImageByID(ctx, imageID, imageName)
 	if err != nil {

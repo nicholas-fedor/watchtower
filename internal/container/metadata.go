@@ -494,6 +494,21 @@ func (c *Container) IsNoPull(policy updateConfig.Policy) bool {
 	return c.getContainerOrGlobalBool(policy.NoPull, labels.NoPull, policy.LabelPrecedence)
 }
 
+// RequiresImageSignature reports whether an update of the container needs an
+// image that a rule of the image signature policy covers.
+//
+// The label and the require-image-signature option combine by label
+// precedence.
+//
+// Parameters:
+//   - policy: Update policy.
+//
+// Returns:
+//   - bool: True when an image without a rule is refused.
+func (c *Container) RequiresImageSignature(policy updateConfig.Policy) bool {
+	return c.getContainerOrGlobalBool(policy.RequireImageSignature, labels.RequireImageSignature, policy.LabelPrecedence)
+}
+
 // AllowsUpdateOnStart reports whether Watchtower may update the container
 // when it first starts.
 //

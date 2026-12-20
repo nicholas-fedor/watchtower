@@ -156,11 +156,25 @@ var (
 	errFailedParseImageName = errors.New("failed to parse image name")
 	// errFailedCreateRequest indicates a failure to construct an HTTP request for digest retrieval.
 	errFailedCreateRequest = errors.New("failed to create request")
-	// errManifestTooLarge indicates a manifest response body exceeded the size limit.
-	errManifestTooLarge = errors.New("manifest response exceeds size limit")
+	// errResponseTooLarge indicates a response body over the read's size limit.
+	errResponseTooLarge = errors.New("registry response exceeds size limit")
 	// errUnresolvedManifestRetry indicates the retried manifest request was sent to yet another host.
 	errUnresolvedManifestRetry = errors.New("manifest request still needs another host after retrying")
 )
+
+// manifestAccept is the Accept header of a manifest request.
+//
+// It lists every manifest type a tag can point to. A registry that does not
+// see a multi-platform image's list type accepted can respond with one
+// platform's manifest, whose digest does not match the list digest a pull
+// records in RepoDigests.
+var manifestAccept = strings.Join([]string{
+	"application/vnd.docker.distribution.manifest.v1+json",
+	"application/vnd.docker.distribution.manifest.v2+json",
+	"application/vnd.docker.distribution.manifest.list.v2+json",
+	"application/vnd.oci.image.manifest.v1+json",
+	"application/vnd.oci.image.index.v1+json",
+}, ", ")
 
 // localOnlyImageCache records image name+ID pairs confirmed as local-only after
 // the registry refused the repository. Subsequent checks skip remote probes,
@@ -193,27 +207,28 @@ func isCachedLocalOnlyImage(c *container.Container) bool {
 	return ok
 }
 
-// readManifestBody reads a manifest response body of at most 1 MiB.
+// readBody reads a response body up to a size limit.
 //
 // Parameters:
 //   - body: The response body.
+//   - limit: Largest accepted body size in bytes.
 //
 // Returns:
 //   - []byte: The body bytes.
-//   - error: Non-nil if the read fails or the body is larger than 1 MiB.
-func readManifestBody(body io.Reader) ([]byte, error) {
+//   - error: Non-nil if the read fails or the body is larger than the limit.
+func readBody(body io.Reader, limit int64) ([]byte, error) {
 	// The extra byte detects a body over the limit.
-	data, err := io.ReadAll(io.LimitReader(body, maxManifestSize+1))
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response body: %w", err)
 	}
 
-	if len(data) > maxManifestSize {
+	if int64(len(data)) > limit {
 		return nil, fmt.Errorf(
 			"%w: %d bytes exceeds limit of %d bytes",
-			errManifestTooLarge,
+			errResponseTooLarge,
 			len(data),
-			maxManifestSize,
+			limit,
 		)
 	}
 
@@ -1491,7 +1506,7 @@ func extractGetDigest(log *zerolog.Logger, resp *http.Response) (string, error) 
 
 	// Without the header, the digest comes from the body. An oversized body is
 	// rejected before it is parsed.
-	bodyBytes, err := readManifestBody(resp.Body)
+	bodyBytes, err := readBody(resp.Body, maxManifestSize)
 	if err != nil {
 		log.Debug().
 			Err(err).
@@ -1760,17 +1775,7 @@ func makeManifestRequest(
 		req.Header.Set("Authorization", token)
 	}
 
-	// Accept every manifest type a tag can point to. A registry that does not
-	// see a multi-platform image's list type accepted can respond with one
-	// platform's manifest, whose digest does not match the list digest a pull
-	// records in RepoDigests.
-	req.Header.Set("Accept", strings.Join([]string{
-		"application/vnd.docker.distribution.manifest.v1+json",
-		"application/vnd.docker.distribution.manifest.v2+json",
-		"application/vnd.docker.distribution.manifest.list.v2+json",
-		"application/vnd.oci.image.manifest.v1+json",
-		"application/vnd.oci.image.index.v1+json",
-	}, ", "))
+	req.Header.Set("Accept", manifestAccept)
 	req.Header.Set("User-Agent", meta.UserAgent)
 
 	return req, nil

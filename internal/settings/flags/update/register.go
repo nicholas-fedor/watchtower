@@ -33,6 +33,20 @@ func Specs() []spec.FlagSpec {
 			Help:    "Do not pull any new images",
 		},
 		{
+			Name:    "image-signature-policy",
+			Kind:    spec.KindString,
+			Default: "",
+			EnvKeys: []string{"WATCHTOWER_IMAGE_SIGNATURE_POLICY"},
+			Help:    "Path of the image signature policy file. Watchtower verifies a new image against the rules that cover it before it updates a container",
+		},
+		{
+			Name:    "require-image-signature",
+			Kind:    spec.KindBool,
+			Default: false,
+			EnvKeys: []string{"WATCHTOWER_REQUIRE_IMAGE_SIGNATURE"},
+			Help:    "Refuse an update to an image that no rule of the image signature policy covers",
+		},
+		{
 			Name:    "enable-changelog",
 			Kind:    spec.KindBool,
 			Default: false,

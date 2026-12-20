@@ -77,7 +77,7 @@ var (
 // Returns:
 //   - Client: Client ready for the test.
 func newTestImageClient(api dockerClient.APIClient, log *zerolog.Logger, settings registryConfig.Registry, limiter *ratelimit.Limiter) Client {
-	client := NewClient(api, log, auth.NewSession(settings, limiter))
+	client := NewClient(api, log, auth.NewSession(settings, limiter), nil)
 	client.daemonInfo = &daemonInfoCache{}
 
 	return client

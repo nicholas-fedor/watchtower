@@ -2259,3 +2259,39 @@ func TestContainer_SetLabel(t *testing.T) {
 		assert.NotPanics(t, func() { c.SetLabel(labels.GitRepo, "https://github.com/org/app.git") })
 	})
 }
+
+// TestContainer_RequiresImageSignature verifies how the require-image-signature
+// label combines with the option. Either one turns the requirement on, and
+// the label decides alone only when labels take precedence.
+func TestContainer_RequiresImageSignature(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		label  string
+		policy updateConfig.Policy
+		want   bool
+	}{
+		"neither":                       {},
+		"option":                        {policy: updateConfig.Policy{RequireImageSignature: true}, want: true},
+		"label":                         {label: "true", want: true},
+		"label off under the option":    {label: "false", policy: updateConfig.Policy{RequireImageSignature: true}, want: true},
+		"label off with precedence":     {label: "false", policy: updateConfig.Policy{RequireImageSignature: true, LabelPrecedence: true}},
+		"label on with precedence":      {label: "true", policy: updateConfig.Policy{LabelPrecedence: true}, want: true},
+		"invalid label uses the option": {label: "maybe", policy: updateConfig.Policy{RequireImageSignature: true}, want: true},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			containerLabels := map[string]string{}
+			if test.label != "" {
+				containerLabels[labels.RequireImageSignature] = test.label
+			}
+
+			c := MockContainer(containerfixture.WithLabels(containerLabels))
+
+			assert.Equal(t, test.want, c.RequiresImageSignature(test.policy))
+		})
+	}
+}

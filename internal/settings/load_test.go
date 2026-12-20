@@ -990,6 +990,18 @@ func TestValidate(t *testing.T) {
 			warns: []string{"Combining monitor-only and no-pull might result in no updates"},
 		},
 		{
+			name:  "require-image-signature without a policy warns",
+			cfg:   Config{Update: update.Update{Policy: update.Policy{RequireImageSignature: true}}},
+			warns: []string{"Require-image-signature refuses every update without image-signature-policy"},
+		},
+		{
+			name: "require-image-signature with a policy",
+			cfg: Config{Update: update.Update{
+				ImageSignaturePolicy: "/etc/watchtower/policy.yaml",
+				Policy:               update.Policy{RequireImageSignature: true},
+			}},
+		},
+		{
 			name:  "revive-stopped without include-stopped warns",
 			cfg:   Config{Client: client.Client{ReviveStopped: true}},
 			warns: []string{"Revive-stopped has no effect without include-stopped or a container's include-stopped label"},

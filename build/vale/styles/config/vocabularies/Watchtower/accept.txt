@@ -43,6 +43,7 @@ MACs
 [Ss]etgid
 [Ss]etuid
 [Ss]houtrrr
+[Ss]igstore
 [Ss]mallstep
 [Ss]ubpackages?
 [Ss]ubtests?

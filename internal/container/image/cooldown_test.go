@@ -204,7 +204,7 @@ func TestIsOutsideCooldown_NilLogger(t *testing.T) {
 	t.Parallel()
 
 	// The test registry serves plain HTTP.
-	client := NewClient(newImageAPI(t), nil, auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()))
+	client := NewClient(newImageAPI(t), nil, auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()), nil)
 
 	outside, err := client.isOutsideCooldown(
 		t.Context(),
@@ -312,13 +312,13 @@ func TestIsOutsideCooldown_RegistrySettings(t *testing.T) {
 	c := modelfixture.Container(containerfixture.WithImageName(createdRegistry(t, time.Now().Add(-48*time.Hour)) + "/org/app:1.0"))
 	policy := updateConfig.Policy{CooldownDelay: time.Hour}
 
-	plain := NewClient(nil, newTestLogger(t), auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()))
+	plain := NewClient(nil, newTestLogger(t), auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()), nil)
 
 	outside, err := plain.isOutsideCooldown(t.Context(), c, policy)
 	require.NoError(t, err)
 	assert.True(t, outside, "an image older than the cooldown was deferred")
 
-	secure := NewClient(nil, newTestLogger(t), auth.NewSession(registryConfig.Registry{}, ratelimit.New()))
+	secure := NewClient(nil, newTestLogger(t), auth.NewSession(registryConfig.Registry{}, ratelimit.New()), nil)
 
 	outside, err = secure.isOutsideCooldown(t.Context(), c, policy)
 	require.Error(t, err, "an HTTPS request reached the plain HTTP registry")

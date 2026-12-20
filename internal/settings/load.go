@@ -364,21 +364,23 @@ func loadUpdate(log *zerolog.Logger, values *flagValues) (update.Update, error) 
 	}
 
 	return update.Update{
-		Cleanup:             values.Bool("cleanup"),
-		NoPull:              values.Bool("no-pull"),
-		EnableChangelog:     values.Bool("enable-changelog"),
-		NoRestart:           values.Bool("no-restart"),
-		MonitorOnly:         values.Bool("monitor-only"),
-		RollingRestart:      values.Bool("rolling-restart"),
-		StopTimeout:         stopTimeout,
-		CooldownDelay:       cooldown,
-		UseComposeDependsOn: values.Bool("use-compose-depends-on"),
-		LabelPrecedence:     values.Bool("label-take-precedence"),
-		EphemeralSelfUpdate: values.Bool("ephemeral-self-update"),
-		DiskSpaceMax:        maxRaw,
-		DiskSpaceWarn:       warnRaw,
-		DiskSpaceMaxBytes:   maxBytes,
-		DiskSpaceWarnBytes:  warnBytes,
+		Cleanup:               values.Bool("cleanup"),
+		NoPull:                values.Bool("no-pull"),
+		ImageSignaturePolicy:  values.String("image-signature-policy"),
+		RequireImageSignature: values.Bool("require-image-signature"),
+		EnableChangelog:       values.Bool("enable-changelog"),
+		NoRestart:             values.Bool("no-restart"),
+		MonitorOnly:           values.Bool("monitor-only"),
+		RollingRestart:        values.Bool("rolling-restart"),
+		StopTimeout:           stopTimeout,
+		CooldownDelay:         cooldown,
+		UseComposeDependsOn:   values.Bool("use-compose-depends-on"),
+		LabelPrecedence:       values.Bool("label-take-precedence"),
+		EphemeralSelfUpdate:   values.Bool("ephemeral-self-update"),
+		DiskSpaceMax:          maxRaw,
+		DiskSpaceWarn:         warnRaw,
+		DiskSpaceMaxBytes:     maxBytes,
+		DiskSpaceWarnBytes:    warnBytes,
 	}, nil
 }
 
@@ -811,6 +813,14 @@ func validate(log *zerolog.Logger, cfg Config) error {
 			Bool("monitor_only", cfg.Update.MonitorOnly).
 			Bool("no_pull", cfg.Update.NoPull).
 			Msg("Combining monitor-only and no-pull might result in no updates")
+	}
+
+	// The requirement refuses every update without a policy, since no image
+	// has a rule then.
+	if cfg.Update.RequireImageSignature && cfg.Update.ImageSignaturePolicy == "" {
+		log.Warn().
+			Bool("require_image_signature", cfg.Update.RequireImageSignature).
+			Msg("Require-image-signature refuses every update without image-signature-policy")
 	}
 
 	// Without include-stopped, a stopped container is listed only when its

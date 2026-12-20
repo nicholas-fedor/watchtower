@@ -55,6 +55,7 @@ environment variables:
   WATCHTOWER_HTTP_API_TRUSTED_PROXIES
   WATCHTOWER_HTTP_API_UPDATE
   WATCHTOWER_HTTP_API_UPDATE_TIMEOUT
+  WATCHTOWER_IMAGE_SIGNATURE_POLICY
   WATCHTOWER_INCLUDE_RESTARTING
   WATCHTOWER_INCLUDE_STOPPED
   WATCHTOWER_LABEL_ENABLE
@@ -105,6 +106,7 @@ environment variables:
   WATCHTOWER_REGISTRY_TLS_MIN_VERSION
   WATCHTOWER_REGISTRY_TLS_SKIP
   WATCHTOWER_REMOVE_VOLUMES
+  WATCHTOWER_REQUIRE_IMAGE_SIGNATURE
   WATCHTOWER_REVIVE_STOPPED
   WATCHTOWER_ROLLING_RESTART
   WATCHTOWER_RUN_ONCE
@@ -158,6 +160,7 @@ container labels:
   com.centurylinklabs.watchtower.lifecycle.uid
   com.centurylinklabs.watchtower.monitor-only
   com.centurylinklabs.watchtower.no-pull
+  com.centurylinklabs.watchtower.require-image-signature
   com.centurylinklabs.watchtower.revive-stopped
   com.centurylinklabs.watchtower.schedule
   com.centurylinklabs.watchtower.scope

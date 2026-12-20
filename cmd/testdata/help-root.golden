@@ -62,6 +62,7 @@ Flags:
       --http-api-trusted-proxies strings                         Comma-separated list of trusted proxy IP addresses or CIDR ranges for reverse proxy support (e.g. 10.0.0.0/8,172.16.0.0/12). When set, enables proxy header processing for client IP and scheme detection
       --http-api-update[=true|false]                             Runs Watchtower in HTTP API mode, so that image updates must be triggered by a request (DEPRECATED: Use the http-api-endpoints configuration option instead.)
       --http-api-update-timeout duration                         Maximum duration for the /v1/update API endpoint (e.g. 1m, 10m, 30m). Default: 10m
+      --image-signature-policy string                            Path of the image signature policy file. Watchtower verifies a new image against the rules that cover it before it updates a container
       --include-restarting[=true|false]                          Will also include restarting containers
   -S, --include-stopped[=true|false]                             Will also include created and exited containers
   -i, --interval int                                             Poll interval (in seconds) (default 86400)
@@ -112,6 +113,7 @@ Flags:
       --registry-tls-min-version string                          Minimum TLS version for registry connections (TLS1.2 or TLS1.3); default is TLS1.2 (default "TLS1.2")
       --registry-tls-skip[=true|false]                           Disable TLS verification for registry connections; allows HTTP or insecure TLS registries (use with caution)
       --remove-volumes[=true|false]                              Remove attached volumes before updating
+      --require-image-signature[=true|false]                     Refuse an update to an image that no rule of the image signature policy covers
       --revive-stopped[=true|false]                              Will also start stopped containers that were updated, if include-stopped is active
       --rolling-restart[=true|false]                             Restart containers one at a time
   -R, --run-once[=true|false]                                    Run once now and exit

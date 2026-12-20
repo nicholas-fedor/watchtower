@@ -19,6 +19,7 @@ import (
 	composeApply "github.com/nicholas-fedor/watchtower/internal/compose/apply"
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
+	containerImage "github.com/nicholas-fedor/watchtower/internal/container/image"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/git"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
@@ -66,7 +67,7 @@ func planTestRestarts(
 	graph, err := sorter.NewDependencyGraph(log, filtered, nil, config.UseComposeDependsOn)
 	require.NoError(t, err)
 
-	restarts, err := planRestarts(log, t.Context(), newMockClient(t), config, session, progress,
+	restarts, err := planRestarts(log, t.Context(), newMockClient(t), config, nil, session, progress,
 		graph, filtered, filtered, skipped)
 	require.NoError(t, err)
 
@@ -489,7 +490,7 @@ func TestPlanRestarts(t *testing.T) {
 		graph, err := sorter.NewDependencyGraph(log, monitored, nil, false)
 		require.NoError(t, err)
 
-		restarts, err := planRestarts(log, t.Context(), newMockClient(t), updateParams.Params{},
+		restarts, err := planRestarts(log, t.Context(), newMockClient(t), updateParams.Params{}, nil,
 			rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), &state.Progress{}, graph, monitored, monitored, nil)
 
 		require.ErrorIs(t, err, errSortDependenciesFailed)
@@ -532,7 +533,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		client.EXPECT().ListDependents(mock.Anything, all).
 			Return([]*container.Container{stopped}, nil).Once()
 
-		restarts, err := planRestarts(log, t.Context(), client, updateParams.Params{},
+		restarts, err := planRestarts(log, t.Context(), client, updateParams.Params{}, nil,
 			rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), &state.Progress{}, graph, all, monitored, nil)
 		require.NoError(t, err)
 
@@ -564,7 +565,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		// The session passes a cycle member in skipped. It keeps the image
 		// it runs, so it is still rebound rather than left on a removed
 		// namespace.
-		restarts, err := planRestarts(log, t.Context(), client, updateParams.Params{},
+		restarts, err := planRestarts(log, t.Context(), client, updateParams.Params{}, nil,
 			rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), &state.Progress{}, graph, monitored, monitored,
 			map[container.ContainerID]struct{}{cyclic.ID(): {}})
 		require.NoError(t, err)
@@ -584,7 +585,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		require.NoError(t, err)
 
 		// The strict mock fails on a call to ListDependents.
-		restarts, err := planRestarts(log, t.Context(), mockUpdate.NewMockClient(t), updateParams.Params{},
+		restarts, err := planRestarts(log, t.Context(), mockUpdate.NewMockClient(t), updateParams.Params{}, nil,
 			rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), &state.Progress{}, graph, monitored, monitored, nil)
 		require.NoError(t, err)
 		assert.Empty(t, restarts)
@@ -606,7 +607,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		client := mockUpdate.NewMockClient(t)
 		client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, listErr).Once()
 
-		_, err = planRestarts(log, t.Context(), client, updateParams.Params{},
+		_, err = planRestarts(log, t.Context(), client, updateParams.Params{}, nil,
 			rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), &state.Progress{}, graph, monitored, monitored, nil)
 		require.ErrorIs(t, err, listErr)
 	})
@@ -669,8 +670,10 @@ func TestPlanRestarts_protectsRunningDependents(t *testing.T) {
 
 				client := mockUpdate.NewMockClient(t)
 				client.EXPECT().ListDependents(mock.Anything, all).Return(dependents, nil).Once()
+				client.EXPECT().VerifyUpdateImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+					Return(nil).Maybe()
 
-				restarts, err := planRestarts(log, t.Context(), client, config,
+				restarts, err := planRestarts(log, t.Context(), client, config, nil,
 					rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), progress,
 					graph, all, monitored, nil)
 				require.NoError(t, err)
@@ -732,8 +735,10 @@ func TestPlanRestarts_keepsHeldContainers(t *testing.T) {
 
 			client := mockUpdate.NewMockClient(t)
 			client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
+			client.EXPECT().VerifyUpdateImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+				Return(nil).Maybe()
 
-			restarts, err := planRestarts(log, t.Context(), client, config,
+			restarts, err := planRestarts(log, t.Context(), client, config, nil,
 				rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), progress,
 				graph, all, monitored, nil)
 			require.NoError(t, err)
@@ -769,7 +774,7 @@ func TestPlanRestarts_holdsComposeServices(t *testing.T) {
 	client := mockUpdate.NewMockClient(t)
 	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
 
-	restarts, err := planRestarts(log, t.Context(), client, config, session, progress,
+	restarts, err := planRestarts(log, t.Context(), client, config, nil, session, progress,
 		graph, all, members, nil)
 	require.NoError(t, err)
 
@@ -777,6 +782,51 @@ func TestPlanRestarts_holdsComposeServices(t *testing.T) {
 	assert.Equal(t, map[string]string{
 		"vpn": "a container that depends on it is not recreated: job",
 	}, reportErrors(progress.Report(log).Skipped()))
+}
+
+// TestPlanRestarts_checksImagesAfterRebuilds verifies that the image under a
+// stale container's tag is checked after the Git rebuilds, which can write
+// that tag, and that a container whose image is refused then leaves the
+// restarts and is reported as skipped.
+func TestPlanRestarts_checksImagesAfterRebuilds(t *testing.T) {
+	t.Parallel()
+
+	log := newTestLogger(t)
+	config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+	progress := &state.Progress{}
+
+	rebuilt := modelfixture.Container(containerfixture.WithName("/web"), containerfixture.WithID("new-web-id"))
+
+	applier := mockRebuild.NewMockApplier(t)
+	apply := applier.EXPECT().Apply(mock.Anything, mock.Anything).
+		Return([]composeApply.Container{{Service: "web", Name: rebuilt.Name(), ID: rebuilt.ID()}}, nil).Once()
+
+	members, session := staleComposeServices(t, config, progress, applier, composeService{name: "web"})
+
+	app := skipTestContainer(containerfixture.RandomID(), "app", nil)
+	app.SetStale(true)
+	progress.AddScanned(log, app, container.ImageID("sha256:new"), config)
+
+	refused := &containerImage.SignatureError{Err: errors.New("the image has no registry digest"), Digest: ""}
+
+	client := mockUpdate.NewMockClient(t)
+	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
+	client.EXPECT().GetContainer(mock.Anything, rebuilt.ID()).Return(rebuilt, nil).Maybe()
+	client.EXPECT().VerifyUpdateImage(mock.Anything, app, mock.Anything, container.ImageID("sha256:new"), mock.Anything).
+		Return(refused).Once().NotBefore(apply)
+
+	monitored := append([]*container.Container{app}, members...)
+
+	graph, err := sorter.NewDependencyGraph(log, monitored, nil, false)
+	require.NoError(t, err)
+
+	restarts, err := planRestarts(log, t.Context(), client, config, nil, session, progress,
+		graph, monitored, monitored, nil)
+	require.NoError(t, err)
+
+	assert.NotContains(t, restarts, app)
+	assert.False(t, app.IsStale())
+	assert.Equal(t, refused.Error(), reportErrors(progress.Report(log).Skipped())["app"])
 }
 
 // TestPlanRestarts_rebindsComposeCreated verifies that a container a Compose
@@ -837,7 +887,7 @@ func TestPlanRestarts_rebindsComposeCreated(t *testing.T) {
 		graph, err := sorter.NewDependencyGraph(log, monitored, nil, false)
 		require.NoError(t, err)
 
-		restarts, err := planRestarts(log, t.Context(), client, config, session, progress,
+		restarts, err := planRestarts(log, t.Context(), client, config, nil, session, progress,
 			graph, monitored, monitored, nil)
 		require.NoError(t, err)
 
@@ -962,7 +1012,7 @@ func TestPlanRestarts_rebindsToComposeReplacements(t *testing.T) {
 			graph, err := sorter.NewDependencyGraph(log, members, nil, false)
 			require.NoError(t, err)
 
-			restarts, err := planRestarts(log, t.Context(), client, config, session, progress,
+			restarts, err := planRestarts(log, t.Context(), client, config, nil, session, progress,
 				graph, append(slices.Clone(members), app), members, nil)
 			require.NoError(t, err)
 
