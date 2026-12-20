@@ -156,14 +156,16 @@ func (n *Notifier) SetContainerLevel(c *container.Container) {
 		return
 	}
 
-	// The level is read before the levels are locked, because reading it can
-	// log a warning that the hook then handles.
-	level, set := c.NotificationLevel()
+	level, set, logInvalid := c.NotificationLevel()
 	if set {
 		n.levels.record(name, level)
 	} else {
 		n.levels.clear(name)
 	}
+
+	// A warning about the labels is a line about the container, which the
+	// level recorded above now decides.
+	logInvalid()
 }
 
 // Notifies reports whether Watchtower notifies about a log line or an update

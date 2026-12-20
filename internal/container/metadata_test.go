@@ -813,7 +813,7 @@ func TestContainer_NotificationLevel(t *testing.T) {
 				},
 			}
 
-			got, set := c.NotificationLevel()
+			got, set, _ := c.NotificationLevel()
 
 			assert.Equal(t, tt.wantSet, set)
 
@@ -1632,13 +1632,19 @@ func TestContainer_InvalidLabelsWarnOnce(t *testing.T) {
 			name:    "notify label",
 			labels:  map[string]string{labels.Notify: "off"},
 			message: "Ignoring invalid notify label",
-			read:    func(c *Container) { c.NotificationLevel() },
+			read: func(c *Container) {
+				_, _, logInvalid := c.NotificationLevel()
+				logInvalid()
+			},
 		},
 		{
 			name:    "notifications level",
 			labels:  map[string]string{labels.NotificationsLevel: "quiet"},
 			message: "Ignoring invalid notifications-level label",
-			read:    func(c *Container) { c.NotificationLevel() },
+			read: func(c *Container) {
+				_, _, logInvalid := c.NotificationLevel()
+				logInvalid()
+			},
 		},
 	}
 

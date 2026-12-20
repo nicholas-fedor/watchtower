@@ -13,6 +13,8 @@ Environment Variable: WATCHTOWER_NOTIFICATIONS_LEVEL
 
 Possible values: `panic`, `fatal`, `error`, `warn`, `info`, `debug`, `trace`.
 
+Watchtower notifies only about lines that it logs. A level of `debug` or `trace` needs the [log level](../../configuration/logging-and-output/index.md#maximum_log_level) set that low as well.
+
 By default, a notification lists the log lines at this level or higher. With `warn`, an update doesn't notify, while a warning or a failed update does.
 
 With the [`notification-report`](../../configuration/notifications/index.md#notification_report) configuration option, Watchtower sends the report of each update session instead. Each container's result in the report has a level:
@@ -30,7 +32,7 @@ Watchtower sends the report when a result is at or above the notifications level
 - With `fatal` or `panic`, it doesn't send a report.
 - A session without results sends its report at `info` or lower. The [`notification-report-skip-unchanged`](../../configuration/notifications/index.md#notification_report_skip_unchanged) configuration option turns that report off.
 
-A container can have its own level. See [Container Labels](#container_labels).
+These rules apply to the containers without a level of their own. A container's labels can set its level, which then decides for that container's results in place of the notifications level. With `fatal` and a container labeled `com.centurylinklabs.watchtower.notify=true`, an update of that container still sends the report. See [Container Labels](#container_labels).
 
 ## Hostname
 

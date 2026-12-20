@@ -348,6 +348,80 @@ func TestNotifier_SetContainerLevel_expiry(t *testing.T) {
 	assert.Equal(t, zerolog.WarnLevel, n.levels.floor(zerolog.WarnLevel))
 }
 
+// TestNotifier_SetContainerLevel_invalidLabel verifies that the warning about
+// a label value that cannot be parsed follows the level of the labels it
+// belongs to. An earlier container of the same name can have recorded another
+// level, which must not decide for the warning.
+func TestNotifier_SetContainerLevel_invalidLabel(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		global zerolog.Level
+		// earlier holds the labels of the container that was inspected
+		// first. Nil inspects none.
+		earlier map[string]string
+		labels  map[string]string
+		want    []string
+	}{
+		"the valid label lets the warning through": {
+			global: zerolog.FatalLevel,
+			labels: map[string]string{labels.Notify: "true", labels.NotificationsLevel: "loud"},
+			want:   []string{"Ignoring invalid notifications-level label"},
+		},
+		"the option decides after a container with notifications off": {
+			global:  zerolog.WarnLevel,
+			earlier: map[string]string{labels.Notify: "false"},
+			labels:  map[string]string{labels.Notify: "maybe"},
+			want:    []string{"Ignoring invalid notify label"},
+		},
+		"the option decides after a container with notifications on": {
+			global:  zerolog.ErrorLevel,
+			earlier: map[string]string{labels.Notify: "true"},
+			labels:  map[string]string{labels.Notify: "maybe"},
+			want:    []string{},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			n := createTestNotifier(t, newTestLogger(t), []string{}, test.global, true, format.StaticData{}, 0)
+			t.Cleanup(n.Close)
+
+			root := zerolog.New(io.Discard).Level(zerolog.TraceLevel).With().Timestamp().Logger().Hook(n)
+
+			// inspected builds a container that logs through the hooked
+			// logger. Each has its own ID, since a label value is warned
+			// about once for each container ID.
+			inspected := func(containerLabels map[string]string) *container.Container {
+				info, _ := containerfixture.Inspect(
+					containerfixture.WithName("/app"),
+					containerfixture.WithID(containerfixture.RandomID()),
+					containerfixture.WithLabels(containerLabels),
+				)
+
+				return container.NewContainer(&root, info, nil)
+			}
+
+			if test.earlier != nil {
+				n.SetContainerLevel(inspected(test.earlier))
+			}
+
+			n.SetContainerLevel(inspected(test.labels))
+
+			entries := queuedEntries(t, n)
+			queued := make([]string, 0, len(entries))
+
+			for _, entry := range entries {
+				queued = append(queued, entry.Message)
+			}
+
+			assert.Equal(t, test.want, queued)
+		})
+	}
+}
+
 // TestRun_containerLevel verifies that the hook queues a line about a
 // container at that container's notification level. It covers a line the
 // notifications-level configuration option alone would drop and one it alone

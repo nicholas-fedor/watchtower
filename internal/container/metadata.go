@@ -566,7 +566,30 @@ func (c *Container) Schedule() string {
 //     container.
 //   - bool: False when the labels don't set a level, so the
 //     notifications-level configuration option applies.
-func (c *Container) NotificationLevel() (zerolog.Level, bool) {
+//   - func(): Logs each label value that cannot be parsed. The first read of
+//     one warns, while later reads log it at debug. The caller runs it after
+//     it has applied the level, which decides whether the warning notifies.
+func (c *Container) NotificationLevel() (zerolog.Level, bool, func()) {
+	var invalid []func()
+
+	// reject keeps the log line about a label value that cannot be parsed.
+	reject := func(label, value, message string, err error) {
+		invalid = append(invalid, func() {
+			c.Logger().WithLevel(invalidLabels.Level(string(c.ID()), label)).
+				Err(err).
+				Str("container", c.Name()).
+				Str("label", label).
+				Str("value", value).
+				Msg(message)
+		})
+	}
+
+	logInvalid := func() {
+		for _, log := range invalid {
+			log()
+		}
+	}
+
 	level, set := zerolog.NoLevel, false
 
 	if raw, ok := c.getLabelValue(labels.Notify); ok {
@@ -574,14 +597,9 @@ func (c *Container) NotificationLevel() (zerolog.Level, bool) {
 
 		switch {
 		case err != nil:
-			c.Logger().WithLevel(invalidLabels.Level(string(c.ID()), labels.Notify)).
-				Err(err).
-				Str("container", c.Name()).
-				Str("label", labels.Notify).
-				Str("value", raw).
-				Msg(logging.InvalidNotifyLabel)
+			reject(labels.Notify, raw, logging.InvalidNotifyLabel, err)
 		case !enabled:
-			return zerolog.Disabled, true
+			return zerolog.Disabled, true, logInvalid
 		default:
 			level, set = zerolog.InfoLevel, true
 		}
@@ -590,18 +608,13 @@ func (c *Container) NotificationLevel() (zerolog.Level, bool) {
 	if raw := strings.TrimSpace(c.getLabelValueOrEmpty(labels.NotificationsLevel)); raw != "" {
 		own, err := logging.ParseLevel(raw)
 		if err == nil {
-			return own, true
+			return own, true, logInvalid
 		}
 
-		c.Logger().WithLevel(invalidLabels.Level(string(c.ID()), labels.NotificationsLevel)).
-			Err(err).
-			Str("container", c.Name()).
-			Str("label", labels.NotificationsLevel).
-			Str("value", raw).
-			Msg(logging.InvalidNotificationsLevelLabel)
+		reject(labels.NotificationsLevel, raw, logging.InvalidNotificationsLevelLabel, err)
 	}
 
-	return level, set
+	return level, set, logInvalid
 }
 
 // IsChangelogEnabled reports whether the changelog notification line and the
