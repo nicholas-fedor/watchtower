@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update github.com/digitorus/pkcs7 digest to 7cfcfa4 by @renovate[bot] in [#4418](https://github.com/nicholas-fedor/watchtower/pull/4418)
+- Update github.com/cyberphone/json-canonicalization digest to 32a4819 by @renovate[bot] in [#4417](https://github.com/nicholas-fedor/watchtower/pull/4417)
 - Update golangci/golangci-lint-action action to v10 by @renovate[bot] in [#4414](https://github.com/nicholas-fedor/watchtower/pull/4414)
 - Update go-openapi packages to v0.31.0 by @renovate[bot] in [#4409](https://github.com/nicholas-fedor/watchtower/pull/4409)
 - Update golang.org/x/exp digest to d2ce13e by @renovate[bot] in [#4403](https://github.com/nicholas-fedor/watchtower/pull/4403)
