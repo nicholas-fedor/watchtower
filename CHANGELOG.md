@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add container labels for the notification level by @nicholas-fedor in [#4422](https://github.com/nicholas-fedor/watchtower/pull/4422)
 - Verify image signatures before updating containers by @nicholas-fedor in [#4412](https://github.com/nicholas-fedor/watchtower/pull/4412)
 - Add labels to include and revive one stopped container by @nicholas-fedor in [#4407](https://github.com/nicholas-fedor/watchtower/pull/4407)
 - **Breaking:** Generate the OpenAPI document from handler types by @nicholas-fedor in [#4397](https://github.com/nicholas-fedor/watchtower/pull/4397)
