@@ -590,7 +590,10 @@ func (c *Container) NotificationLevel() (zerolog.Level, bool, func()) {
 		}
 	}
 
-	level, set := zerolog.NoLevel, false
+	var (
+		level zerolog.Level
+		set   bool
+	)
 
 	if raw, ok := c.getLabelValue(labels.Notify); ok {
 		enabled, err := strconv.ParseBool(strings.TrimSpace(raw))

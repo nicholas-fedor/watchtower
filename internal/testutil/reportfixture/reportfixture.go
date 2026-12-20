@@ -80,37 +80,62 @@ var (
 // Returns:
 //   - *state.Report: Report built through state.Progress.
 func Report(states ...state.State) *state.Report {
+	return LabeledReport(nil, states...)
+}
+
+// LabeledReport builds the report that [Report] builds, from containers with
+// labels.
+//
+// Parameters:
+//   - containerLabels: Labels by container name. The first updated
+//     container is named updt1.
+//   - states: Outcome of each container, in order.
+//
+// Returns:
+//   - *state.Report: The report.
+func LabeledReport(containerLabels map[string]map[string]string, states ...state.State) *state.Report {
 	log := new(zerolog.Nop())
 	// Count each state's containers so their IDs and names stay unique.
 	stateNums := make(map[state.State]int)
 	progress := state.Progress{}
 	failed := make(map[container.ContainerID]error)
 
+	// labeled builds a container of the report with its labels.
+	labeled := func(index int, outcome state.State) (*container.Container, container.ImageID) {
+		c, newImage := Container(index, outcome)
+
+		for key, value := range containerLabels[c.Name()] {
+			c.SetLabel(key, value)
+		}
+
+		return c, newImage
+	}
+
 	for _, outcome := range states {
 		index := stateNums[outcome]
 
 		switch outcome {
 		case state.SkippedState:
-			c, _ := Container(index, outcome)
+			c, _ := labeled(index, outcome)
 			progress.AddSkipped(log, c, errSkipped, updateParams.Params{})
 		case state.FreshState:
-			c, _ := Container(index, outcome)
+			c, _ := labeled(index, outcome)
 			progress.AddScanned(log, c, c.ImageID(), updateParams.Params{})
 		case state.UpdatedState:
-			c, newImage := Container(index, outcome)
+			c, newImage := labeled(index, outcome)
 			progress.AddScanned(log, c, newImage, updateParams.Params{})
 			progress.MarkForUpdate(log, c.ID())
 		case state.FailedState:
-			c, newImage := Container(index, outcome)
+			c, newImage := labeled(index, outcome)
 			progress.AddScanned(log, c, newImage, updateParams.Params{})
 
 			failed[c.ID()] = errFailed
 		case state.RestartedState:
-			c, _ := Container(index, outcome)
+			c, _ := labeled(index, outcome)
 			progress.AddScanned(log, c, c.ImageID(), updateParams.Params{})
 			progress.MarkRestarted(log, c.ID())
 		case state.StaleState:
-			c, newImage := Container(index, outcome)
+			c, newImage := labeled(index, outcome)
 			progress.AddScanned(log, c, newImage, updateParams.Params{MonitorOnly: true})
 		case state.UnknownState, state.ScannedState:
 			// Reports never end in these intermediate states.

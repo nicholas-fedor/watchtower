@@ -33,9 +33,9 @@ type Notifier interface {
 	// ended, the returned end sends the entries no notification took, without a
 	// report.
 	StartSessionNotification() (send func(*state.Report), end func())
-	// Notifies reports whether Watchtower notifies about a log line or an
-	// update result of a container at a level. For an empty name, the
-	// notifications-level configuration option decides.
+	// Notifies reports whether Watchtower notifies at a level about the
+	// container with a name. For an empty name, the notifications-level
+	// configuration option decides.
 	Notifies(containerName string, level zerolog.Level) bool
 }
 
@@ -712,11 +712,35 @@ func resultLevels(notifier Notifier, result *state.Report) (results, reached boo
 			}
 
 			results = true
-			reached = reached || notifier.Notifies(status.Name(), pass.level)
+			reached = reached || resultNotifies(notifier, status, pass.level)
 		}
 	}
 
 	return results, reached
+}
+
+// resultNotifies reports whether a container's result at a level notifies.
+//
+// The level that the labels of the session's container set applies to the
+// result. A container that took the name during the session can have other
+// labels, which apply to its own log lines only. Without such a level, the
+// notifications-level configuration option applies.
+//
+// Parameters:
+//   - notifier: Reports whether a level is at or above the
+//     notifications-level configuration option.
+//   - status: The container's result.
+//   - level: Level of the result.
+//
+// Returns:
+//   - bool: True when the level is at or above the level that applies to the
+//     container.
+func resultNotifies(notifier Notifier, status *state.ContainerStatus, level zerolog.Level) bool {
+	if own, set := state.NotificationLevel(status); set {
+		return level >= own
+	}
+
+	return notifier.Notifies("", level)
 }
 
 // sendSplitNotifications handles sending notifications when split by container is enabled.
@@ -791,7 +815,7 @@ func notifyContainers(params notifyContainersParams) {
 			continue
 		}
 
-		if !params.pass.selects(report) || !params.notifier.Notifies(report.Name(), params.pass.level) {
+		if !params.pass.selects(report) || !resultNotifies(params.notifier, report, params.pass.level) {
 			continue
 		}
 

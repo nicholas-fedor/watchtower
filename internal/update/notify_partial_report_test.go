@@ -146,7 +146,7 @@ func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) 
 					}).
 					Return(nil)
 
-				notifier := notifierAt(t, tt.level, nil)
+				notifier := notifierAt(t, tt.level)
 				batch := expectSessionBatch(t, notifier)
 
 				broadcaster := events.NewBroadcaster()

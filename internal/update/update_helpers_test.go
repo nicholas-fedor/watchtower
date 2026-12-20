@@ -634,29 +634,24 @@ func expectSessionBatch(t *testing.T, notifier *mockUpdate.MockNotifier) *sessio
 	return batch
 }
 
-// notifierAt returns a notifier whose containers follow one notifications
-// level, except the containers that have their own.
+// notifierAt returns a notifier with the notifications-level configuration
+// option at a level. It fails the test when it is asked about a container by
+// name, since a result follows the level on its own status.
 //
 // Parameters:
 //   - t: Test that checks the notifier's expectations when it ends.
 //   - global: The notifications level.
-//   - own: The level of each container that has its own, by container name.
 //
 // Returns:
 //   - *mockUpdate.MockNotifier: A notifier that answers any number of level
 //     questions.
-func notifierAt(t *testing.T, global zerolog.Level, own map[string]zerolog.Level) *mockUpdate.MockNotifier {
+func notifierAt(t *testing.T, global zerolog.Level) *mockUpdate.MockNotifier {
 	t.Helper()
 
 	notifier := mockUpdate.NewMockNotifier(t)
-	notifier.EXPECT().Notifies(mock.Anything, mock.Anything).
-		RunAndReturn(func(containerName string, level zerolog.Level) bool {
-			if ownLevel, set := own[containerName]; set {
-				return level >= ownLevel
-			}
-
-			return level >= global
-		}).Maybe()
+	notifier.EXPECT().Notifies("", mock.Anything).
+		RunAndReturn(func(_ string, level zerolog.Level) bool { return level >= global }).
+		Maybe()
 
 	return notifier
 }

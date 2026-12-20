@@ -136,6 +136,7 @@ Watchtower notifies about a log line or a result of a container when its level i
 - With a `notify` label of `true`, a level label sets the level in place of `info`.
 - A message that isn't about a container, such as the startup message, follows the notifications level.
 - Watchtower ignores a label value that isn't valid and logs a warning.
+- A container also has the labels of its image, as with every Watchtower label. A label set on the container overrides the same label of the image. To notify about a container whose image has `notify` set to `false`, set the container's `notify` label to `true`.
 
 The labels change notifications only. Watchtower's log, its metrics and the HTTP API still record every update.
 

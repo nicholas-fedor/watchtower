@@ -30,17 +30,23 @@ func updateFromContainer(log *zerolog.Logger,
 	state State,
 	params updateParams.Params,
 ) *ContainerStatus {
+	// The notifier logs the warnings about these labels when the container
+	// is inspected.
+	notificationLevel, ownNotificationLevel, _ := c.NotificationLevel()
+
 	update := &ContainerStatus{
-		containerID:    c.ID(),
-		oldImage:       c.ImageID(),
-		newImage:       newImage,
-		containerName:  c.Name(),
-		imageName:      c.ImageName(),
-		containerError: nil,
-		state:          state,
-		monitorOnly:    c.IsMonitorOnly(params.Policy),
-		newContainerID: "",
-		unchecked:      false,
+		containerID:          c.ID(),
+		oldImage:             c.ImageID(),
+		newImage:             newImage,
+		containerName:        c.Name(),
+		imageName:            c.ImageName(),
+		containerError:       nil,
+		state:                state,
+		notificationLevel:    notificationLevel,
+		ownNotificationLevel: ownNotificationLevel,
+		monitorOnly:          c.IsMonitorOnly(params.Policy),
+		newContainerID:       "",
+		unchecked:            false,
 	}
 	applyReportMeta(update, c, params)
 	log.Debug().
