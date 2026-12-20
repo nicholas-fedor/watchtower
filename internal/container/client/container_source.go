@@ -590,8 +590,8 @@ func inspectSummaries(log *zerolog.Logger,
 //   - api: Docker API client.
 //   - containerID: ID of the container to inspect.
 //   - images: The listing's image lookup.
-//   - onInspected: Called with the container before any warning is logged
-//     about it. Nil calls nothing.
+//   - onInspected: Called with the container before any line is logged
+//     about it by name. Nil calls nothing.
 //
 // Returns:
 //   - *container.Container: Container object if successful. It has no image info when only the image inspect fails.
@@ -634,12 +634,29 @@ func getSourceContainer(log *zerolog.Logger,
 
 	containerInfo := &containerResult.Container
 
+	// A canceled or timed-out image inspect ends the listing.
 	imageInfo, err := images.inspect(ctx, api, containerInfo.Image)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
+	}
+
+	// The listener gets the container before any line is logged about it by
+	// name. The container is built before its network and volumes-from
+	// containers are resolved for that reason, and the resolution changes
+	// the container's own inspect result.
+	c := container.NewContainer(log, containerInfo, imageInfo)
+
+	if onInspected != nil {
+		onInspected(c)
+	}
+
+	clog.Debug().
+		Str("container", c.Name()).
+		Str("id", c.ID().ShortID()).
+		Str("image", string(c.ImageID())).
+		Msg("Created new container instance")
 
 	switch {
-	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
-		// A canceled or timed-out inspect ends the listing.
-		return nil, err
 	case err != nil && imageInfo != nil:
 		clog.Debug().
 			Err(err).
@@ -658,16 +675,6 @@ func getSourceContainer(log *zerolog.Logger,
 		clog.Debug().
 			Str("image", containerInfo.Image).
 			Msg("Retrieved container and image info")
-	}
-
-	// The container is built before its network and volumes-from containers
-	// are resolved, because that resolution can log a warning about the
-	// container and the listener must have it first. The resolution changes
-	// the container's own inspect result.
-	c := container.NewContainer(log, containerInfo, imageInfo)
-
-	if onInspected != nil {
-		onInspected(c)
 	}
 
 	// Resolve network mode if it references another container.

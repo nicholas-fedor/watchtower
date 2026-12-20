@@ -141,8 +141,8 @@ type ClientOptions struct {
 	// marker files. The host filesystem is used when it is nil.
 	Fs fs.FS
 	// OnContainerInspected is called with each container the client inspects,
-	// before the client logs a warning about it. It must neither keep nor
-	// change the container. Nil calls nothing.
+	// before the client logs a line about it by name. It must neither keep
+	// nor change the container. Nil calls nothing.
 	OnContainerInspected func(c *container.Container)
 	// SignaturePolicy is the image signature policy that a staleness check
 	// verifies a new image against, or nil without one.

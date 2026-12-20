@@ -510,9 +510,10 @@ func TestGetSourceContainer(t *testing.T) {
 		}
 	})
 
-	// The listener gets the container before the client warns about it, and
-	// the container it got still ends up with its resolved volumes-from.
-	t.Run("container is reported before a warning names it", func(t *testing.T) {
+	// The listener gets the container before the client logs a line about it
+	// by name, at any level. The lines of the failed image inspect and of
+	// the failed resolutions all follow it.
+	t.Run("container is reported before a line names it", func(t *testing.T) {
 		t.Parallel()
 
 		const parentID = "removed-container-id"
@@ -524,25 +525,30 @@ func TestGetSourceContainer(t *testing.T) {
 		}), nil)
 		expectMissing(api, parentID)
 		expectMissing(api, parentID)
-		expectTestImage(api)
+		api.EXPECT().ImageInspect(mock.Anything, "test-image:latest").
+			Return(dockerClient.ImageInspectResult{}, notFoundError("No such image")).Once()
 
-		log, logBuf := logcapture.New(zerolog.WarnLevel)
+		log, logBuf := logcapture.New(zerolog.DebugLevel)
 
 		var (
 			reported     []string
-			warnedBefore string
+			loggedBefore string
 		)
 
 		c, err := getSourceContainer(log, t.Context(), api, testContainerID, newImageLookup(&imageInfoStore{}),
 			func(c *container.Container) {
 				reported = append(reported, c.Name())
-				warnedBefore = logBuf.String()
+				loggedBefore = logBuf.String()
 			})
 		require.NoError(t, err)
 		assert.Equal(t, []string{c.Name()}, reported)
-		assert.Empty(t, warnedBefore)
-		assert.Contains(t, logBuf.String(), "Unable to resolve network container")
-		assert.Contains(t, logBuf.String(), "Unable to resolve volumes-from container")
+		assert.NotContains(t, loggedBefore, c.Name())
+
+		logged := logBuf.String()
+		assert.Contains(t, logged, "Created new container instance")
+		assert.Contains(t, logged, "Failed to retrieve image info")
+		assert.Contains(t, logged, "Unable to resolve network container")
+		assert.Contains(t, logged, "Unable to resolve volumes-from container")
 	})
 
 	t.Run("container has volumes-from requiring resolution", func(t *testing.T) {
