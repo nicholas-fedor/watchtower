@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -536,7 +537,7 @@ func TestExecutePreUpdateCommand_SkippedHookReadsNoLabels(t *testing.T) {
 			c := containerWithLabels(log, tt.running, labels)
 			client := mockHooks.NewMockClient(t)
 
-			skip, err := ExecutePreUpdateCommand(log, context.Background(), client, c, 0, 0)
+			skip, err := ExecutePreUpdateCommand(log, context.Background(), client, c, 0, 0, time.Minute)
 			require.NoError(t, err)
 			assert.False(t, skip)
 
@@ -569,6 +570,67 @@ func TestExecutePostUpdateCommand_NoCommandReadsNoLabels(t *testing.T) {
 	assert.Contains(t, output, "No post-update command supplied")
 	assert.NotContains(t, output, "timeout")
 	assert.NotContains(t, output, "Invalid")
+}
+
+// TestExecutePreUpdateCommand_unlimitedBound verifies that a pre-update hook
+// without a time limit gets the caller's bound when its context can never end.
+// A hook with a time limit keeps its own, and a hook on a context that can end
+// keeps waiting for that end.
+func TestExecutePreUpdateCommand_unlimitedBound(t *testing.T) {
+	t.Parallel()
+
+	// bounded matches a context whose deadline is the caller's bound of a
+	// minute, give or take the time the call takes to reach the client.
+	bounded := mock.MatchedBy(func(ctx context.Context) bool {
+		deadline, ok := ctx.Deadline()
+		remaining := time.Until(deadline)
+
+		return ok && remaining > 50*time.Second && remaining <= time.Minute
+	})
+	unbounded := mock.MatchedBy(func(ctx context.Context) bool {
+		_, ok := ctx.Deadline()
+
+		return !ok
+	})
+
+	tests := []struct {
+		execCtx  any
+		name     string
+		timeout  string
+		minutes  int
+		detached bool
+	}{
+		{name: "no limit on a context that can never end", timeout: "0", detached: true, execCtx: bounded},
+		{name: "own limit on a context that can never end", timeout: "5", minutes: 5, detached: true, execCtx: unbounded},
+		{name: "no limit on a context that can end", timeout: "0", execCtx: unbounded},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := mockedContainer(
+				withContainerState(dockerContainer.State{Running: true}),
+				withLabels(map[string]string{
+					"com.centurylinklabs.watchtower.lifecycle.pre-update":         "pre-update",
+					"com.centurylinklabs.watchtower.lifecycle.pre-update-timeout": tt.timeout,
+				}),
+			)
+
+			client := mockHooks.NewMockClient(t)
+			client.EXPECT().ExecuteCommand(tt.execCtx, c, "pre-update", tt.minutes, "").Return(false, nil).Once()
+
+			ctx := t.Context()
+			if tt.detached {
+				ctx = context.WithoutCancel(ctx)
+			}
+
+			log, _ := newDebugLog()
+
+			_, err := ExecutePreUpdateCommand(log, ctx, client, c, 0, 0, time.Minute)
+			require.NoError(t, err)
+		})
+	}
 }
 
 // TestExecutePreUpdateCommand tests the ExecutePreUpdateCommand function.
@@ -679,7 +741,7 @@ func runPreUpdateTest(t *testing.T, tt struct {
 		tt.setupClient(client)
 	}
 
-	result, err := ExecutePreUpdateCommand(log, context.Background(), client, tt.container, 0, 0)
+	result, err := ExecutePreUpdateCommand(log, context.Background(), client, tt.container, 0, 0, time.Minute)
 
 	assert.Equal(t, tt.expectedResult, result)
 
