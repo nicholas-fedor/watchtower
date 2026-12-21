@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Self-update a rebound Watchtower after a stop signal by @nicholas-fedor in [#4442](https://github.com/nicholas-fedor/watchtower/pull/4442)
 - Rebind dependents of Compose-replaced containers after a stop by @nicholas-fedor in [#4434](https://github.com/nicholas-fedor/watchtower/pull/4434)
 
 ### Documentation
