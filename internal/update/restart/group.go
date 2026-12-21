@@ -343,8 +343,8 @@ func stopMembers(
 //   - replaced: Containers the session replaced before the restart phase.
 //
 // Returns:
-//   - map[container.ContainerID]struct{}: IDs of the containers, or nil when
-//     nothing was replaced.
+//   - map[container.ContainerID]struct{}: IDs of the containers, nil when
+//     the session replaced none.
 func needingReplaced(containers, replaced []*container.Container) map[container.ContainerID]struct{} {
 	if len(replaced) == 0 {
 		return nil
@@ -374,8 +374,9 @@ func needingReplaced(containers, replaced []*container.Container) map[container.
 // restart.
 //
 // A group with a repair among its containers gets a context that ignores the
-// end of ctx, since a container of it uses an instance that is gone already.
-// Any other group gets ctx, and the restart skips it once ctx has ended.
+// end of ctx, since one of its containers still uses an instance the session
+// removed. Any other group gets ctx, and the restart skips it once ctx has
+// ended.
 //
 // Parameters:
 //   - ctx: The update's context.
@@ -384,7 +385,7 @@ func needingReplaced(containers, replaced []*container.Container) map[container.
 //
 // Returns:
 //   - context.Context: The context for the group's steps.
-//   - bool: False when the group is skipped.
+//   - bool: False when the restart skips the group.
 func groupContext(
 	ctx context.Context,
 	group []*container.Container,

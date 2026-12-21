@@ -1071,8 +1071,8 @@ func recordStalenessCheck(
 //
 // A container that is held is reported as skipped and stays as it is. When ctx
 // ends during the checks, each stale container left unchecked is no longer
-// stale. It then restarts only for another container, which keeps the image
-// it runs.
+// stale. A restart for another container then recreates it from the image it
+// runs.
 //
 // Parameters:
 //   - log: Process logger.
@@ -1205,7 +1205,7 @@ func skipFailedUpdateCheck(
 // selection. That includes a container that Compose created in the
 // rebuilds.
 //
-// When ctx ends while the images are checked, planRestarts still returns the
+// When ctx ends during the image checks, planRestarts still returns the
 // plan with the error. The containers it didn't check keep the images they
 // run. A Compose apply has already replaced its containers by then, and the
 // restart phase recreates the containers that need them.

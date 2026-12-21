@@ -92,11 +92,11 @@ const (
 // AutoRemove option when it stops, so a replacement that fails after that
 // stays as the last copy of its configuration.
 //
-// A container that needs one of the replaced containers, directly or through
-// another such container, still uses the removed instance. Run finishes the
-// group or rolling span that holds it on a context that ignores the end of
-// ctx, where a timeout still bounds each step. Once ctx ends, Run skips every
-// other container it has not stopped yet.
+// A container that needs one of the replaced containers still uses the
+// removed instance, and so does a container that needs such a container. Run
+// finishes the group or rolling span that holds it on a context that ignores
+// the end of ctx, where a timeout still bounds each step. Once ctx ends, Run
+// skips every other container it has not stopped yet.
 //
 // Run records a container the session left untouched on purpose as skipped,
 // such as one whose pre-update hook asked to skip it, and any other failure
@@ -189,7 +189,8 @@ func Run(
 // needs. Watchtower removes the old containers of a span after every
 // replacement in the span has started and finished its health wait. A
 // canceled update leaves each member of a span either replaced or untouched.
-// Once the context is canceled, it skips every span without a repair.
+// Once the context ends, it skips every span without a repair. It returns the
+// cancellation when the end left a container unreplaced.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeouts.
@@ -228,14 +229,10 @@ func performRollingRestart(
 
 	var restarted []*container.Container
 
-	var canceled bool
-
 	// Process containers in forward order to respect dependency chains.
 	for _, span := range spans {
 		spanCtx, proceed := groupContext(ctx, span, repairs)
 		if !proceed {
-			canceled = true
-
 			for _, untouched := range span {
 				log.Info().
 					Str("container", untouched.Name()).
@@ -278,8 +275,13 @@ func performRollingRestart(
 		commitAll(log, spanCtx, span, stepped, client, config)
 	}
 
-	if canceled {
-		return failed, fmt.Errorf("rolling restart canceled: %w", ctx.Err())
+	// The outcome of a container that the update's end left unreplaced wraps
+	// the context's error, whether the restart skipped its span or the end
+	// came during the span.
+	for _, err := range failed {
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return failed, fmt.Errorf("rolling restart canceled: %w", ctx.Err())
+		}
 	}
 
 	return failed, nil
@@ -706,8 +708,20 @@ func prepareStop(
 
 	// Execute pre-update lifecycle hooks if enabled, checking for skip conditions.
 	if runsUpdateHooks(c, config) {
+		// A hook without a time limit waits for the update's end. On a context
+		// without an end, such as a repair's, the hook has the bound of the
+		// post-update hook instead. That bound is the longer of 5 minutes and
+		// the stop timeout plus 30 seconds.
+		hookCtx := ctx
+		if ctx.Done() == nil {
+			var cancelHook context.CancelFunc
+
+			hookCtx, cancelHook = context.WithTimeout(ctx, config.CreateStartTimeout())
+			defer cancelHook()
+		}
+
 		skipUpdate, err := hooks.ExecutePreUpdateCommand(log,
-			ctx,
+			hookCtx,
 			client,
 			c,
 			config.LifecycleUID,
@@ -787,7 +801,7 @@ func abandonStop(log *zerolog.Logger, client Client, c *container.Container, err
 //
 // It restarts containers in dependency order, collecting cleaned image info
 // for stale containers that were not renamed during a self-update, and
-// tracking any restart failures. A repair is recreated on a context that
+// tracking any restart failures. It recreates a repair on a context that
 // ignores the end of ctx.
 //
 // Parameters:

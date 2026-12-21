@@ -1035,8 +1035,9 @@ func TestPlanRestarts_rebindsToComposeReplacements(t *testing.T) {
 // container. The plan still rebinds torrent, which joins the network namespace
 // of vpn, and proxy, which Compose created in the namespace of torrent,
 // because the restart phase recreates them whatever the session's end. The
-// stale indexer container, whose image the session didn't check, is recreated
-// for vpn instead of for an update of its own, which keeps the image it runs.
+// session recreates the stale indexer container, whose image it didn't check,
+// for vpn instead of for an update of its own. The indexer keeps the image it
+// runs.
 func TestPlanRestarts_canceledAfterComposeApply(t *testing.T) {
 	t.Parallel()
 

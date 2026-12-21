@@ -2581,7 +2581,7 @@ func rebound(name, provider string, updates ...containerfixture.Update) *contain
 
 // TestPrepareStop_boundsSnapshot verifies that the copy-file snapshot has a
 // deadline of its own when the container's preparation runs on a context
-// without one, as a repair's does after the update is canceled.
+// without one, as a repair's does once the update ends.
 func TestPrepareStop_boundsSnapshot(t *testing.T) {
 	t.Parallel()
 
@@ -2592,6 +2592,57 @@ func TestPrepareStop_boundsSnapshot(t *testing.T) {
 
 	err := prepareStop(newTestLogger(t), context.WithoutCancel(t.Context()), c, client, updateParams.Params{})
 	require.NoError(t, err)
+}
+
+// TestPrepareStop_boundsDetachedHook verifies that a pre-update hook without a
+// time limit gets a deadline when its context can never end, which is the case
+// for a repair. On the update's own context the hook keeps waiting without a
+// deadline until the update ends.
+func TestPrepareStop_boundsDetachedHook(t *testing.T) {
+	t.Parallel()
+
+	unbounded := mock.MatchedBy(func(ctx context.Context) bool {
+		_, bounded := ctx.Deadline()
+
+		return !bounded
+	})
+
+	tests := []struct {
+		hookCtx  any
+		name     string
+		detached bool
+	}{
+		{name: "context that can never end", detached: true, hookCtx: boundedLiveContext},
+		{name: "update's context", hookCtx: unbounded},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := modelfixture.Container(
+				containerfixture.WithName("/app"),
+				containerfixture.WithID("app-id"),
+				containerfixture.WithContainerState(dockerContainer.State{Running: true}),
+				containerfixture.WithLabels(map[string]string{
+					labels.LifecyclePreUpdate:        "/hook.sh",
+					labels.LifecyclePreUpdateTimeout: "0",
+				}),
+			)
+
+			client := mockRestart.NewMockClient(t)
+			client.EXPECT().ExecuteCommand(tt.hookCtx, c, "/hook.sh", 0, mock.Anything).Return(false, nil).Once()
+			client.EXPECT().SnapshotCopyFiles(mock.Anything, c).Return(nil).Once()
+
+			ctx := t.Context()
+			if tt.detached {
+				ctx = context.WithoutCancel(ctx)
+			}
+
+			err := prepareStop(newTestLogger(t), ctx, c, client, updateParams.Params{LifecycleHooks: true})
+			require.NoError(t, err)
+		})
+	}
 }
 
 // TestStopStaleContainer_rebinding verifies that a rebound container stops
@@ -2807,13 +2858,54 @@ func Test_replacementStarts(t *testing.T) {
 	}
 }
 
+// TestPerformRollingRestart_canceledDuringLastSpan verifies that a rolling
+// restart reports the cancellation when the update ends while the stop phase
+// of its last span runs and skips a container. The app container links to db,
+// so both share a span. The update ends during the app's copy-file snapshot,
+// after which app steps aside and gets its replacement while db keeps
+// running unchanged.
+func TestPerformRollingRestart_canceledDuringLastSpan(t *testing.T) {
+	t.Parallel()
+
+	db := modelfixture.Container(containerfixture.WithName("/db"), containerfixture.WithID("db-id"))
+	app := modelfixture.Container(containerfixture.WithName("/app"), containerfixture.WithID("app-id"),
+		containerfixture.WithLinks([]string{"/db:/app/db"}))
+
+	for _, c := range []*container.Container{db, app} {
+		c.SetStale(true)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	client := mockRestart.NewMockClient(t)
+	client.EXPECT().SnapshotCopyFiles(mock.Anything, app).RunAndReturn(func(context.Context, *container.Container) error {
+		cancel()
+
+		return nil
+	}).Once()
+	expectStepAside(client, app)
+	client.EXPECT().CreateContainer(liveContext, app, app.Name()).Return(container.ContainerID("new-app"), nil).Once()
+	client.EXPECT().StartContainerByID(liveContext, container.ContainerID("new-app")).Return(nil).Once()
+	client.EXPECT().WaitForContainerHealthy(mock.Anything, container.ContainerID("new-app"), mock.Anything).
+		Return(nil).Once()
+	client.EXPECT().RemoveContainer(liveContext, app).Return(nil).Once()
+
+	failed, err := performRollingRestart(newTestLogger(t), ctx, []*container.Container{db, app}, nil, client,
+		updateParams.Params{RollingRestart: true}, &[]cleanup.RemovedImageInfo{}, nil)
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, failed[db.ID()], context.Canceled)
+	assert.NotContains(t, failed, app.ID())
+}
+
 // TestRun_finishesRepairsAfterCancel verifies that a canceled update still
 // replaces a container that joins the network namespace of a container the
 // session replaced before the restart phase, such as through a Compose apply,
 // and skips the others. The container would otherwise keep using the removed
 // instance. It covers rolling restarts, which also wait for the replacement's
-// health and report the cancellation only when they skip a container, and
-// restarts in batches.
+// health and return the cancellation when they skip a container but succeed
+// when they don't, and restarts in batches.
 func TestRun_finishesRepairsAfterCancel(t *testing.T) {
 	t.Parallel()
 

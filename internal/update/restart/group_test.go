@@ -1197,10 +1197,10 @@ func TestRun_reboundWatchtower(t *testing.T) {
 
 // TestRun_reboundWatchtowerAfterCancel verifies that in both restart modes a
 // canceled update still replaces a rebound Watchtower container whose network
-// container Compose replaced, since the running container joins a namespace
-// that is gone. Each step of its self-update runs on a context the
-// cancellation doesn't end, and the rename has a deadline of its own. The
-// strict mock fails on a step with a canceled context.
+// container Compose replaced, since the running container still joins the
+// namespace of the removed instance. Each step of its self-update runs on a
+// context the cancellation doesn't end, and the rename has a deadline of its
+// own. The strict mock fails on a step with a canceled context.
 func TestRun_reboundWatchtowerAfterCancel(t *testing.T) {
 	t.Parallel()
 
@@ -1468,7 +1468,8 @@ func TestStopOne_failedStop(t *testing.T) {
 // Test_needingReplaced verifies which containers need a replaced container:
 // one that joins the replaced container's network namespace, and one with a
 // legacy link to that first container. The result leaves out a container that
-// doesn't depend on a replaced one, and it's nil when nothing was replaced.
+// doesn't depend on a replaced one, and it's nil when the session replaced
+// none.
 func Test_needingReplaced(t *testing.T) {
 	t.Parallel()
 
