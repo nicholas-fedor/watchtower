@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update google.golang.org/genproto/googleapis/api digest to 6871568 by @renovate[bot] in [#4444](https://github.com/nicholas-fedor/watchtower/pull/4444)
 - Update module github.com/valyala/fasthttp to v1.84.0 by @renovate[bot] in [#4440](https://github.com/nicholas-fedor/watchtower/pull/4440)
 - Update go-openapi packages by @renovate[bot] in [#4436](https://github.com/nicholas-fedor/watchtower/pull/4436)
 - Update peaceiris/actions-hugo action to v3.3.0 by @renovate[bot] in [#4431](https://github.com/nicholas-fedor/watchtower/pull/4431)
