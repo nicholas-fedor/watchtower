@@ -50,7 +50,7 @@ menu:
         type: search
     - name: GitHub
       weight: 8
-      url: https://github.com/nicholas-fedor/watchtower
+      url: &repository https://github.com/nicholas-fedor/watchtower
       params:
         icon: github
 
@@ -73,9 +73,15 @@ params:
     default: dark
     displayToggle: false
 
+  # The project's repository, which the footer links to. It is the GitHub
+  # entry of the main menu.
+  repository: *repository
+
+  # The site's own footer row (layouts/_partials/custom/footer.html) shows the
+  # copyright. The theme's copyright block and credit are off.
   footer:
-    displayCopyright: true
-    displayPoweredBy: true
+    displayCopyright: false
+    displayPoweredBy: false
 
   editURL:
     enable: true
