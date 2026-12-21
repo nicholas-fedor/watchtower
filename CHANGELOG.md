@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/gofiber/utils/v2 to v2.6.7 by @renovate[bot] in [#4448](https://github.com/nicholas-fedor/watchtower/pull/4448)
+- Update module github.com/cenkalti/backoff/v7 to v7.0.4 by @renovate[bot] in [#4447](https://github.com/nicholas-fedor/watchtower/pull/4447)
+- Update google.golang.org/genproto/googleapis/rpc digest to 6871568 by @renovate[bot] in [#4445](https://github.com/nicholas-fedor/watchtower/pull/4445)
 - Update google.golang.org/genproto/googleapis/api digest to 6871568 by @renovate[bot] in [#4444](https://github.com/nicholas-fedor/watchtower/pull/4444)
 - Update module github.com/valyala/fasthttp to v1.84.0 by @renovate[bot] in [#4440](https://github.com/nicholas-fedor/watchtower/pull/4440)
 - Update go-openapi packages by @renovate[bot] in [#4436](https://github.com/nicholas-fedor/watchtower/pull/4436)
