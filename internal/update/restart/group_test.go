@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -1241,6 +1242,76 @@ func TestRun_reboundWatchtowerAfterCancel(t *testing.T) {
 	}
 }
 
+// TestRun_reboundWatchtowerAfterStopDuringRestart verifies that in both restart
+// modes a stop signal that arrives after the replacement of the network
+// container vpn starts still lets the rebound Watchtower container self-update,
+// since it joins the namespace of the removed vpn container. Each step of the
+// self-update runs on a context the stop doesn't end, and the rename has a
+// deadline of its own. The strict mock fails on a step with a canceled context.
+func TestRun_reboundWatchtowerAfterStopDuringRestart(t *testing.T) {
+	t.Parallel()
+
+	for _, rolling := range []bool{true, false} {
+		t.Run(fmt.Sprintf("rolling restart %t", rolling), func(t *testing.T) {
+			t.Parallel()
+
+			running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
+
+			vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"), running)
+			vpn.SetStale(true)
+
+			watchtower := rebound("watchtower", "vpn", running,
+				containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"}))
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			stop := func(context.Context, container.ContainerID) error {
+				cancel()
+
+				return nil
+			}
+
+			client := mockRestart.NewMockClient(t)
+			client.EXPECT().SnapshotCopyFiles(mock.Anything, vpn).Return(nil).Once()
+			expectEarlyCreate(client, vpn, "new-vpn")
+			expectStepAside(client, vpn)
+			expectPlaced(client, vpn, "new-vpn")
+			client.EXPECT().RemoveContainer(mock.Anything, vpn).Return(nil).Once()
+
+			if rolling {
+				client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-vpn")).Return(nil).Once()
+				client.EXPECT().WaitForContainerHealthy(mock.Anything, container.ContainerID("new-vpn"), mock.Anything).
+					RunAndReturn(func(ctx context.Context, id container.ContainerID, _ time.Duration) error {
+						return stop(ctx, id)
+					}).Once()
+				client.EXPECT().WaitForContainerHealthy(liveContext, container.ContainerID("new-watchtower"), mock.Anything).
+					Return(nil).Once()
+			} else {
+				client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-vpn")).
+					RunAndReturn(stop).Once()
+			}
+
+			client.EXPECT().RenameContainer(boundedLiveContext, watchtower.ID(), watchtower.OldWatchtowerName()).
+				Return(nil).Once()
+			client.EXPECT().CreateContainer(liveContext, watchtower, watchtower.Name()).
+				Return(container.ContainerID("new-watchtower"), nil).Once()
+			client.EXPECT().StartContainerByID(liveContext, container.ContainerID("new-watchtower")).Return(nil).Once()
+			client.EXPECT().SetRestartPolicy(liveContext, watchtower.ID(), mock.Anything).Return(nil).Maybe()
+
+			progress := state.Progress{}
+			progress.AddScanned(newTestLogger(t), vpn, "sha256:new", updateParams.Params{})
+			progress.AddScanned(newTestLogger(t), watchtower, "", updateParams.Params{})
+
+			err := Run(newTestLogger(t), ctx, []*container.Container{vpn, watchtower}, nil, client,
+				updateParams.Params{RollingRestart: rolling, CurrentContainerID: watchtower.ID()},
+				&[]cleanup.RemovedImageInfo{}, &progress)
+			require.NoError(t, err)
+			assert.Equal(t, container.ContainerID("new-watchtower"), progress.StatusOf(watchtower.ID()).NewContainerID())
+		})
+	}
+}
+
 // TestRun_rollingMonitoredNetworkDependent verifies that a rolling restart
 // stops a monitored container that joins a recreated container's network
 // before that container stops. Watchtower then recreates both in order and
@@ -1338,7 +1409,7 @@ func TestPerformRollingRestart_spanKeepsGroupReplacement(t *testing.T) {
 	)...)
 
 	failed, err := performRollingRestart(newTestLogger(t), t.Context(),
-		[]*container.Container{vpn, db, observer, app}, nil, client,
+		[]*container.Container{vpn, db, observer, app}, map[container.ContainerID]struct{}{}, client,
 		updateParams.Params{RollingRestart: true}, &[]cleanup.RemovedImageInfo{}, nil)
 	require.NoError(t, err)
 
@@ -1468,7 +1539,7 @@ func TestStopOne_failedStop(t *testing.T) {
 // Test_needingReplaced verifies which containers need a replaced container:
 // one that joins the replaced container's network namespace, and one with a
 // legacy link to that first container. The result leaves out a container that
-// doesn't depend on a replaced one, and it's nil when the session replaced
+// doesn't depend on a replaced one, and it's empty when the session replaced
 // none.
 func Test_needingReplaced(t *testing.T) {
 	t.Parallel()
@@ -1488,7 +1559,7 @@ func Test_needingReplaced(t *testing.T) {
 
 	containers := []*container.Container{indexer, web, torrent}
 
-	assert.Nil(t, needingReplaced(containers, nil))
+	assert.Empty(t, needingReplaced(containers, nil))
 	assert.Equal(t, map[container.ContainerID]struct{}{
 		torrent.ID(): {},
 		indexer.ID(): {},

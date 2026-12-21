@@ -335,21 +335,16 @@ func stopMembers(
 	return true
 }
 
-// needingReplaced returns the containers that need a replaced container,
-// directly or through another of the returned containers.
+// needingReplaced returns the repairs, the containers that need a replaced
+// container, directly or through another of the returned containers.
 //
 // Parameters:
 //   - containers: The containers to restart.
-//   - replaced: Containers the session replaced before the restart phase.
+//   - replaced: Containers whose replacement already runs.
 //
 // Returns:
-//   - map[container.ContainerID]struct{}: IDs of the containers, nil when
-//     the session replaced none.
+//   - map[container.ContainerID]struct{}: IDs of the containers.
 func needingReplaced(containers, replaced []*container.Container) map[container.ContainerID]struct{} {
-	if len(replaced) == 0 {
-		return nil
-	}
-
 	needing := make(map[container.ContainerID]struct{})
 
 	// The queue starts with the replaced containers. Each container found to
@@ -381,7 +376,7 @@ func needingReplaced(containers, replaced []*container.Container) map[container.
 // Parameters:
 //   - ctx: The update's context.
 //   - group: The group's containers.
-//   - repairs: IDs of the containers whose group runs to its end.
+//   - repairs: IDs of the containers that need a replaced container.
 //
 // Returns:
 //   - context.Context: The context for the group's steps.
