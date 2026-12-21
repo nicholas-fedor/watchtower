@@ -579,11 +579,13 @@ func TestExecutePostUpdateCommand_NoCommandReadsNoLabels(t *testing.T) {
 func TestExecutePreUpdateCommand_unlimitedBound(t *testing.T) {
 	t.Parallel()
 
-	// bounded matches a context with a deadline at most a minute away.
+	// bounded matches a context whose deadline is the caller's bound of a
+	// minute, give or take the time the call takes to reach the client.
 	bounded := mock.MatchedBy(func(ctx context.Context) bool {
 		deadline, ok := ctx.Deadline()
+		remaining := time.Until(deadline)
 
-		return ok && time.Until(deadline) <= time.Minute
+		return ok && remaining > 50*time.Second && remaining <= time.Minute
 	})
 	unbounded := mock.MatchedBy(func(ctx context.Context) bool {
 		_, ok := ctx.Deadline()
