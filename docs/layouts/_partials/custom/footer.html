@@ -1,0 +1,15 @@
+{{- /*
+  The site's footer: one row with the copyright and license on one side and
+  links to the project on the other. The copyright text comes from i18n/en.yaml
+  and the repository from the repository param in hugo.yaml.
+*/ -}}
+{{- $repository := site.Params.repository -}}
+<div class="wt-footer">
+  <p>{{ T "copyright" | markdownify }} · Apache License 2.0</p>
+  <nav aria-label="Project">
+    <a href="{{ $repository }}">GitHub</a>
+    <a href="{{ $repository }}/releases">Releases</a>
+    <a href="{{ $repository }}/issues">Issues</a>
+    <a href="{{ $repository }}/blob/main/LICENSE.md">License</a>
+  </nav>
+</div>

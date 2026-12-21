@@ -120,6 +120,46 @@ body {
   color: var(--wt-fg-muted);
 }
 
+/*
+ * The site's footer row, from layouts/_partials/custom/footer.html. The
+ * copyright sits on the left and the project links on the right. On a narrow
+ * screen the two stack and center.
+ */
+.wt-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  padding-block: 1.25rem;
+  font-size: 0.875rem;
+}
+
+.wt-footer p {
+  margin: 0;
+}
+
+.wt-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+}
+
+.wt-footer a:hover {
+  color: var(--wt-accent);
+}
+
+@media (max-width: 640px) {
+  .wt-footer {
+    flex-direction: column;
+    text-align: center;
+  }
+
+  .wt-footer nav {
+    justify-content: center;
+  }
+}
+
 /* Cards */
 .hextra-card {
   background-color: var(--wt-bg-soft) !important;
