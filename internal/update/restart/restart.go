@@ -708,24 +708,16 @@ func prepareStop(
 
 	// Execute pre-update lifecycle hooks if enabled, checking for skip conditions.
 	if runsUpdateHooks(c, config) {
-		// A hook without a time limit waits for the update's end. On a context
-		// without an end, such as a repair's, the hook has the bound of the
-		// post-update hook instead. That bound is the longer of 5 minutes and
-		// the stop timeout plus 30 seconds.
-		hookCtx := ctx
-		if ctx.Done() == nil {
-			var cancelHook context.CancelFunc
-
-			hookCtx, cancelHook = context.WithTimeout(ctx, config.CreateStartTimeout())
-			defer cancelHook()
-		}
-
+		// A hook without a time limit on a context without an end, such as a
+		// repair's, gets the bound of the post-update hook. That bound is the
+		// longer of 5 minutes and the stop timeout plus 30 seconds.
 		skipUpdate, err := hooks.ExecutePreUpdateCommand(log,
-			hookCtx,
+			ctx,
 			client,
 			c,
 			config.LifecycleUID,
 			config.LifecycleGID,
+			config.CreateStartTimeout(),
 		)
 		if err != nil {
 			log.Debug().

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/rs/zerolog"
 
@@ -260,6 +261,9 @@ func executeCheckCommand(
 
 // ExecutePreUpdateCommand executes the pre-update hook for a container.
 //
+// A hook without a time limit waits for the end of ctx. When ctx can never
+// end, the hook gets the caller's bound for that case instead.
+//
 // Parameters:
 //   - log: Process logger.
 //   - ctx: Context for cancellation and timeout.
@@ -267,6 +271,8 @@ func executeCheckCommand(
 //   - c: Container to process.
 //   - uid: UID to run command as.
 //   - gid: GID to run command as.
+//   - unlimitedBound: Bound for a hook without a time limit on a context
+//     that can never end.
 //
 // Returns:
 //   - bool: True if the update should be skipped, because the command exited
@@ -278,6 +284,7 @@ func ExecutePreUpdateCommand(log *zerolog.Logger,
 	c *container.Container,
 	uid int,
 	gid int,
+	unlimitedBound time.Duration,
 ) (bool, error) {
 	command := c.GetLifecyclePreUpdateCommand()
 	clogVal := log.With().
@@ -309,12 +316,20 @@ func ExecutePreUpdateCommand(log *zerolog.Logger,
 	// The container's lifecycle labels override the global UID and GID.
 	user := c.LifecycleUser(uid, gid)
 
+	execCtx := ctx
+	if timeout == 0 && ctx.Done() == nil {
+		var cancel context.CancelFunc
+
+		execCtx, cancel = context.WithTimeout(ctx, unlimitedBound)
+		defer cancel()
+	}
+
 	// Execute command with configured timeout.
 	clog.Debug().
 		Str("command", command).
 		Msg("Executing pre-update command")
 
-	success, err := client.ExecuteCommand(ctx, c, command, timeout, user)
+	success, err := client.ExecuteCommand(execCtx, c, command, timeout, user)
 	if err != nil {
 		clog.Debug().
 			Err(err).
