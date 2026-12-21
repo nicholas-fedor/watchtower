@@ -92,11 +92,13 @@ const (
 // AutoRemove option when it stops, so a replacement that fails after that
 // stays as the last copy of its configuration.
 //
-// A container that needs one of the replaced containers still uses the
-// removed instance, and so does a container that needs such a container. Run
-// finishes the group or rolling span that holds it on a context that ignores
-// the end of ctx, where a timeout still bounds each step. Once ctx ends, Run
-// skips every other container it has not stopped yet.
+// A container that needs a replaced container still uses the removed
+// instance, and so does a container that needs such a container. That covers
+// the containers the session replaced before the restart phase and those Run
+// has replaced by the time ctx ends. Run finishes the group or rolling span
+// that holds such a container on a context that ignores the end of ctx, where
+// a timeout still bounds each step. Once ctx ends, Run skips every other
+// container it has not stopped yet.
 //
 // Run records a container the session left untouched on purpose as skipped,
 // such as one whose pre-update hook asked to skip it, and any other failure
@@ -126,6 +128,8 @@ func Run(
 	cleanupImageInfos *[]cleanup.RemovedImageInfo,
 	progress *state.Progress,
 ) error {
+	// Each restart loop adds the containers that need a replacement it
+	// started, as soon as that replacement runs.
 	repairs := needingReplaced(containers, replaced)
 
 	if config.RollingRestart {
@@ -189,13 +193,15 @@ func Run(
 // needs. Watchtower removes the old containers of a span after every
 // replacement in the span has started and finished its health wait. A
 // canceled update leaves each member of a span either replaced or untouched.
-// Once the context ends, it skips every span without a repair. It returns the
-// cancellation when the end left a container unreplaced.
+// Once the context ends, it finishes a span with a container that needs a
+// replaced container and skips the others. It returns the cancellation when
+// the end left a container unreplaced.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeouts.
 //   - containers: List of containers to update or restart.
-//   - repairs: IDs of the containers whose span runs to its end.
+//   - repairs: IDs of the containers that need a replaced container. It
+//     receives those that need a replacement started here once it runs.
 //   - client: Container client for Docker operations.
 //   - config: Update options controlling restart behavior.
 //   - cleanupImageInfos: Pointer to slice to collect cleaned image info for deferred cleanup.
@@ -265,6 +271,7 @@ func performRollingRestart(
 			err := replaceContainer(log, spanCtx, c, replacement, client, config, cleanupImageInfos, progress)
 			if replacementRuns(c, config, err) {
 				restarted = append(restarted, c)
+				maps.Copy(repairs, needingReplaced(containers, []*container.Container{c}))
 			}
 
 			if err != nil {
@@ -419,7 +426,7 @@ func recordReplacement(
 // Parameters:
 //   - ctx: Context for cancellation and timeouts.
 //   - containers: List of containers to stop.
-//   - repairs: IDs of the containers whose group runs to its end.
+//   - repairs: IDs of the containers that need a replaced container.
 //   - client: Container client for Docker operations.
 //   - config: Update options specifying stop timeout and other behaviors.
 //
@@ -793,13 +800,14 @@ func abandonStop(log *zerolog.Logger, client Client, c *container.Container, err
 //
 // It restarts containers in dependency order, collecting cleaned image info
 // for stale containers that were not renamed during a self-update, and
-// tracking any restart failures. It recreates a repair on a context that
-// ignores the end of ctx.
+// tracking any restart failures. It recreates a container that needs a
+// replaced container on a context that ignores the end of ctx.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeouts.
 //   - containers: List of containers to restart.
-//   - repairs: IDs of the containers recreated even after ctx ends.
+//   - repairs: IDs of the containers that need a replaced container. It
+//     receives those that need a replacement started here once it runs.
 //   - client: Container client for Docker operations.
 //   - config: Update options controlling restart behavior.
 //   - stepped: The replacement of each container that stopped and stepped
@@ -870,6 +878,7 @@ func restartContainersInSortedOrder(
 		newContainerID, renamed, err := restartStaleContainer(log, restartCtx, c, replacement, client, config)
 		if replacementRuns(c, config, err) {
 			restarted = append(restarted, c)
+			maps.Copy(repairs, needingReplaced(containers, []*container.Container{c}))
 		}
 
 		if err != nil {
