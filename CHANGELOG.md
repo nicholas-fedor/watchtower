@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update go-openapi packages by @renovate[bot] in [#4436](https://github.com/nicholas-fedor/watchtower/pull/4436)
 - Update peaceiris/actions-hugo action to v3.3.0 by @renovate[bot] in [#4431](https://github.com/nicholas-fedor/watchtower/pull/4431)
 - Update dependency hugo to v0.172.4 by @renovate[bot] in [#4430](https://github.com/nicholas-fedor/watchtower/pull/4430)
 - Update module github.com/go-viper/mapstructure/v2 to v2.6.0 by @renovate[bot] in [#4428](https://github.com/nicholas-fedor/watchtower/pull/4428)
