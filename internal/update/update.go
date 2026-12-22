@@ -1206,10 +1206,10 @@ func skipFailedUpdateCheck(
 // selection. That includes a container that Compose created in the
 // rebuilds.
 //
-// When ctx ends during the image checks, planRestarts still returns the
-// plan with the error. The containers it didn't check keep the images they
-// run. A Compose apply has already replaced its containers by then, and the
-// restart phase recreates the containers that need them.
+// When ctx ends during the Git rebuilds or the image checks, planRestarts
+// still returns the plan with the error. The containers it didn't check keep
+// the images they run. A Compose apply may have replaced containers by then,
+// and the restart phase recreates the containers that need them.
 //
 // Parameters:
 //   - log: Process logger.
@@ -1231,7 +1231,8 @@ func skipFailedUpdateCheck(
 //   - []*container.Container: The containers to restart, in restart order.
 //     Nil when a dependency sort or the listing of network dependents fails.
 //   - error: Non-nil when a dependency sort or the listing of network
-//     dependents fails, or when ctx ends while the images are checked.
+//     dependents fails, or when the end of ctx cuts a Git rebuild or the
+//     image checks short.
 func planRestarts(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -1339,8 +1340,10 @@ func planRestarts(
 		}
 	}
 
+	// The plan is still completed when the session's end cuts a rebuild short,
+	// because a Compose apply may already have replaced containers.
 	gitFailed := make(map[container.ContainerID]error)
-	gitSession.PrepareRebuilds(
+	rebuildErr := gitSession.PrepareRebuilds(
 		log,
 		ctx,
 		client,
@@ -1442,6 +1445,10 @@ func planRestarts(
 	}
 
 	progress.UpdateSkipped(log, skips)
+
+	if rebuildErr != nil {
+		return allContainersToRestart, rebuildErr //nolint:wrapcheck // The error already says the Git rebuilds ended early.
+	}
 
 	return allContainersToRestart, recheckErr
 }

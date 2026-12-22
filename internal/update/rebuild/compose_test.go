@@ -416,7 +416,7 @@ func TestSession_applyCompose(t *testing.T) {
 
 		failed := map[container.ContainerID]error{}
 		docker := mockRebuild.NewMockImageBuilder(t)
-		sess.PrepareRebuilds(
+		err := sess.PrepareRebuilds(
 			newTestLogger(t),
 			parent,
 			docker,
@@ -426,6 +426,7 @@ func TestSession_applyCompose(t *testing.T) {
 			failed,
 		)
 
+		require.ErrorIs(t, err, context.Canceled)
 		require.ErrorIs(t, failed[c.ID()], context.Canceled)
 		assert.Empty(t, sess.applied)
 	})

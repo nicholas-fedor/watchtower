@@ -55,7 +55,8 @@ var (
 //   - failed: Map to record per-container apply errors.
 //
 // Returns:
-//   - none.
+//   - error: Why the project was not applied. A member that fails while the
+//     others are applied is only recorded in failed.
 func (s *Session) applyCompose(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -63,30 +64,31 @@ func (s *Session) applyCompose(
 	params updateParams.Params,
 	progress *state.Progress,
 	failed map[container.ContainerID]error,
-) {
+) error {
 	if batch == nil || len(batch.members) == 0 {
-		return
+		return nil
 	}
 
 	commit, err := sharedComposeCommit(batch.members)
 	if err != nil {
 		failComposeBatch(log, batch, params, failed, err)
 
-		return
+		return err
 	}
 
 	services := groupComposeServices(log, batch, params, failed)
 	if len(services.names) == 0 {
-		return
+		return errGitComposeService
 	}
 
-	if !s.checkoutCompose(log, ctx, batch, commit, params, failed) {
-		return
+	err = s.checkoutCompose(log, ctx, batch, commit, params, failed)
+	if err != nil {
+		return err
 	}
 
-	applied, ok := s.runComposeApply(log, ctx, batch, services, params, progress, failed)
-	if !ok {
-		return
+	applied, err := s.runComposeApply(log, ctx, batch, services, params, progress, failed)
+	if err != nil {
+		return err
 	}
 
 	s.recordComposeResults(log, services, applied, params, progress, failed)
@@ -101,7 +103,7 @@ func (s *Session) applyCompose(
 			Str("service", strings.Join(services.names, ", ")).
 			Msg(logging.BuiltComposeProject)
 
-		return
+		return nil
 	}
 
 	for _, member := range batch.members {
@@ -111,9 +113,11 @@ func (s *Session) applyCompose(
 				Str("service", strings.Join(services.names, ", ")).
 				Msg(logging.ComposeApplyUnconfirmed)
 
-			return
+			return nil
 		}
 	}
+
+	return nil
 }
 
 // groupComposeServices returns a batch's members by Compose service, with the
@@ -180,7 +184,8 @@ func groupComposeServices(
 //   - failed: Map to record per-container apply errors.
 //
 // Returns:
-//   - bool: True when the project is at the commit and the apply may start.
+//   - error: Why the apply may not start. Nil when the project is at the
+//     commit.
 func (s *Session) checkoutCompose(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -188,7 +193,7 @@ func (s *Session) checkoutCompose(
 	commit string,
 	params updateParams.Params,
 	failed map[container.ContainerID]error,
-) bool {
+) error {
 	checkout := s.checkout
 	if checkout == nil {
 		checkout = project.Checkout
@@ -215,9 +220,10 @@ func (s *Session) checkoutCompose(
 	cancelCheckout()
 
 	if err != nil {
-		failComposeBatch(log, batch, params, failed, fmt.Errorf("compose checkout: %w", err))
+		err = fmt.Errorf("compose checkout: %w", err)
+		failComposeBatch(log, batch, params, failed, err)
 
-		return false
+		return err
 	}
 
 	// A nil checkout error means the worktree is already at the commit.
@@ -235,10 +241,10 @@ func (s *Session) checkoutCompose(
 
 		failComposeBatch(log, batch, params, failed, cause)
 
-		return false
+		return cause
 	}
 
-	return true
+	return nil
 }
 
 // runComposeApply runs compose up for the services of the checked-out project,
@@ -257,7 +263,7 @@ func (s *Session) checkoutCompose(
 //
 // Returns:
 //   - []composeApply.Container: The service instances Compose reports after the apply.
-//   - bool: True when the apply succeeded.
+//   - error: Why the apply failed.
 func (s *Session) runComposeApply(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -266,7 +272,7 @@ func (s *Session) runComposeApply(
 	params updateParams.Params,
 	progress *state.Progress,
 	failed map[container.ContainerID]error,
-) ([]composeApply.Container, bool) {
+) ([]composeApply.Container, error) {
 	applyCtx, cancelApply := context.WithTimeout(ctx, rebuildTimeout)
 	applied, err := s.apply.Apply(applyCtx, composeApply.Request{
 		Ref:       batch.ref,
@@ -328,10 +334,10 @@ func (s *Session) runComposeApply(
 
 		failComposeBatchWithRuntime(log, batch, params, failed, applyErr, !params.NoRestart)
 
-		return nil, false
+		return nil, applyErr
 	}
 
-	return applied, true
+	return applied, nil
 }
 
 // recordComposeResults matches the instances Compose reports to the members of

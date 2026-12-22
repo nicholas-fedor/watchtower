@@ -25,6 +25,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/git"
+	"github.com/nicholas-fedor/watchtower/internal/observability/events"
 	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	registryConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/registry"
@@ -820,4 +821,23 @@ func expiringContext(t *testing.T) (context.Context, func()) {
 	t.Cleanup(cancel)
 
 	return ctx, func() { time.Sleep(2 * time.Minute) }
+}
+
+// publishedTypes returns the types of the events a session has published, in
+// order. Call it once the session has returned, since a session publishes
+// into the subscriber's buffer before it returns.
+//
+// Parameters:
+//   - published: The subscriber's events.
+//
+// Returns:
+//   - []string: The event types.
+func publishedTypes(published <-chan events.Event) []string {
+	var types []string
+
+	for len(published) > 0 {
+		types = append(types, (<-published).Type)
+	}
+
+	return types
 }

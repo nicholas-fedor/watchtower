@@ -961,6 +961,12 @@ func TestPlanRestarts_rebindsToComposeReplacements(t *testing.T) {
 			wantRebound: true,
 		},
 		{
+			name:        "an apply that ran out of its own time after replacing it",
+			applied:     []composeApply.Container{{Service: "vpn", Name: "/vpn", ID: "new-vpn-id"}},
+			err:         fmt.Errorf("compose up: %w", context.DeadlineExceeded),
+			wantRebound: true,
+		},
+		{
 			// Compose creates a replacement under a temporary name and starts
 			// it after renaming it.
 			name:    "a failed apply that left its replacement unrenamed",
@@ -1099,6 +1105,45 @@ func TestPlanRestarts_canceledAfterComposeApply(t *testing.T) {
 	assert.False(t, staleJoiner.IsStale())
 	assert.True(t, staleJoiner.RestartsForAnother())
 	assert.True(t, proxy.IsRebinding())
+}
+
+// TestPlanRestarts_canceledDuringComposeApply verifies the plan of a session
+// that ends while a Compose apply runs, after the apply replaced the vpn
+// container. planRestarts returns the session's end with a plan that rebinds
+// app, which joins the network namespace of vpn.
+func TestPlanRestarts_canceledDuringComposeApply(t *testing.T) {
+	t.Parallel()
+
+	ctx, stop := stoppableContext(t)
+
+	applier := mockRebuild.NewMockApplier(t)
+	applier.EXPECT().Apply(mock.Anything, mock.Anything).
+		RunAndReturn(func(ctx context.Context, _ composeApply.Request) ([]composeApply.Container, error) {
+			stop()
+
+			return []composeApply.Container{{Service: "vpn", Name: "/vpn", ID: "new-vpn-id"}}, ctx.Err()
+		}).Once()
+
+	config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+	progress := &state.Progress{}
+	members, session := staleComposeServices(t, config, progress, applier, composeService{name: "vpn"})
+	app := vpnNetworkTestContainer("app", "app-id", nil)
+
+	client := newMockClient(t)
+	client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-vpn-id")).
+		Return(modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("new-vpn-id")), nil).
+		Once()
+
+	log := newTestLogger(t)
+	graph, err := sorter.NewDependencyGraph(log, members, nil, false)
+	require.NoError(t, err)
+
+	restarts, err := planRestarts(log, ctx, client, config, nil, session, progress,
+		graph, append(slices.Clone(members), app), members, nil)
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, []*container.Container{app}, restarts)
+	assert.Len(t, progress.Report(log).Failed(), 1)
 }
 
 // TestInspectUnlisted verifies that only the containers the listing does not

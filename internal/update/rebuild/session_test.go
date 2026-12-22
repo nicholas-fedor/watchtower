@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -438,6 +439,194 @@ func TestSession_PrepareRebuilds(t *testing.T) {
 		assert.Contains(t, report.Skipped()[0].Error(), composeProject.ErrProjectDir.Error())
 		assert.Empty(t, report.Failed())
 		assert.Empty(t, report.Scanned())
+	})
+}
+
+// TestSession_PrepareRebuilds_reportsItsEnd verifies when PrepareRebuilds
+// returns the end of its context. The context's deadline passes during the
+// second of two Compose applies. A failure of that apply counts even when its
+// error doesn't mention the deadline. An earlier apply that ran out of its own
+// time doesn't.
+func TestSession_PrepareRebuilds_reportsItsEnd(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// applyErrs holds the error of each apply, in order.
+		applyErrs []error
+		wantErr   error
+	}{
+		{
+			name:      "the deadline cuts an apply short",
+			applyErrs: []error{nil, errors.New("signal: killed")},
+			wantErr:   context.DeadlineExceeded,
+		},
+		{
+			name:      "an apply runs out of its own time before the deadline",
+			applyErrs: []error{context.DeadlineExceeded, nil},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				defer cancel()
+
+				var applies int
+
+				applier := mockRebuild.NewMockApplier(t)
+				applier.EXPECT().Apply(mock.Anything, mock.Anything).
+					RunAndReturn(func(_ context.Context, req composeApply.Request) ([]composeApply.Container, error) {
+						err := tt.applyErrs[applies]
+						applies++
+
+						if applies == len(tt.applyErrs) {
+							time.Sleep(2 * time.Minute)
+						}
+
+						service := req.Services[0]
+
+						return []composeApply.Container{{Service: service, Name: service, ID: container.ContainerID("new-" + service)}}, err
+					}).Times(len(tt.applyErrs))
+
+				sess := NewSession(gitTestClient(t), applier)
+				sess.checkout = func(context.Context, string, string, project.CheckoutOptions) error { return nil }
+
+				stale := make([]*container.Container, 0, len(tt.applyErrs))
+
+				for _, name := range []string{"api", "worker"} {
+					c := gitAssociatedContainer(name, "/"+name, name+":latest", map[string]string{
+						labels.ComposeDir:                 writeComposeProjectDir(t),
+						composeLabels.ComposeProjectLabel: name,
+						composeLabels.ComposeServiceLabel: name,
+					})
+					c.SetStale(true)
+					sess.store(c.ID(), git.CheckResult{Stale: true, Commit: "abc"})
+					stale = append(stale, c)
+				}
+
+				failed := map[container.ContainerID]error{}
+				err := sess.PrepareRebuilds(
+					newTestLogger(t),
+					ctx,
+					mockRebuild.NewMockImageBuilder(t),
+					stale,
+					updateParams.Params{Git: gitConfig.Defaults{Enable: true}},
+					nil,
+					failed,
+				)
+
+				require.ErrorIs(t, err, tt.wantErr)
+				assert.Len(t, failed, 1)
+			})
+		})
+	}
+}
+
+// TestSession_PrepareRebuilds_reportsItsEndForReplicas verifies that
+// PrepareRebuilds returns the end of its context for a replica that an earlier
+// apply already recorded as failed. The replicas of the service were created
+// with different Compose files, which puts them in separate applies. The first
+// apply fails and reports both replicas. The deadline cuts the second one
+// short.
+func TestSession_PrepareRebuilds_reportsItsEndForReplicas(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+
+		replicas := []composeApply.Container{
+			{Service: "api", Name: "app-api-1", ID: "api-1"},
+			{Service: "api", Name: "app-api-2", ID: "api-2"},
+		}
+
+		applier := mockRebuild.NewMockApplier(t)
+		applier.EXPECT().Apply(mock.Anything, mock.Anything).
+			Return(replicas, errors.New("port is already allocated")).Once()
+		applier.EXPECT().Apply(mock.Anything, mock.Anything).
+			RunAndReturn(func(ctx context.Context, _ composeApply.Request) ([]composeApply.Container, error) {
+				time.Sleep(2 * time.Minute)
+
+				return replicas, ctx.Err()
+			}).Once()
+
+		sess := NewSession(gitTestClient(t), applier)
+		sess.checkout = func(context.Context, string, string, project.CheckoutOptions) error { return nil }
+
+		log := newTestLogger(t)
+		dir := writeComposeProjectDir(t)
+		params := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+		progress := &state.Progress{}
+		stale := make([]*container.Container, 0, len(replicas))
+
+		for i, configFiles := range []string{"compose.yaml", "compose.yaml,override.yaml"} {
+			c := gitAssociatedContainer(string(replicas[i].ID), "/"+replicas[i].Name, "app-api:latest", map[string]string{
+				labels.ComposeDir:                     dir,
+				composeLabels.ComposeProjectLabel:     "app",
+				composeLabels.ComposeServiceLabel:     "api",
+				composeLabels.ComposeConfigFilesLabel: configFiles,
+			})
+			c.SetStale(true)
+			sess.store(c.ID(), git.CheckResult{Stale: true, Commit: "abc"})
+			progress.AddScanned(log, c, "", params)
+			stale = append(stale, c)
+		}
+
+		failed := map[container.ContainerID]error{}
+		err := sess.PrepareRebuilds(log, ctx, mockRebuild.NewMockImageBuilder(t), stale, params, progress, failed)
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Len(t, failed, len(replicas))
+	})
+}
+
+// TestSession_PrepareRebuilds_memberFailureBeforeItsEnd verifies that
+// PrepareRebuilds returns no error for a container that failed before the
+// deadline. The container has no Compose service label. The apply of its
+// project's other container succeeds after the deadline.
+func TestSession_PrepareRebuilds_memberFailureBeforeItsEnd(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+
+		applier := mockRebuild.NewMockApplier(t)
+		applier.EXPECT().Apply(mock.Anything, mock.Anything).
+			RunAndReturn(func(context.Context, composeApply.Request) ([]composeApply.Container, error) {
+				time.Sleep(2 * time.Minute)
+
+				return []composeApply.Container{{Service: "api", Name: "api", ID: "new-api"}}, nil
+			}).Once()
+
+		sess := NewSession(gitTestClient(t), applier)
+		sess.checkout = func(context.Context, string, string, project.CheckoutOptions) error { return nil }
+
+		composeProjectLabels := map[string]string{
+			labels.ComposeDir:                 writeComposeProjectDir(t),
+			composeLabels.ComposeProjectLabel: "app",
+		}
+		unlabeled := gitAssociatedContainer("unlabeled", "/unlabeled", "unlabeled:latest", composeProjectLabels)
+
+		composeProjectLabels[composeLabels.ComposeServiceLabel] = "api"
+		api := gitAssociatedContainer("api", "/api", "api:latest", composeProjectLabels)
+
+		stale := []*container.Container{unlabeled, api}
+		for _, c := range stale {
+			c.SetStale(true)
+			sess.store(c.ID(), git.CheckResult{Stale: true, Commit: "abc"})
+		}
+
+		failed := map[container.ContainerID]error{}
+		err := sess.PrepareRebuilds(newTestLogger(t), ctx, mockRebuild.NewMockImageBuilder(t), stale,
+			updateParams.Params{Git: gitConfig.Defaults{Enable: true}}, nil, failed)
+
+		require.NoError(t, err)
+		assert.Equal(t, map[container.ContainerID]error{unlabeled.ID(): errGitComposeService}, failed)
 	})
 }
 

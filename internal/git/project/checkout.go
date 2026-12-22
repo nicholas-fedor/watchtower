@@ -219,19 +219,25 @@ func openCheckout(ctx context.Context, dir string, opts CheckoutOptions) (*proje
 //
 // Returns:
 //   - plumbing.Hash: The resolved commit.
-//   - error: The fetch error when ctx ended it or the commit is missing, or the
-//     resolve or cancellation error.
+//   - error: The cancellation when ctx ended, joined with any fetch error.
+//     Otherwise the fetch error when the fetch timed out or the commit is
+//     missing, or the resolve error.
 func (c *projectCheckout) resolve(ctx context.Context, commit string) (plumbing.Hash, error) {
 	fetchErr := fetchOrigin(ctx, c.repo, c.opts)
 
-	if ctx.Err() != nil ||
-		errors.Is(fetchErr, context.Canceled) ||
-		errors.Is(fetchErr, context.DeadlineExceeded) {
+	err := checkoutCanceled(ctx)
+	if err != nil {
+		// go-git hides ctx's error when ctx ends while the objects download,
+		// so the cancellation is returned along with the fetch error.
 		if fetchErr != nil {
-			return plumbing.ZeroHash, fetchErr
+			err = fmt.Errorf("%w: %w", err, fetchErr)
 		}
 
-		return plumbing.ZeroHash, checkoutCanceled(ctx)
+		return plumbing.ZeroHash, err
+	}
+
+	if errors.Is(fetchErr, context.Canceled) || errors.Is(fetchErr, context.DeadlineExceeded) {
+		return plumbing.ZeroHash, fetchErr
 	}
 
 	resolved, err := c.repo.ResolveRevision(plumbing.Revision(commit))
