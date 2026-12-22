@@ -268,9 +268,11 @@ func performRollingRestart(
 				continue
 			}
 
-			// The stop phase skips Watchtower's own container once the update
-			// has ended, which also rules out its self-update.
-			if _, skip := spanFailed[c.ID()]; skip && !wasStopped {
+			// The update can end after the span began. Watchtower's own
+			// container never stopped, so its self-update doesn't start then.
+			if !wasStopped && spanCtx.Err() != nil {
+				skipCanceled(log, spanCtx, []*container.Container{c}, failed, stepped)
+
 				continue
 			}
 

@@ -1388,14 +1388,26 @@ func TestRun_skipsSelfUpdateAfterStop(t *testing.T) {
 }
 
 // TestRun_skipsSelfUpdateAfterStopDuringSpan verifies that a stop signal that
-// arrives once a rolling restart has begun Watchtower's span, but before the
-// span's stop phase, keeps the self-update from starting. The strict mock fails
-// on any client call.
+// arrives once a rolling restart has begun Watchtower's span keeps the
+// self-update from starting. The cases stop the update before the span's stop
+// phase and during it. The strict mock fails on any client call.
 func TestRun_skipsSelfUpdateAfterStopDuringSpan(t *testing.T) {
 	t.Parallel()
 
-	for _, ephemeral := range []bool{true, false} {
-		t.Run(fmt.Sprintf("ephemeral %t", ephemeral), func(t *testing.T) {
+	tests := []struct {
+		name string
+		// stopAt is the log message that the stop signal arrives with.
+		stopAt    string
+		ephemeral bool
+	}{
+		{name: "before the stop phase, rename", stopAt: "Marked container for update"},
+		{name: "before the stop phase, orchestrator", stopAt: "Marked container for update", ephemeral: true},
+		{name: "during the stop phase, rename", stopAt: "Skipping Watchtower container"},
+		{name: "during the stop phase, orchestrator", stopAt: "Skipping Watchtower container", ephemeral: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
 			watchtower := newWatchtowerContainer()
@@ -1403,7 +1415,7 @@ func TestRun_skipsSelfUpdateAfterStopDuringSpan(t *testing.T) {
 
 			config := updateParams.Params{
 				RollingRestart:      true,
-				EphemeralSelfUpdate: ephemeral,
+				EphemeralSelfUpdate: tt.ephemeral,
 				CurrentContainerID:  watchtower.ID(),
 			}
 			progress := state.Progress{}
@@ -1412,10 +1424,8 @@ func TestRun_skipsSelfUpdateAfterStopDuringSpan(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 
-			// The update marks the container between the check that starts the
-			// span and the stop phase.
 			log := newTestLogger(t).Hook(zerolog.HookFunc(func(_ *zerolog.Event, _ zerolog.Level, message string) {
-				if message == "Marked container for update" {
+				if message == tt.stopAt {
 					cancel()
 				}
 			}))
