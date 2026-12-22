@@ -567,8 +567,8 @@ func TestClientApplyKeepsTheContextError(t *testing.T) {
 		name string
 		// canceled ends the context passed to Apply before the call.
 		canceled bool
-		// buildErr is the error of compose build. When it is nil, compose ps
-		// runs and fails with psErr.
+		// buildErr is the error of compose build. A nil error lets compose ps
+		// run, which then fails with psErr.
 		buildErr error
 		psErr    error
 		want     string

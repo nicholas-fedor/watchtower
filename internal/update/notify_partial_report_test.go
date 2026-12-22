@@ -211,7 +211,7 @@ func TestRunUpdatesWithNotifications_EndDuringGitRebuild(t *testing.T) {
 		// ends the session.
 		newContext func(t *testing.T) (context.Context, func())
 		// wantEnd is the event that ends the scan. The metric marks a failed
-		// scan when it is scan_failed.
+		// scan along with the scan_failed event.
 		wantEnd string
 	}{
 		{

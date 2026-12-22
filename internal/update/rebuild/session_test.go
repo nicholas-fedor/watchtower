@@ -529,10 +529,9 @@ func TestSession_PrepareRebuilds_reportsItsEnd(t *testing.T) {
 
 // TestSession_PrepareRebuilds_reportsItsEndForReplicas verifies that
 // PrepareRebuilds returns the end of its context for a replica that an earlier
-// apply already recorded as failed. The replicas of the service were created
-// with different Compose files, which puts them in separate applies. The first
-// apply fails and reports both replicas. The deadline cuts the second one
-// short.
+// apply already recorded as failed. The replicas of the service have different
+// Compose files, which puts them in separate applies. The first apply fails and
+// reports both replicas. The deadline cuts the second one short.
 func TestSession_PrepareRebuilds_reportsItsEndForReplicas(t *testing.T) {
 	t.Parallel()
 

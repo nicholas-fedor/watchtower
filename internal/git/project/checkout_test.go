@@ -385,7 +385,7 @@ func TestCheckoutCanceledDuringPackKeepsTheContextError(t *testing.T) {
 			return
 		}
 
-		// The server notices the closed connection once the body is read.
+		// The server notices the closed connection after it reads the body.
 		_, _ = io.Copy(io.Discard, r.Body)
 
 		cancel()
@@ -655,7 +655,7 @@ func initTwoCommitRepo(t *testing.T) (string, string, string) {
 	return dir, first.String(), second.String()
 }
 
-// addOrigin adds url as the origin remote of the repository in dir.
+// addOrigin adds the URL as the origin remote of the repository in dir.
 func addOrigin(t *testing.T, dir, url string) {
 	t.Helper()
 

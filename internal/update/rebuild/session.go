@@ -129,7 +129,7 @@ func (s *Session) Watching(log *zerolog.Logger, c *container.Container, params u
 //
 // Returns:
 //   - error: Non-nil when the end of ctx made a rebuild fail. It wraps ctx's
-//     error. A rebuild that fails for another reason is only recorded in failed.
+//     error. The failed map contains the error of every rebuild that failed.
 func (s *Session) PrepareRebuilds(
 	log *zerolog.Logger,
 	ctx context.Context,

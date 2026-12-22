@@ -57,8 +57,9 @@ var (
 //   - failed: Map to record per-container apply errors.
 //
 // Returns:
-//   - error: Why the project was not applied. A member that fails while the
-//     others are applied is only recorded in failed.
+//   - error: Why the project was not applied. A nil error doesn't mean that
+//     every member succeeded. The failed map contains the error of each member
+//     that failed.
 func (s *Session) applyCompose(
 	log *zerolog.Logger,
 	ctx context.Context,

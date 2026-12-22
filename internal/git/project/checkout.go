@@ -227,8 +227,8 @@ func (c *projectCheckout) resolve(ctx context.Context, commit string) (plumbing.
 
 	err := checkoutCanceled(ctx)
 	if err != nil {
-		// go-git hides ctx's error when ctx ends while the objects download,
-		// so the cancellation is returned along with the fetch error.
+		// go-git hides ctx's error when ctx ends while the objects download.
+		// The returned error includes both.
 		if fetchErr != nil {
 			err = fmt.Errorf("%w: %w", err, fetchErr)
 		}
