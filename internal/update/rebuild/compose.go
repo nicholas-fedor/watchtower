@@ -39,7 +39,7 @@ var (
 	// errGitComposeService indicates a Compose project was resolved without a service name.
 	errGitComposeService = errors.New("compose project has no com.docker.compose.service label")
 	// errGitComposeInstance indicates Compose apply did not return the requested service.
-	errGitComposeInstance = errors.New("compose apply did not recreate the service")
+	errGitComposeInstance = errors.New("compose apply did not report the container of the service")
 	// errGitComposeCommit indicates stale services in one project resolved different commits.
 	errGitComposeCommit = errors.New("compose project services resolved different commits")
 )
@@ -274,7 +274,7 @@ func (s *Session) runComposeApply(
 	progress *state.Progress,
 	failed map[container.ContainerID]error,
 ) ([]composeApply.Container, error) {
-	applyCtx, cancelApply := context.WithTimeout(ctx, rebuildTimeout)
+	applyCtx, cancelApply := context.WithTimeout(log.WithContext(ctx), rebuildTimeout)
 	applied, err := s.apply.Apply(applyCtx, composeApply.Request{
 		Ref:       batch.ref,
 		Services:  services.names,

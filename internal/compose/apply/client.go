@@ -68,9 +68,9 @@ type Container struct {
 	ImageID container.ImageID
 }
 
-// failedUpListTimeout bounds the compose ps call that follows a failed
-// compose up, which runs even when the context of compose up has ended.
-const failedUpListTimeout = 30 * time.Second
+// upListTimeout bounds the listing of the containers after compose up, which
+// runs even when the context of compose up has ended.
+const upListTimeout = 30 * time.Second
 
 // NewClient returns an applier that talks to the Docker daemon on first Apply.
 //
@@ -114,14 +114,17 @@ func ExportConnection(settings dockerConfig.Docker) error {
 // Apply loads the project and runs compose up, or compose build when BuildOnly is set.
 //
 // Parameters:
-//   - ctx: Cancellation and timeout.
+//   - ctx: Cancellation and timeout. Its logger receives the failures that
+//     do not change the result.
 //   - req: Project, services, labels, and build-only flag.
 //
 // Returns:
 //   - []Container: Service instances after apply. After a failed compose up,
-//     the instances compose ps still reports.
-//   - error: Non-nil when load or apply fails. It wraps ctx's error when ctx
-//     had ended by the time compose up, compose build, or compose ps failed.
+//     the instances compose ps still reports. Nil when the listing fails.
+//   - error: Non-nil when load, compose up, or a build-only apply fails. It
+//     wraps ctx's error when ctx had ended by then. It can be nil when a
+//     cancellation of ctx ends the wait for healthy containers, since Compose
+//     has started them all by then.
 func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 	if req.Ref.Dir == "" {
 		return nil, composeProject.ErrEmptyProjectDir
@@ -188,27 +191,21 @@ func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 		},
 	})
 	if err != nil {
-		upErr := fmt.Errorf("compose up: %w", withContextError(ctx, err))
-
-		// Compose can replace some services before it fails. The caller also
-		// gets the containers that run now, when compose ps reports them. A
-		// timeout or cancellation can end compose up after it replaced
-		// containers. The listing runs on a context of its own for that case.
-		listCtx, cancelList := context.WithTimeout(context.WithoutCancel(ctx), failedUpListTimeout)
-		applied, listErr := listApplied(listCtx, svc, project, req.Services)
-
-		cancelList()
-
-		if listErr != nil {
-			zerolog.Ctx(ctx).Debug().Err(listErr).Msg("Failed to list Compose containers after a failed compose up")
-
-			return nil, upErr
-		}
-
-		return applied, upErr
+		err = fmt.Errorf("compose up: %w", withContextError(ctx, err))
 	}
 
-	return listApplied(ctx, svc, project, req.Services)
+	// Compose can replace containers before it fails, or before a stop ends its
+	// wait for healthy containers without an error. The listing runs on a
+	// context of its own because ctx may have ended.
+	listCtx, cancelList := context.WithTimeout(context.WithoutCancel(ctx), upListTimeout)
+	defer cancelList()
+
+	applied, listErr := listApplied(listCtx, svc, project, req.Services)
+	if listErr != nil {
+		zerolog.Ctx(ctx).Debug().Err(listErr).Msg("Failed to list Compose containers after compose up")
+	}
+
+	return applied, err
 }
 
 // withContextError adds ctx's error to a Compose failure that hides it.
@@ -494,7 +491,7 @@ func listApplied(
 
 	images, err := svc.Images(ctx, project.Name, api.ImagesOptions{Services: services})
 	if err != nil {
-		zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to list Compose images. Image IDs from that call will be omitted.")
+		zerolog.Ctx(ctx).Debug().Err(err).Msg("Failed to list Compose images. Image IDs from that call will be omitted.")
 
 		images = nil
 	}
