@@ -585,13 +585,14 @@ func TestSession_PrepareRebuilds_reportsItsEndForReplicas(t *testing.T) {
 }
 
 // TestSession_PrepareRebuilds_endAfterFailedStep verifies that PrepareRebuilds
-// returns no error when its deadline passes after a checkout or an apply failed.
-// Both do more work before they return. A checkout restores the project's files
-// and an apply lists its containers.
+// returns no error when its deadline passes after a checkout, a build, or an
+// apply failed but before that step returns. A checkout restores the project's
+// files in that time and an apply lists its containers.
 func TestSession_PrepareRebuilds_endAfterFailedStep(t *testing.T) {
 	t.Parallel()
 
 	errPort := errors.New("port is already allocated")
+	errDockerfile := errors.New("dockerfile parse error")
 
 	// outOfTime fails once the time limit of the step has passed.
 	outOfTime := func(ctx context.Context) error {
@@ -605,9 +606,11 @@ func TestSession_PrepareRebuilds_endAfterFailedStep(t *testing.T) {
 		// limit is the time limit of the step that fails. The deadline of
 		// PrepareRebuilds is ten seconds later.
 		limit time.Duration
-		// checkout and apply wait for their step to fail and return its error.
-		// A nil checkout succeeds at once.
+		// checkout, build, and apply wait for their step to fail and return its
+		// error. A nil checkout succeeds at once. A case with a build uses a
+		// container outside any Compose project.
 		checkout func(ctx context.Context) error
+		build    func(ctx context.Context) error
 		apply    func(ctx context.Context) error
 		wantErr  error
 	}{
@@ -632,6 +635,22 @@ func TestSession_PrepareRebuilds_endAfterFailedStep(t *testing.T) {
 				return errPort
 			},
 			wantErr: errPort,
+		},
+		{
+			name:    "the build ran out of its own time",
+			limit:   rebuildTimeout,
+			build:   outOfTime,
+			wantErr: errStepTimeout,
+		},
+		{
+			name:  "the build failed within its time",
+			limit: rebuildTimeout,
+			build: func(context.Context) error {
+				time.Sleep(rebuildTimeout - time.Second)
+
+				return errDockerfile
+			},
+			wantErr: errDockerfile,
 		},
 	}
 
@@ -668,16 +687,33 @@ func TestSession_PrepareRebuilds_endAfterFailedStep(t *testing.T) {
 					return err
 				}
 
-				c := gitAssociatedContainer("api", "/api", "api:latest", map[string]string{
-					labels.ComposeDir:                 writeComposeProjectDir(t),
-					composeLabels.ComposeProjectLabel: "app",
-					composeLabels.ComposeServiceLabel: "api",
-				})
+				builder := mockRebuild.NewMockImageBuilder(t)
+
+				var projectLabels map[string]string
+
+				if tt.build != nil {
+					builder.EXPECT().BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+						RunAndReturn(func(ctx context.Context, _, _ string, _ []string) (container.ImageID, error) {
+							err := tt.build(ctx)
+
+							time.Sleep(20 * time.Second)
+
+							return "", err
+						}).Once()
+				} else {
+					projectLabels = map[string]string{
+						labels.ComposeDir:                 writeComposeProjectDir(t),
+						composeLabels.ComposeProjectLabel: "app",
+						composeLabels.ComposeServiceLabel: "api",
+					}
+				}
+
+				c := gitAssociatedContainer("api", "/api", "api:latest", projectLabels)
 				c.SetStale(true)
-				sess.store(c.ID(), git.CheckResult{Stale: true, Commit: "abc"})
+				sess.store(c.ID(), git.CheckResult{Stale: true, Commit: strings.Repeat("a", 40)})
 
 				failed := map[container.ContainerID]error{}
-				err := sess.PrepareRebuilds(newTestLogger(t), ctx, mockRebuild.NewMockImageBuilder(t), []*container.Container{c},
+				err := sess.PrepareRebuilds(newTestLogger(t), ctx, builder, []*container.Container{c},
 					updateParams.Params{Git: gitConfig.Defaults{Enable: true}}, nil, failed)
 
 				require.Error(t, ctx.Err(), "the deadline passes before the step returns")
@@ -686,6 +722,39 @@ func TestSession_PrepareRebuilds_endAfterFailedStep(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestSession_PrepareRebuilds_stoppedBuild verifies that PrepareRebuilds returns
+// the end of its context when a stop signal ends a build. The HTTP client then
+// returns the signal as the error of the build, not the context's error.
+func TestSession_PrepareRebuilds_stoppedBuild(t *testing.T) {
+	t.Parallel()
+
+	ctx, stop := context.WithCancelCause(t.Context())
+	defer stop(nil)
+
+	errSignal := errors.New("terminated signal received")
+
+	builder := mockRebuild.NewMockImageBuilder(t)
+	builder.EXPECT().BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(ctx context.Context, _, _ string, _ []string) (container.ImageID, error) {
+			stop(errSignal)
+
+			return "", fmt.Errorf("read build stream: %w", context.Cause(ctx))
+		}).Once()
+
+	c := gitAssociatedContainer("api", "/api", "api:latest", nil)
+	c.SetStale(true)
+
+	sess := NewSession(gitTestClient(t), mockRebuild.NewMockApplier(t))
+	sess.store(c.ID(), git.CheckResult{Stale: true, Commit: strings.Repeat("a", 40)})
+
+	failed := map[container.ContainerID]error{}
+	err := sess.PrepareRebuilds(newTestLogger(t), ctx, builder, []*container.Container{c},
+		updateParams.Params{Git: gitConfig.Defaults{Enable: true}}, nil, failed)
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.ErrorIs(t, failed[c.ID()], errSignal)
 }
 
 // TestSession_PrepareRebuilds_memberFailureBeforeItsEnd verifies that

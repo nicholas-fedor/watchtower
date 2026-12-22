@@ -2,7 +2,6 @@ package rebuild
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -190,11 +189,8 @@ func (s *Session) PrepareRebuilds(
 	}
 
 	for _, batch := range batches.inDependencyOrder(log, containers, params.UseComposeDependsOn) {
-		// A failed checkout or apply does more work before it returns, and ctx
-		// can end in that time. The returned error tells whether ctx had ended
-		// when it failed.
 		err := s.applyCompose(log, ctx, batch, params, progress, failed)
-		if err != nil && errors.Is(err, ctx.Err()) && !errors.Is(err, errStepTimeout) {
+		if endedBySession(ctx, err) {
 			endErr = ctx.Err()
 		}
 	}
@@ -203,8 +199,11 @@ func (s *Session) PrepareRebuilds(
 		result, _ := s.result(c.ID())
 
 		err := s.build(log, ctx, docker, c, result, params, progress)
-		if err != nil {
+		if endedBySession(ctx, err) {
 			endErr = ctx.Err()
+		}
+
+		if err != nil {
 			failed[c.ID()] = err
 			c.SetStale(false)
 			withGitMeta(log.Warn().
