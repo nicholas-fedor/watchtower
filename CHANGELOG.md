@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Report a batch update that runs out of time as failed by @nicholas-fedor in [#4461](https://github.com/nicholas-fedor/watchtower/pull/4461)
 - Skip Watchtower's self-update after a stop signal by @nicholas-fedor in [#4456](https://github.com/nicholas-fedor/watchtower/pull/4456)
 - Restart dependents in a targeted update by @nicholas-fedor in [#4450](https://github.com/nicholas-fedor/watchtower/pull/4450)
 - Self-update a rebound Watchtower after a stop signal by @nicholas-fedor in [#4442](https://github.com/nicholas-fedor/watchtower/pull/4442)
