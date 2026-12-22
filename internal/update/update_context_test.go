@@ -767,32 +767,18 @@ func TestUpdate_StalenessCheckErrorsWhenTheSessionEnds(t *testing.T) {
 		wantSkip string
 	}{
 		{
-			name: "a check that fails on its own during a stop",
-			newContext: func(t *testing.T) (context.Context, func()) {
-				t.Helper()
-
-				ctx, cancel := context.WithCancel(t.Context())
-				t.Cleanup(cancel)
-
-				return ctx, cancel
-			},
-			checkErr: func(context.Context) error { return errDaemon },
-			wantErr:  "update canceled: context canceled",
-			wantSkip: "daemon unreachable",
+			name:       "a check that fails on its own during a stop",
+			newContext: stoppableContext,
+			checkErr:   func(context.Context) error { return errDaemon },
+			wantErr:    "update canceled: context canceled",
+			wantSkip:   "daemon unreachable",
 		},
 		{
-			name: "a check that fails with the session's deadline",
-			newContext: func(t *testing.T) (context.Context, func()) {
-				t.Helper()
-
-				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-				t.Cleanup(cancel)
-
-				return ctx, func() { time.Sleep(2 * time.Minute) }
-			},
-			checkErr: func(ctx context.Context) error { return ctx.Err() },
-			wantErr:  "update canceled: context deadline exceeded",
-			wantSkip: "update skipped: context deadline exceeded",
+			name:       "a check that fails with the session's deadline",
+			newContext: expiringContext,
+			checkErr:   func(ctx context.Context) error { return ctx.Err() },
+			wantErr:    "update canceled: context deadline exceeded",
+			wantSkip:   "update skipped: context deadline exceeded",
 		},
 	}
 

@@ -173,7 +173,8 @@ var scanProblems logging.ReportedProblems
 // Returns:
 //   - *state.Report: Session report summarizing scanned, updated, and failed containers.
 //   - []cleanup.RemovedImageInfo: Slice of cleaned image info to clean up after updates.
-//   - error: Non-nil if listing or sorting fails, nil on success.
+//   - error: Non-nil if listing or sorting fails, or when the end of ctx cut
+//     the image checks or the restarts short. Nil on success.
 func update(
 	log *zerolog.Logger,
 	ctx context.Context,

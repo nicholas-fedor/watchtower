@@ -58,7 +58,7 @@ func Test_handleUpdateResult(t *testing.T) {
 		// The updated and failed containers are each also scanned.
 		report := reportfixture.Report(state.UpdatedState, state.FailedState, state.FailedState)
 
-		err := errors.New("rolling restart canceled")
+		err := errors.New("restarts ended early")
 		result := handleUpdateResult(newTestLogger(t), report, err, nil)
 		assert.Len(t, result.Containers, 3, "the metric lists the updated and failed containers")
 
@@ -125,7 +125,7 @@ func Test_handleUpdateResult(t *testing.T) {
 
 		var batch sessionBatch
 
-		err := errors.New("rolling restart canceled")
+		err := errors.New("restarts ended early")
 		handleUpdateResult(newTestLogger(t), report, err, batch.record)
 
 		assert.Equal(t, []*state.Report{report}, batch.sent)

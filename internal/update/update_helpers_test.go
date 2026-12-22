@@ -784,3 +784,40 @@ func initGitRepoWithCommit(t *testing.T) (dir, branch, commit string) {
 
 	return dir, head.Name().Short(), hash.String()
 }
+
+// stoppableContext returns a session context and the function that stops the
+// session, as a stop signal does.
+//
+// Parameters:
+//   - t: The running test.
+//
+// Returns:
+//   - context.Context: The session's context.
+//   - func(): Cancels the context.
+func stoppableContext(t *testing.T) (context.Context, func()) {
+	t.Helper()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+
+	return ctx, cancel
+}
+
+// expiringContext returns a session context with a deadline and the function
+// that lets the deadline pass. The test must run in a synctest bubble, since
+// the function sleeps for two minutes.
+//
+// Parameters:
+//   - t: The running test.
+//
+// Returns:
+//   - context.Context: The session's context, which ends after one minute.
+//   - func(): Sleeps past the deadline.
+func expiringContext(t *testing.T) (context.Context, func()) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	t.Cleanup(cancel)
+
+	return ctx, func() { time.Sleep(2 * time.Minute) }
+}

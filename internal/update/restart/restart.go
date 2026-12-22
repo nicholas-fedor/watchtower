@@ -118,7 +118,7 @@ const (
 //   - progress: Session progress to update.
 //
 // Returns:
-//   - error: Non-nil when the context is canceled during rolling restarts.
+//   - error: Wraps the error of ctx when its end left a container unreplaced.
 func Run(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -133,7 +133,7 @@ func Run(
 	repairs := needingReplaced(containers, replaced)
 
 	if config.RollingRestart {
-		failed, err := performRollingRestart(
+		failed := performRollingRestart(
 			log,
 			ctx,
 			containers,
@@ -145,7 +145,7 @@ func Run(
 		)
 		recordRestartOutcomes(log, progress, containers, failed, config)
 
-		return err
+		return endedEarly(ctx, failed)
 	}
 
 	for _, c := range containers {
@@ -179,6 +179,35 @@ func Run(
 
 	commitAll(log, ctx, containers, stepped, client, config)
 
+	return endedEarly(ctx, failedStop, failedStart)
+}
+
+// endedEarly returns an error when the end of ctx left a container unreplaced.
+//
+// That covers a container the restart skipped and one with a step the end
+// interrupted. A container that failed at its own time limit doesn't count.
+//
+// Parameters:
+//   - ctx: The update's context.
+//   - outcomes: The errors of the containers that each phase did not stop or
+//     restart.
+//
+// Returns:
+//   - error: Wraps the error of ctx, nil when its end didn't affect any
+//     container.
+func endedEarly(ctx context.Context, outcomes ...map[container.ContainerID]error) error {
+	if ctx.Err() == nil {
+		return nil
+	}
+
+	for _, phase := range outcomes {
+		for _, err := range phase {
+			if _, ended := errors.AsType[endedError](err); ended {
+				return fmt.Errorf("restarts ended early: %w", ctx.Err())
+			}
+		}
+	}
+
 	return nil
 }
 
@@ -194,8 +223,7 @@ func Run(
 // replacement in the span has started and finished its health wait. A
 // canceled update leaves each member of a span either replaced or untouched.
 // Once the context ends, it finishes a span with a container that needs a
-// replaced container and skips the others. It returns the cancellation when
-// the end left a container unreplaced.
+// replaced container and skips the others.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeouts.
@@ -209,7 +237,6 @@ func Run(
 //
 // Returns:
 //   - map[container.ContainerID]error: Map of container IDs to errors for failed updates.
-//   - error: Non-nil if context was canceled, nil otherwise.
 func performRollingRestart(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -219,7 +246,7 @@ func performRollingRestart(
 	config updateParams.Params,
 	cleanupImageInfos *[]cleanup.RemovedImageInfo,
 	progress *state.Progress,
-) (map[container.ContainerID]error, error) {
+) map[container.ContainerID]error {
 	failed := make(map[container.ContainerID]error, len(containers))
 
 	containerNames := make([]string, len(containers))
@@ -245,7 +272,7 @@ func performRollingRestart(
 					Str("image", untouched.ImageName()).
 					Str("container_id", untouched.ID().ShortID()).
 					Msg("Skipped container restart due to context cancellation")
-				failed[untouched.ID()] = skipped(fmt.Errorf("restart skipped: %w", ctx.Err()))
+				failed[untouched.ID()] = skipped(markEnded(ctx, fmt.Errorf("restart skipped: %w", ctx.Err())))
 			}
 
 			continue
@@ -290,16 +317,7 @@ func performRollingRestart(
 		commitAll(log, spanCtx, span, stepped, client, config)
 	}
 
-	// The outcome of a container that the update's end left unreplaced wraps
-	// the context's error, whether the restart skipped its span or the end
-	// came during the span.
-	for _, err := range failed {
-		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
-			return failed, fmt.Errorf("rolling restart canceled: %w", ctx.Err())
-		}
-	}
-
-	return failed, nil
+	return failed
 }
 
 // replaceContainer recreates and starts one container of a rolling restart,
@@ -740,7 +758,7 @@ func prepareStop(
 				Fields(fields).
 				Msg("Pre-update command execution failed")
 
-			return err //nolint:wrapcheck // The hook's error already names the failed pre-update command.
+			return markEnded(ctx, err)
 		}
 
 		if skipUpdate {
@@ -765,7 +783,7 @@ func prepareStop(
 			Fields(fields).
 			Msg("Failed to snapshot copy-file paths")
 
-		return fmt.Errorf("snapshot copy-file paths: %w", err)
+		return markEnded(ctx, fmt.Errorf("snapshot copy-file paths: %w", err))
 	}
 
 	return nil
@@ -808,8 +826,8 @@ func abandonStop(log *zerolog.Logger, client Client, c *container.Container, err
 //
 // It restarts containers in dependency order, collecting cleaned image info
 // for stale containers that were not renamed during a self-update, and
-// tracking any restart failures. Once ctx ends, it skips each container that
-// never stopped, unless the container needs a replaced container.
+// tracking any restart failures. Once ctx ends, it skips Watchtower's
+// self-update, unless Watchtower's container needs a replaced container.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeouts.
@@ -853,29 +871,27 @@ func restartContainersInSortedOrder(
 			continue
 		}
 
+		// The stop phase has recorded why any other container didn't stop.
+		if !shouldRecreate(c, wasStopped, containers, restarted) {
+			continue
+		}
+
 		// The end of the update must not leave a stopped container without its
-		// replacement. A container that never stopped keeps running instead,
-		// which includes Watchtower's own.
-		if _, proceed := groupContext(ctx, []*container.Container{c}, repairs); !proceed {
-			clog := log.With().
+		// replacement. Watchtower's own container never stopped, so it keeps
+		// running instead.
+		_, proceed := groupContext(ctx, []*container.Container{c}, repairs)
+		if !proceed && !wasStopped {
+			skipCanceled(log, ctx, []*container.Container{c}, failed, stepped)
+
+			continue
+		}
+
+		if !proceed {
+			log.Info().
 				Str("container", c.Name()).
 				Str("image", c.ImageName()).
 				Str("container_id", c.ID().ShortID()).
-				Logger()
-
-			if !wasStopped {
-				clog.Info().Msg("Skipped container restart due to context cancellation")
-
-				failed[c.ID()] = skipped(fmt.Errorf("restart skipped: %w", ctx.Err()))
-
-				continue
-			}
-
-			clog.Info().Msg("Parent context canceled. Continuing restart of stopped container")
-		}
-
-		if !shouldRecreate(c, wasStopped, containers, restarted) {
-			continue
+				Msg("Parent context canceled. Continuing restart of stopped container")
 		}
 
 		// Each step of the restart ignores the end of ctx.
