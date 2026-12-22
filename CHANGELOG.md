@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/mattn/go-runewidth to v0.0.34 by @renovate[bot] in [#4465](https://github.com/nicholas-fedor/watchtower/pull/4465)
 - Update securego/gosec action to v2.31.0 by @renovate[bot] in [#4459](https://github.com/nicholas-fedor/watchtower/pull/4459)
 - Update module github.com/cenkalti/backoff/v7 to v7.1.0 by @renovate[bot] in [#4458](https://github.com/nicholas-fedor/watchtower/pull/4458)
 - Update go-openapi packages by @renovate[bot] in [#4453](https://github.com/nicholas-fedor/watchtower/pull/4453)
