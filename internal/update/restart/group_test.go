@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -1369,11 +1370,7 @@ func TestRun_skipsSelfUpdateAfterStop(t *testing.T) {
 				log, logBuf := logcapture.NewJSON(zerolog.DebugLevel)
 
 				err := Run(log, ctx, containers, nil, client, config, &[]cleanup.RemovedImageInfo{}, &progress)
-				if rolling {
-					require.ErrorIs(t, err, context.Canceled)
-				} else {
-					require.NoError(t, err)
-				}
+				require.ErrorIs(t, err, context.Canceled)
 
 				report := progress.Report(newTestLogger(t))
 				require.Len(t, report.Updated(), 1)
@@ -1385,6 +1382,70 @@ func TestRun_skipsSelfUpdateAfterStop(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestRun_memberLimitIsNoEarlyEnd verifies that a network group member that
+// runs into the limit of its own copy-file snapshot doesn't count as cut short
+// by the session's deadline. The snapshot of torrent, which joins vpn, takes
+// longer than its limit and keeps vpn in place. The session's deadline passes
+// later, while the replacement of app starts.
+func TestRun_memberLimitIsNoEarlyEnd(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
+		vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"), running)
+		torrent := modelfixture.Container(containerfixture.WithName("/torrent"), containerfixture.WithID("torrent-id"),
+			containerfixture.WithNetworkMode("container:vpn"), running)
+		app := modelfixture.Container(containerfixture.WithName("/app"), containerfixture.WithID("app-id"), running)
+
+		vpn.SetStale(true)
+		torrent.SetRebinding(true)
+		app.SetStale(true)
+
+		log := newTestLogger(t)
+		progress := state.Progress{}
+
+		for _, c := range []*container.Container{vpn, app} {
+			progress.AddScanned(log, c, "sha256:new", updateParams.Params{})
+		}
+
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+		defer cancel()
+
+		client := mockRestart.NewMockClient(t)
+		client.EXPECT().SnapshotCopyFiles(mock.Anything, app).Return(nil).Once()
+		client.EXPECT().SnapshotCopyFiles(mock.Anything, vpn).Return(nil).Once()
+		client.EXPECT().SnapshotCopyFiles(mock.Anything, torrent).
+			RunAndReturn(func(snapshotCtx context.Context, _ *container.Container) error {
+				<-snapshotCtx.Done()
+
+				return snapshotCtx.Err()
+			}).Once()
+		expectEarlyCreate(client, app, "new-app")
+		expectStepAside(client, app)
+		expectEarlyCreate(client, vpn, "new-vpn")
+		expectReplacementRemoved(client, "new-vpn")
+		client.EXPECT().StartContainerByID(mock.Anything, torrent.ID()).Return(nil).Once()
+		expectPlaced(client, app, "new-app")
+		client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-app")).
+			RunAndReturn(func(context.Context, container.ContainerID) error {
+				<-ctx.Done()
+
+				return nil
+			}).Once()
+		client.EXPECT().RemoveContainer(mock.Anything, app).Return(nil).Once()
+
+		err := Run(log, ctx, []*container.Container{vpn, torrent, app}, nil, client, updateParams.Params{},
+			&[]cleanup.RemovedImageInfo{}, &progress)
+		require.NoError(t, err)
+
+		report := progress.Report(log)
+		require.Len(t, report.Updated(), 1)
+		assert.Equal(t, app.ID(), report.Updated()[0].ID())
+		require.Len(t, report.Failed(), 1)
+		assert.Equal(t, vpn.ID(), report.Failed()[0].ID())
+	})
 }
 
 // TestRun_skipsSelfUpdateAfterStopDuringSpan verifies that a stop signal that
@@ -1539,10 +1600,9 @@ func TestPerformRollingRestart_spanKeepsGroupReplacement(t *testing.T) {
 		},
 	)...)
 
-	failed, err := performRollingRestart(newTestLogger(t), t.Context(),
+	failed := performRollingRestart(newTestLogger(t), t.Context(),
 		[]*container.Container{vpn, db, observer, app}, map[container.ContainerID]struct{}{}, client,
 		updateParams.Params{RollingRestart: true}, &[]cleanup.RemovedImageInfo{}, nil)
-	require.NoError(t, err)
 
 	require.ErrorIs(t, failed[db.ID()], createErr)
 	assert.True(t, isSkip(failed[observer.ID()]))

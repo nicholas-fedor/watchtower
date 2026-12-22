@@ -234,14 +234,9 @@ func stopNetworkGroup(
 		// A container still joined to the old namespace would lose its
 		// network with it, and Watchtower drops the replacement instead. Once
 		// the replacement exists, Watchtower finishes the group or leaves it
-		// untouched even when a stop signal cancels the update. The stop
-		// bounds itself, and this bound covers the steps before it, such as
-		// the copy-file snapshot.
-		prepareCtx, cancelPrepare := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedTimeout())
-		err = stopOne(log, prepareCtx, group, member, containers, client, config, failed, stepped)
-
-		cancelPrepare()
-
+		// untouched even when a stop signal cancels the update. Each step
+		// bounds itself.
+		err = stopOne(log, context.WithoutCancel(ctx), group, member, containers, client, config, failed, stepped)
 		if !holdsMember(group, member, err) {
 			continue
 		}
@@ -423,7 +418,7 @@ func skipCanceled(
 			Str("container_id", c.ID().ShortID()).
 			Msg("Skipped container stop due to context cancellation")
 
-		failed[c.ID()] = skipped(fmt.Errorf("stop skipped: %w", ctx.Err()))
+		failed[c.ID()] = skipped(markEnded(ctx, fmt.Errorf("stop skipped: %w", ctx.Err())))
 	}
 }
 

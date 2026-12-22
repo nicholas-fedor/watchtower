@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -14,6 +16,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	cerrdefs "github.com/containerd/errdefs"
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerNetwork "github.com/moby/moby/api/types/network"
 
@@ -48,7 +51,6 @@ type rollingRestartTestCase struct {
 	name                string
 	numContainers       int
 	cancelAtIndex       int    // Index at which to cancel (-1 means no cancellation)
-	expectedProcessed   int    // Number of containers that should be processed
 	expectedSkipped     int    // Number of containers that should be skipped
 	expectedLogMessages int    // Expected number of log messages for skipped containers
 	description         string // Human-readable description
@@ -1372,8 +1374,7 @@ func TestRestartContainersInSortedOrderCancelRecovery(t *testing.T) {
 // 1. All remaining containers are logged with appropriate fields
 // 2. All remaining containers are added to the failed map with wrapped errors
 // 3. Error messages contain "restart skipped"
-// 4. The returned error wraps context.Canceled
-// 5. Edge cases (cancellation at start, middle, end) are handled correctly.
+// 4. Edge cases (cancellation at start, middle, end) are handled correctly.
 //
 // Important: When context is canceled at index i, the function adds the current container
 // at index i to the failed map, then adds containers from i+1 to the end.
@@ -1392,7 +1393,6 @@ func Test_performRollingRestart(t *testing.T) {
 				name:                "cancellation_at_start_all_skipped",
 				numContainers:       3,
 				cancelAtIndex:       0, // Context already canceled - at i=0, containers 0,1,2 are skipped
-				expectedProcessed:   0,
 				expectedSkipped:     3, // containers 0, 1, and 2 are added to failed
 				expectedLogMessages: 3,
 				description:         "When context is canceled at the start, all containers should be skipped",
@@ -1401,7 +1401,6 @@ func Test_performRollingRestart(t *testing.T) {
 				name:                "cancellation_in_middle_partial_skip",
 				numContainers:       5,
 				cancelAtIndex:       0, // Context already canceled - at i=0, containers 0,1,2,3,4 are skipped
-				expectedProcessed:   0,
 				expectedSkipped:     5, // containers 0,1,2,3,4 are added to failed
 				expectedLogMessages: 5,
 				description:         "When context is canceled mid-iteration, all containers should be skipped",
@@ -1410,7 +1409,6 @@ func Test_performRollingRestart(t *testing.T) {
 				name:                "cancellation_at_end_no_skip",
 				numContainers:       3,
 				cancelAtIndex:       -1, // No cancellation
-				expectedProcessed:   3,
 				expectedSkipped:     0,
 				expectedLogMessages: 0,
 				description:         "When no cancellation occurs, all containers should be processed",
@@ -1419,7 +1417,6 @@ func Test_performRollingRestart(t *testing.T) {
 				name:                "single_container_canceled",
 				numContainers:       1,
 				cancelAtIndex:       0, // Context already canceled - at i=0, container 0 is skipped
-				expectedProcessed:   0,
 				expectedSkipped:     1, // container 0 is added to failed
 				expectedLogMessages: 1,
 				description:         "Single container scenario with cancellation",
@@ -1428,7 +1425,6 @@ func Test_performRollingRestart(t *testing.T) {
 				name:                "single_container_not_canceled",
 				numContainers:       1,
 				cancelAtIndex:       -1, // No cancellation
-				expectedProcessed:   1,
 				expectedSkipped:     0,
 				expectedLogMessages: 0,
 				description:         "Single container scenario without cancellation",
@@ -1496,7 +1492,7 @@ func Test_performRollingRestart(t *testing.T) {
 				// Call performRollingRestart.
 				var cleanupImageInfos []cleanup.RemovedImageInfo
 
-				failed, err := performRollingRestart(log,
+				failed := performRollingRestart(log,
 					ctx,
 					containers,
 					map[container.ContainerID]struct{}{},
@@ -1508,14 +1504,6 @@ func Test_performRollingRestart(t *testing.T) {
 
 				// Verify the number of failed containers.
 				require.Len(t, failed, tc.expectedSkipped, "Expected %d failed containers", tc.expectedSkipped)
-
-				// Verify error is returned when context is canceled.
-				if tc.cancelAtIndex >= 0 {
-					require.ErrorIs(t, err, context.Canceled, "Error should wrap context.Canceled")
-					assert.Contains(t, err.Error(), "rolling restart canceled", "Error message should contain 'rolling restart canceled'")
-				} else {
-					require.NoError(t, err, "Expected no error when context is not canceled")
-				}
 
 				// Verify log messages for skipped containers.
 				skippedLogCount := 0
@@ -1591,7 +1579,7 @@ func Test_performRollingRestart(t *testing.T) {
 			// Call performRollingRestart.
 			var cleanupImageInfos []cleanup.RemovedImageInfo
 
-			failed, err := performRollingRestart(newTestLogger(t),
+			failed := performRollingRestart(newTestLogger(t),
 				canceledCtx,
 				containers,
 				map[container.ContainerID]struct{}{},
@@ -1603,10 +1591,6 @@ func Test_performRollingRestart(t *testing.T) {
 
 			// All 4 containers should be in failed map (containers 0, 1, 2, 3).
 			require.Len(t, failed, 4)
-
-			// Verify error is returned.
-			require.ErrorIs(t, err, context.Canceled, "Error should wrap context.Canceled")
-			assert.Contains(t, err.Error(), "rolling restart canceled")
 
 			// Verify all containers 0, 1, 2, 3 are in failed map with wrapped error.
 			for i := range 4 {
@@ -1673,7 +1657,7 @@ func Test_performRollingRestart(t *testing.T) {
 			// Call performRollingRestart.
 			var cleanupImageInfos []cleanup.RemovedImageInfo
 
-			_, _ = performRollingRestart(log,
+			performRollingRestart(log,
 				canceledCtx,
 				containers,
 				map[container.ContainerID]struct{}{},
@@ -1755,7 +1739,7 @@ func Test_performRollingRestart(t *testing.T) {
 			// Call with valid context.
 			var cleanupImageInfos []cleanup.RemovedImageInfo
 
-			failed, err := performRollingRestart(log,
+			failed := performRollingRestart(log,
 				t.Context(),
 				containers,
 				map[container.ContainerID]struct{}{},
@@ -1767,7 +1751,6 @@ func Test_performRollingRestart(t *testing.T) {
 
 			// All containers should be processed, none failed due to cancellation.
 			assert.Empty(t, failed)
-			require.NoError(t, err)
 
 			// Verify no "Skipped container restart" log messages.
 			for _, entry := range logcapture.Entries[logcapture.Entry](t, logBuf.String()) {
@@ -1820,7 +1803,7 @@ func Test_performRollingRestart(t *testing.T) {
 			// Call with valid context.
 			var cleanupImageInfos []cleanup.RemovedImageInfo
 
-			_, _ = performRollingRestart(newTestLogger(t),
+			performRollingRestart(newTestLogger(t),
 				t.Context(),
 				containers,
 				map[container.ContainerID]struct{}{},
@@ -1872,7 +1855,7 @@ func Test_performRollingRestart(t *testing.T) {
 
 			var cleanupImageInfos []cleanup.RemovedImageInfo
 
-			failed, err := performRollingRestart(newTestLogger(t),
+			failed := performRollingRestart(newTestLogger(t),
 				t.Context(),
 				[]*container.Container{watchtower},
 				map[container.ContainerID]struct{}{},
@@ -1882,7 +1865,6 @@ func Test_performRollingRestart(t *testing.T) {
 				nil,
 			)
 
-			require.NoError(t, err)
 			assert.Empty(t, failed)
 			assert.Equal(t, int32(1), client.TestData.RenameContainerCount.Load())
 			assert.Equal(t, int32(1), client.TestData.CreateContainerCount.Load())
@@ -1925,7 +1907,7 @@ func Test_performRollingRestart(t *testing.T) {
 
 			var cleanupImageInfos []cleanup.RemovedImageInfo
 
-			failed, err := performRollingRestart(log,
+			failed := performRollingRestart(log,
 				t.Context(),
 				[]*container.Container{watchtower},
 				map[container.ContainerID]struct{}{},
@@ -1935,7 +1917,6 @@ func Test_performRollingRestart(t *testing.T) {
 				nil,
 			)
 
-			require.NoError(t, err)
 			assert.Empty(t, failed)
 			assert.Equal(t, int32(0), client.TestData.WaitForContainerHealthyCount.Load())
 
@@ -1944,156 +1925,32 @@ func Test_performRollingRestart(t *testing.T) {
 			}
 		})
 	})
-
-	t.Run("verifying error wrapping", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("should return error that wraps context.Canceled", func(t *testing.T) {
-			t.Parallel()
-
-			// Create a single container.
-			containers := []*container.Container{
-				mockUpdate.CreateMockContainerWithConfig(
-					"container-0",
-					"/container-0",
-					"image-0:latest",
-					true,
-					false,
-					time.Now(),
-					&dockerContainer.Config{
-						Labels:       map[string]string{},
-						ExposedPorts: dockerNetwork.PortSet{},
-					},
-				),
-			}
-			containers[0].SetStale(true)
-
-			client := mockUpdate.CreateFakeClient(
-				&mockUpdate.TestData{
-					Containers: containers,
-					Staleness:  map[string]bool{"container-0": true},
-				},
-				false,
-				false,
-			)
-
-			// Create a canceled context.
-			canceledCtx, cancel := context.WithCancel(t.Context())
-			cancel()
-
-			// Call performRollingRestart.
-			var cleanupImageInfos []cleanup.RemovedImageInfo
-
-			failed, err := performRollingRestart(newTestLogger(t),
-				canceledCtx,
-				containers,
-				map[container.ContainerID]struct{}{},
-				client,
-				updateParams.Params{},
-				&cleanupImageInfos,
-				nil,
-			)
-
-			// Verify error is returned.
-			require.Error(t, err)
-
-			// Verify error wraps context.Canceled using errors.Is.
-			require.ErrorIs(t, err, context.Canceled, "Error should wrap context.Canceled")
-
-			// Verify error message format.
-			assert.Contains(t, err.Error(), "rolling restart canceled")
-
-			// Verify failed container error also wraps context.Canceled.
-			require.Len(t, failed, 1)
-			containerErr := failed[container.ContainerID("container-0")]
-			require.ErrorIs(t, containerErr, context.Canceled, "Container error should wrap context.Canceled")
-			assert.Contains(t, containerErr.Error(), "restart skipped")
-		})
-
-		t.Run("should return error that wraps context.DeadlineExceeded when deadline exceeded", func(t *testing.T) {
-			t.Parallel()
-
-			// Create a single container.
-			containers := []*container.Container{
-				mockUpdate.CreateMockContainerWithConfig(
-					"container-0",
-					"/container-0",
-					"image-0:latest",
-					true,
-					false,
-					time.Now(),
-					&dockerContainer.Config{
-						Labels:       map[string]string{},
-						ExposedPorts: dockerNetwork.PortSet{},
-					},
-				),
-			}
-			containers[0].SetStale(true)
-
-			client := mockUpdate.CreateFakeClient(
-				&mockUpdate.TestData{
-					Containers: containers,
-					Staleness:  map[string]bool{"container-0": true},
-				},
-				false,
-				false,
-			)
-
-			// Create a context with an already-expired deadline.
-			deadlineCtx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-1*time.Hour))
-			defer cancel()
-
-			// Call performRollingRestart.
-			var cleanupImageInfos []cleanup.RemovedImageInfo
-
-			failed, err := performRollingRestart(newTestLogger(t),
-				deadlineCtx,
-				containers,
-				map[container.ContainerID]struct{}{},
-				client,
-				updateParams.Params{},
-				&cleanupImageInfos,
-				nil,
-			)
-
-			// Verify error is returned.
-			require.Error(t, err)
-
-			// Verify error wraps context.DeadlineExceeded using errors.Is.
-			require.ErrorIs(t, err, context.DeadlineExceeded, "Error should wrap context.DeadlineExceeded")
-
-			// Verify error message format.
-			assert.Contains(t, err.Error(), "rolling restart canceled")
-
-			// Verify failed container error also wraps context.DeadlineExceeded.
-			require.Len(t, failed, 1)
-			containerErr := failed[container.ContainerID("container-0")]
-			require.ErrorIs(t, containerErr, context.DeadlineExceeded, "Container error should wrap context.DeadlineExceeded")
-			assert.Contains(t, containerErr.Error(), "restart skipped")
-		})
-	})
 }
 
-// TestRun verifies that Run records the containers a canceled session left
-// untouched as skipped in both restart modes. Only rolling restarts return the
-// cancellation, because the batch phases report it per container.
+// TestRun verifies that both restart modes record a container the end of the
+// session left untouched as skipped and return the error of the session's
+// context. The caller tells a stop signal from a passed deadline by that error.
 func TestRun(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name    string
 		rolling bool
-		wantErr bool
+		// wantErr is the error of the ended context. It decides whether a
+		// passed deadline or a stop ends the session.
+		wantErr error
 	}{
-		{name: "rolling restarts", rolling: true, wantErr: true},
-		{name: "batch restarts", rolling: false, wantErr: false},
+		{name: "rolling restarts, stopped", rolling: true, wantErr: context.Canceled},
+		{name: "rolling restarts, past the deadline", rolling: true, wantErr: context.DeadlineExceeded},
+		{name: "batch restarts, stopped", wantErr: context.Canceled},
+		{name: "batch restarts, past the deadline", wantErr: context.DeadlineExceeded},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			log := newTestLogger(t)
+			log, logBuf := logcapture.NewJSON(zerolog.DebugLevel)
 
 			c := mockUpdate.CreateMockContainerWithConfig(
 				"container-0",
@@ -2122,17 +1979,18 @@ func TestRun(t *testing.T) {
 			progress := state.Progress{}
 			progress.AddScanned(log, c, "sha256:new", config)
 
-			ctx, cancel := context.WithCancel(t.Context())
+			deadline := time.Now().Add(time.Hour)
+			if errors.Is(tt.wantErr, context.DeadlineExceeded) {
+				deadline = time.Now().Add(-time.Second)
+			}
+
+			ctx, cancel := context.WithDeadline(t.Context(), deadline)
 			cancel()
 
 			var cleanupImageInfos []cleanup.RemovedImageInfo
 
 			err := Run(log, ctx, []*container.Container{c}, nil, client, config, &cleanupImageInfos, &progress)
-			if tt.wantErr {
-				require.ErrorIs(t, err, context.Canceled)
-			} else {
-				require.NoError(t, err)
-			}
+			require.ErrorIs(t, err, tt.wantErr)
 
 			report := progress.Report(log)
 			require.Len(t, report.Skipped(), 1)
@@ -2140,6 +1998,211 @@ func TestRun(t *testing.T) {
 			assert.Empty(t, report.Failed())
 			assert.Empty(t, report.Updated())
 			assert.Empty(t, cleanupImageInfos)
+			assert.Equal(t, 1, strings.Count(logBuf.String(), "due to context cancellation"), "the skip is logged once")
+		})
+	}
+}
+
+// TestRun_endAfterLastReplacement verifies that a session whose context ends
+// once every container has its outcome returns no error. The update ends while
+// the replacement of app starts. By then Watchtower couldn't stop other or
+// found it gone, so other keeps that outcome.
+func TestRun_endAfterLastReplacement(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		stopErr     error
+		wantSkipped bool
+	}{
+		{name: "failed container", stopErr: errors.New("daemon unavailable")},
+		{name: "skipped container", stopErr: cerrdefs.ErrNotFound, wantSkipped: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			log := newTestLogger(t)
+			app := modelfixture.Container(containerfixture.WithName("/app"), containerfixture.WithID("app-id"))
+			other := modelfixture.Container(containerfixture.WithName("/other"), containerfixture.WithID("other-id"))
+			progress := state.Progress{}
+
+			for _, c := range []*container.Container{app, other} {
+				c.SetStale(true)
+				progress.AddScanned(log, c, "sha256:new", updateParams.Params{})
+			}
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			client := mockRestart.NewMockClient(t)
+			client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil).Times(2)
+			expectEarlyCreate(client, other, "new-other")
+			client.EXPECT().StopContainer(mock.Anything, other, mock.Anything).Return(tt.stopErr).Once()
+			client.EXPECT().DiscardCopyFiles(other.ID()).Once()
+			expectReplacementRemoved(client, "new-other")
+
+			// A container that Watchtower couldn't stop starts again.
+			if !tt.wantSkipped {
+				client.EXPECT().StartContainerByID(mock.Anything, other.ID()).Return(nil).Once()
+			}
+
+			expectEarlyCreate(client, app, "new-app")
+			expectStepAside(client, app)
+			expectPlaced(client, app, "new-app")
+			client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-app")).
+				RunAndReturn(func(context.Context, container.ContainerID) error {
+					cancel()
+
+					return nil
+				}).Once()
+			client.EXPECT().RemoveContainer(mock.Anything, app).Return(nil).Once()
+
+			err := Run(log, ctx, []*container.Container{app, other}, nil, client, updateParams.Params{},
+				&[]cleanup.RemovedImageInfo{}, &progress)
+			require.NoError(t, err)
+
+			report := progress.Report(log)
+			assert.Len(t, report.Updated(), 1)
+
+			settled := report.Failed()
+			if tt.wantSkipped {
+				settled = report.Skipped()
+			}
+
+			require.Len(t, settled, 1)
+			assert.Equal(t, other.ID(), settled[0].ID())
+			assert.Contains(t, settled[0].Error(), tt.stopErr.Error())
+		})
+	}
+}
+
+// TestRun_deadlineDuringAStep verifies that in both restart modes a session
+// past its deadline returns an error only when the deadline interrupted a
+// container. The copy-file snapshot of one container fails with a deadline
+// error, either at its own time limit or at the session's deadline. The
+// session's deadline passes in both cases. In the first it passes while the
+// replacement of app starts, after which every container has its outcome.
+func TestRun_deadlineDuringAStep(t *testing.T) {
+	t.Parallel()
+
+	for _, rolling := range []bool{true, false} {
+		for _, interrupted := range []bool{true, false} {
+			t.Run(fmt.Sprintf("rolling %t, interrupted %t", rolling, interrupted), func(t *testing.T) {
+				t.Parallel()
+
+				synctest.Test(t, func(t *testing.T) {
+					log := newTestLogger(t)
+					app := modelfixture.Container(containerfixture.WithName("/app"), containerfixture.WithID("app-id"))
+					slow := modelfixture.Container(containerfixture.WithName("/slow"), containerfixture.WithID("slow-id"))
+					config := updateParams.Params{RollingRestart: rolling}
+					progress := state.Progress{}
+
+					// Batch restarts stop the last container first.
+					containers := []*container.Container{app, slow}
+					if rolling {
+						containers = []*container.Container{slow, app}
+					}
+
+					if interrupted {
+						containers = []*container.Container{slow}
+					}
+
+					for _, c := range containers {
+						c.SetStale(true)
+						progress.AddScanned(log, c, "sha256:new", config)
+					}
+
+					ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+					defer cancel()
+
+					client := mockRestart.NewMockClient(t)
+					client.EXPECT().SnapshotCopyFiles(mock.Anything, slow).
+						RunAndReturn(func(context.Context, *container.Container) error {
+							if interrupted {
+								<-ctx.Done()
+							}
+
+							return context.DeadlineExceeded
+						}).Once()
+					client.EXPECT().StartContainerByID(mock.Anything, slow.ID()).Return(nil).Once()
+
+					if !interrupted {
+						client.EXPECT().SnapshotCopyFiles(mock.Anything, app).Return(nil).Once()
+						expectEarlyCreate(client, app, "new-app")
+						expectStepAside(client, app)
+						expectPlaced(client, app, "new-app")
+						client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("new-app")).
+							RunAndReturn(func(context.Context, container.ContainerID) error {
+								<-ctx.Done()
+
+								return nil
+							}).Once()
+						client.EXPECT().RemoveContainer(mock.Anything, app).Return(nil).Once()
+
+						if rolling {
+							client.EXPECT().WaitForContainerHealthy(mock.Anything, container.ContainerID("new-app"), mock.Anything).
+								Return(nil).Once()
+						}
+					}
+
+					err := Run(log, ctx, containers, nil, client, config, &[]cleanup.RemovedImageInfo{}, &progress)
+					if interrupted {
+						require.ErrorIs(t, err, context.DeadlineExceeded)
+					} else {
+						require.NoError(t, err)
+					}
+
+					report := progress.Report(log)
+					require.Len(t, report.Failed(), 1)
+					assert.Equal(t, slow.ID(), report.Failed()[0].ID())
+					assert.Len(t, report.Updated(), len(containers)-1)
+				})
+			})
+		}
+	}
+}
+
+// TestRun_deadlineDuringPreUpdateHook verifies that a session whose deadline
+// cuts a pre-update hook short returns an error in both restart modes.
+func TestRun_deadlineDuringPreUpdateHook(t *testing.T) {
+	t.Parallel()
+
+	for _, rolling := range []bool{true, false} {
+		t.Run(fmt.Sprintf("rolling %t", rolling), func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				log := newTestLogger(t)
+				app := modelfixture.Container(
+					containerfixture.WithName("/app"),
+					containerfixture.WithID("app-id"),
+					containerfixture.WithContainerState(dockerContainer.State{Running: true}),
+					containerfixture.WithLabels(map[string]string{labels.LifecyclePreUpdate: "/hook.sh"}),
+				)
+				app.SetStale(true)
+
+				config := updateParams.Params{RollingRestart: rolling, LifecycleHooks: true}
+				progress := state.Progress{}
+				progress.AddScanned(log, app, "sha256:new", config)
+
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				defer cancel()
+
+				client := mockRestart.NewMockClient(t)
+				client.EXPECT().ExecuteCommand(mock.Anything, app, mock.Anything, mock.Anything, mock.Anything).
+					RunAndReturn(func(hookCtx context.Context, _ *container.Container, _ string, _ int, _ string) (bool, error) {
+						<-hookCtx.Done()
+
+						return false, hookCtx.Err()
+					}).Once()
+				client.EXPECT().StartContainerByID(mock.Anything, app.ID()).Return(nil).Once()
+
+				err := Run(log, ctx, []*container.Container{app}, nil, client, config, &[]cleanup.RemovedImageInfo{}, &progress)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				assert.Len(t, progress.Report(log).Failed(), 1)
+			})
 		})
 	}
 }
@@ -2857,21 +2920,26 @@ func Test_replacementStarts(t *testing.T) {
 	}
 }
 
-// TestPerformRollingRestart_canceledDuringLastSpan verifies that a rolling
+// TestRun_canceledDuringLastSpan verifies that a rolling
 // restart reports the cancellation when the update ends while the stop phase
 // of its last span runs and skips a container. The app container links to db,
 // so both share a span. The update ends during the app's copy-file snapshot,
 // after which app steps aside and gets its replacement while db keeps
 // running unchanged.
-func TestPerformRollingRestart_canceledDuringLastSpan(t *testing.T) {
+func TestRun_canceledDuringLastSpan(t *testing.T) {
 	t.Parallel()
 
 	db := modelfixture.Container(containerfixture.WithName("/db"), containerfixture.WithID("db-id"))
 	app := modelfixture.Container(containerfixture.WithName("/app"), containerfixture.WithID("app-id"),
 		containerfixture.WithLinks([]string{"/db:/app/db"}))
 
+	log := newTestLogger(t)
+	config := updateParams.Params{RollingRestart: true}
+	progress := state.Progress{}
+
 	for _, c := range []*container.Container{db, app} {
 		c.SetStale(true)
+		progress.AddScanned(log, c, "sha256:new", config)
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -2890,21 +2958,23 @@ func TestPerformRollingRestart_canceledDuringLastSpan(t *testing.T) {
 		Return(nil).Once()
 	client.EXPECT().RemoveContainer(liveContext, app).Return(nil).Once()
 
-	failed, err := performRollingRestart(newTestLogger(t), ctx, []*container.Container{db, app}, map[container.ContainerID]struct{}{}, client,
-		updateParams.Params{RollingRestart: true}, &[]cleanup.RemovedImageInfo{}, nil)
-
+	err := Run(log, ctx, []*container.Container{db, app}, nil, client, config, &[]cleanup.RemovedImageInfo{}, &progress)
 	require.ErrorIs(t, err, context.Canceled)
-	require.ErrorIs(t, failed[db.ID()], context.Canceled)
-	assert.NotContains(t, failed, app.ID())
+
+	report := progress.Report(log)
+	require.Len(t, report.Skipped(), 1)
+	assert.Equal(t, db.ID(), report.Skipped()[0].ID())
+	assert.Len(t, report.Updated(), 1)
+	assert.Empty(t, report.Failed())
 }
 
 // TestRun_finishesRepairsAfterCancel verifies that a canceled update still
 // replaces a container that joins the network namespace of a container the
 // session replaced before the restart phase, such as through a Compose apply,
 // and skips the others. The container would otherwise keep using the removed
-// instance. It covers rolling restarts, which also wait for the replacement's
-// health and return the cancellation when they skip a container but succeed
-// when they don't, and restarts in batches.
+// instance. The update returns the cancellation when it skipped a container
+// and succeeds otherwise. A rolling restart also waits for the replacement's
+// health.
 func TestRun_finishesRepairsAfterCancel(t *testing.T) {
 	t.Parallel()
 
@@ -2915,6 +2985,7 @@ func TestRun_finishesRepairsAfterCancel(t *testing.T) {
 		{rolling: true, others: 2},
 		{rolling: true, others: 0},
 		{rolling: false, others: 2},
+		{rolling: false, others: 0},
 	} {
 		t.Run(fmt.Sprintf("rolling restart %t with %d others", tc.rolling, tc.others), func(t *testing.T) {
 			t.Parallel()
@@ -2970,7 +3041,7 @@ func TestRun_finishesRepairsAfterCancel(t *testing.T) {
 			err := Run(log, ctx, containers, []*container.Container{vpn},
 				client, updateParams.Params{RollingRestart: tc.rolling}, &cleanupImageInfos, &progress)
 
-			if tc.rolling && tc.others > 0 {
+			if tc.others > 0 {
 				require.ErrorIs(t, err, context.Canceled)
 			} else {
 				require.NoError(t, err)

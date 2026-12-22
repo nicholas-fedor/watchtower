@@ -23,7 +23,7 @@ import (
 
 // TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults verifies that
 // work finished before a session ends early is still reported and cleaned up.
-// A rolling restart ends after the first of two containers has been replaced.
+// The restart phase ends after replacing one of two containers.
 // The notification and the metric carry the partial report, and the replaced
 // container's old image is removed. A stop ends the session without a failed
 // scan, so subscribers get scan_completed. A passed deadline is an update
@@ -37,8 +37,12 @@ func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) 
 
 	tests := []struct {
 		name string
-		// newContext returns the session's context and the wait for the
-		// replacement to become healthy, which ends the session.
+		// batch turns rolling restarts off. The session then ends while the
+		// first container stops, and otherwise during the health wait of its
+		// replacement.
+		batch bool
+		// newContext returns the session's context and the function that
+		// ends the session.
 		newContext func(t *testing.T) (context.Context, func())
 		// wantMetric holds the counts of the metric the session returns. A
 		// failed scan ends with scan_failed for subscribers, any other with
@@ -50,43 +54,38 @@ func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) 
 		wantSent bool
 	}{
 		{
-			name: "stopped",
-			newContext: func(t *testing.T) (context.Context, func()) {
-				t.Helper()
-
-				ctx, cancel := context.WithCancel(t.Context())
-				t.Cleanup(cancel)
-
-				return ctx, cancel
-			},
+			name:       "stopped",
+			newContext: stoppableContext,
 			wantMetric: &metrics.Metric{Scanned: 1, Updated: 1, Skipped: 1},
 			level:      zerolog.InfoLevel,
 			wantSent:   true,
 		},
 		{
-			name: "past its deadline",
-			newContext: func(t *testing.T) (context.Context, func()) {
-				t.Helper()
-
-				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-				t.Cleanup(cancel)
-
-				return ctx, func() { time.Sleep(2 * time.Minute) }
-			},
+			name:       "past its deadline",
+			newContext: expiringContext,
 			wantMetric: &metrics.Metric{Scanned: 1, Updated: 1, Skipped: 1, ScanFailed: true},
 			level:      zerolog.InfoLevel,
 			wantSent:   true,
 		},
 		{
-			name: "past its deadline with the notifications level at fatal",
-			newContext: func(t *testing.T) (context.Context, func()) {
-				t.Helper()
-
-				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-				t.Cleanup(cancel)
-
-				return ctx, func() { time.Sleep(2 * time.Minute) }
-			},
+			name:       "stopped during batch restarts",
+			batch:      true,
+			newContext: stoppableContext,
+			wantMetric: &metrics.Metric{Scanned: 1, Updated: 1, Skipped: 1},
+			level:      zerolog.InfoLevel,
+			wantSent:   true,
+		},
+		{
+			name:       "past its deadline during batch restarts",
+			batch:      true,
+			newContext: expiringContext,
+			wantMetric: &metrics.Metric{Scanned: 1, Updated: 1, Skipped: 1, ScanFailed: true},
+			level:      zerolog.InfoLevel,
+			wantSent:   true,
+		},
+		{
+			name:       "past its deadline with the notifications level at fatal",
+			newContext: expiringContext,
 			wantMetric: &metrics.Metric{Scanned: 1, Updated: 1, Skipped: 1, ScanFailed: true},
 			level:      zerolog.FatalLevel,
 			wantSent:   false,
@@ -123,20 +122,29 @@ func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) 
 					Return(true, container.ImageID("sha256:new"), "", nil).Times(2)
 				client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{})
 
-				// Only one container is replaced. The session ends while waiting
-				// for the replacement to become healthy, so the rolling restart
-				// stops before the other container.
+				// The session ends before the restart phase replaces the
+				// other container.
 				client.EXPECT().CreateContainer(mock.Anything, mock.Anything, mock.Anything).Return(newID, nil).Once()
-				client.EXPECT().StopContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
-				client.EXPECT().RenameContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil).Times(2)
-				client.EXPECT().StartContainerByID(mock.Anything, newID).Return(nil).Once()
-				client.EXPECT().RemoveContainer(mock.Anything, mock.Anything).Return(nil).Once()
-				client.EXPECT().WaitForContainerHealthy(mock.Anything, newID, mock.Anything).
-					RunAndReturn(func(context.Context, container.ContainerID, time.Duration) error {
-						endSession()
+				client.EXPECT().StopContainer(mock.Anything, mock.Anything, mock.Anything).
+					RunAndReturn(func(context.Context, *container.Container, time.Duration) error {
+						if tt.batch {
+							endSession()
+						}
 
 						return nil
 					}).Once()
+				client.EXPECT().RenameContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil).Times(2)
+				client.EXPECT().StartContainerByID(mock.Anything, newID).Return(nil).Once()
+				client.EXPECT().RemoveContainer(mock.Anything, mock.Anything).Return(nil).Once()
+
+				if !tt.batch {
+					client.EXPECT().WaitForContainerHealthy(mock.Anything, newID, mock.Anything).
+						RunAndReturn(func(context.Context, container.ContainerID, time.Duration) error {
+							endSession()
+
+							return nil
+						}).Once()
+				}
 
 				var removed []container.ImageID
 
@@ -157,7 +165,7 @@ func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) 
 					Client:           client,
 					Notifier:         notifier,
 					EventBroadcaster: broadcaster,
-					Update:           updateParams.Params{RollingRestart: true, Cleanup: true},
+					Update:           updateParams.Params{RollingRestart: !tt.batch, Cleanup: true},
 				})
 
 				assert.Len(t, metric.Containers, 1, "the metric lists the replaced container")
