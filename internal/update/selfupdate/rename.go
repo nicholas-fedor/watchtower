@@ -80,13 +80,15 @@ var errNameNotRestored = errors.New("could not restore Watchtower's container na
 // adds it to the container chain its replacement is created with.
 //
 // A container that already has its old name, left by an earlier self-update,
-// is not renamed again.
+// is not renamed again. The rename keeps ctx's values but not its cancellation
+// or deadline and gets the stop timeout plus 30 seconds.
 //
 // Parameters:
 //   - log: Process logger.
-//   - ctx: Context for the rename.
+//   - ctx: The self-update's context.
 //   - client: Container client for the rename.
 //   - source: The running Watchtower container.
+//   - config: Update options holding the stop timeout.
 //
 // Returns:
 //   - Predecessor: The container, under its old name.
@@ -96,6 +98,7 @@ func NewPredecessor(
 	ctx context.Context,
 	client Renamer,
 	source *container.Container,
+	config updateParams.Params,
 ) (Predecessor, error) {
 	clogVal := log.With().
 		Str("container", source.Name()).
@@ -103,7 +106,12 @@ func NewPredecessor(
 		Logger()
 	clog := &clogVal
 
-	rename, err := renameToOldName(clog, ctx, client, source)
+	// Docker can finish a rename that the client gave up on, which would leave
+	// the container under its old name.
+	renameCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedTimeout())
+	defer cancel()
+
+	rename, err := renameToOldName(clog, renameCtx, client, source)
 	if err != nil {
 		return Predecessor{}, err
 	}

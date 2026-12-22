@@ -62,7 +62,7 @@ func predecessorOf(t *testing.T, source *container.Container) Predecessor {
 		renamer.EXPECT().RenameContainer(mock.Anything, source.ID(), source.OldWatchtowerName()).Return(nil).Once()
 	}
 
-	predecessor, err := NewPredecessor(newTestLogger(t), t.Context(), renamer, source)
+	predecessor, err := NewPredecessor(newTestLogger(t), t.Context(), renamer, source, updateParams.Params{})
 	require.NoError(t, err)
 
 	return predecessor
@@ -71,7 +71,8 @@ func predecessorOf(t *testing.T, source *container.Container) Predecessor {
 // TestNewPredecessor verifies that a self-update renames the running Watchtower
 // container to its old name and adds it to the replacement's container chain.
 // A container that already has its old name is not renamed again, and a failed
-// rename returns the client's error and leaves the chain alone.
+// rename returns the client's error and leaves the chain alone. The end of the
+// update doesn't cancel the rename, which has a deadline of its own.
 func TestNewPredecessor(t *testing.T) {
 	t.Parallel()
 
@@ -101,6 +102,27 @@ func TestNewPredecessor(t *testing.T) {
 		assert.Equal(t, string(source.ID()), chain)
 	})
 
+	t.Run("finishes the rename when the update has ended", func(t *testing.T) {
+		t.Parallel()
+
+		source := newRenameSource("/watchtower")
+		boundedLiveContext := mock.MatchedBy(func(ctx context.Context) bool {
+			_, bounded := ctx.Deadline()
+
+			return ctx.Err() == nil && bounded
+		})
+
+		renamer := mockSelfupdate.NewMockRenamer(t)
+		renamer.EXPECT().RenameContainer(boundedLiveContext, source.ID(), source.OldWatchtowerName()).Return(nil).Once()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		predecessor, err := NewPredecessor(newTestLogger(t), ctx, renamer, source, updateParams.Params{})
+		require.NoError(t, err)
+		assert.True(t, predecessor.HasOldName())
+	})
+
 	t.Run("returns the client's error when the rename fails", func(t *testing.T) {
 		t.Parallel()
 
@@ -110,7 +132,7 @@ func TestNewPredecessor(t *testing.T) {
 		renamer := mockSelfupdate.NewMockRenamer(t)
 		renamer.EXPECT().RenameContainer(mock.Anything, source.ID(), source.OldWatchtowerName()).Return(renameErr).Once()
 
-		predecessor, err := NewPredecessor(newTestLogger(t), t.Context(), renamer, source)
+		predecessor, err := NewPredecessor(newTestLogger(t), t.Context(), renamer, source, updateParams.Params{})
 		require.Same(t, renameErr, err)
 		assert.False(t, predecessor.HasOldName())
 

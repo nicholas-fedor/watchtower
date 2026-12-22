@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,9 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
+	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 	"github.com/nicholas-fedor/watchtower/internal/update/cleanup"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
@@ -1308,6 +1311,134 @@ func TestRun_reboundWatchtowerAfterStopDuringRestart(t *testing.T) {
 				&[]cleanup.RemovedImageInfo{}, &progress)
 			require.NoError(t, err)
 			assert.Equal(t, container.ContainerID("new-watchtower"), progress.StatusOf(watchtower.ID()).NewContainerID())
+		})
+	}
+}
+
+// TestRun_skipsSelfUpdateAfterStop verifies that in both restart modes a stop
+// signal that arrives while app restarts keeps Watchtower from starting its
+// self-update. That holds for the rename and for the orchestrator. The session
+// finishes app and reports Watchtower as skipped, without a failure in the
+// log. The strict mock fails on any call for the Watchtower container.
+func TestRun_skipsSelfUpdateAfterStop(t *testing.T) {
+	t.Parallel()
+
+	for _, rolling := range []bool{true, false} {
+		for _, ephemeral := range []bool{true, false} {
+			t.Run(fmt.Sprintf("rolling %t, ephemeral %t", rolling, ephemeral), func(t *testing.T) {
+				t.Parallel()
+
+				running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
+				app := modelfixture.Container(containerfixture.WithName("/app"), containerfixture.WithID("app-id"), running)
+				watchtower := newWatchtowerContainer()
+
+				containers := []*container.Container{app, watchtower}
+				config := updateParams.Params{
+					RollingRestart:      rolling,
+					EphemeralSelfUpdate: ephemeral,
+					CurrentContainerID:  watchtower.ID(),
+				}
+				progress := state.Progress{}
+
+				for _, c := range containers {
+					c.SetStale(true)
+					progress.AddScanned(newTestLogger(t), c, "sha256:new", config)
+				}
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+
+				client := mockRestart.NewMockClient(t)
+				client.EXPECT().SnapshotCopyFiles(mock.Anything, app).Return(nil).Once()
+				expectEarlyCreate(client, app, "new-app")
+				expectStepAside(client, app)
+				expectPlaced(client, app, "new-app")
+				client.EXPECT().StartContainerByID(liveContext, container.ContainerID("new-app")).
+					RunAndReturn(func(context.Context, container.ContainerID) error {
+						cancel()
+
+						return nil
+					}).Once()
+				client.EXPECT().RemoveContainer(liveContext, app).Return(nil).Once()
+
+				if rolling {
+					client.EXPECT().WaitForContainerHealthy(mock.Anything, container.ContainerID("new-app"), mock.Anything).
+						Return(nil).Once()
+				}
+
+				log, logBuf := logcapture.NewJSON(zerolog.DebugLevel)
+
+				err := Run(log, ctx, containers, nil, client, config, &[]cleanup.RemovedImageInfo{}, &progress)
+				if rolling {
+					require.ErrorIs(t, err, context.Canceled)
+				} else {
+					require.NoError(t, err)
+				}
+
+				report := progress.Report(newTestLogger(t))
+				require.Len(t, report.Updated(), 1)
+				assert.Equal(t, "app", report.Updated()[0].Name())
+				require.Len(t, report.Skipped(), 1)
+				assert.Equal(t, "watchtower", report.Skipped()[0].Name())
+				assert.Empty(t, report.Failed())
+				assert.NotContains(t, logBuf.String(), logging.ContainerUpdateFailed)
+			})
+		}
+	}
+}
+
+// TestRun_skipsSelfUpdateAfterStopDuringSpan verifies that a stop signal that
+// arrives once a rolling restart has begun Watchtower's span keeps the
+// self-update from starting. The cases stop the update before the span's stop
+// phase and during it. The strict mock fails on any client call.
+func TestRun_skipsSelfUpdateAfterStopDuringSpan(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// stopAt is the log message that the stop signal arrives with.
+		stopAt    string
+		ephemeral bool
+	}{
+		{name: "before the stop phase, rename", stopAt: "Marked container for update"},
+		{name: "before the stop phase, orchestrator", stopAt: "Marked container for update", ephemeral: true},
+		{name: "during the stop phase, rename", stopAt: "Skipping Watchtower container"},
+		{name: "during the stop phase, orchestrator", stopAt: "Skipping Watchtower container", ephemeral: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			watchtower := newWatchtowerContainer()
+			watchtower.SetStale(true)
+
+			config := updateParams.Params{
+				RollingRestart:      true,
+				EphemeralSelfUpdate: tt.ephemeral,
+				CurrentContainerID:  watchtower.ID(),
+			}
+			progress := state.Progress{}
+			progress.AddScanned(newTestLogger(t), watchtower, "sha256:new", config)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			log := newTestLogger(t).Hook(zerolog.HookFunc(func(_ *zerolog.Event, _ zerolog.Level, message string) {
+				if message == tt.stopAt {
+					cancel()
+				}
+			}))
+
+			err := Run(&log, ctx, []*container.Container{watchtower}, nil, mockRestart.NewMockClient(t), config,
+				&[]cleanup.RemovedImageInfo{}, &progress)
+			require.ErrorIs(t, err, context.Canceled)
+
+			report := progress.Report(newTestLogger(t))
+			require.Len(t, report.Skipped(), 1)
+			assert.Equal(t, "watchtower", report.Skipped()[0].Name())
+			assert.Empty(t, report.Updated())
+			assert.Empty(t, report.Failed())
 		})
 	}
 }

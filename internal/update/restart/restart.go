@@ -268,6 +268,14 @@ func performRollingRestart(
 				continue
 			}
 
+			// The update can end after the span began. Watchtower's own
+			// container never stopped, so its self-update doesn't start then.
+			if !wasStopped && spanCtx.Err() != nil {
+				skipCanceled(log, spanCtx, []*container.Container{c}, failed, stepped)
+
+				continue
+			}
+
 			err := replaceContainer(log, spanCtx, c, replacement, client, config, cleanupImageInfos, progress)
 			if replacementRuns(c, config, err) {
 				restarted = append(restarted, c)
@@ -800,8 +808,8 @@ func abandonStop(log *zerolog.Logger, client Client, c *container.Container, err
 //
 // It restarts containers in dependency order, collecting cleaned image info
 // for stale containers that were not renamed during a self-update, and
-// tracking any restart failures. It recreates a container that needs a
-// replaced container on a context that ignores the end of ctx.
+// tracking any restart failures. Once ctx ends, it skips each container that
+// never stopped, unless the container needs a replaced container.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeouts.
@@ -841,26 +849,21 @@ func restartContainersInSortedOrder(
 		}
 
 		replacement, wasStopped := stepped[c.ID()]
-		recreate := shouldRecreate(c, wasStopped, containers, restarted)
-
 		if !wasStopped && !config.AllowsRecreate(c) {
 			continue
 		}
 
-		restartCtx, _ := groupContext(ctx, []*container.Container{c}, repairs)
-
-		// Parent cancellation must not strand containers stopped in the stop
-		// phase. restartStaleContainer uses a detached context for create/start,
-		// so continue recreating stopped (and self-update) instances. Containers that
-		// were never stopped can be skipped safely.
-		if restartCtx.Err() != nil {
+		// The end of the update must not leave a stopped container without its
+		// replacement. A container that never stopped keeps running instead,
+		// which includes Watchtower's own.
+		if _, proceed := groupContext(ctx, []*container.Container{c}, repairs); !proceed {
 			clog := log.With().
 				Str("container", c.Name()).
 				Str("image", c.ImageName()).
 				Str("container_id", c.ID().ShortID()).
 				Logger()
 
-			if !recreate {
+			if !wasStopped {
 				clog.Info().Msg("Skipped container restart due to context cancellation")
 
 				failed[c.ID()] = skipped(fmt.Errorf("restart skipped: %w", ctx.Err()))
@@ -871,11 +874,12 @@ func restartContainersInSortedOrder(
 			clog.Info().Msg("Parent context canceled. Continuing restart of stopped container")
 		}
 
-		if !recreate {
+		if !shouldRecreate(c, wasStopped, containers, restarted) {
 			continue
 		}
 
-		newContainerID, renamed, err := restartStaleContainer(log, restartCtx, c, replacement, client, config)
+		// Each step of the restart ignores the end of ctx.
+		newContainerID, renamed, err := restartStaleContainer(log, ctx, c, replacement, client, config)
 		if replacementRuns(c, config, err) {
 			restarted = append(restarted, c)
 			maps.Copy(repairs, needingReplaced(containers, []*container.Container{c}))
@@ -961,11 +965,12 @@ func restartStaleContainer(
 // while its replacement starts.
 //
 // Its self-update hands over to an orchestrator or frees the container's name
-// for the replacement, whatever the no-restart configuration option says.
+// for the replacement, whatever the no-restart configuration option says. It
+// runs to its end even when ctx ends. The caller decides whether it starts.
 //
 // Parameters:
 //   - log: Process logger.
-//   - ctx: Context for cancellation and timeouts.
+//   - ctx: The update's context. Its values carry over to each step.
 //   - sourceContainer: Watchtower's own container.
 //   - client: Container client for Docker operations.
 //   - config: Update options controlling restart and lifecycle hooks.
@@ -984,12 +989,6 @@ func replaceWatchtower(
 	config updateParams.Params,
 	fields map[string]any,
 ) (container.ContainerID, bool, error) {
-	// The create and the start run on a detached context and finish even when
-	// a stop signal cancels the update.
-	detachedCtx, cancelDetached := context.WithTimeout(context.WithoutCancel(ctx), config.CreateStartTimeout())
-
-	defer cancelDetached()
-
 	// The opt-in ephemeral self-update hands the replacement to a short-lived
 	// orchestrator container. StartOrchestrator returns once the orchestrator
 	// has started, and the orchestrator then stops this process and replaces
@@ -1015,18 +1014,15 @@ func replaceWatchtower(
 		return "", renamed, nil
 	}
 
-	// A canceled update leaves the container untouched unless the rename
-	// runs on a context the cancellation doesn't end, as a repair's does. The
-	// rename gets the stop timeout plus 30 seconds, since that context never
-	// ends.
-	renameCtx, cancelRename := context.WithTimeout(ctx, config.DetachedTimeout())
-	predecessor, err := selfupdate.NewPredecessor(log, renameCtx, client, sourceContainer)
-
-	cancelRename()
-
+	predecessor, err := selfupdate.NewPredecessor(log, ctx, client, sourceContainer, config)
 	if err != nil {
 		return "", false, err //nolint:wrapcheck // The client's error already names the failed rename.
 	}
+
+	// The create and the start run on a detached context and finish even when
+	// a stop signal cancels the update.
+	detachedCtx, cancelDetached := context.WithTimeout(context.WithoutCancel(ctx), config.CreateStartTimeout())
+	defer cancelDetached()
 
 	newContainerID, err := client.CreateContainer(detachedCtx, sourceContainer, sourceContainer.Name())
 	if err != nil {
