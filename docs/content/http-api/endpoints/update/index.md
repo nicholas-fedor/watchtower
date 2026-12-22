@@ -81,7 +81,9 @@ Invalid regex patterns are treated as literal strings for exact matching.
 | `^web-.*`     | Any name starting with `web-`    |
 | `.*-prod$`    | Any name ending with `-prod`     |
 
-A targeted update also recreates the containers that join the network of a container it recreates, which the image and container filters do not have to match (see [Linked Containers](../../../advanced-features/linked-containers/)).
+A targeted update checks the containers that match the image and container filters and leaves the rest unchecked.
+It still restarts a monitored container that depends on one it updates and it recreates the containers that join the network of a container it recreates.
+Neither has to match the filters (see [Linked Containers](../../../advanced-features/linked-containers/)).
 
 ### Timeout
 
