@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -102,6 +103,14 @@ func Test_consumeBuildStream(t *testing.T) {
 		_, err := consumeBuildStream(strings.NewReader("{"))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "read build stream:")
+	})
+
+	t.Run("keeps the error of an interrupted read", func(t *testing.T) {
+		t.Parallel()
+
+		// The caller tells an interrupted build from a failed one by this error.
+		_, err := consumeBuildStream(iotest.ErrReader(context.DeadlineExceeded))
+		require.ErrorIs(t, err, context.DeadlineExceeded)
 	})
 
 	t.Run("ignores a string aux payload from BuildKit", func(t *testing.T) {

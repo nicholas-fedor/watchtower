@@ -2,6 +2,7 @@ package rebuild
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 
@@ -126,7 +127,8 @@ func (s *Session) Watching(log *zerolog.Logger, c *container.Container, params u
 //   - failed: Map to record per-container build errors.
 //
 // Returns:
-//   - none.
+//   - error: Non-nil when the end of ctx made a rebuild fail. It wraps ctx's
+//     error. The failed map contains the error of every rebuild that failed.
 func (s *Session) PrepareRebuilds(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -135,10 +137,13 @@ func (s *Session) PrepareRebuilds(
 	params updateParams.Params,
 	progress *state.Progress,
 	failed map[container.ContainerID]error,
-) {
+) error {
 	if s == nil || s.client == nil {
-		return
+		return nil
 	}
+
+	// endErr is ctx's error when the end of ctx made a rebuild fail.
+	var endErr error
 
 	var remote []*container.Container
 
@@ -184,13 +189,20 @@ func (s *Session) PrepareRebuilds(
 	}
 
 	for _, batch := range batches.inDependencyOrder(log, containers, params.UseComposeDependsOn) {
-		s.applyCompose(log, ctx, batch, params, progress, failed)
+		err := s.applyCompose(log, ctx, batch, params, progress, failed)
+		if endedBySession(ctx, err) {
+			endErr = ctx.Err()
+		}
 	}
 
 	for _, c := range remote {
 		result, _ := s.result(c.ID())
 
 		err := s.build(log, ctx, docker, c, result, params, progress)
+		if endedBySession(ctx, err) {
+			endErr = ctx.Err()
+		}
+
 		if err != nil {
 			failed[c.ID()] = err
 			c.SetStale(false)
@@ -212,6 +224,12 @@ func (s *Session) PrepareRebuilds(
 		}
 		s.mu.Unlock()
 	}
+
+	if endErr != nil {
+		return fmt.Errorf("git rebuilds ended early: %w", endErr)
+	}
+
+	return nil
 }
 
 // ExcludeApplied drops containers already recreated by Compose apply.

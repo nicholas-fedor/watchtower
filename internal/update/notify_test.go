@@ -288,14 +288,7 @@ func TestRunUpdatesWithNotifications_StopDuringSessionIsNoFailure(t *testing.T) 
 				assert.Len(t, batch.sent, 1, "the session did not send its partial report")
 			}
 
-			// Events are published synchronously into the subscriber's buffer.
-			var eventTypes []string
-
-			for len(published) > 0 {
-				eventTypes = append(eventTypes, (<-published).Type)
-			}
-
-			assert.Equal(t, []string{"scan_started", "scan_completed"}, eventTypes)
+			assert.Equal(t, []string{"scan_started", "scan_completed"}, publishedTypes(published))
 
 			var notifyValues []any
 
@@ -348,14 +341,7 @@ func TestRunUpdatesWithNotifications_FailureDuringStopStillFails(t *testing.T) {
 
 	assert.Equal(t, &metrics.Metric{ScanFailed: true}, metric)
 
-	// Events are published synchronously into the subscriber's buffer.
-	var eventTypes []string
-
-	for len(published) > 0 {
-		eventTypes = append(eventTypes, (<-published).Type)
-	}
-
-	assert.Equal(t, []string{"scan_started", "scan_failed"}, eventTypes)
+	assert.Equal(t, []string{"scan_started", "scan_failed"}, publishedTypes(published))
 	assert.Equal(t, []string{"error"}, logcapture.Levels(t, logs.String(), "Update execution failed"))
 	assert.Empty(t, logcapture.Levels(t, logs.String(), "Update canceled: shutting down"))
 }
@@ -400,14 +386,7 @@ func TestRunUpdatesWithNotifications_PanicEndsSession(t *testing.T) {
 
 	assert.Equal(t, &metrics.Metric{ScanFailed: true}, metric)
 
-	// Events are published synchronously into the subscriber's buffer.
-	var eventTypes []string
-
-	for len(published) > 0 {
-		eventTypes = append(eventTypes, (<-published).Type)
-	}
-
-	assert.Equal(t, []string{"scan_started", "scan_failed"}, eventTypes)
+	assert.Equal(t, []string{"scan_started", "scan_failed"}, publishedTypes(published))
 
 	var panicLine, stackLine string
 

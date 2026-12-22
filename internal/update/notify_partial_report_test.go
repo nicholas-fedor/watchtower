@@ -14,9 +14,11 @@ import (
 	dockerContainer "github.com/moby/moby/api/types/container"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
 	"github.com/nicholas-fedor/watchtower/internal/observability/events"
 	"github.com/nicholas-fedor/watchtower/internal/observability/metrics"
+	gitConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/git"
 	mockUpdate "github.com/nicholas-fedor/watchtower/internal/update/mocks"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 )
@@ -185,19 +187,96 @@ func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) 
 					assert.Empty(t, batch.sent, "the report is below the notifications level")
 				}
 
-				// Events are published synchronously into the subscriber's buffer.
-				var eventTypes []string
-
-				for len(published) > 0 {
-					eventTypes = append(eventTypes, (<-published).Type)
-				}
-
 				wantEnd := "scan_completed"
 				if tt.wantMetric.ScanFailed {
 					wantEnd = "scan_failed"
 				}
 
-				assert.Equal(t, []string{"scan_started", "image_cleanup", wantEnd}, eventTypes)
+				assert.Equal(t, []string{"scan_started", "image_cleanup", wantEnd}, publishedTypes(published))
+			})
+		})
+	}
+}
+
+// TestRunUpdatesWithNotifications_EndDuringGitRebuild verifies the result of a
+// session that ends while it builds a Git-watched image. The session reports
+// the container as failed. The scan counts as failed after a passed deadline
+// but not after a stop.
+func TestRunUpdatesWithNotifications_EndDuringGitRebuild(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// newContext returns the session's context and the function that
+		// ends the session.
+		newContext func(t *testing.T) (context.Context, func())
+		// wantEnd is the event that ends the scan. The metric marks a failed
+		// scan along with the scan_failed event.
+		wantEnd string
+	}{
+		{
+			name:       "stopped",
+			newContext: stoppableContext,
+			wantEnd:    "scan_completed",
+		},
+		{
+			name:       "past its deadline",
+			newContext: expiringContext,
+			wantEnd:    "scan_failed",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				app, gitClient, _ := gitWatchedTestContainer(t, nil)
+				ctx, endSession := tt.newContext(t)
+
+				client := mockUpdate.NewMockClient(t)
+				client.EXPECT().ListContainers(mock.Anything, mock.Anything).
+					Return([]*container.Container{app}, nil).Once()
+				client.EXPECT().ListContainersNamed(mock.Anything, mock.Anything).Return(nil, nil).Once()
+				client.EXPECT().ListAllContainersWithLabel(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+
+				// The check reads a local repository, which a build rejects.
+				// The label changes to a hosted one between the two.
+				client.EXPECT().ListDependents(mock.Anything, mock.Anything).
+					RunAndReturn(func(context.Context, []*container.Container) ([]*container.Container, error) {
+						app.ContainerInfo().Config.Labels[labels.GitRepo] = "https://git.example.com/app.git"
+
+						return nil, nil
+					}).Once()
+				client.EXPECT().BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+					RunAndReturn(func(ctx context.Context, _, _ string, _ []string) (container.ImageID, error) {
+						endSession()
+
+						return "", ctx.Err()
+					}).Once()
+
+				notifier := notifierAt(t, zerolog.InfoLevel)
+				batch := expectSessionBatch(t, notifier)
+
+				broadcaster := events.NewBroadcaster()
+				published, _ := broadcaster.SubscribeWithDone()
+
+				metric := RunUpdatesWithNotifications(ctx, RunUpdatesWithNotificationsParams{
+					Logger:           newTestLogger(t),
+					Client:           client,
+					Notifier:         notifier,
+					EventBroadcaster: broadcaster,
+					GitClient:        gitClient,
+					Update:           updateParams.Params{Git: gitConfig.Defaults{Enable: true}},
+				})
+
+				metric.Containers = nil
+				assert.Equal(t, &metrics.Metric{Scanned: 1, Failed: 1, ScanFailed: tt.wantEnd == "scan_failed"}, metric)
+
+				require.Len(t, batch.sent, 1, "one notification is sent")
+				assert.Len(t, batch.sent[0].Failed(), 1, "the notification reports the container whose build was cut short")
+
+				assert.Equal(t, []string{"scan_started", tt.wantEnd}, publishedTypes(published))
 			})
 		})
 	}

@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,7 +15,9 @@ import (
 
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/format/pktline"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,6 +25,9 @@ import (
 	goGit "github.com/go-git/go-git/v5"
 	gitHTTP "github.com/go-git/go-git/v5/plumbing/transport/http"
 )
+
+// unreachableOrigin is the URL of an origin remote where every fetch fails.
+const unreachableOrigin = "https://127.0.0.1:1/nope.git"
 
 func TestCheckoutStashReappliesLocalEnv(t *testing.T) {
 	t.Parallel()
@@ -315,7 +321,7 @@ func TestCheckoutFetchFailUsesLocalCommit(t *testing.T) {
 	t.Parallel()
 
 	dir, first, _ := initTwoCommitRepo(t)
-	addBrokenOrigin(t, dir)
+	addOrigin(t, dir, unreachableOrigin)
 
 	require.NoError(t, Checkout(t.Context(), dir, first, CheckoutOptions{}))
 
@@ -339,18 +345,12 @@ func TestCheckoutCanceledFetchDoesNotMutate(t *testing.T) {
 	}))
 	defer server.Close()
 
-	repo, err := goGit.PlainOpen(dir)
-	require.NoError(t, err)
-	_, err = repo.CreateRemote(&config.RemoteConfig{
-		Name: "origin",
-		URLs: []string{server.URL + "/repo.git"},
-	})
-	require.NoError(t, err)
+	addOrigin(t, dir, server.URL+"/repo.git")
 
-	err = Checkout(ctx, dir, first, CheckoutOptions{})
+	err := Checkout(ctx, dir, first, CheckoutOptions{})
 	require.ErrorIs(t, err, context.Canceled)
 
-	repo, err = goGit.PlainOpen(dir)
+	repo, err := goGit.PlainOpen(dir)
 	require.NoError(t, err)
 	head, err := repo.Head()
 	require.NoError(t, err)
@@ -361,6 +361,45 @@ func TestCheckoutCanceledFetchDoesNotMutate(t *testing.T) {
 	assert.Equal(t, "services: {api: {}}\n", string(got))
 }
 
+// TestCheckoutCanceledDuringPackKeepsTheContextError verifies that a checkout
+// canceled while the remote sends its objects returns the context's error,
+// which go-git hides there.
+func TestCheckoutCanceledDuringPackKeepsTheContextError(t *testing.T) {
+	t.Parallel()
+
+	dir, first, _ := initTwoCommitRepo(t)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	// The fetch requests a pack because the project lacks the remote's commit.
+	refs := packp.NewAdvRefs()
+	refs.Prefix = [][]byte{[]byte("# service=git-upload-pack"), pktline.Flush}
+	refs.References["refs/heads/main"] = plumbing.NewHash(strings.Repeat("a", 40))
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
+			assert.NoError(t, refs.Encode(w))
+
+			return
+		}
+
+		// The server notices the closed connection after it reads the body.
+		_, _ = io.Copy(io.Discard, r.Body)
+
+		cancel()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	addOrigin(t, dir, server.URL+"/repo.git")
+
+	err := Checkout(ctx, dir, first, CheckoutOptions{})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.ErrorContains(t, err, "fetch project: remote operation failed")
+}
+
 // TestCheckoutFetchErrorDoesNotExposeRemoteCredentials verifies that project fetch errors redact remote credentials.
 func TestCheckoutFetchErrorDoesNotExposeRemoteCredentials(t *testing.T) {
 	t.Parallel()
@@ -368,12 +407,9 @@ func TestCheckoutFetchErrorDoesNotExposeRemoteCredentials(t *testing.T) {
 	const remote = "https://audit-user:fetch-password@%zz/repo.git?token=fetch-query-secret"
 
 	dir, _, _ := initTwoCommitRepo(t)
-	repo, err := goGit.PlainOpen(dir)
-	require.NoError(t, err)
-	_, err = repo.CreateRemote(&config.RemoteConfig{Name: "origin", URLs: []string{remote}})
-	require.NoError(t, err)
+	addOrigin(t, dir, remote)
 
-	err = Checkout(
+	err := Checkout(
 		t.Context(),
 		dir,
 		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -436,14 +472,11 @@ func TestCheckoutAuthForUsesOriginURL(t *testing.T) {
 
 	const origin = "https://127.0.0.1:1/org/app.git"
 
-	repo, err := goGit.PlainOpen(dir)
-	require.NoError(t, err)
-	_, err = repo.CreateRemote(&config.RemoteConfig{Name: "origin", URLs: []string{origin}})
-	require.NoError(t, err)
+	addOrigin(t, dir, origin)
 
 	var seen string
 
-	err = Checkout(t.Context(), dir, first, CheckoutOptions{
+	err := Checkout(t.Context(), dir, first, CheckoutOptions{
 		AuthFor: func(repoURL string) (transport.AuthMethod, error) {
 			seen = repoURL
 
@@ -492,7 +525,7 @@ func TestCheckoutReadsWorktreeAfterFetch(t *testing.T) {
 			t.Parallel()
 
 			dir, first, second := initTwoCommitRepo(t)
-			addBrokenOrigin(t, dir)
+			addOrigin(t, dir, unreachableOrigin)
 
 			err := Checkout(t.Context(), dir, first, CheckoutOptions{
 				Stash: tt.stash,
@@ -526,7 +559,7 @@ func TestCheckoutAuthErrorWithoutLocalCommit(t *testing.T) {
 	t.Parallel()
 
 	dir, _, _ := initTwoCommitRepo(t)
-	addBrokenOrigin(t, dir)
+	addOrigin(t, dir, unreachableOrigin)
 
 	err := Checkout(t.Context(), dir, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", CheckoutOptions{
 		AuthFor: func(string) (transport.AuthMethod, error) {
@@ -622,17 +655,14 @@ func initTwoCommitRepo(t *testing.T) (string, string, string) {
 	return dir, first.String(), second.String()
 }
 
-// addBrokenOrigin adds an origin remote that cannot be fetched.
-func addBrokenOrigin(t *testing.T, dir string) {
+// addOrigin adds the URL as the origin remote of the repository in dir.
+func addOrigin(t *testing.T, dir, url string) {
 	t.Helper()
 
 	repo, err := goGit.PlainOpen(dir)
 	require.NoError(t, err)
 
-	_, err = repo.CreateRemote(&config.RemoteConfig{
-		Name: "origin",
-		URLs: []string{"https://127.0.0.1:1/nope.git"},
-	})
+	_, err = repo.CreateRemote(&config.RemoteConfig{Name: "origin", URLs: []string{url}})
 	require.NoError(t, err)
 }
 
@@ -661,7 +691,7 @@ func TestCheckoutRecordsHeadAfterFetch(t *testing.T) {
 	t.Parallel()
 
 	dir, first, second := initTwoCommitRepo(t)
-	addBrokenOrigin(t, dir)
+	addOrigin(t, dir, unreachableOrigin)
 
 	repo, err := goGit.PlainOpen(dir)
 	require.NoError(t, err)

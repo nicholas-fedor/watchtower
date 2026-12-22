@@ -495,8 +495,9 @@ services:
 // TestClientApplyReportsContainersAfterFailedUp verifies that a failed
 // compose up still returns the service containers that run afterwards, since
 // Compose may have replaced some of them before it failed. The listing runs
-// even when the context passed to Apply has ended. When compose ps fails too,
-// Apply returns the compose up error alone.
+// even when the context passed to Apply has ended, and the error then wraps the
+// context's error too. When compose ps fails too, Apply returns the compose up
+// error alone.
 func TestClientApplyReportsContainersAfterFailedUp(t *testing.T) {
 	t.Parallel()
 
@@ -549,7 +550,76 @@ func TestClientApplyReportsContainersAfterFailedUp(t *testing.T) {
 				Services: []string{"app"},
 			})
 			require.ErrorIs(t, err, upErr)
+			assert.Equal(t, tt.canceled, errors.Is(err, context.Canceled))
 			assert.Equal(t, tt.want, containers)
+		})
+	}
+}
+
+// TestClientApplyKeepsTheContextError verifies that the error of a failed
+// compose build or compose ps includes the context's error when Compose hides
+// it, as it does after killing a Buildx process. The error of a build that
+// fails while the context is live has nothing added.
+func TestClientApplyKeepsTheContextError(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		// canceled ends the context passed to Apply before the call.
+		canceled bool
+		// buildErr is the error of compose build. A nil error lets compose ps
+		// run, which then fails with psErr.
+		buildErr error
+		psErr    error
+		want     string
+	}{
+		{
+			name:     "build fails with a live context",
+			buildErr: errors.New("failed to execute bake: signal: killed"),
+			want:     "compose build: failed to execute bake: signal: killed",
+		},
+		{
+			name:     "build fails with an ended context",
+			canceled: true,
+			buildErr: errors.New("failed to execute bake: signal: killed"),
+			want:     "compose build: context canceled: failed to execute bake: signal: killed",
+		},
+		{
+			name:     "ps fails with an ended context",
+			canceled: true,
+			psErr:    errors.New("terminated signal received"),
+			want:     "compose ps: context canceled: terminated signal received",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  app:\n    build: .\n"), 0o600))
+
+			service := mockCompose.NewMockCompose(t)
+			service.EXPECT().Build(mock.Anything, mock.Anything, mock.Anything).
+				Return(tt.buildErr).Once()
+
+			if tt.psErr != nil {
+				service.EXPECT().Ps(mock.Anything, mock.Anything, mock.Anything).Return(nil, tt.psErr).Once()
+			}
+
+			ctx, cancel := context.WithCancel(t.Context())
+			if tt.canceled {
+				cancel()
+			}
+
+			defer cancel()
+
+			client := &Client{service: service}
+			_, err := client.Apply(ctx, Request{
+				Ref:       composeProject.ProjectRef{Dir: dir, Name: "project"},
+				Services:  []string{"app"},
+				BuildOnly: true,
+			})
+			require.EqualError(t, err, tt.want)
+			assert.Equal(t, tt.canceled, errors.Is(err, context.Canceled))
 		})
 	}
 }

@@ -3,6 +3,7 @@ package apply
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -119,7 +120,8 @@ func ExportConnection(settings dockerConfig.Docker) error {
 // Returns:
 //   - []Container: Service instances after apply. After a failed compose up,
 //     the instances compose ps still reports.
-//   - error: Non-nil when load or apply fails.
+//   - error: Non-nil when load or apply fails. It wraps ctx's error when ctx
+//     had ended by the time compose up, compose build, or compose ps failed.
 func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 	if req.Ref.Dir == "" {
 		return nil, composeProject.ErrEmptyProjectDir
@@ -161,7 +163,7 @@ func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 			Progress: "quiet",
 		})
 		if err != nil {
-			return nil, fmt.Errorf("compose build: %w", err)
+			return nil, fmt.Errorf("compose build: %w", withContextError(ctx, err))
 		}
 
 		return listBuilt(ctx, svc, engine, project, req.Services)
@@ -186,7 +188,7 @@ func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 		},
 	})
 	if err != nil {
-		upErr := fmt.Errorf("compose up: %w", err)
+		upErr := fmt.Errorf("compose up: %w", withContextError(ctx, err))
 
 		// Compose can replace some services before it fails. The caller also
 		// gets the containers that run now, when compose ps reports them. A
@@ -207,6 +209,25 @@ func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 	}
 
 	return listApplied(ctx, svc, project, req.Services)
+}
+
+// withContextError adds ctx's error to a Compose failure that hides it.
+//
+// Compose builds images in a Buildx process and kills it when ctx ends. Its
+// error then describes the killed process without the reason.
+//
+// Parameters:
+//   - ctx: The context the Compose call ran on.
+//   - err: The error the call returned.
+//
+// Returns:
+//   - error: err, wrapped with ctx's error when ctx has ended and err lacks it.
+func withContextError(ctx context.Context, err error) error {
+	if ctx.Err() == nil || errors.Is(err, ctx.Err()) {
+		return err
+	}
+
+	return fmt.Errorf("%w: %w", ctx.Err(), err)
 }
 
 // injectLabels returns a copy of project with extra labels merged onto named services.
@@ -579,7 +600,7 @@ func serviceContainers(
 		Services: services,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("compose ps: %w", err)
+		return nil, fmt.Errorf("compose ps: %w", withContextError(ctx, err))
 	}
 
 	return summaries, nil
