@@ -10,9 +10,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/observability/metrics"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 	"github.com/nicholas-fedor/watchtower/internal/update/schedule"
 )
@@ -143,6 +146,94 @@ func TestRegisterUpdateRoute_DoesNotWriteStartupMessage(t *testing.T) {
 
 	registerUpdateRoute(context.Background(), newAPI(app), auth, opts)
 	assert.False(t, called)
+}
+
+// TestRegisterUpdateRoute_targetsRequestedContainers verifies that a request
+// for some containers makes them the targets of the session. The session's
+// filter still selects every monitored container, so one that depends on a
+// requested container can restart with it. A full update leaves the targets
+// unset and so checks every monitored container.
+func TestRegisterUpdateRoute_targetsRequestedContainers(t *testing.T) {
+	t.Parallel()
+
+	newContainer := func(name, image string) *container.Container {
+		return modelfixture.Container(
+			containerfixture.WithName("/"+name),
+			containerfixture.WithID(name+"-id"),
+			containerfixture.WithImageName(image),
+		)
+	}
+
+	containers := []*container.Container{
+		newContainer("db", "postgres:18"),
+		newContainer("replica", "postgres:18"),
+		newContainer("app", "org/app:latest"),
+	}
+	unmonitored := newContainer("unmonitored", "postgres:18")
+
+	tests := []struct {
+		name        string
+		query       string
+		wantTargets []string
+	}{
+		{name: "container name", query: "?container=db", wantTargets: []string{"db"}},
+		{name: "image", query: "?image=postgres", wantTargets: []string{"db", "replica"}},
+		{name: "image and container name", query: "?image=postgres&container=replica,app", wantTargets: []string{"replica"}},
+		{name: "no match", query: "?container=missing", wantTargets: nil},
+		{name: "full update", query: "", wantTargets: []string{"db", "replica", "app"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var (
+				session updateParams.Params
+				filter  filters.Filter
+			)
+
+			app := testApp()
+			registerUpdateRoute(t.Context(), newAPI(app), testAuthMiddleware(), Options{
+				EnableUpdateAPI: true,
+				UnblockHTTPAPI:  true,
+				Filter:          func(c filters.FilterableContainer) bool { return c.Name() != "unmonitored" },
+				RunUpdatesWithNotifications: func(_ context.Context, f filters.Filter, params updateParams.Params) *metrics.Metric {
+					filter, session = f, params
+
+					return &metrics.Metric{}
+				},
+				FilterByImage: func(images []string, base filters.Filter) filters.Filter {
+					return filters.FilterByImage(nil, images, base)
+				},
+				DefaultMetrics: func() *metrics.Metrics { return testMetrics },
+				UpdateLock:     schedule.NewUpdateLock(),
+			})
+
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/update"+tt.query, nil)
+			req.Header.Set("Authorization", "Bearer test")
+
+			resp, err := app.Test(req)
+			require.NoError(t, err)
+
+			defer resp.Body.Close()
+
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+
+			var targets []string
+
+			for _, c := range containers {
+				assert.True(t, filter(c), "%s is monitored", c.Name())
+
+				if session.Targets(c) {
+					targets = append(targets, c.Name())
+				}
+			}
+
+			assert.False(t, filter(unmonitored), "the session keeps its own filter")
+			assert.Equal(t, tt.wantTargets, targets)
+			assert.Equal(t, tt.query == "", session.Target == nil, "only a full update has no targets")
+		})
+	}
 }
 
 // TestRegisterUpdateRoute_TimeoutIsServiceUnavailable verifies that an update

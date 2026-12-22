@@ -7,6 +7,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/nicholas-fedor/watchtower/internal/api/handlers/update"
+	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	mt "github.com/nicholas-fedor/watchtower/internal/observability/metrics"
 )
@@ -20,14 +21,17 @@ func registerUpdateRoute(ctx context.Context, api huma.API, auth fiber.Handler, 
 	handler := update.New(opts.Logger, func(updateCtx context.Context, images, containers []string) *mt.Metric {
 		params := BuildUpdateParams(opts)
 
-		imageFilter := opts.FilterByImage(images, opts.Filter)
-
-		containerFilter := update.ContainerFilter(containers)
-		combinedFilter := func(c filters.FilterableContainer) bool {
-			return imageFilter(c) && containerFilter(c.Name(), true)
+		// The filter still selects every monitored container, which lets the
+		// ones that depend on a requested container restart with it.
+		if len(images) > 0 || len(containers) > 0 {
+			imageFilter := opts.FilterByImage(images, filters.NoFilter)
+			containerFilter := update.ContainerFilter(containers)
+			params.Target = func(c *container.Container) bool {
+				return imageFilter(c) && containerFilter(c.Name(), true)
+			}
 		}
 
-		metric := opts.RunUpdatesWithNotifications(updateCtx, combinedFilter, params)
+		metric := opts.RunUpdatesWithNotifications(updateCtx, params.Filter, params)
 		opts.DefaultMetrics().RegisterScan(metric)
 
 		return metric

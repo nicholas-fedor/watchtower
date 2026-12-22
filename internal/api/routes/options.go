@@ -215,8 +215,8 @@ func ValidateUpdateOptions(opts Options) error {
 	}
 
 	// FilterByImage builds an image-level predicate that the update endpoint
-	// combines with container-level filters to scope which containers are
-	// scanned.
+	// combines with container-level filters to select which containers the
+	// update checks.
 	if opts.FilterByImage == nil {
 		return ErrMissingFilterByImage
 	}
