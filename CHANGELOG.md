@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update golang.org/x/exp digest to b60be12 by @renovate[bot] in [#4452](https://github.com/nicholas-fedor/watchtower/pull/4452)
 - Update module github.com/gofiber/utils/v2 to v2.6.7 by @renovate[bot] in [#4448](https://github.com/nicholas-fedor/watchtower/pull/4448)
 - Update module github.com/cenkalti/backoff/v7 to v7.0.4 by @renovate[bot] in [#4447](https://github.com/nicholas-fedor/watchtower/pull/4447)
 - Update google.golang.org/genproto/googleapis/rpc digest to 6871568 by @renovate[bot] in [#4445](https://github.com/nicholas-fedor/watchtower/pull/4445)
