@@ -557,9 +557,9 @@ func TestClientApplyReportsContainersAfterFailedUp(t *testing.T) {
 }
 
 // TestClientApplyKeepsTheContextError verifies that the error of a failed
-// compose build includes the context's error when Compose hides it, as it does
-// after killing a Buildx process. The error of a build that fails while the
-// context is live has nothing added.
+// compose build or compose ps includes the context's error when Compose hides
+// it, as it does after killing a Buildx process. The error of a build that
+// fails while the context is live has nothing added.
 func TestClientApplyKeepsTheContextError(t *testing.T) {
 	t.Parallel()
 
@@ -567,16 +567,28 @@ func TestClientApplyKeepsTheContextError(t *testing.T) {
 		name string
 		// canceled ends the context passed to Apply before the call.
 		canceled bool
+		// buildErr is the error of compose build. When it is nil, compose ps
+		// runs and fails with psErr.
+		buildErr error
+		psErr    error
 		want     string
 	}{
 		{
-			name: "live context",
-			want: "compose build: failed to execute bake: signal: killed",
+			name:     "build fails with a live context",
+			buildErr: errors.New("failed to execute bake: signal: killed"),
+			want:     "compose build: failed to execute bake: signal: killed",
 		},
 		{
-			name:     "ended context",
+			name:     "build fails with an ended context",
 			canceled: true,
+			buildErr: errors.New("failed to execute bake: signal: killed"),
 			want:     "compose build: context canceled: failed to execute bake: signal: killed",
+		},
+		{
+			name:     "ps fails with an ended context",
+			canceled: true,
+			psErr:    errors.New("terminated signal received"),
+			want:     "compose ps: context canceled: terminated signal received",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -587,7 +599,11 @@ func TestClientApplyKeepsTheContextError(t *testing.T) {
 
 			service := mockCompose.NewMockCompose(t)
 			service.EXPECT().Build(mock.Anything, mock.Anything, mock.Anything).
-				Return(errors.New("failed to execute bake: signal: killed")).Once()
+				Return(tt.buildErr).Once()
+
+			if tt.psErr != nil {
+				service.EXPECT().Ps(mock.Anything, mock.Anything, mock.Anything).Return(nil, tt.psErr).Once()
+			}
 
 			ctx, cancel := context.WithCancel(t.Context())
 			if tt.canceled {

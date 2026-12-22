@@ -2,6 +2,7 @@ package rebuild
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -127,8 +128,8 @@ func (s *Session) Watching(log *zerolog.Logger, c *container.Container, params u
 //   - failed: Map to record per-container build errors.
 //
 // Returns:
-//   - error: Non-nil when a rebuild failed after ctx ended. It wraps ctx's
-//     error. A rebuild that fails while ctx is live is only recorded in failed.
+//   - error: Non-nil when the end of ctx made a rebuild fail. It wraps ctx's
+//     error. A rebuild that fails for another reason is only recorded in failed.
 func (s *Session) PrepareRebuilds(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -142,8 +143,7 @@ func (s *Session) PrepareRebuilds(
 		return nil
 	}
 
-	// endErr is set as each rebuild fails, while ctx still tells whether the
-	// rebuild ran out of its own time or ctx ended.
+	// endErr is ctx's error when the end of ctx made a rebuild fail.
 	var endErr error
 
 	var remote []*container.Container
@@ -190,8 +190,11 @@ func (s *Session) PrepareRebuilds(
 	}
 
 	for _, batch := range batches.inDependencyOrder(log, containers, params.UseComposeDependsOn) {
+		// A failed checkout or apply does more work before it returns, and ctx
+		// can end in that time. The returned error tells whether ctx had ended
+		// when it failed.
 		err := s.applyCompose(log, ctx, batch, params, progress, failed)
-		if err != nil {
+		if err != nil && errors.Is(err, ctx.Err()) && !errors.Is(err, errStepTimeout) {
 			endErr = ctx.Err()
 		}
 	}

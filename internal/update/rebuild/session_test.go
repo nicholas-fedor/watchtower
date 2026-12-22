@@ -3,6 +3,7 @@ package rebuild
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"path/filepath"
 	"strings"
@@ -444,9 +445,9 @@ func TestSession_PrepareRebuilds(t *testing.T) {
 
 // TestSession_PrepareRebuilds_reportsItsEnd verifies when PrepareRebuilds
 // returns the end of its context. The context's deadline passes during the
-// second of two Compose applies. A failure of that apply counts even when its
-// error doesn't mention the deadline. An earlier apply that ran out of its own
-// time doesn't.
+// second of two Compose applies. The error of an apply that the deadline cuts
+// short includes the deadline. An earlier apply that ran out of its own time
+// doesn't count.
 func TestSession_PrepareRebuilds_reportsItsEnd(t *testing.T) {
 	t.Parallel()
 
@@ -458,7 +459,7 @@ func TestSession_PrepareRebuilds_reportsItsEnd(t *testing.T) {
 	}{
 		{
 			name:      "the deadline cuts an apply short",
-			applyErrs: []error{nil, errors.New("signal: killed")},
+			applyErrs: []error{nil, fmt.Errorf("%w: signal: killed", context.DeadlineExceeded)},
 			wantErr:   context.DeadlineExceeded,
 		},
 		{
@@ -582,6 +583,110 @@ func TestSession_PrepareRebuilds_reportsItsEndForReplicas(t *testing.T) {
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Len(t, failed, len(replicas))
 	})
+}
+
+// TestSession_PrepareRebuilds_endAfterFailedStep verifies that PrepareRebuilds
+// returns no error when its deadline passes after a checkout or an apply failed.
+// Both do more work before they return. A checkout restores the project's files
+// and an apply lists its containers.
+func TestSession_PrepareRebuilds_endAfterFailedStep(t *testing.T) {
+	t.Parallel()
+
+	errPort := errors.New("port is already allocated")
+
+	// outOfTime fails once the time limit of the step has passed.
+	outOfTime := func(ctx context.Context) error {
+		<-ctx.Done()
+
+		return ctx.Err()
+	}
+
+	tests := []struct {
+		name string
+		// limit is the time limit of the step that fails. The deadline of
+		// PrepareRebuilds is ten seconds later.
+		limit time.Duration
+		// checkout and apply wait for their step to fail and return its error.
+		// A nil checkout succeeds at once.
+		checkout func(ctx context.Context) error
+		apply    func(ctx context.Context) error
+		wantErr  error
+	}{
+		{
+			name:     "the checkout ran out of its own time",
+			limit:    time.Second,
+			checkout: outOfTime,
+			wantErr:  errStepTimeout,
+		},
+		{
+			name:    "the apply ran out of its own time",
+			limit:   rebuildTimeout,
+			apply:   outOfTime,
+			wantErr: errStepTimeout,
+		},
+		{
+			name:  "the apply failed within its time",
+			limit: rebuildTimeout,
+			apply: func(context.Context) error {
+				time.Sleep(rebuildTimeout - time.Second)
+
+				return errPort
+			},
+			wantErr: errPort,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), tt.limit+10*time.Second)
+				defer cancel()
+
+				applier := mockRebuild.NewMockApplier(t)
+				if tt.apply != nil {
+					applier.EXPECT().Apply(mock.Anything, mock.Anything).
+						RunAndReturn(func(ctx context.Context, _ composeApply.Request) ([]composeApply.Container, error) {
+							err := tt.apply(ctx)
+
+							time.Sleep(20 * time.Second)
+
+							return nil, err
+						}).Once()
+				}
+
+				sess := NewSession(gitTestClient(t), applier)
+				sess.checkout = func(ctx context.Context, _, _ string, _ project.CheckoutOptions) error {
+					if tt.checkout == nil {
+						return nil
+					}
+
+					err := tt.checkout(ctx)
+
+					time.Sleep(20 * time.Second)
+
+					return err
+				}
+
+				c := gitAssociatedContainer("api", "/api", "api:latest", map[string]string{
+					labels.ComposeDir:                 writeComposeProjectDir(t),
+					composeLabels.ComposeProjectLabel: "app",
+					composeLabels.ComposeServiceLabel: "api",
+				})
+				c.SetStale(true)
+				sess.store(c.ID(), git.CheckResult{Stale: true, Commit: "abc"})
+
+				failed := map[container.ContainerID]error{}
+				err := sess.PrepareRebuilds(newTestLogger(t), ctx, mockRebuild.NewMockImageBuilder(t), []*container.Container{c},
+					updateParams.Params{Git: gitConfig.Defaults{Enable: true}}, nil, failed)
+
+				require.Error(t, ctx.Err(), "the deadline passes before the step returns")
+				require.NoError(t, err)
+				assert.ErrorIs(t, failed[c.ID()], tt.wantErr)
+			})
+		})
+	}
 }
 
 // TestSession_PrepareRebuilds_memberFailureBeforeItsEnd verifies that

@@ -121,7 +121,7 @@ func ExportConnection(settings dockerConfig.Docker) error {
 //   - []Container: Service instances after apply. After a failed compose up,
 //     the instances compose ps still reports.
 //   - error: Non-nil when load or apply fails. It wraps ctx's error when ctx
-//     ended during compose up or compose build.
+//     had ended by the time compose up, compose build or compose ps failed.
 func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 	if req.Ref.Dir == "" {
 		return nil, composeProject.ErrEmptyProjectDir
@@ -600,7 +600,7 @@ func serviceContainers(
 		Services: services,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("compose ps: %w", err)
+		return nil, fmt.Errorf("compose ps: %w", withContextError(ctx, err))
 	}
 
 	return summaries, nil

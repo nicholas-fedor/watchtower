@@ -42,6 +42,8 @@ var (
 	errGitComposeInstance = errors.New("compose apply did not recreate the service")
 	// errGitComposeCommit indicates stale services in one project resolved different commits.
 	errGitComposeCommit = errors.New("compose project services resolved different commits")
+	// errStepTimeout indicates a checkout or an apply ran out of its own time.
+	errStepTimeout = errors.New("step exceeded its time limit")
 )
 
 // applyCompose checkouts a Compose project once and applies stale associated services.
@@ -220,7 +222,7 @@ func (s *Session) checkoutCompose(
 	cancelCheckout()
 
 	if err != nil {
-		err = fmt.Errorf("compose checkout: %w", err)
+		err = fmt.Errorf("compose checkout: %w", markStepTimeout(ctx, checkoutCtx, err))
 		failComposeBatch(log, batch, params, failed, err)
 
 		return err
@@ -297,7 +299,7 @@ func (s *Session) runComposeApply(
 	}
 
 	if err != nil {
-		applyErr := composeApplyError(params, err)
+		applyErr := composeApplyError(params, markStepTimeout(ctx, applyCtx, err))
 
 		// Compose can replace containers before it fails. A replacement counts
 		// once it has its container's name. Compose renames a replacement from
@@ -338,6 +340,31 @@ func (s *Session) runComposeApply(
 	}
 
 	return applied, nil
+}
+
+// markStepTimeout marks the error of a checkout or an apply that ran out of its
+// own time. Without the mark, the error looks the same as one from the deadline
+// of the session.
+//
+// Parameters:
+//   - ctx: The context of the session.
+//   - stepCtx: The context of the step, derived from ctx with the time limit.
+//   - err: Why the step failed.
+//
+// Returns:
+//   - error: err, wrapped with errStepTimeout when the time limit caused it.
+func markStepTimeout(ctx, stepCtx context.Context, err error) error {
+	limit, limited := stepCtx.Deadline()
+	if !limited || !errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+
+	deadline, ok := ctx.Deadline()
+	if ok && !limit.Before(deadline) {
+		return err
+	}
+
+	return fmt.Errorf("%w: %w", errStepTimeout, err)
 }
 
 // recordComposeResults matches the instances Compose reports to the members of
