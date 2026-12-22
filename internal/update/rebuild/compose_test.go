@@ -67,6 +67,7 @@ func TestSession_applyCompose(t *testing.T) {
 				assert.True(t, ok)
 				assert.Greater(t, time.Until(deadline), time.Second)
 				assert.LessOrEqual(t, time.Until(deadline), rebuildTimeout)
+				assert.NotEqual(t, zerolog.Disabled, zerolog.Ctx(ctx).GetLevel(), "the context carries the session's logger")
 
 				got = req
 			}).

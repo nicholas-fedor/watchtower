@@ -492,37 +492,40 @@ services:
 	}, containers)
 }
 
-// TestClientApplyReportsContainersAfterFailedUp verifies that a failed
-// compose up still returns the service containers that run afterwards, since
-// Compose may have replaced some of them before it failed. The listing runs
-// even when the context passed to Apply has ended, and the error then wraps the
-// context's error too. When compose ps fails too, Apply returns the compose up
-// error alone.
-func TestClientApplyReportsContainersAfterFailedUp(t *testing.T) {
+// TestClientApplyReportsContainersAfterUp verifies that Apply returns the
+// service containers that run after compose up, whichever way it ended.
+//
+// Compose may have replaced containers before it failed or before a stop ended
+// its wait for their health checks. The listing runs even when the context
+// passed to Apply has ended. A failed listing leaves the containers out and
+// does not change the result of compose up.
+func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 	t.Parallel()
 
-	upErr := errors.New("port is already allocated")
+	upFailed := errors.New("port is already allocated")
+	listFailed := errors.New("daemon unavailable")
+	running := []Container{{Service: "app", Name: "project-app-1", ID: "new-app", ImageID: "sha256:new"}}
+
+	// liveAndBounded matches a context that has a deadline and has not ended.
+	liveAndBounded := mock.MatchedBy(func(ctx context.Context) bool {
+		_, bounded := ctx.Deadline()
+
+		return bounded && ctx.Err() == nil
+	})
 
 	for _, tt := range []struct {
 		name    string
+		upErr   error
 		listErr error
 		want    []Container
-		// canceled ends the context passed to Apply before the call.
+		// canceled ends the context passed to Apply during compose up.
 		canceled bool
 	}{
-		{
-			name: "returns the listed containers",
-			want: []Container{{Service: "app", Name: "project-app-1", ID: "new-app"}},
-		},
-		{
-			name:     "lists the containers after the context ends",
-			want:     []Container{{Service: "app", Name: "project-app-1", ID: "new-app"}},
-			canceled: true,
-		},
-		{
-			name:    "returns none when the listing fails",
-			listErr: errors.New("daemon unavailable"),
-		},
+		{name: "compose up fails", upErr: upFailed, want: running},
+		{name: "compose up fails after the context ends", upErr: upFailed, want: running, canceled: true},
+		{name: "compose up succeeds after the context ends", want: running, canceled: true},
+		{name: "compose up and the listing fail", upErr: upFailed, listErr: listFailed},
+		{name: "compose up succeeds and the listing fails", listErr: listFailed},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -530,27 +533,30 @@ func TestClientApplyReportsContainersAfterFailedUp(t *testing.T) {
 			dir := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  app:\n    build: .\n"), 0o600))
 
-			service := mockCompose.NewMockCompose(t)
-			service.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).Return(upErr).Once()
-			service.EXPECT().Ps(mock.MatchedBy(func(ctx context.Context) bool { return ctx.Err() == nil }), "project", mock.Anything).
-				Return([]api.ContainerSummary{{Service: "app", Name: "project-app-1", ID: "new-app"}}, tt.listErr).Once()
-			service.EXPECT().Images(mock.Anything, "project", mock.Anything).
-				Return(map[string]api.ImageSummary{}, nil).Maybe()
-
 			ctx, cancel := context.WithCancel(t.Context())
-			if tt.canceled {
-				cancel()
-			}
-
 			defer cancel()
+
+			service := mockCompose.NewMockCompose(t)
+			service.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).
+				RunAndReturn(func(context.Context, *composeTypes.Project, api.UpOptions) error {
+					if tt.canceled {
+						cancel()
+					}
+
+					return tt.upErr
+				}).Once()
+			service.EXPECT().Ps(liveAndBounded, "project", mock.Anything).
+				Return([]api.ContainerSummary{{Service: "app", Name: "project-app-1", ID: "new-app"}}, tt.listErr).Once()
+			service.EXPECT().Images(liveAndBounded, "project", mock.Anything).
+				Return(map[string]api.ImageSummary{"project-app-1": {ID: "sha256:new"}}, nil).Maybe()
 
 			client := &Client{service: service}
 			containers, err := client.Apply(ctx, Request{
 				Ref:      composeProject.ProjectRef{Dir: dir, Name: "project"},
 				Services: []string{"app"},
 			})
-			require.ErrorIs(t, err, upErr)
-			assert.Equal(t, tt.canceled, errors.Is(err, context.Canceled))
+			require.ErrorIs(t, err, tt.upErr)
+			assert.Equal(t, tt.canceled && tt.upErr != nil, errors.Is(err, context.Canceled))
 			assert.Equal(t, tt.want, containers)
 		})
 	}

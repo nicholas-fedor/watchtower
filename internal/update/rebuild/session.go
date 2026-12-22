@@ -26,13 +26,15 @@ type Applier interface {
 	// Apply loads the project, merges Labels, and runs compose up or build.
 	//
 	// Parameters:
-	//   - ctx: Cancellation and timeout.
+	//   - ctx: Cancellation and timeout. Its logger receives the failures
+	//     that do not change the result.
 	//   - req: Project, services, labels, and build-only flag.
 	//
 	// Returns:
 	//   - []composeApply.Container: Service instances after apply. After a
-	//     failed compose up, the instances compose ps still reports.
-	//   - error: Non-nil when load or apply fails.
+	//     failed compose up, the instances compose ps still reports. Nil when
+	//     the listing fails.
+	//   - error: Non-nil when load, compose up, or a build-only apply fails.
 	Apply(ctx context.Context, req composeApply.Request) ([]composeApply.Container, error)
 }
 
