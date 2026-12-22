@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update go-openapi packages by @renovate[bot] in [#4453](https://github.com/nicholas-fedor/watchtower/pull/4453)
 - Update golang.org/x/exp digest to b60be12 by @renovate[bot] in [#4452](https://github.com/nicholas-fedor/watchtower/pull/4452)
 - Update module github.com/gofiber/utils/v2 to v2.6.7 by @renovate[bot] in [#4448](https://github.com/nicholas-fedor/watchtower/pull/4448)
 - Update module github.com/cenkalti/backoff/v7 to v7.0.4 by @renovate[bot] in [#4447](https://github.com/nicholas-fedor/watchtower/pull/4447)
