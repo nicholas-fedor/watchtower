@@ -694,7 +694,7 @@ func TestDetachedContext(t *testing.T) {
 			wg.Go(func() {
 				// Call restartStaleContainer with the parent context.
 				// The test flow is:
-				// 1. RenameContainer succeeds (uses parent context)
+				// 1. RenameContainer succeeds
 				// 2. StartContainerByID fails due to StartContainerByIDError
 				// 3. Cleanup runs using the detached context (should survive parent cancellation)
 				_, renamed, err = restartStaleContainer(newTestLogger(t),
@@ -732,7 +732,7 @@ func TestDetachedContext(t *testing.T) {
 			assert.Equal(t, int32(1), client.TestData.RemoveContainerCount.Load())
 		})
 
-		t.Run("rename fails when parent context is already canceled", func(t *testing.T) {
+		t.Run("self-update finishes when parent context is already canceled", func(t *testing.T) {
 			t.Parallel()
 
 			// Create a parent context that is already canceled.
@@ -771,8 +771,6 @@ func TestDetachedContext(t *testing.T) {
 
 			testContainer := client.TestData.Containers[0]
 
-			// Call restartStaleContainer with an already-canceled parent context.
-			// The RenameContainer operation should fail because the parent context is canceled.
 			_, renamed, err := restartStaleContainer(newTestLogger(t),
 				parentCtx,
 				testContainer,
@@ -781,12 +779,13 @@ func TestDetachedContext(t *testing.T) {
 				params,
 			)
 
-			// The operation should fail at RenameContainer due to parent context cancellation.
-			require.ErrorIs(t, err, context.Canceled)
-			assert.False(t, renamed)
-
-			// RenameContainer should have been attempted but failed due to context cancellation.
+			// The caller decides whether a self-update starts, so each of its
+			// steps ignores the canceled context.
+			require.NoError(t, err)
+			assert.True(t, renamed)
 			assert.Equal(t, int32(1), client.TestData.RenameContainerCount.Load())
+			assert.Equal(t, int32(1), client.TestData.CreateContainerCount.Load())
+			assert.Equal(t, int32(1), client.TestData.StartContainerByIDCount.Load())
 		})
 
 		t.Run("restart policy update uses detached context after successful start", func(t *testing.T) {
