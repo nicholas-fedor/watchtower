@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/containerd/containerd/v2 to v2.4.4 by @renovate[bot] in [#4473](https://github.com/nicholas-fedor/watchtower/pull/4473)
+- Update go-openapi packages by @renovate[bot] in [#4472](https://github.com/nicholas-fedor/watchtower/pull/4472)
 - Update module github.com/mattn/go-shellwords to v1.0.18 by @renovate[bot] in [#4468](https://github.com/nicholas-fedor/watchtower/pull/4468)
 - Update module github.com/mattn/go-runewidth to v0.0.34 by @renovate[bot] in [#4465](https://github.com/nicholas-fedor/watchtower/pull/4465)
 - Update securego/gosec action to v2.31.0 by @renovate[bot] in [#4459](https://github.com/nicholas-fedor/watchtower/pull/4459)
