@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Recover from an interrupted ephemeral self-update by @nicholas-fedor in [#4493](https://github.com/nicholas-fedor/watchtower/pull/4493)
+
+## [1.26.0] - 2026-12-23
+
 ### Added
 
 - Add container labels for the notification level by @nicholas-fedor in [#4422](https://github.com/nicholas-fedor/watchtower/pull/4422)
@@ -4940,7 +4946,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Compare Releases
 
-- [unreleased](https://github.com/nicholas-fedor/watchtower/compare/v1.25.1...HEAD)
+- [unreleased](https://github.com/nicholas-fedor/watchtower/compare/v1.26.0...HEAD)
+- [1.26.0](https://github.com/nicholas-fedor/watchtower/compare/v1.25.1...v1.26.0)
 - [1.25.1](https://github.com/nicholas-fedor/watchtower/compare/v1.25.0...v1.25.1)
 - [1.25.0](https://github.com/nicholas-fedor/watchtower/compare/v1.24.3...v1.25.0)
 - [1.24.3](https://github.com/nicholas-fedor/watchtower/compare/v1.24.2...v1.24.3)
