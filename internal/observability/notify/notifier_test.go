@@ -861,7 +861,8 @@ func TestBuildURLs_LogsShoutrrrWarnings(t *testing.T) {
 // TestBuildURLs_ConversionErrors verifies that BuildURLs returns an error that
 // names the legacy type when a type cannot be converted. That covers an
 // unknown type and a missing required setting. It also covers a legacy
-// notifier that cannot generate its URL.
+// notifier that cannot generate its URL. Next to a notification URL, the error
+// says to remove the type from the notifications configuration option.
 func TestBuildURLs_ConversionErrors(t *testing.T) {
 	t.Parallel()
 
@@ -881,12 +882,18 @@ func TestBuildURLs_ConversionErrors(t *testing.T) {
 				LegacyTypes: []string{"slack"},
 				Legacy:      notifyConfig.Legacy{SlackHookURL: "https://discord.com/api/webhooks/123/abc"},
 			},
-			wantErr: `create "slack" notification config: invalid Discord webhook URL`,
+			wantErr: `create "slack" notification config: invalid Discord webhook URL, expected https://discord.com/api/webhooks/<id>/<token>/slack`,
 		},
 		{
 			name:    "missing required setting",
 			cfg:     notifyConfig.Notify{LegacyTypes: []string{"slack"}},
 			wantErr: `create "slack" notification config: the notification-slack-hook-url configuration option is empty`,
+		},
+		{
+			name: "missing required setting next to a notification URL",
+			cfg:  notifyConfig.Notify{URLs: []string{"logger://"}, LegacyTypes: []string{"email"}},
+			wantErr: `create "email" notification config: the notification-email-from configuration option is empty ` +
+				`(if a notification URL replaces this type, remove it from the notifications configuration option)`,
 		},
 	}
 
@@ -895,7 +902,7 @@ func TestBuildURLs_ConversionErrors(t *testing.T) {
 			t.Parallel()
 
 			urls, err := BuildURLs(nil, tt.cfg)
-			require.ErrorContains(t, err, tt.wantErr)
+			require.EqualError(t, err, tt.wantErr)
 			assert.Nil(t, urls)
 		})
 	}

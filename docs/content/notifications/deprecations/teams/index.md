@@ -3,13 +3,16 @@ title: Microsoft Teams Notifications
 weight: 6
 ---
 {{< callout type="warning" >}}
-**Deprecated Teams Notification Option**
+**Deprecated Teams Notification Options**
 
-The following legacy Teams notification option is deprecated and subject to removal with the release of Watchtower v2:
+The following legacy Teams notification options are deprecated and subject to removal with the release of Watchtower v2:
 
+- [`notifications`](../../../configuration/notifications/#notifications) with the `msteams` type
 - [`notification-msteams-hook`](../../../configuration/notifications/#microsoft-teams-hook)
 
 Use the [`notification-url`](../../../configuration/notifications/#notification-url) configuration option with a `teams://` Shoutrrr URL instead.
+
+Remove `msteams` from the `notifications` option when you switch to the URL.
 
 {{< /callout >}}
 
