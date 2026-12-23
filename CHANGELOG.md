@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Recover from an interrupted self-update by @nicholas-fedor in [#4486](https://github.com/nicholas-fedor/watchtower/pull/4486)
 - Explain a leftover legacy type next to a notification URL by @nicholas-fedor in [#4475](https://github.com/nicholas-fedor/watchtower/pull/4475)
 - Keep track of replaced containers after a stop signal by @nicholas-fedor in [#4467](https://github.com/nicholas-fedor/watchtower/pull/4467)
 - Report an update that times out in a Git rebuild as failed by @nicholas-fedor in [#4463](https://github.com/nicholas-fedor/watchtower/pull/4463)
