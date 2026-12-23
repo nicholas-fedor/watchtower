@@ -28,7 +28,7 @@ const (
 	orchestratorOldID        = "01d0000000000000000000000000000000000000000000000000000000000000"
 	orchestratorNewID        = "0e00000000000000000000000000000000000000000000000000000000000000"
 	orchestratorOldName      = "/watchtower"
-	orchestratorRenamedName  = "/watchtower-old-01d000000000"
+	orchestratorRenamedName  = "/watchtower-old-01d000000000-watchtower"
 	orchestratorOriginalName = "watchtower"
 	orchestratorNewImage     = "watchtower:v2"
 	orchestratorOldImage     = "watchtower:v1"
@@ -276,7 +276,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 				"StartContainerByID 0e0",
 				"GetContainer 0e0",
@@ -299,7 +299,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 				"StartContainerByID 0e0",
 				"GetContainer 0e0",
@@ -415,7 +415,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 				"GetContainer 01d",
 				"StopContainer 01d",
 				"GetContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 				"StartContainerByID 0e0",
 				"GetContainer 0e0",
@@ -445,7 +445,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"StartContainerByID 01d",
 			},
 		},
@@ -462,7 +462,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"StartContainerByID 01d",
 			},
 			wantErrorLogs: []string{"Failed to restart old Watchtower container after rename failure. Manual intervention required"},
@@ -481,7 +481,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 				"RenameContainer 01d to watchtower",
 				"StartContainerByID 01d",
@@ -500,7 +500,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 			},
 		},
@@ -517,7 +517,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 				"RenameContainer 01d to watchtower",
 			},
@@ -539,7 +539,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 				"StartContainerByID 0e0",
 				"GetContainer 0e0",
@@ -565,7 +565,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 				"StartContainerByID 0e0",
 				"GetContainer 0e0",
@@ -588,7 +588,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 				"StartContainerByID 0e0",
 				"GetContainer 0e0",
@@ -711,7 +711,7 @@ func TestOrchestrateSelfUpdate_StopSignal(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"StartContainerByID 01d",
 			},
 		},

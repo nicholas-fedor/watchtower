@@ -49,7 +49,7 @@ type Client interface {
 	cleanup.Client
 	rebuild.ImageBuilder
 	restart.Client
-	selfupdate.RetireClient
+	selfupdate.OldInstanceClient
 
 	// IsContainerStale reports whether the container's image is outdated, with
 	// the latest image ID and registry digest.
@@ -215,20 +215,18 @@ func update(
 		return nil, nil, err //nolint:wrapcheck // The client's error already names the failed listing.
 	}
 
-	// An old instance's container stops itself rather than run a session.
-	// This catches one restarted despite the startup check.
-	if old := currentOldInstance(allContainers, config); old != nil {
-		selfupdate.RetireOldInstance(log, ctx, client, old, config.Scope, config.DetachedTimeout())
-
-		return nil, nil, errOldSelfDetected
+	restored, err := settleOwnContainer(log, ctx, client, allContainers, config)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	// Recovery waits for the old-instance check, since the current instance
 	// may be replacing the container an old one would recover. The session
 	// lists the containers again after a recovery, since this listing may
 	// show a replacement that recovery removed or a recovered container's
-	// dependents bound to it under its temporary name.
-	if restart.RecoverReplaced(log, ctx, client, config) {
+	// dependents bound to it under its temporary name. It also shows a restored
+	// Watchtower container under its old name.
+	if restart.RecoverReplaced(log, ctx, client, config) || restored {
 		allContainers, err = client.ListContainers(ctx, filters.NoFilter)
 		if err != nil {
 			return nil, nil, err //nolint:wrapcheck // The client's error already names the failed listing.
@@ -515,6 +513,46 @@ func postCheckFilter(config updateParams.Params, targets []*container.Container)
 
 		return targeted && (config.Filter == nil || config.Filter(c))
 	}
+}
+
+// settleOwnContainer restores or retires the session's own container when it
+// has its old name.
+//
+// It catches a container that got that name after the startup check.
+//
+// Parameters:
+//   - log: Process logger.
+//   - ctx: The session's context.
+//   - client: Container client for the recovery.
+//   - containers: Every listed container.
+//   - config: The session's parameters, which identify its own container.
+//
+// Returns:
+//   - bool: True when the container took its original name back.
+//   - error: errOldSelfDetected when the container retired. The client's error
+//     when the recovery failed.
+func settleOwnContainer(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client selfupdate.OldInstanceClient,
+	containers []*container.Container,
+	config updateParams.Params,
+) (bool, error) {
+	old := currentOldInstance(containers, config)
+	if old == nil {
+		return false, nil
+	}
+
+	restored, err := selfupdate.SettleOldInstance(log, ctx, client, old, config.Scope, config.DetachedTimeout())
+	if err != nil {
+		return false, fmt.Errorf("restore Watchtower's container name: %w", err)
+	}
+
+	if !restored {
+		return false, errOldSelfDetected
+	}
+
+	return true, nil
 }
 
 // currentOldInstance returns the session's own Watchtower container when its

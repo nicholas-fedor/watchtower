@@ -2,6 +2,7 @@ package selfupdate
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -12,15 +13,6 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 )
-
-// RecoveryClient finds and starts an orphaned replacement container.
-type RecoveryClient interface {
-	// ListLabeledContainers returns the containers whose label is set to
-	// "true", stopped or not, except those being removed or left dead.
-	ListLabeledContainers(ctx context.Context, label string) ([]*container.Container, error)
-	// StartContainerByID starts an existing container.
-	StartContainerByID(ctx context.Context, containerID container.ContainerID) error
-}
 
 // RestartPolicySetter changes a container's restart policy.
 type RestartPolicySetter interface {
@@ -33,83 +25,133 @@ type RestartPolicySetter interface {
 	) error
 }
 
-// RetireClient recovers an orphaned replacement and changes the restart policy
-// of an old Watchtower container.
-type RetireClient interface {
-	RecoveryClient
+// OldInstanceClient restores or retires an old Watchtower container and starts
+// its orphaned replacement.
+type OldInstanceClient interface {
+	Renamer
 	RestartPolicySetter
+
+	// ListLabeledContainers returns the containers whose label is set to
+	// "true", stopped or not, except those being removed or left dead.
+	ListLabeledContainers(ctx context.Context, label string) ([]*container.Container, error)
+	// StartContainerByID starts an existing container.
+	StartContainerByID(ctx context.Context, containerID container.ContainerID) error
 }
 
-// RetireOldInstance stops an old Watchtower container from running again.
+// SettleOldInstance restores or retires a Watchtower container that has its
+// old name.
 //
-// It starts an orphaned replacement left in the created state, if there is
-// one, and sets the old container's restart policy to "no". Each step runs
-// under its own timeout and keeps ctx's values but not its cancellation.
+// It first starts a replacement that a self-update created but never started.
+// Without any replacement, the container takes its original name back, so it
+// can keep running. That needs an old name that includes the original one and
+// a restart policy that still starts the container again. Every other
+// container retires with "no" as its restart policy.
+//
+// Each step has its own timeout and keeps ctx's values but not its
+// cancellation.
 //
 // Parameters:
 //   - log: Process logger.
 //   - ctx: The caller's context.
-//   - client: Container client for the recovery and the restart policy.
+//   - client: Container client for the listing and the changes.
 //   - oldContainer: The old Watchtower container.
 //   - scope: Scope the old instance runs in, empty for no scope.
 //   - timeout: The bound of each step.
-func RetireOldInstance(
+//
+// Returns:
+//   - bool: True when the container took its original name back and should keep
+//     running. The caller inspects it again to read that name.
+//   - error: The client's error when the listing or the rename failed for a
+//     container that could take its name back. Its restart policy stays the
+//     same.
+func SettleOldInstance(
 	log *zerolog.Logger,
 	ctx context.Context,
-	client RetireClient,
+	client OldInstanceClient,
 	oldContainer *container.Container,
 	scope string,
 	timeout time.Duration,
-) {
+) (bool, error) {
+	recoverCtx, recoverCancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer recoverCancel()
+
+	// A completed self-update sets the restart policy to "no", so a policy that
+	// still restarts the container points to an interrupted one.
+	originalName, recorded := oldContainer.NameBeforeSelfUpdate()
+	restorable := recorded && oldContainer.RestartsAutomatically()
+
+	watchtowers, err := client.ListLabeledContainers(recoverCtx, labels.Watchtower)
+	if err != nil {
+		if restorable {
+			return false, err //nolint:wrapcheck // The client's error already names the failed listing.
+		}
+
+		log.Debug().
+			Err(err).
+			Msg("Failed to list containers for orphaned Watchtower recovery")
+	}
+
+	replaced := startOrphanedReplacement(log, recoverCtx, client, watchtowers, oldContainer, scope) ||
+		slices.ContainsFunc(watchtowers, func(c *container.Container) bool {
+			return c.Name() == originalName || slices.Contains(c.ChainIDs(), oldContainer.ID())
+		})
+
+	changeCtx, changeCancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer changeCancel()
+
+	if restorable && !replaced {
+		// The daemon reserves a name before it lists the new container, so
+		// this rename fails while it still creates the replacement. A later
+		// attempt then finds that replacement.
+		err = client.RenameContainer(changeCtx, oldContainer.ID(), originalName)
+		if err != nil {
+			return false, err //nolint:wrapcheck // The client's error already names the failed rename.
+		}
+
+		log.Info().
+			Str("container", originalName).
+			Str("id", oldContainer.ID().ShortID()).
+			Msg(logging.ReplacedNameRestored)
+
+		return true, nil
+	}
+
 	log.Debug().Str("container", oldContainer.Name()).Msg("Retiring old Watchtower container")
 
-	recoverCtx, recoverCancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
-	tryRecoverOrphanedContainer(log, recoverCtx, client, oldContainer, scope)
+	DisableOldRestarts(log, changeCtx, oldContainer, client)
 
-	recoverCancel()
-
-	policyCtx, policyCancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
-	DisableOldRestarts(log, policyCtx, oldContainer, client)
-
-	policyCancel()
+	return false, nil
 }
 
-// tryRecoverOrphanedContainer attempts to start an orphaned Watchtower container
-// that is stuck in the Docker "created" state. This can happen when a self-update
+// startOrphanedReplacement attempts to start a Watchtower container that is
+// stuck in the Docker "created" state. This can happen when a self-update
 // creates a replacement container but fails to start it, leaving the old container
 // running and the new container never started.
 //
-// It lists the Watchtower containers whatever the include-stopped
-// configuration option says, since the replacement it looks for was created but
-// never started. It starts the first container that
-// [container.IsOrphanedReplacement] reports as an orphaned replacement in the
-// scope or of the current container, and that starts without error. A recovery is logged once,
-// at info. A start that fails is logged at error, since no Watchtower may run
-// once the old instance exits.
+// It tries each container that [container.IsOrphanedReplacement] reports as an
+// orphaned replacement in the scope or of the current container until one
+// starts. The recovery logs at info while each failed start logs at error, since
+// no Watchtower may run once the old instance exits.
 //
 // Parameters:
 //   - log: Process logger. Required and must be non-nil. A nil logger panics on the first log call.
 //   - ctx: Context for cancellation and timeouts.
 //   - client: Container client for Docker API operations.
+//   - watchtowers: Every Watchtower container, including the stopped ones.
 //   - currentContainer: The current running container to exclude from recovery.
 //   - scope: Scope the current instance runs in, empty for no scope.
-func tryRecoverOrphanedContainer(
+//
+// Returns:
+//   - bool: True when a replacement started, false otherwise.
+func startOrphanedReplacement(
 	log *zerolog.Logger,
 	ctx context.Context,
-	client RecoveryClient,
+	client OldInstanceClient,
+	watchtowers []*container.Container,
 	currentContainer *container.Container,
 	scope string,
-) {
-	candidates, err := client.ListLabeledContainers(ctx, labels.Watchtower)
-	if err != nil {
-		log.Debug().
-			Err(err).
-			Msg("Failed to list containers for orphaned Watchtower recovery")
-
-		return
-	}
-
-	for _, c := range candidates {
+) bool {
+	for _, c := range watchtowers {
 		if !container.IsOrphanedReplacement(c, currentContainer.ID(), scope) {
 			continue
 		}
@@ -135,8 +177,10 @@ func tryRecoverOrphanedContainer(
 			Str("id", c.ID().ShortID()).
 			Msg(logging.OrphanRecovered)
 
-		return
+		return true
 	}
+
+	return false
 }
 
 // DisableOldRestarts sets the restart policy of an old Watchtower container to

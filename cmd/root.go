@@ -46,7 +46,7 @@ const (
 	// update operations.
 	//
 	// It bounds the Docker API call that sets the current Watchtower
-	// container's restart policy to "no" and each step of retiring an old
+	// container's restart policy to "no" and each step of settling an old
 	// instance. A slow or unresponsive daemon then cannot delay shutdown paths.
 	restartPolicyTimeout = 5 * time.Second
 
@@ -493,10 +493,11 @@ func (p *process) preRun(cmd *cobra.Command, args []string) error {
 	}
 
 	if !p.cfg.Mode.HealthCheck && container.IsSuperseded(p.currentContainer) {
-		return p.retire(ctx)
+		err = p.settleOldInstance(ctx)
+	} else {
+		err = p.setUpNotifications()
 	}
 
-	err = p.setUpNotifications()
 	if err != nil {
 		return err
 	}
@@ -518,28 +519,59 @@ func (p *process) preRun(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// retire retires Watchtower's container after a self-update replaced it.
+// settleOldInstance gives Watchtower's container its name back after an
+// interrupted self-update and retires it after a completed one. It also sets
+// up the notifications.
 //
 // Parameters:
 //   - ctx: The process context, which a stop signal cancels.
 //
 // Returns:
-//   - error: An [exitError] with exit code 0.
-func (p *process) retire(ctx context.Context) error {
-	// Notifications are set up first, so the recovery is notified.
-	err := p.setUpNotifications()
-	if err != nil {
-		p.log.Debug().Err(err).Msg("Could not set up notifications for the retirement of an old Watchtower container")
+//   - error: An [exitError] with exit code 0 when the container retires and 1
+//     when the recovery failed. Otherwise the error of the notification setup,
+//     if any.
+func (p *process) settleOldInstance(ctx context.Context) error {
+	// The notifier comes first, so it reports the recovery. An instance that
+	// retires ignores a failed setup.
+	notifyErr := p.setUpNotifications()
+	if notifyErr != nil {
+		p.log.Debug().Err(notifyErr).Msg("Could not set up notifications for an old Watchtower container")
 	}
 
-	// Startup retires before it settles the scope, so the scope is worked out
-	// here from the configuration and the old container's scope label.
+	// Startup works out its scope later, so this reads it from the
+	// configuration and the old container's scope label.
 	label, _ := p.currentContainer.Scope()
 	scope := p.cfg.Filter.ScopeWithLabel(label)
 
-	selfupdate.RetireOldInstance(p.log, ctx, p.client, p.currentContainer, scope, restartPolicyTimeout)
+	restored, err := selfupdate.SettleOldInstance(p.log, ctx, p.client, p.currentContainer, scope, restartPolicyTimeout)
+	if err != nil {
+		p.log.Error().
+			Err(err).
+			Str("container", p.currentContainer.Name()).
+			Msg(logging.ReplacedNameNotRestored)
 
-	return &exitError{err: errSupersededInstance, msg: "", code: 0}
+		return &exitError{err: err, msg: "", code: 1}
+	}
+
+	if !restored {
+		return &exitError{err: errSupersededInstance, msg: "", code: 0}
+	}
+
+	// The container read before the rename still has the old name.
+	p.currentContainer, err = p.client.GetCurrentWatchtowerContainer(ctx, p.currentContainerID)
+
+	// A stop during the inspect ends startup without reporting a failure.
+	if stoppedBy(ctx, err) {
+		return fmt.Errorf("look up own container: %w", err)
+	}
+
+	if err != nil {
+		p.log.Error().Err(err).Msg(logging.RestoredSelfUninspected)
+
+		return &exitError{err: err, msg: "", code: 1}
+	}
+
+	return notifyErr
 }
 
 // setUpNotifications creates the notifier from the notification settings and

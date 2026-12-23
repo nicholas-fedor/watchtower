@@ -39,6 +39,8 @@ var commonTemplates = map[string]string{
 	// (own container found but not inspected at startup),
 	// "Could not inspect Watchtower's own container to read its scope label. Exiting rather than running without a scope"
 	// (startup ended because the scope label could not be read),
+	// "Could not inspect Watchtower's own container after restoring its name. Exiting so that it can start again"
+	// (startup ended because the container could not be inspected after an interrupted self-update),
 	// "Could not disable Watchtower's restart policy. The runtime may start it again"
 	// (an exit could not keep the runtime from starting Watchtower again),
 	// "Failed to build run configuration", "Rolling restart compatibility validation failed",
@@ -207,7 +209,7 @@ var commonTemplates = map[string]string{
     {{with (index $e.Data "image")}}{{.}}{{else}}The image{{end}} for {{with (index $e.Data "container")}}{{.}}{{else}}a container{{end}} fails a signature policy rule in warn mode{{with (index $e.Data "error")}}: {{.}}{{end}}
 {{- else if eq $msg "Could not pull image" -}}
     {{with (index $e.Data "engine")}}{{.}}{{else}}The container engine{{end}} could not pull {{with (index $e.Data "image")}}{{.}}{{else}}the image{{end}} for {{with (index $e.Data "container")}}{{.}}{{else}}a container{{end}}{{with (index $e.Data "error")}}: {{.}}{{end}}
-{{- else if or (eq $msg "Could not identify Watchtower's own container. Self-updates are disabled and old instances will not be removed") (eq $msg "Could not inspect Watchtower's own container. Self-updates are disabled") (eq $msg "Could not inspect Watchtower's own container to read its scope label. Exiting rather than running without a scope") (eq $msg "Could not disable Watchtower's restart policy. The runtime may start it again") (eq $msg "Failed to build run configuration") (eq $msg "Rolling restart compatibility validation failed") (eq $msg "API setup failed") (eq $msg "Could not schedule updates") (eq $msg "Update panicked") (eq $msg "Update execution failed") -}}
+{{- else if or (eq $msg "Could not identify Watchtower's own container. Self-updates are disabled and old instances will not be removed") (eq $msg "Could not inspect Watchtower's own container. Self-updates are disabled") (eq $msg "Could not inspect Watchtower's own container to read its scope label. Exiting rather than running without a scope") (eq $msg "Could not inspect Watchtower's own container after restoring its name. Exiting so that it can start again") (eq $msg "Could not disable Watchtower's restart policy. The runtime may start it again") (eq $msg "Failed to build run configuration") (eq $msg "Rolling restart compatibility validation failed") (eq $msg "API setup failed") (eq $msg "Could not schedule updates") (eq $msg "Update panicked") (eq $msg "Update execution failed") -}}
     {{$msg}}{{with (index $e.Data "error")}}: {{.}}{{end}}
 {{- else if $e.Data -}}
     {{- /* For messages with data, show message and key=value pairs */ -}}

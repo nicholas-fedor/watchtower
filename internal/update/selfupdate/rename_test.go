@@ -25,6 +25,14 @@ import (
 // renameReplacementID is the ID of the replacement a rename-based self-update creates.
 const renameReplacementID container.ContainerID = "replacement-id"
 
+// boundedLiveContext matches a context that has a deadline and is not canceled,
+// as a step that must finish after the caller's cancellation receives.
+var boundedLiveContext = mock.MatchedBy(func(ctx context.Context) bool {
+	_, bounded := ctx.Deadline()
+
+	return ctx.Err() == nil && bounded
+})
+
 // newRenameSource returns a running Watchtower container with the given name,
 // as a rename-based self-update finds it.
 //
@@ -106,11 +114,6 @@ func TestNewPredecessor(t *testing.T) {
 		t.Parallel()
 
 		source := newRenameSource("/watchtower")
-		boundedLiveContext := mock.MatchedBy(func(ctx context.Context) bool {
-			_, bounded := ctx.Deadline()
-
-			return ctx.Err() == nil && bounded
-		})
 
 		renamer := mockSelfupdate.NewMockRenamer(t)
 		renamer.EXPECT().RenameContainer(boundedLiveContext, source.ID(), source.OldWatchtowerName()).Return(nil).Once()

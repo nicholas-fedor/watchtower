@@ -298,6 +298,31 @@ func TestPreRun_SelfDetection(t *testing.T) {
 			wantCalls: []string{"GetCurrentWatchtowerContainer cccccccccccc"},
 		},
 		{
+			// A self-update that ended before it created a replacement leaves
+			// Watchtower under its old name. It takes its name back before the
+			// rest of startup uses the container.
+			name:      "instance of an interrupted self-update takes its name back",
+			detection: selfDetection{mountinfo: mountinfoWithSelf()},
+			setup: func(client *mockCmd.MockDockerClient) {
+				old := selfContainer("/watchtower-old-cccccccccccc-watchtower", "")
+
+				client.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).Return(old, nil).Once()
+				client.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).
+					Return([]*container.Container{old}, nil).Once()
+				client.EXPECT().RenameContainer(mock.Anything, selfID, "watchtower").Return(nil).Once()
+				client.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).
+					Return(selfContainer("/watchtower", ""), nil).Once()
+			},
+			wantID:   selfID,
+			wantName: "watchtower",
+			wantCalls: []string{
+				"GetCurrentWatchtowerContainer cccccccccccc",
+				"ListLabeledContainers",
+				"RenameContainer",
+				"GetCurrentWatchtowerContainer cccccccccccc",
+			},
+		},
+		{
 			// A health check updates nothing, so it does not load the image
 			// signature policy. A policy file that became unreadable after
 			// the startup must not turn the container unhealthy.
@@ -859,6 +884,29 @@ func TestPreRun_Exit(t *testing.T) {
 			unwantedOutput: []string{logging.RestartsKept, errRunTestDocker.Error()},
 		},
 		{
+			// A failed rename doesn't change the restart policy. The runtime
+			// then starts Watchtower again, which tries once more.
+			helperCase:     "interrupted-self-update-rename-fails",
+			wantExitCode:   1,
+			wantOnce:       []string{logging.ReplacedNameNotRestored},
+			unwantedOutput: []string{"SetRestartPolicy", logging.RestartsKept},
+		},
+		{
+			// A failed inspect after the rename doesn't change the restart policy
+			// either. The next start then finds the restored name.
+			helperCase:     "interrupted-self-update-inspect-fails",
+			wantExitCode:   1,
+			wantOnce:       []string{logging.RestoredSelfUninspected},
+			unwantedOutput: []string{"SetRestartPolicy", logging.RestartsKept, logging.ReplacedNameNotRestored},
+		},
+		{
+			// A stop during that inspect ends startup without a reported
+			// failure.
+			helperCase:     "interrupted-self-update-stopped-in-inspect",
+			wantExitCode:   0,
+			unwantedOutput: []string{"SetRestartPolicy", logging.RestoredSelfUninspected},
+		},
+		{
 			// An old instance that starts its orphaned replacement sends the
 			// recovery in one notification before it exits.
 			helperCase:   "orphan-recovery-by-old-instance",
@@ -982,6 +1030,13 @@ func preRunExitHelper(t *testing.T, helperCase string) {
 	processCtx, stopProcess := context.WithCancel(t.Context())
 	defer stopProcess()
 
+	// stopDuringInspect is an inspect that a stop signal cancels.
+	stopDuringInspect := func(ctx context.Context, _ container.ContainerID) (*container.Container, error) {
+		stopProcess()
+
+		return nil, ctx.Err()
+	}
+
 	// Watchtower runs as PID 1, the main process of its own container, unless
 	// a case says otherwise.
 	detection := selfDetection{mountinfo: mountinfoWithSelf(), marker: true}
@@ -1044,12 +1099,7 @@ func preRunExitHelper(t *testing.T, helperCase string) {
 	case "stopped-while-inspecting-own-container":
 		detection = selfDetection{mountinfo: mountinfoWithSelf()}
 
-		mockClient.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).
-			RunAndReturn(func(ctx context.Context, _ container.ContainerID) (*container.Container, error) {
-				stopProcess()
-
-				return nil, ctx.Err()
-			})
+		mockClient.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).RunAndReturn(stopDuringInspect)
 	case "orchestrator-without-settings":
 		args = []string{"--self-update-orchestrator"}
 		detection = selfDetection{}
@@ -1099,6 +1149,26 @@ func preRunExitHelper(t *testing.T, helperCase string) {
 
 		mockClient.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).Return(old, nil)
 		mockClient.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).Return([]*container.Container{old}, nil).Once()
+	case "interrupted-self-update-rename-fails", "interrupted-self-update-inspect-fails",
+		"interrupted-self-update-stopped-in-inspect":
+		old := selfContainer("/watchtower-old-cccccccccccc-watchtower", "")
+		detection = selfDetection{mountinfo: mountinfoWithSelf()}
+
+		mockClient.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).Return(old, nil).Once()
+		mockClient.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).Return([]*container.Container{old}, nil).Once()
+
+		var renameErr error
+
+		switch helperCase {
+		case "interrupted-self-update-rename-fails":
+			renameErr = errRunTestDocker
+		case "interrupted-self-update-inspect-fails":
+			mockClient.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).Return(nil, errRunTestDocker).Once()
+		default:
+			mockClient.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).RunAndReturn(stopDuringInspect).Once()
+		}
+
+		mockClient.EXPECT().RenameContainer(mock.Anything, selfID, "watchtower").Return(renameErr).Once()
 	case "orphan-recovery-by-old-instance", "orphan-recovery-with-rejected-notification-url":
 		args = []string{"--log-level", "info", "--notification-url", "logger://"}
 		if helperCase == "orphan-recovery-with-rejected-notification-url" {
