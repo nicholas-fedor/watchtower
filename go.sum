@@ -291,8 +291,8 @@ github.com/gofiber/contrib/v3/zerolog v1.1.16 h1:gwlK8Gp5zbnPaXAfqvjOsiY6F/n7mdU
 github.com/gofiber/contrib/v3/zerolog v1.1.16/go.mod h1:KuFeR4wssApU5K3wifc72C7wbVAr9faQNvmaksw6TKc=
 github.com/gofiber/fiber/v3 v3.8.0 h1:yzYnmhu7/aOzVTjFuVwd5F7zx8Wgbp5oI7iPEIRMq+M=
 github.com/gofiber/fiber/v3 v3.8.0/go.mod h1:JTJy+LkEI+vMWcys5zjLJPyfmgQ4ykVVcPpbMNIg+OY=
-github.com/gofiber/schema v1.11.3 h1:dfO/6rctquQs6J7GJGKbGDUiBHq4naSAx3+PX6GdRiM=
-github.com/gofiber/schema v1.11.3/go.mod h1:I/XJCYksHGxe1zGTGH+v7EKyljGdahwQPlf1Cj0/Fqk=
+github.com/gofiber/schema v1.11.4 h1:F1a+gCtrIFCKzLPG17fB9Dk8a8Vag5Ub3DSK6Afauf4=
+github.com/gofiber/schema v1.11.4/go.mod h1:ASG2TF6FMXQpbB295Zs79Tk8AVuMVq86OxRjJ14PKss=
 github.com/gofiber/utils/v2 v2.6.7 h1:xyc2BijMsPyxFJhNgHuoK7jOXrY1fX6P39I7kgvgi9s=
 github.com/gofiber/utils/v2 v2.6.7/go.mod h1:kdvahNnxsRI6+HkSl6tD1WLfUrGRSAhyvDoGuSb6VKA=
 github.com/gofrs/flock v0.13.2 h1:9o62TArG4T0f8L46kSf8sLtNUGvJEfiCK9md7/ilko0=
