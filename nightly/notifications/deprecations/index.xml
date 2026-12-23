@@ -9,7 +9,7 @@
 &lt;/svg&gt;&lt;/a&gt; to help convert configurations for other services to Shoutrrr URLs.&lt;/p&gt;
 &lt;h2 data-hextra-search-id="general-options"&gt;General Options&lt;span class="hx:absolute hx:-mt-20" id="general-options"&gt;&lt;/span&gt;
 &lt;a href="#general-options" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;ul&gt;
-&lt;li&gt;&lt;a href="../../../configuration/notifications/#notifications"&gt;&lt;code&gt;watchtower-notifications&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href="../../../configuration/notifications/#notifications"&gt;&lt;code&gt;notifications&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
 &lt;/ul&gt;
 &lt;h2 data-hextra-search-id="email-notifications"&gt;&lt;a href="../email/"&gt;Email Notifications&lt;/a&gt;&lt;span class="hx:absolute hx:-mt-20" id="email-notifications"&gt;&lt;/span&gt;
 &lt;a href="#email-notifications" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;ul&gt;
@@ -565,7 +565,7 @@ data-copied-label="Copied!"
 &lt;/button&gt;
 &lt;/div&gt;
 &lt;/div&gt;
-&lt;p&gt;&lt;strong&gt;4.&lt;/strong&gt; Replace the deprecated configuration with the converted Shoutrrr URL. The URL does not carry the email delay or the subject tag. Set the notifications delay and the title tag in their place:&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;4.&lt;/strong&gt; Replace the deprecated configuration, including the &lt;code&gt;notifications&lt;/code&gt; option, with the converted Shoutrrr URL. Set the notifications delay and the title tag as well, because the URL leaves out the email delay and the subject tag:&lt;/p&gt;
 &lt;div class="hextra-scrollbar hx:overflow-x-auto hx:overflow-y-hidden hx:overscroll-x-contain"&gt;
 &lt;div class="hx:mt-4 hx:flex hx:w-max hx:min-w-full hx:border-b hx:border-gray-200 hx:pb-px hx:dark:border-neutral-800" role="tablist" data-tab-group="Docker Compose,Docker CLI (Env Vars),Docker CLI (Flags)"&gt;&lt;button class="hextra-tabs-toggle hx:cursor-pointer hx:data-[state=selected]:border-primary-500 hx:data-[state=selected]:text-primary-600 hx:data-[state=selected]:dark:border-primary-500 hx:data-[state=selected]:dark:text-primary-600 hx:mr-2 hx:rounded-t hx:p-2 hx:font-medium hx:leading-5 hx:transition-colors hx:-mb-0.5 hx:select-none hx:border-b-2 hx:border-transparent hx:text-gray-600 hx:hover:border-gray-200 hx:hover:text-black hx:dark:text-gray-200 hx:dark:hover:border-neutral-800 hx:dark:hover:text-white hx:hextra-focus-visible-inset" id="tabs-tab-tabs-4-0-1-0" role="tab" type="button" aria-controls="tabs-panel-tabs-4-0-1-0" aria-selected="true" tabindex="0" data-state="selected"&gt;&lt;span class="hx:inline-flex hx:items-center hx:gap-1.5"&gt;&lt;span&gt;Docker Compose&lt;/span&gt;&lt;/span&gt;&lt;/button&gt;&lt;button class="hextra-tabs-toggle hx:cursor-pointer hx:data-[state=selected]:border-primary-500 hx:data-[state=selected]:text-primary-600 hx:data-[state=selected]:dark:border-primary-500 hx:data-[state=selected]:dark:text-primary-600 hx:mr-2 hx:rounded-t hx:p-2 hx:font-medium hx:leading-5 hx:transition-colors hx:-mb-0.5 hx:select-none hx:border-b-2 hx:border-transparent hx:text-gray-600 hx:hover:border-gray-200 hx:hover:text-black hx:dark:text-gray-200 hx:dark:hover:border-neutral-800 hx:dark:hover:text-white hx:hextra-focus-visible-inset" id="tabs-tab-tabs-4-0-1-1" role="tab" type="button" aria-controls="tabs-panel-tabs-4-0-1-1" aria-selected="false" tabindex="-1"&gt;&lt;span class="hx:inline-flex hx:items-center hx:gap-1.5"&gt;&lt;span&gt;Docker CLI (Env Vars)&lt;/span&gt;&lt;/span&gt;&lt;/button&gt;&lt;button class="hextra-tabs-toggle hx:cursor-pointer hx:data-[state=selected]:border-primary-500 hx:data-[state=selected]:text-primary-600 hx:data-[state=selected]:dark:border-primary-500 hx:data-[state=selected]:dark:text-primary-600 hx:mr-2 hx:rounded-t hx:p-2 hx:font-medium hx:leading-5 hx:transition-colors hx:-mb-0.5 hx:select-none hx:border-b-2 hx:border-transparent hx:text-gray-600 hx:hover:border-gray-200 hx:hover:text-black hx:dark:text-gray-200 hx:dark:hover:border-neutral-800 hx:dark:hover:text-white hx:hextra-focus-visible-inset" id="tabs-tab-tabs-4-0-1-2" role="tab" type="button" aria-controls="tabs-panel-tabs-4-0-1-2" aria-selected="false" tabindex="-1"&gt;&lt;span class="hx:inline-flex hx:items-center hx:gap-1.5"&gt;&lt;span&gt;Docker CLI (Flags)&lt;/span&gt;&lt;/span&gt;&lt;/button&gt;&lt;/div&gt;
 &lt;/div&gt;
@@ -750,7 +750,7 @@ data-copied-label="Copied!"
 &lt;/button&gt;
 &lt;/div&gt;
 &lt;/div&gt;
-&lt;p&gt;&lt;strong&gt;4.&lt;/strong&gt; Replace the deprecated configuration with the converted Shoutrrr URL:&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;4.&lt;/strong&gt; Replace the deprecated configuration, including the &lt;code&gt;notifications&lt;/code&gt; option, with the converted Shoutrrr URL:&lt;/p&gt;
 &lt;div class="hextra-scrollbar hx:overflow-x-auto hx:overflow-y-hidden hx:overscroll-x-contain"&gt;
 &lt;div class="hx:mt-4 hx:flex hx:w-max hx:min-w-full hx:border-b hx:border-gray-200 hx:pb-px hx:dark:border-neutral-800" role="tablist" data-tab-group="Docker Compose,Docker CLI (Env Vars),Docker CLI (Flags)"&gt;&lt;button class="hextra-tabs-toggle hx:cursor-pointer hx:data-[state=selected]:border-primary-500 hx:data-[state=selected]:text-primary-600 hx:data-[state=selected]:dark:border-primary-500 hx:data-[state=selected]:dark:text-primary-600 hx:mr-2 hx:rounded-t hx:p-2 hx:font-medium hx:leading-5 hx:transition-colors hx:-mb-0.5 hx:select-none hx:border-b-2 hx:border-transparent hx:text-gray-600 hx:hover:border-gray-200 hx:hover:text-black hx:dark:text-gray-200 hx:dark:hover:border-neutral-800 hx:dark:hover:text-white hx:hextra-focus-visible-inset" id="tabs-tab-tabs-4-1-1-0" role="tab" type="button" aria-controls="tabs-panel-tabs-4-1-1-0" aria-selected="true" tabindex="0" data-state="selected"&gt;&lt;span class="hx:inline-flex hx:items-center hx:gap-1.5"&gt;&lt;span&gt;Docker Compose&lt;/span&gt;&lt;/span&gt;&lt;/button&gt;&lt;button class="hextra-tabs-toggle hx:cursor-pointer hx:data-[state=selected]:border-primary-500 hx:data-[state=selected]:text-primary-600 hx:data-[state=selected]:dark:border-primary-500 hx:data-[state=selected]:dark:text-primary-600 hx:mr-2 hx:rounded-t hx:p-2 hx:font-medium hx:leading-5 hx:transition-colors hx:-mb-0.5 hx:select-none hx:border-b-2 hx:border-transparent hx:text-gray-600 hx:hover:border-gray-200 hx:hover:text-black hx:dark:text-gray-200 hx:dark:hover:border-neutral-800 hx:dark:hover:text-white hx:hextra-focus-visible-inset" id="tabs-tab-tabs-4-1-1-1" role="tab" type="button" aria-controls="tabs-panel-tabs-4-1-1-1" aria-selected="false" tabindex="-1"&gt;&lt;span class="hx:inline-flex hx:items-center hx:gap-1.5"&gt;&lt;span&gt;Docker CLI (Env Vars)&lt;/span&gt;&lt;/span&gt;&lt;/button&gt;&lt;button class="hextra-tabs-toggle hx:cursor-pointer hx:data-[state=selected]:border-primary-500 hx:data-[state=selected]:text-primary-600 hx:data-[state=selected]:dark:border-primary-500 hx:data-[state=selected]:dark:text-primary-600 hx:mr-2 hx:rounded-t hx:p-2 hx:font-medium hx:leading-5 hx:transition-colors hx:-mb-0.5 hx:select-none hx:border-b-2 hx:border-transparent hx:text-gray-600 hx:hover:border-gray-200 hx:hover:text-black hx:dark:text-gray-200 hx:dark:hover:border-neutral-800 hx:dark:hover:text-white hx:hextra-focus-visible-inset" id="tabs-tab-tabs-4-1-1-2" role="tab" type="button" aria-controls="tabs-panel-tabs-4-1-1-2" aria-selected="false" tabindex="-1"&gt;&lt;span class="hx:inline-flex hx:items-center hx:gap-1.5"&gt;&lt;span&gt;Docker CLI (Flags)&lt;/span&gt;&lt;/span&gt;&lt;/button&gt;&lt;/div&gt;
 &lt;/div&gt;
@@ -920,7 +920,7 @@ data-copied-label="Copied!"
 &lt;/button&gt;
 &lt;/div&gt;
 &lt;/div&gt;
-&lt;p&gt;&lt;strong&gt;4.&lt;/strong&gt; Replace the deprecated configuration with the converted Shoutrrr URL:&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;4.&lt;/strong&gt; Replace the deprecated configuration, including the &lt;code&gt;notifications&lt;/code&gt; option, with the converted Shoutrrr URL:&lt;/p&gt;
 &lt;div class="hextra-scrollbar hx:overflow-x-auto hx:overflow-y-hidden hx:overscroll-x-contain"&gt;
 &lt;div class="hx:mt-4 hx:flex hx:w-max hx:min-w-full hx:border-b hx:border-gray-200 hx:pb-px hx:dark:border-neutral-800" role="tablist" data-tab-group="Docker Compose,Docker CLI (Env Vars),Docker CLI (Flags)"&gt;&lt;button class="hextra-tabs-toggle hx:cursor-pointer hx:data-[state=selected]:border-primary-500 hx:data-[state=selected]:text-primary-600 hx:data-[state=selected]:dark:border-primary-500 hx:data-[state=selected]:dark:text-primary-600 hx:mr-2 hx:rounded-t hx:p-2 hx:font-medium hx:leading-5 hx:transition-colors hx:-mb-0.5 hx:select-none hx:border-b-2 hx:border-transparent hx:text-gray-600 hx:hover:border-gray-200 hx:hover:text-black hx:dark:text-gray-200 hx:dark:hover:border-neutral-800 hx:dark:hover:text-white hx:hextra-focus-visible-inset" id="tabs-tab-tabs-4-2-1-0" role="tab" type="button" aria-controls="tabs-panel-tabs-4-2-1-0" aria-selected="true" tabindex="0" data-state="selected"&gt;&lt;span class="hx:inline-flex hx:items-center hx:gap-1.5"&gt;&lt;span&gt;Docker Compose&lt;/span&gt;&lt;/span&gt;&lt;/button&gt;&lt;button class="hextra-tabs-toggle hx:cursor-pointer hx:data-[state=selected]:border-primary-500 hx:data-[state=selected]:text-primary-600 hx:data-[state=selected]:dark:border-primary-500 hx:data-[state=selected]:dark:text-primary-600 hx:mr-2 hx:rounded-t hx:p-2 hx:font-medium hx:leading-5 hx:transition-colors hx:-mb-0.5 hx:select-none hx:border-b-2 hx:border-transparent hx:text-gray-600 hx:hover:border-gray-200 hx:hover:text-black hx:dark:text-gray-200 hx:dark:hover:border-neutral-800 hx:dark:hover:text-white hx:hextra-focus-visible-inset" id="tabs-tab-tabs-4-2-1-1" role="tab" type="button" aria-controls="tabs-panel-tabs-4-2-1-1" aria-selected="false" tabindex="-1"&gt;&lt;span class="hx:inline-flex hx:items-center hx:gap-1.5"&gt;&lt;span&gt;Docker CLI (Env Vars)&lt;/span&gt;&lt;/span&gt;&lt;/button&gt;&lt;button class="hextra-tabs-toggle hx:cursor-pointer hx:data-[state=selected]:border-primary-500 hx:data-[state=selected]:text-primary-600 hx:data-[state=selected]:dark:border-primary-500 hx:data-[state=selected]:dark:text-primary-600 hx:mr-2 hx:rounded-t hx:p-2 hx:font-medium hx:leading-5 hx:transition-colors hx:-mb-0.5 hx:select-none hx:border-b-2 hx:border-transparent hx:text-gray-600 hx:hover:border-gray-200 hx:hover:text-black hx:dark:text-gray-200 hx:dark:hover:border-neutral-800 hx:dark:hover:text-white hx:hextra-focus-visible-inset" id="tabs-tab-tabs-4-2-1-2" role="tab" type="button" aria-controls="tabs-panel-tabs-4-2-1-2" aria-selected="false" tabindex="-1"&gt;&lt;span class="hx:inline-flex hx:items-center hx:gap-1.5"&gt;&lt;span&gt;Docker CLI (Flags)&lt;/span&gt;&lt;/span&gt;&lt;/button&gt;&lt;/div&gt;
 &lt;/div&gt;
@@ -1088,7 +1088,7 @@ data-copied-label="Copied!"
 &lt;/button&gt;
 &lt;/div&gt;
 &lt;/div&gt;
-&lt;p&gt;&lt;strong&gt;4.&lt;/strong&gt; Replace the deprecated configuration with the converted Shoutrrr URL:&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;4.&lt;/strong&gt; Replace the deprecated configuration, including the &lt;code&gt;notifications&lt;/code&gt; option, with the converted Shoutrrr URL:&lt;/p&gt;
 &lt;div class="hextra-scrollbar hx:overflow-x-auto hx:overflow-y-hidden hx:overscroll-x-contain"&gt;
 &lt;div class="hx:mt-4 hx:flex hx:w-max hx:min-w-full hx:border-b hx:border-gray-200 hx:pb-px hx:dark:border-neutral-800" role="tablist" data-tab-group="Docker Compose,Docker CLI (Env Vars),Docker CLI (Flags)"&gt;&lt;button class="hextra-tabs-toggle hx:cursor-pointer hx:data-[state=selected]:border-primary-500 hx:data-[state=selected]:text-primary-600 hx:data-[state=selected]:dark:border-primary-500 hx:data-[state=selected]:dark:text-primary-600 hx:mr-2 hx:rounded-t hx:p-2 hx:font-medium hx:leading-5 hx:transition-colors hx:-mb-0.5 hx:select-none hx:border-b-2 hx:border-transparent hx:text-gray-600 hx:hover:border-gray-200 hx:hover:text-black hx:dark:text-gray-200 hx:dark:hover:border-neutral-800 hx:dark:hover:text-white hx:hextra-focus-visible-inset" id="tabs-tab-tabs-4-3-1-0" role="tab" type="button" aria-controls="tabs-panel-tabs-4-3-1-0" aria-selected="true" tabindex="0" data-state="selected"&gt;&lt;span class="hx:inline-flex hx:items-center hx:gap-1.5"&gt;&lt;span&gt;Docker Compose&lt;/span&gt;&lt;/span&gt;&lt;/button&gt;&lt;button class="hextra-tabs-toggle hx:cursor-pointer hx:data-[state=selected]:border-primary-500 hx:data-[state=selected]:text-primary-600 hx:data-[state=selected]:dark:border-primary-500 hx:data-[state=selected]:dark:text-primary-600 hx:mr-2 hx:rounded-t hx:p-2 hx:font-medium hx:leading-5 hx:transition-colors hx:-mb-0.5 hx:select-none hx:border-b-2 hx:border-transparent hx:text-gray-600 hx:hover:border-gray-200 hx:hover:text-black hx:dark:text-gray-200 hx:dark:hover:border-neutral-800 hx:dark:hover:text-white hx:hextra-focus-visible-inset" id="tabs-tab-tabs-4-3-1-1" role="tab" type="button" aria-controls="tabs-panel-tabs-4-3-1-1" aria-selected="false" tabindex="-1"&gt;&lt;span class="hx:inline-flex hx:items-center hx:gap-1.5"&gt;&lt;span&gt;Docker CLI (Env Vars)&lt;/span&gt;&lt;/span&gt;&lt;/button&gt;&lt;button class="hextra-tabs-toggle hx:cursor-pointer hx:data-[state=selected]:border-primary-500 hx:data-[state=selected]:text-primary-600 hx:data-[state=selected]:dark:border-primary-500 hx:data-[state=selected]:dark:text-primary-600 hx:mr-2 hx:rounded-t hx:p-2 hx:font-medium hx:leading-5 hx:transition-colors hx:-mb-0.5 hx:select-none hx:border-b-2 hx:border-transparent hx:text-gray-600 hx:hover:border-gray-200 hx:hover:text-black hx:dark:text-gray-200 hx:dark:hover:border-neutral-800 hx:dark:hover:text-white hx:hextra-focus-visible-inset" id="tabs-tab-tabs-4-3-1-2" role="tab" type="button" aria-controls="tabs-panel-tabs-4-3-1-2" aria-selected="false" tabindex="-1"&gt;&lt;span class="hx:inline-flex hx:items-center hx:gap-1.5"&gt;&lt;span&gt;Docker CLI (Flags)&lt;/span&gt;&lt;/span&gt;&lt;/button&gt;&lt;/div&gt;
 &lt;/div&gt;
@@ -1223,6 +1223,7 @@ data-copied-label="Copied!"
 &lt;div class="hx:mt-6 hx:leading-7 hx:first:mt-0"&gt;&lt;p&gt;&lt;strong&gt;Deprecated Email Notification Options&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;The following legacy email notification options are deprecated and subject to removal with the release of Watchtower v2:&lt;/p&gt;
 &lt;ul&gt;
+&lt;li&gt;&lt;a href="../../../configuration/notifications/#notifications"&gt;&lt;code&gt;notifications&lt;/code&gt;&lt;/a&gt; with the &lt;code&gt;email&lt;/code&gt; type&lt;/li&gt;
 &lt;li&gt;&lt;a href="../../../configuration/notifications/#email-from"&gt;&lt;code&gt;notification-email-from&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a href="../../../configuration/notifications/#email-to"&gt;&lt;code&gt;notification-email-to&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a href="../../../configuration/notifications/#email-server"&gt;&lt;code&gt;notification-email-server&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
@@ -1234,6 +1235,7 @@ data-copied-label="Copied!"
 &lt;li&gt;&lt;a href="../../../configuration/notifications/#email-delay"&gt;&lt;code&gt;notification-email-delay&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;Use the &lt;a href="../../../configuration/notifications/#notification-url"&gt;&lt;code&gt;notification-url&lt;/code&gt;&lt;/a&gt; configuration option with a &lt;code&gt;smtp://&lt;/code&gt; Shoutrrr URL instead.&lt;/p&gt;
+&lt;p&gt;Remove &lt;code&gt;email&lt;/code&gt; from the &lt;code&gt;notifications&lt;/code&gt; option when you switch to the URL.&lt;/p&gt;
 &lt;p&gt;Use the &lt;a href="../../deprecations/migration-tool/#migration-walkthrough"&gt;legacy notifications migration tool&lt;/a&gt; to help with migrating to a Shoutrrr URL.&lt;/p&gt;
 &lt;/div&gt;
 &lt;/div&gt;
@@ -1783,11 +1785,13 @@ data-copied-label="Copied!"
 &lt;div class="hx:mt-6 hx:leading-7 hx:first:mt-0"&gt;&lt;p&gt;&lt;strong&gt;Deprecated Gotify Notification Options&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;The following legacy Gotify notification options are deprecated and subject to removal with the release of Watchtower v2:&lt;/p&gt;
 &lt;ul&gt;
+&lt;li&gt;&lt;a href="../../../configuration/notifications/#notifications"&gt;&lt;code&gt;notifications&lt;/code&gt;&lt;/a&gt; with the &lt;code&gt;gotify&lt;/code&gt; type&lt;/li&gt;
 &lt;li&gt;&lt;a href="../../../configuration/notifications/#gotify-url"&gt;&lt;code&gt;notification-gotify-url&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a href="../../../configuration/notifications/#gotify-token"&gt;&lt;code&gt;notification-gotify-token&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a href="../../../configuration/notifications/#gotify-tls-skip-verify"&gt;&lt;code&gt;notification-gotify-tls-skip-verify&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;Use the &lt;a href="../../../configuration/notifications/#notification-url"&gt;&lt;code&gt;notification-url&lt;/code&gt;&lt;/a&gt; configuration option with a &lt;code&gt;gotify://&lt;/code&gt; Shoutrrr URL instead.&lt;/p&gt;
+&lt;p&gt;Remove &lt;code&gt;gotify&lt;/code&gt; from the &lt;code&gt;notifications&lt;/code&gt; option when you switch to the URL.&lt;/p&gt;
 &lt;/div&gt;
 &lt;/div&gt;
 &lt;/div&gt;
@@ -1918,11 +1922,15 @@ data-copied-label="Copied!"
 &lt;div class="hx:mt-6 hx:leading-7 hx:first:mt-0"&gt;&lt;p&gt;&lt;strong&gt;Deprecated Slack Notification Options&lt;/strong&gt;&lt;/p&gt;
 &lt;p&gt;The following legacy Slack notification options are deprecated and subject to removal with the release of Watchtower v2:&lt;/p&gt;
 &lt;ul&gt;
+&lt;li&gt;&lt;a href="../../../configuration/notifications/#notifications"&gt;&lt;code&gt;notifications&lt;/code&gt;&lt;/a&gt; with the &lt;code&gt;slack&lt;/code&gt; type&lt;/li&gt;
 &lt;li&gt;&lt;a href="../../../configuration/notifications/#slack-hook-url"&gt;&lt;code&gt;notification-slack-hook-url&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a href="../../../configuration/notifications/#slack-identifier"&gt;&lt;code&gt;notification-slack-identifier&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a href="../../../configuration/notifications/#slack-channel"&gt;&lt;code&gt;notification-slack-channel&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href="../../../configuration/notifications/#slack-icon-emoji"&gt;&lt;code&gt;notification-slack-icon-emoji&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href="../../../configuration/notifications/#slack-icon-url"&gt;&lt;code&gt;notification-slack-icon-url&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;Use the &lt;a href="../../../configuration/notifications/#notification-url"&gt;&lt;code&gt;notification-url&lt;/code&gt;&lt;/a&gt; configuration option with a &lt;code&gt;slack://&lt;/code&gt; Shoutrrr URL instead.&lt;/p&gt;
+&lt;p&gt;Remove &lt;code&gt;slack&lt;/code&gt; from the &lt;code&gt;notifications&lt;/code&gt; option when you switch to the URL.&lt;/p&gt;
 &lt;/div&gt;
 &lt;/div&gt;
 &lt;/div&gt;
@@ -2062,12 +2070,14 @@ data-copied-label="Copied!"
 &lt;div class="hx:overflow-x-auto hx:mt-6 hx:flex hx:rounded-lg hx:border hx:py-2 hx:ltr:pr-4 hx:rtl:pl-4 hx:contrast-more:border-current hx:contrast-more:dark:border-current hx:border-amber-200 hx:bg-amber-100 hx:text-amber-900 hx:dark:border-amber-200/30 hx:dark:bg-amber-900/30 hx:dark:text-amber-200"&gt;
 &lt;div class="hx:ltr:pl-3 hx:ltr:pr-2 hx:rtl:pr-3 hx:rtl:pl-2"&gt;&lt;svg height=1.2em class="hx:inline-block hx:align-middle" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"&gt;&lt;path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/&gt;&lt;/svg&gt;&lt;/div&gt;
 &lt;div class="hx:w-full hx:min-w-0 hx:leading-7"&gt;
-&lt;div class="hx:mt-6 hx:leading-7 hx:first:mt-0"&gt;&lt;p&gt;&lt;strong&gt;Deprecated Teams Notification Option&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;The following legacy Teams notification option is deprecated and subject to removal with the release of Watchtower v2:&lt;/p&gt;
+&lt;div class="hx:mt-6 hx:leading-7 hx:first:mt-0"&gt;&lt;p&gt;&lt;strong&gt;Deprecated Teams Notification Options&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;The following legacy Teams notification options are deprecated and subject to removal with the release of Watchtower v2:&lt;/p&gt;
 &lt;ul&gt;
+&lt;li&gt;&lt;a href="../../../configuration/notifications/#notifications"&gt;&lt;code&gt;notifications&lt;/code&gt;&lt;/a&gt; with the &lt;code&gt;msteams&lt;/code&gt; type&lt;/li&gt;
 &lt;li&gt;&lt;a href="../../../configuration/notifications/#microsoft-teams-hook"&gt;&lt;code&gt;notification-msteams-hook&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;Use the &lt;a href="../../../configuration/notifications/#notification-url"&gt;&lt;code&gt;notification-url&lt;/code&gt;&lt;/a&gt; configuration option with a &lt;code&gt;teams://&lt;/code&gt; Shoutrrr URL instead.&lt;/p&gt;
+&lt;p&gt;Remove &lt;code&gt;msteams&lt;/code&gt; from the &lt;code&gt;notifications&lt;/code&gt; option when you switch to the URL.&lt;/p&gt;
 &lt;/div&gt;
 &lt;/div&gt;
 &lt;/div&gt;

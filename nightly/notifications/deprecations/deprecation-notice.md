@@ -13,7 +13,7 @@ Use Watchtower's CLI [`migration tool`](../migration-tool/) to help convert lega
 
 ## General Options
 
-- [`watchtower-notifications`](../../../configuration/notifications/#notifications)
+- [`notifications`](../../../configuration/notifications/#notifications)
 
 ## [Email Notifications](../email/)
 

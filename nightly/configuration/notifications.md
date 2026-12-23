@@ -236,6 +236,10 @@ Environment Variable: WATCHTOWER_NOTIFICATIONS
              Default: None
 ```
 
+{{< callout type="warning" >}}
+Remove a provider from this option when a [notification URL](#notification-url) replaces it. If you leave it there, Watchtower sends every notification through both. When that provider's own options are missing, it doesn't start.
+{{< /callout >}}
+
 ### SMTP
 
 #### Email From

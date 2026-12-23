@@ -432,7 +432,7 @@ docker cp CONTAINER_ID:FILE_NAME ./watchtower-notifications.env
 smtp://USERNAME:PASSWORD@smtp.example.com:587/?auth=Plain&clienthost=localhost&encryption=Auto&fromaddress=sender%40example.com&fromname=Watchtower&subject=&toaddresses=recipient%40example.com&usehtml=No&usestarttls=Yes&timeout=10s
 ```
 
-**4.** Replace the deprecated configuration with the converted Shoutrrr URL. The URL does not carry the email delay or the subject tag. Set the notifications delay and the title tag in their place:
+**4.** Replace the deprecated configuration, including the `notifications` option, with the converted Shoutrrr URL. Set the notifications delay and the title tag as well, because the URL leaves out the email delay and the subject tag:
 
 {{< tabs >}}
 
@@ -568,7 +568,7 @@ docker cp CONTAINER_ID:FILE_NAME ./watchtower-notifications.env
 gotify://gotify.example.com/TOKEN?skiptlsverify=Yes&title=
 ```
 
-**4.** Replace the deprecated configuration with the converted Shoutrrr URL:
+**4.** Replace the deprecated configuration, including the `notifications` option, with the converted Shoutrrr URL:
 
 {{< tabs >}}
 
@@ -690,7 +690,7 @@ docker cp CONTAINER_ID:FILE_NAME ./watchtower-notifications.env
 slack://hook:WORKSPACE_ID-WEBHOOK_ID-WEBHOOK_TOKEN@webhook?botname=watchtower-server-1&color=%23406170
 ```
 
-**4.** Replace the deprecated configuration with the converted Shoutrrr URL:
+**4.** Replace the deprecated configuration, including the `notifications` option, with the converted Shoutrrr URL:
 
 {{< tabs >}}
 
@@ -811,7 +811,7 @@ docker cp CONTAINER_ID:FILE_NAME ./watchtower-notifications.env
 teams:?color=%23406170&host=https%3A%2F%2FENVIRONMENT.environment.api.powerplatform.com%3A443%2Fpowerautomate%2Fautomations%2Fdirect%2Fworkflows%2FWORKFLOW_ID%2Ftriggers%2Fmanual%2Fpaths%2Finvoke%3Fapi-version%3D1%26sp%3D%252Ftriggers%252Fmanual%252Frun%26sv%3D1.0%26sig%3DSIGNATURE
 ```
 
-**4.** Replace the deprecated configuration with the converted Shoutrrr URL:
+**4.** Replace the deprecated configuration, including the `notifications` option, with the converted Shoutrrr URL:
 
 {{< tabs >}}
 

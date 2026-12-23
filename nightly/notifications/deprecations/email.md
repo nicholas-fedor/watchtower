@@ -4,6 +4,7 @@
 
 The following legacy email notification options are deprecated and subject to removal with the release of Watchtower v2:
 
+- [`notifications`](../../../configuration/notifications/#notifications) with the `email` type
 - [`notification-email-from`](../../../configuration/notifications/#email-from)
 - [`notification-email-to`](../../../configuration/notifications/#email-to)
 - [`notification-email-server`](../../../configuration/notifications/#email-server)
@@ -15,6 +16,8 @@ The following legacy email notification options are deprecated and subject to re
 - [`notification-email-delay`](../../../configuration/notifications/#email-delay)
 
 Use the [`notification-url`](../../../configuration/notifications/#notification-url) configuration option with a `smtp://` Shoutrrr URL instead.
+
+Remove `email` from the `notifications` option when you switch to the URL.
 
 Use the [legacy notifications migration tool](../../deprecations/migration-tool/#migration-walkthrough) to help with migrating to a Shoutrrr URL.
 
