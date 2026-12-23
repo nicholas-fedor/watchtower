@@ -11,9 +11,10 @@
 */ -}}
 {{- $context := . -}}
 {{- with .File -}}
-  {{- $editURL := urls.JoinPath site.Params.editURL.base (replace .Path "\\" "/") -}}
+  {{- $sourceURL := urls.JoinPath site.Params.editURL.base (replace .Path "\\" "/") -}}
+  {{- $editURL := $.Params.editURL | default $sourceURL -}}
   {{- $context = dict
-    "Params" (merge (dict "editURL" $editURL) $.Params)
+    "Params" (merge $.Params (dict "editURL" $editURL))
     "Fragments" $.Fragments
     "Content" $.Content
     "Site" $.Site
