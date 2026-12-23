@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
 
 	"github.com/moby/buildkit/session"
@@ -270,7 +271,8 @@ func TestBuildFromGit(t *testing.T) {
 
 // TestBuildFromGit_builder verifies that a build runs on the builder the daemon
 // recommends. BuildKit always gets a session, which holds the credentials of a
-// private repository as a secret. Any other builder gets them in the URL.
+// private repository as a secret. Any other builder gets them in the URL. A
+// session that fails does not stop the build.
 func TestBuildFromGit_builder(t *testing.T) {
 	t.Parallel()
 
@@ -322,18 +324,31 @@ func TestBuildFromGit_builder(t *testing.T) {
 	}
 
 	sessionTests := []struct {
-		name        string
+		name string
+		// host is the Docker host that the client is configured with.
+		host        string
 		credentials *url.Userinfo
+		// wantPath is the path that the session connects to.
+		wantPath string
 		// wantHeader is the Git secret that BuildKit reads, or empty when it finds none.
 		wantHeader string
 	}{
 		{
 			name:        "BuildKit reads the credentials of a private repository as a secret",
+			host:        "unix:///var/run/docker.sock",
 			credentials: credentials,
+			wantPath:    "/session",
 			wantHeader:  "basic " + base64.StdEncoding.EncodeToString([]byte("user:secret")),
 		},
 		{
-			name: "BuildKit gets a session without a secret for a public repository",
+			name:     "BuildKit gets a session without a secret for a public repository",
+			host:     "unix:///var/run/docker.sock",
+			wantPath: "/session",
+		},
+		{
+			name:     "the session connects under the path of the Docker host",
+			host:     "tcp://proxy:2375/docker",
+			wantPath: "/docker/session",
 		},
 	}
 
@@ -348,8 +363,14 @@ func TestBuildFromGit_builder(t *testing.T) {
 
 			api := mockContainer.NewMockAPIClient(t)
 			expectBuilder(api, build.BuilderBuildKit)
-			api.EXPECT().DialHijack(mock.Anything, "/session", "h2c", mock.Anything).RunAndReturn(
-				func(ctx context.Context, _, proto string, meta map[string][]string) (net.Conn, error) {
+			api.EXPECT().DaemonHost().Return(tt.host).Once()
+
+			var sessionPath string
+
+			api.EXPECT().DialHijack(mock.Anything, mock.Anything, "h2c", mock.Anything).RunAndReturn(
+				func(ctx context.Context, path, proto string, meta map[string][]string) (net.Conn, error) {
+					sessionPath = path
+
 					return dial(ctx, proto, meta)
 				},
 			).Once()
@@ -390,6 +411,7 @@ func TestBuildFromGit_builder(t *testing.T) {
 			assert.Equal(t, container.ImageID("sha256:built"), id)
 			assert.Equal(t, build.BuilderBuildKit, options.Version)
 			assert.Equal(t, remote, options.RemoteContext)
+			assert.Equal(t, tt.wantPath, sessionPath)
 			require.NoError(t, registryErr)
 
 			if tt.wantHeader == "" {
@@ -402,29 +424,44 @@ func TestBuildFromGit_builder(t *testing.T) {
 		})
 	}
 
-	t.Run("stops the build when the daemon refuses the session", func(t *testing.T) {
+	errBuild := errors.New("no space left on device")
+	errRefused := fmt.Errorf("unable to upgrade to h2c, received 504: %w", context.DeadlineExceeded)
+
+	t.Run("a refused session does not stop a build that finishes without it", func(t *testing.T) {
 		t.Parallel()
 
-		errRefused := errors.New("unable to upgrade to h2c, received 403")
+		synctest.Test(t, func(t *testing.T) {
+			api := mockContainer.NewMockAPIClient(t)
+			expectRefusedSession(api, errRefused)
+			api.EXPECT().ImageBuild(mock.Anything, http.NoBody, mock.Anything).RunAndReturn(
+				func(ctx context.Context, _ io.Reader, _ dockerClient.ImageBuildOptions) (dockerClient.ImageBuildResult, error) {
+					// The refusal arrives while the build runs.
+					synctest.Wait()
 
-		api := mockContainer.NewMockAPIClient(t)
-		expectBuilder(api, build.BuilderBuildKit)
-		api.EXPECT().DialHijack(mock.Anything, "/session", "h2c", mock.Anything).Return(nil, errRefused).Once()
-		// BuildKit waits for the session until the request is canceled.
-		api.EXPECT().ImageBuild(mock.Anything, http.NoBody, mock.Anything).RunAndReturn(
-			func(ctx context.Context, _ io.Reader, _ dockerClient.ImageBuildOptions) (dockerClient.ImageBuildResult, error) {
-				<-ctx.Done()
+					return dockerClient.ImageBuildResult{Body: io.NopCloser(strings.NewReader(stream))}, ctx.Err()
+				},
+			).Once()
 
-				return dockerClient.ImageBuildResult{}, ctx.Err()
-			},
-		).Once()
-
-		_, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, credentials, "", []string{"app:latest"})
-		require.ErrorIs(t, err, errRefused)
-		assert.ErrorContains(t, err, "open build session")
+			id, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, nil, "", []string{"app:latest"})
+			require.NoError(t, err)
+			assert.Equal(t, container.ImageID("sha256:built"), id)
+		})
 	})
 
-	errBuild := errors.New("no space left on device")
+	t.Run("a failed build reports why its session was refused", func(t *testing.T) {
+		t.Parallel()
+
+		api := mockContainer.NewMockAPIClient(t)
+		expectRefusedSession(api, errRefused)
+		api.EXPECT().ImageBuild(mock.Anything, http.NoBody, mock.Anything).
+			Return(dockerClient.ImageBuildResult{}, errBuild).Once()
+
+		_, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, credentials, "", []string{"app:latest"})
+		require.ErrorIs(t, err, errBuild)
+		require.ErrorContains(t, err, "build session failed: failed to dial gRPC: unable to upgrade to h2c, received 504")
+		// A timeout in the error chain would mark the build itself as timed out.
+		require.NotErrorIs(t, err, context.DeadlineExceeded)
+	})
 
 	stalledTests := []struct {
 		name string
@@ -450,6 +487,7 @@ func TestBuildFromGit_builder(t *testing.T) {
 
 			api := mockContainer.NewMockAPIClient(t)
 			expectBuilder(api, build.BuilderBuildKit)
+			api.EXPECT().DaemonHost().Return("unix:///var/run/docker.sock").Once()
 			api.EXPECT().DialHijack(mock.Anything, "/session", "h2c", mock.Anything).RunAndReturn(
 				func(ctx context.Context, _, _ string, _ map[string][]string) (net.Conn, error) {
 					close(dialing)
@@ -498,6 +536,17 @@ func TestBuildFromGit_builder(t *testing.T) {
 func expectBuilder(api *mockContainer.MockAPIClient, version build.BuilderVersion) {
 	api.EXPECT().Ping(mock.Anything, dockerClient.PingOptions{}).
 		Return(dockerClient.PingResult{BuilderVersion: version}, nil).Once()
+}
+
+// expectRefusedSession expects one BuildKit build whose session is refused.
+//
+// Parameters:
+//   - api: Docker API mock.
+//   - err: Error to answer the session connection with.
+func expectRefusedSession(api *mockContainer.MockAPIClient, err error) {
+	expectBuilder(api, build.BuilderBuildKit)
+	api.EXPECT().DaemonHost().Return("unix:///var/run/docker.sock").Once()
+	api.EXPECT().DialHijack(mock.Anything, "/session", "h2c", mock.Anything).Return(nil, err).Once()
 }
 
 // expectBuild expects one build of app:latest on the builder the daemon

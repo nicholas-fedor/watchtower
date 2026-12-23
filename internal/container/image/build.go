@@ -20,7 +20,6 @@ import (
 	"github.com/moby/buildkit/session/secrets/secretsprovider"
 	"github.com/moby/moby/api/types/build"
 	"github.com/rs/zerolog"
-	"golang.org/x/sync/errgroup"
 
 	dockerClient "github.com/moby/moby/client"
 
@@ -230,8 +229,8 @@ func runBuild(
 // runBuildWithSession runs one BuildKit build with a client session.
 //
 // The session is a second connection to the daemon that is open during the
-// build. BuildKit reads the secrets over it. The build stops when the daemon
-// refuses that connection.
+// build. BuildKit reads the secrets over it. A session that fails does not stop
+// the build, because BuildKit can finish a build that needs nothing from it.
 //
 // Parameters:
 //   - ctx: Cancellation and timeout.
@@ -241,13 +240,22 @@ func runBuild(
 //
 // Returns:
 //   - container.ImageID: Image ID from the build stream, or empty when it has none.
-//   - error: Non-nil when the session, the request, or the build fails.
+//   - error: Non-nil when the session cannot be created or the build fails. A build error includes why the session failed, if it did.
 func runBuildWithSession(
 	ctx context.Context,
 	api dockerClient.APIClient,
 	options dockerClient.ImageBuildOptions,
 	secrets map[string][]byte,
 ) (container.ImageID, error) {
+	// DialHijack sends its path as given, while the client's other requests start
+	// with the path of the Docker host, such as /docker in tcp://proxy:2375/docker.
+	host, err := dockerClient.ParseHostURL(api.DaemonHost())
+	if err != nil {
+		return "", fmt.Errorf("parse Docker host: %w", err)
+	}
+
+	sessionURL := url.URL{Path: path.Join(host.Path, "/session")}
+
 	buildSession, err := session.NewSession(ctx, "")
 	if err != nil {
 		return "", fmt.Errorf("create build session: %w", err)
@@ -256,41 +264,31 @@ func runBuildWithSession(
 	buildSession.Allow(secretsprovider.FromMap(secrets))
 	options.SessionID = buildSession.ID()
 
-	var imageID container.ImageID
-
-	group, groupCtx := errgroup.WithContext(ctx)
-
-	sessionCtx, endSession := context.WithCancel(groupCtx)
+	sessionCtx, endSession := context.WithCancel(ctx)
 	defer endSession()
 
-	group.Go(func() error {
-		err := buildSession.Run(sessionCtx, func(ctx context.Context, proto string, meta map[string][]string) (net.Conn, error) {
-			return api.DialHijack(ctx, "/session", proto, meta)
+	sessionDone := make(chan error, 1)
+
+	go func() {
+		sessionDone <- buildSession.Run(sessionCtx, func(ctx context.Context, proto string, meta map[string][]string) (net.Conn, error) {
+			return api.DialHijack(ctx, sessionURL.String(), proto, meta)
 		})
-		// The end of the build cancels a connection that is still being opened.
-		if err != nil && sessionCtx.Err() == nil {
-			return fmt.Errorf("open build session: %w", err)
-		}
+	}()
 
-		return nil
-	})
+	imageID, err := runBuild(ctx, api, options)
 
-	group.Go(func() error {
-		defer endSession()
+	endSession()
 
-		var err error
-
-		imageID, err = runBuild(groupCtx, api, options)
-
-		return err
-	})
-
-	err = group.Wait()
-	if err != nil {
-		return "", err //nolint:wrapcheck // Both goroutines wrap their own errors.
+	sessionErr := <-sessionDone
+	// A connection that was still opening when the build ended returns the
+	// cancellation, which says nothing about the build.
+	if err != nil && sessionErr != nil && !errors.Is(sessionErr, context.Canceled) {
+		// The session error is text only, so its own timeout does not look like
+		// the timeout of the build.
+		return "", fmt.Errorf("%w (build session failed: %s)", err, sessionErr.Error())
 	}
 
-	return imageID, nil
+	return imageID, err
 }
 
 // consumeBuildStream reads a Docker build stream and returns the last image ID.
