@@ -25,10 +25,11 @@ const (
 	runtimePodman
 )
 
-// IsPodman reports whether the container runtime is Podman, using several detection methods.
+// IsPodman reports whether the container runtime is Podman.
 //
-// It iterates through detection helpers in priority order, returning as soon as one
-// helper indicates Podman/Docker or an error occurs.
+// The daemon's own answer decides. When it doesn't answer, the marker files and
+// the environment identify the runtime that Watchtower runs on, which can differ
+// from the runtime of a remote daemon.
 //
 // Parameters:
 //   - log: Logger for detection diagnostics.
@@ -37,39 +38,30 @@ const (
 //   - fsys: Filesystem rooted at "/" that holds the runtime marker files.
 //
 // Returns:
-//   - bool: True if Podman is detected, false otherwise.
-//   - error: Non-nil if detection fails, nil on success.
+//   - podman: True if Podman is detected, false otherwise.
+//   - confirmed: True if the daemon answered. Otherwise a later call can return
+//     a different result.
 func IsPodman(
 	log *zerolog.Logger,
 	ctx context.Context,
 	api dockerClient.APIClient,
 	fsys fs.FS,
-) (bool, error) {
-	// Priority 1: Check for marker files (Podman or Docker)
+) (podman, confirmed bool) { //nolint:nonamedreturns // Same-type returns need names.
+	podman, err := detectRuntimeByAPI(log, ctx, api)
+	if err == nil {
+		return podman, true
+	}
+
 	runtime, err := detectRuntimeByMarker(log, fsys)
 	if err != nil {
-		return false, err
+		log.Debug().Err(err).Msg("Failed to read the container runtime marker files")
 	}
 
-	// Handle the detected runtime from marker files
-	switch runtime {
-	case runtimePodman:
-		return true, nil
-	case runtimeDocker:
-		return false, nil
-	case runtimeUnknown:
-		// Continue to next detection method
-	default:
-		// Continue to next detection method
+	if runtime != runtimeUnknown {
+		return runtime == runtimePodman, false
 	}
 
-	// Priority 2: Check CONTAINER environment variable
-	if detectRuntimeByEnv(log) {
-		return true, nil
-	}
-
-	// Priority 3: API-based detection
-	return detectRuntimeByAPI(log, ctx, api)
+	return detectRuntimeByEnv(log), false
 }
 
 // detectRuntimeByMarker checks for container runtime marker files.
@@ -162,12 +154,10 @@ func detectRuntimeByEnv(log *zerolog.Logger) bool {
 	return false
 }
 
-// detectRuntimeByAPI uses the Docker API to detect if the runtime is Podman.
+// detectRuntimeByAPI asks the daemon whether it is Podman.
 //
-// It queries the system info endpoint and checks the Name and ServerVersion
-// fields for Podman indicators. Current Podman versions report the host name
-// and a bare version there, so it then checks the version endpoint's
-// components, where Podman names itself "Podman Engine".
+// Podman lists a "Podman Engine" component in its version. The daemon's info
+// doesn't identify it, since it has only the host's name and a bare version.
 //
 // Parameters:
 //   - log: Logger for detection diagnostics.
@@ -175,34 +165,9 @@ func detectRuntimeByEnv(log *zerolog.Logger) bool {
 //   - api: Docker API client to query.
 //
 // Returns:
-//   - bool: True if Podman is detected via API, false otherwise.
-//   - error: Non-nil if API call fails, nil on success.
+//   - bool: True if the daemon is Podman, false otherwise.
+//   - error: Non-nil if the daemon doesn't answer, nil on success.
 func detectRuntimeByAPI(log *zerolog.Logger, ctx context.Context, api dockerClient.APIClient) (bool, error) {
-	result, err := api.Info(ctx, dockerClient.InfoOptions{})
-	if err != nil {
-		log.Debug().
-			Err(err).
-			Msg("Failed to get system info for Podman detection, assuming Docker")
-
-		return false, fmt.Errorf("failed to get system info: %w", err)
-	}
-
-	info := result.Info
-
-	if info.Name == "podman" {
-		log.Debug().Msg("Detected Podman via API Name field")
-
-		return true, nil
-	}
-
-	if strings.Contains(strings.ToLower(info.ServerVersion), "podman") {
-		log.Debug().Msg("Detected Podman via API ServerVersion field")
-
-		return true, nil
-	}
-
-	// The components are informational and not part of the API contract, so
-	// they are checked only after the info fields.
 	version, err := api.ServerVersion(ctx, dockerClient.ServerVersionOptions{})
 	if err != nil {
 		log.Debug().
@@ -222,7 +187,7 @@ func detectRuntimeByAPI(log *zerolog.Logger, ctx context.Context, api dockerClie
 		}
 	}
 
-	log.Debug().Msg("No Podman detection criteria met, assuming Docker")
+	log.Debug().Msg("Detected Docker via API version components")
 
 	return false, nil
 }

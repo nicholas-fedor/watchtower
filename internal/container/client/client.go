@@ -124,9 +124,9 @@ type Client struct {
 
 	// runtimeMu protects the cached runtime detection result.
 	runtimeMu sync.Mutex
-	// runtimeDetected is true once the container runtime was detected successfully.
+	// runtimeDetected is true once the daemon has reported its container runtime.
 	runtimeDetected bool
-	// podmanRuntime caches the result of Podman runtime detection.
+	// podmanRuntime is the result of the last Podman runtime detection.
 	podmanRuntime bool
 }
 
@@ -1774,10 +1774,9 @@ func (c *Client) removeWith(
 
 // isPodmanRuntime reports whether the container runtime is Podman.
 //
-// Callers ask only when the answer changes what the client does or reports. A
-// successful detection is cached to avoid repeated API calls and filesystem
-// checks. The runtime is assumed to not change during the lifetime of the
-// client. A failed or canceled detection is not cached, so the next call tries
+// Callers ask only when the answer changes what the client does or reports. The
+// daemon's answer is cached, as its runtime is assumed to not change during the
+// lifetime of the client. Without an answer, the next call sends the request
 // again.
 //
 // Parameters:
@@ -1799,19 +1798,9 @@ func (c *Client) isPodmanRuntime(ctx context.Context) bool {
 		fsys = os.DirFS("/")
 	}
 
-	podmanRuntime, err := containerRuntime.IsPodman(c.logger(), ctx, c.api, fsys)
-	if err != nil {
-		c.logger().Debug().
-			Err(err).
-			Msg("Failed to detect container runtime, falling back to Docker")
+	c.podmanRuntime, c.runtimeDetected = containerRuntime.IsPodman(c.logger(), ctx, c.api, fsys)
 
-		return false
-	}
-
-	c.podmanRuntime = podmanRuntime
-	c.runtimeDetected = true
-
-	return podmanRuntime
+	return c.podmanRuntime
 }
 
 // isDaemonConnectionError checks if an error is a transient Docker daemon connection error.

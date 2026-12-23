@@ -6,14 +6,56 @@ import (
 	"maps"
 	"slices"
 	"strconv"
-
-	"github.com/moby/sys/signal"
+	"strings"
 
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerNetwork "github.com/moby/moby/api/types/network"
 
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 )
+
+// podmanSignals maps signal names to the numbers that Podman reports. They are
+// Linux's numbers, whichever platform Watchtower runs on.
+//
+//nolint:mnd // The key says what each number is.
+var podmanSignals = map[string]int{
+	"HUP":    1,
+	"INT":    2,
+	"QUIT":   3,
+	"ILL":    4,
+	"TRAP":   5,
+	"ABRT":   6,
+	"IOT":    6,
+	"BUS":    7,
+	"FPE":    8,
+	"KILL":   9,
+	"USR1":   10,
+	"SEGV":   11,
+	"USR2":   12,
+	"PIPE":   13,
+	"ALRM":   14,
+	"TERM":   15,
+	"STKFLT": 16,
+	"CHLD":   17,
+	"CLD":    17,
+	"CONT":   18,
+	"STOP":   19,
+	"TSTP":   20,
+	"TTIN":   21,
+	"TTOU":   22,
+	"URG":    23,
+	"XCPU":   24,
+	"XFSZ":   25,
+	"VTALRM": 26,
+	"PROF":   27,
+	"WINCH":  28,
+	"IO":     29,
+	"POLL":   29,
+	"PWR":    30,
+	"SYS":    31,
+	"RTMIN":  34,
+	"RTMAX":  64,
+}
 
 // Errors for building a container's create configuration.
 var (
@@ -442,12 +484,35 @@ func stopSignalSubtract(stopSignal, imageSignal string, isPodman bool) string {
 	// Podman reports a container's signal as a number and an image's signal as
 	// the image states it. When neither the user nor the image sets a signal,
 	// it reports the number of SIGTERM for the container.
-	imageNumber, err := signal.ParseSignal(cmp.Or(imageSignal, defaultStopSignal))
-	if err == nil && stopSignal == strconv.Itoa(int(imageNumber)) {
+	imageNumber, ok := podmanSignalNumber(cmp.Or(imageSignal, defaultStopSignal))
+	if ok && stopSignal == strconv.Itoa(imageNumber) {
 		return ""
 	}
 
 	return stopSignal
+}
+
+// podmanSignalNumber returns the number that Podman reports for a signal name,
+// such as SIGQUIT, quit or SIGRTMIN+3.
+//
+// Parameters:
+//   - name: The signal's name, in any case and with or without the SIG prefix.
+//
+// Returns:
+//   - int: The signal's number.
+//   - bool: Whether the name is known.
+func podmanSignalNumber(name string) (int, bool) {
+	name, offset := strings.TrimPrefix(strings.ToUpper(name), "SIG"), "0"
+
+	// Only the names of realtime signals have an offset.
+	if i := strings.IndexAny(name, "+-"); i >= 0 {
+		name, offset = name[:i], name[i:]
+	}
+
+	number, ok := podmanSignals[name]
+	distance, err := strconv.Atoi(offset)
+
+	return number + distance, ok && err == nil
 }
 
 // sliceSubtract returns elements in the first slice that are not in the second slice.

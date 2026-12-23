@@ -157,6 +157,7 @@ func TestGetCreateConfig_StopSignal(t *testing.T) {
 		{name: "own name without an image signal", stopSignal: "SIGTERM", imageSignal: "", onDocker: "SIGTERM", onPodman: "SIGTERM"},
 		{name: "number of the image's name", stopSignal: "3", imageSignal: "SIGQUIT", onDocker: "3", onPodman: ""},
 		{name: "own number", stopSignal: "2", imageSignal: "SIGQUIT", onDocker: "2", onPodman: "2"},
+		{name: "number that only macOS gives the image's name", stopSignal: "30", imageSignal: "SIGUSR1", onDocker: "30", onPodman: "30"},
 		{name: "default number without an image signal", stopSignal: "15", imageSignal: "", onDocker: "15", onPodman: ""},
 		{name: "own number without an image signal", stopSignal: "2", imageSignal: "", onDocker: "2", onPodman: "2"},
 		{name: "default number with an image signal", stopSignal: "15", imageSignal: "SIGQUIT", onDocker: "15", onPodman: "15"},
@@ -173,6 +174,44 @@ func TestGetCreateConfig_StopSignal(t *testing.T) {
 
 			assert.Equal(t, tt.onDocker, c.GetCreateConfig(false).StopSignal, "on Docker")
 			assert.Equal(t, tt.onPodman, c.GetCreateConfig(true).StopSignal, "on Podman")
+		})
+	}
+}
+
+// TestPodmanSignalNumber verifies that signal names resolve to Linux's numbers
+// on every platform that runs the test. macOS numbers SIGUSR1 as 30 and SIGCHLD
+// as 20, and has no realtime signals.
+func TestPodmanSignalNumber(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		want   int
+		wantOK bool
+	}{
+		{name: "SIGTERM", want: 15, wantOK: true},
+		{name: "SIGUSR1", want: 10, wantOK: true},
+		{name: "SIGCHLD", want: 17, wantOK: true},
+		{name: "QUIT", want: 3, wantOK: true},
+		{name: "sigint", want: 2, wantOK: true},
+		{name: "SIGRTMIN", want: 34, wantOK: true},
+		{name: "SIGRTMIN+3", want: 37, wantOK: true},
+		{name: "SIGRTMAX-2", want: 62, wantOK: true},
+		{name: "SIGRTMAX", want: 64, wantOK: true},
+		{name: "SIGUNKNOWN"},
+		{name: "SIGRTMIN+x"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := podmanSignalNumber(tt.name)
+			assert.Equal(t, tt.wantOK, ok)
+
+			if tt.wantOK {
+				assert.Equal(t, tt.want, got)
+			}
 		})
 	}
 }

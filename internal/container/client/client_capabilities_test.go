@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -210,6 +209,7 @@ func TestClientCopyFileStore(t *testing.T) {
 		api := newDockerAPI(t)
 		expectConfigCopy(t, api)
 		expectDaemonInfo(api)
+		expectEngine(api, "Engine")
 		api.EXPECT().ContainerCreate(mock.Anything, mock.Anything).
 			Return(dockerClient.ContainerCreateResult{ID: testTargetID}, nil).Once()
 		api.EXPECT().CopyToContainer(mock.Anything, testTargetID, mock.Anything).
@@ -220,7 +220,7 @@ func TestClientCopyFileStore(t *testing.T) {
 			}).Once()
 		expectForceRemove(api)
 
-		cli := &Client{log: newTestLogger(t), api: api, Fs: fstest.MapFS{".dockerenv": {}}}
+		cli := &Client{log: newTestLogger(t), api: api}
 		require.NoError(t, cli.SnapshotCopyFiles(ctx, source))
 
 		newID, err := cli.CreateContainer(ctx, source, source.Name())

@@ -79,51 +79,19 @@ func TestDetectRuntimeByEnv_PodmanVariable(t *testing.T) {
 	assert.True(t, detectRuntimeByEnv(newTestLogger(t)))
 }
 
-// TestDetectRuntimeByAPI verifies which daemon responses identify Podman,
-// including Podman versions that only name themselves in the version
-// components.
+// TestDetectRuntimeByAPI verifies that the version components identify Podman
+// and that a failed request is reported.
 func TestDetectRuntimeByAPI(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		// versionErr fails the server version request.
-		versionErr error
 		name       string
-		info       dockerSystem.Info
-		// components are the server version components. Nil expects no
-		// server version request.
-		components []dockerSystem.ComponentVersion
+		components []string
 		want       bool
-		wantErr    bool
 	}{
-		{
-			name: "Podman named in the info",
-			info: dockerSystem.Info{Name: "podman", ServerVersion: "4.0.0"},
-			want: true,
-		},
-		{
-			name: "Podman named in the info server version",
-			info: dockerSystem.Info{Name: "host-1", ServerVersion: "podman/4.0.0"},
-			want: true,
-		},
-		{
-			name:       "Podman named only in the version components",
-			info:       dockerSystem.Info{Name: "host-1", ServerVersion: "6.1.3"},
-			components: []dockerSystem.ComponentVersion{{Name: "Podman Engine", Version: "6.1.3"}},
-			want:       true,
-		},
-		{
-			name:       "Docker",
-			info:       dockerSystem.Info{Name: "host-1", ServerVersion: "28.0.0"},
-			components: []dockerSystem.ComponentVersion{{Name: "Engine", Version: "28.0.0"}},
-			want:       false,
-		},
-		{
-			name:       "version request fails",
-			info:       dockerSystem.Info{Name: "host-1", ServerVersion: "6.1.3"},
-			versionErr: daemonError("version failed"),
-			wantErr:    true,
-		},
+		{name: "Podman", components: []string{"Podman Engine", "Conmon"}, want: true},
+		{name: "Docker", components: []string{"Engine", "containerd", "runc"}, want: false},
+		{name: "no components", want: false},
 	}
 
 	for _, tt := range tests {
@@ -131,24 +99,24 @@ func TestDetectRuntimeByAPI(t *testing.T) {
 			t.Parallel()
 
 			api := newDockerAPI(t)
-			expectInfo(api, tt.info)
-
-			if tt.components != nil || tt.versionErr != nil {
-				api.EXPECT().ServerVersion(mock.Anything, dockerClient.ServerVersionOptions{}).
-					Return(dockerClient.ServerVersionResult{Components: tt.components}, tt.versionErr).Once()
-			}
+			expectServerVersion(api, tt.components...)
 
 			got, err := detectRuntimeByAPI(newTestLogger(t), t.Context(), api)
-			if tt.wantErr {
-				require.Error(t, err)
-
-				return
-			}
-
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
 	}
+
+	t.Run("a failed request", func(t *testing.T) {
+		t.Parallel()
+
+		api := newDockerAPI(t)
+		expectNoServerVersion(api)
+
+		got, err := detectRuntimeByAPI(newTestLogger(t), t.Context(), api)
+		require.ErrorContains(t, err, "version failed")
+		assert.False(t, got)
+	})
 }
 
 // TestDetectRuntimeByMarker verifies which runtime marker files identify Podman
@@ -216,47 +184,36 @@ func TestDetectRuntimeByMarker(t *testing.T) {
 	}
 }
 
-// TestIsPodman verifies the order of the detection steps. A marker file decides
-// before the environment, and the environment decides before the daemon. A
-// marker that cannot be read stops detection with its error. The mocked daemon
-// has no expectations unless a case lists them, so a step that should not run
-// fails the test. The cases set environment variables, so they run
-// sequentially.
+// TestIsPodman verifies that the daemon's answer decides, whatever runtime
+// Watchtower itself runs on. Without an answer, the result comes from a marker
+// file or else from the environment, and IsPodman reports it as unconfirmed. The
+// cases set environment variables, so they run sequentially.
 func TestIsPodman(t *testing.T) {
+	podmanMarker := newDeniedFS([]string{"run/.containerenv"}, nil)
+	dockerMarker := newDeniedFS([]string{".dockerenv"}, nil)
+
 	tests := []struct {
 		name string
-		fsys fs.FS
+		// component names the daemon. It is empty when the daemon doesn't answer.
+		component string
+		fsys      fs.FS
 		// containerEnv is the value of the container variable Podman sets.
 		containerEnv string
-		// info, when set, is the daemon info the API step receives.
-		info    *dockerSystem.Info
-		want    bool
-		wantErr bool
+		podman       bool
+		confirmed    bool
 	}{
+		{name: "Podman managed from Docker", component: "Podman Engine", fsys: dockerMarker, podman: true, confirmed: true},
+		{name: "Docker managed from Podman", component: "Engine", fsys: podmanMarker, containerEnv: "podman", podman: false, confirmed: true},
+		{name: "no answer with a Podman marker", fsys: podmanMarker, podman: true},
+		{name: "no answer with a Docker marker and the Podman environment", fsys: dockerMarker, containerEnv: "podman", podman: false},
+		{name: "no answer with the Podman environment", fsys: fstest.MapFS{}, containerEnv: "podman", podman: true},
 		{
-			name:         "a marker that cannot be read stops detection",
+			name:         "no answer with an unreadable marker and the Podman environment",
 			fsys:         newDeniedFS(nil, []string{"run/.containerenv"}),
 			containerEnv: "podman",
-			wantErr:      true,
+			podman:       true,
 		},
-		{
-			name:         "a Docker marker wins over the Podman environment",
-			fsys:         fstest.MapFS{".dockerenv": &fstest.MapFile{}},
-			containerEnv: "podman",
-			want:         false,
-		},
-		{
-			name:         "the Podman environment skips the daemon",
-			fsys:         fstest.MapFS{},
-			containerEnv: "podman",
-			want:         true,
-		},
-		{
-			name: "the daemon decides without a marker or environment",
-			fsys: fstest.MapFS{},
-			info: &dockerSystem.Info{Name: "podman"},
-			want: true,
-		},
+		{name: "no answer and nothing else", fsys: fstest.MapFS{}, podman: false},
 	}
 
 	for _, tt := range tests {
@@ -267,86 +224,17 @@ func TestIsPodman(t *testing.T) {
 			t.Setenv("container", tt.containerEnv)
 
 			api := newDockerAPI(t)
-			if tt.info != nil {
-				expectInfo(api, *tt.info)
+			if tt.component == "" {
+				expectNoServerVersion(api)
+			} else {
+				expectServerVersion(api, tt.component)
 			}
 
-			got, err := IsPodman(newTestLogger(t), t.Context(), api, tt.fsys)
-			if tt.wantErr {
-				require.ErrorIs(t, err, fs.ErrPermission)
-				assert.False(t, got)
-
-				return
-			}
-
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
+			podman, confirmed := IsPodman(newTestLogger(t), t.Context(), api, tt.fsys)
+			assert.Equal(t, tt.podman, podman)
+			assert.Equal(t, tt.confirmed, confirmed)
 		})
 	}
-}
-
-// TestDetectRuntimeByAPI_InfoFields verifies that the info Name and ServerVersion
-// fields identify Podman, and how an empty response and a failed call are reported.
-func TestDetectRuntimeByAPI_InfoFields(t *testing.T) {
-	t.Parallel()
-
-	t.Run("should return true when API returns Name podman", func(t *testing.T) {
-		t.Parallel()
-
-		api := newDockerAPI(t)
-		expectInfo(api, dockerSystem.Info{Name: "podman"})
-
-		result, err := detectRuntimeByAPI(newTestLogger(t), t.Context(), api)
-		require.NoError(t, err)
-		assert.True(t, result)
-	})
-
-	t.Run("should return true when API returns ServerVersion containing podman", func(t *testing.T) {
-		t.Parallel()
-
-		api := newDockerAPI(t)
-		expectInfo(api, dockerSystem.Info{ServerVersion: "podman/4.0.0"})
-
-		result, err := detectRuntimeByAPI(newTestLogger(t), t.Context(), api)
-		require.NoError(t, err)
-		assert.True(t, result)
-	})
-
-	t.Run("should return false when API returns neither podman Name nor ServerVersion", func(t *testing.T) {
-		t.Parallel()
-
-		api := newDockerAPI(t)
-		expectInfo(api, dockerSystem.Info{Name: "docker", ServerVersion: "20.10.0", OperatingSystem: "linux"})
-		expectServerVersion(api, dockerSystem.ComponentVersion{Name: "Engine", Version: "20.10.0"})
-
-		result, err := detectRuntimeByAPI(newTestLogger(t), t.Context(), api)
-		require.NoError(t, err)
-		assert.False(t, result)
-	})
-
-	t.Run("should return error when API call fails", func(t *testing.T) {
-		t.Parallel()
-
-		api := newDockerAPI(t)
-		api.EXPECT().Info(mock.Anything, dockerClient.InfoOptions{}).
-			Return(dockerClient.SystemInfoResult{}, daemonError("server error")).Once()
-
-		result, err := detectRuntimeByAPI(newTestLogger(t), t.Context(), api)
-		require.Error(t, err)
-		assert.False(t, result)
-	})
-
-	t.Run("should return false when API returns empty response", func(t *testing.T) {
-		t.Parallel()
-
-		api := newDockerAPI(t)
-		expectInfo(api, dockerSystem.Info{})
-		expectServerVersion(api)
-
-		result, err := detectRuntimeByAPI(newTestLogger(t), t.Context(), api)
-		require.NoError(t, err)
-		assert.False(t, result)
-	})
 }
 
 // TestDetectRuntimeByEnv verifies which container environment variable values
@@ -399,28 +287,6 @@ func TestDetectRuntimeByEnv(t *testing.T) {
 	}
 }
 
-// daemonError returns an error formatted as the Docker SDK reports a daemon
-// error response.
-//
-// Parameters:
-//   - message: Message the daemon responded with.
-//
-// Returns:
-//   - error: Error with the daemon's message.
-func daemonError(message string) error {
-	return errors.New("Error response from daemon: " + message)
-}
-
-// expectInfo expects one daemon info request and answers it with info.
-//
-// Parameters:
-//   - api: Mocked Docker API.
-//   - info: Daemon information to answer with.
-func expectInfo(api *mockContainer.MockAPIClient, info dockerSystem.Info) {
-	api.EXPECT().Info(mock.Anything, dockerClient.InfoOptions{}).
-		Return(dockerClient.SystemInfoResult{Info: info}, nil).Once()
-}
-
 // newDockerAPI returns a mocked Docker API whose client version is available
 // for diagnostic logs.
 //
@@ -443,10 +309,24 @@ func newDockerAPI(t *testing.T) *mockContainer.MockAPIClient {
 //
 // Parameters:
 //   - api: Mocked Docker API.
-//   - components: Version components the daemon reports.
-func expectServerVersion(api *mockContainer.MockAPIClient, components ...dockerSystem.ComponentVersion) {
+//   - names: Names of the version components the daemon reports.
+func expectServerVersion(api *mockContainer.MockAPIClient, names ...string) {
+	components := make([]dockerSystem.ComponentVersion, 0, len(names))
+	for _, name := range names {
+		components = append(components, dockerSystem.ComponentVersion{Name: name})
+	}
+
 	api.EXPECT().ServerVersion(mock.Anything, dockerClient.ServerVersionOptions{}).
 		Return(dockerClient.ServerVersionResult{Components: components}, nil).Once()
+}
+
+// expectNoServerVersion expects one server version request and fails it.
+//
+// Parameters:
+//   - api: Mocked Docker API.
+func expectNoServerVersion(api *mockContainer.MockAPIClient) {
+	api.EXPECT().ServerVersion(mock.Anything, dockerClient.ServerVersionOptions{}).
+		Return(dockerClient.ServerVersionResult{}, errors.New("version failed")).Once()
 }
 
 // newTestLogger returns a logger that writes each event to the test's log, so a
