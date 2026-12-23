@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -22,8 +23,15 @@ import (
 // ImageBuilder builds images from a remote Git build context.
 type ImageBuilder interface {
 	// BuildRemoteImage builds the Dockerfile at the remote context and tags the
-	// result with every given tag.
-	BuildRemoteImage(ctx context.Context, remote, dockerfile string, tags []string) (container.ImageID, error)
+	// result with every tag. The daemon clones the remote with the
+	// credentials, or anonymously when they are nil.
+	BuildRemoteImage(
+		ctx context.Context,
+		remote string,
+		credentials *url.Userinfo,
+		dockerfile string,
+		tags []string,
+	) (container.ImageID, error)
 }
 
 // rebuildTimeout bounds one remote image build or one Compose apply. Both run
@@ -87,13 +95,6 @@ func (s *Session) build(
 		return fmt.Errorf("git remote context: %w", err)
 	}
 
-	user, token := s.client.BuildAuth(remote)
-
-	remote, err = apply.WithAuth(remote, user, token)
-	if err != nil {
-		return fmt.Errorf("git remote auth: %w", err)
-	}
-
 	name := c.ImageName()
 	tag := gitImageTag(name, result.Commit)
 	tags := []string{tag}
@@ -114,7 +115,7 @@ func (s *Session) build(
 	buildCtx, cancel := context.WithTimeout(ctx, rebuildTimeout)
 	defer cancel()
 
-	imageID, err := docker.BuildRemoteImage(buildCtx, remote, dockerfile, tags)
+	imageID, err := docker.BuildRemoteImage(buildCtx, remote, s.client.BuildAuth(remote), dockerfile, tags)
 	if err != nil {
 		return fmt.Errorf("build git image: %w", markStepTimeout(ctx, buildCtx, err))
 	}

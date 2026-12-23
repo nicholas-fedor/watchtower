@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"fmt"
+	"net/url"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/copyfile"
@@ -16,15 +17,22 @@ import (
 //
 // Parameters:
 //   - ctx: Cancellation and timeout.
-//   - remote: Docker Git context URL.
+//   - remote: Docker Git context URL with a full commit SHA, without credentials.
+//   - credentials: User and password for the clone, or nil for an anonymous clone.
 //   - dockerfile: Dockerfile path relative to that context. Empty means Dockerfile.
 //   - tags: Image tags to apply.
 //
 // Returns:
 //   - container.ImageID: Built image ID.
 //   - error: Non-nil when the build or inspect fails.
-func (c *Client) BuildRemoteImage(ctx context.Context, remote, dockerfile string, tags []string) (container.ImageID, error) {
-	imageID, err := containerImage.BuildFromGit(c.logger(), ctx, c.api, remote, dockerfile, tags)
+func (c *Client) BuildRemoteImage(
+	ctx context.Context,
+	remote string,
+	credentials *url.Userinfo,
+	dockerfile string,
+	tags []string,
+) (container.ImageID, error) {
+	imageID, err := containerImage.BuildFromGit(c.logger(), ctx, c.api, remote, credentials, dockerfile, tags)
 	if err != nil {
 		return "", fmt.Errorf("build image from Git: %w", err)
 	}

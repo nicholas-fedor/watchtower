@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/moby/moby/api/types/build"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -31,19 +32,22 @@ func TestClientBuildRemoteImage(t *testing.T) {
 	t.Parallel()
 
 	_, err := (&Client{log: newTestLogger(t), api: mockContainer.NewMockAPIClient(t)}).
-		BuildRemoteImage(t.Context(), "", "", []string{"app:latest"})
+		BuildRemoteImage(t.Context(), "", nil, "", []string{"app:latest"})
 	require.ErrorContains(t, err, "build image from Git: git remote is empty")
 
 	api := newDockerAPI(t)
+	api.EXPECT().Ping(mock.Anything, dockerClient.PingOptions{}).
+		Return(dockerClient.PingResult{BuilderVersion: build.BuilderV1}, nil).Once()
 	api.EXPECT().ImageBuild(mock.Anything, http.NoBody, dockerClient.ImageBuildOptions{
 		RemoteContext: "https://github.com/org/app.git",
 		Tags:          []string{"app:latest"},
 		Remove:        true,
 		Dockerfile:    provenance.DefaultDockerfile,
+		Version:       build.BuilderV1,
 	}).Return(dockerClient.ImageBuildResult{Body: io.NopCloser(strings.NewReader(`{"aux":{"ID":"sha256:built"}}`))}, nil).Once()
 
 	id, err := (&Client{log: newTestLogger(t), api: api}).
-		BuildRemoteImage(t.Context(), "https://github.com/org/app.git", "", []string{"app:latest"})
+		BuildRemoteImage(t.Context(), "https://github.com/org/app.git", nil, "", []string{"app:latest"})
 	require.NoError(t, err)
 	assert.Equal(t, container.ImageID("sha256:built"), id)
 }

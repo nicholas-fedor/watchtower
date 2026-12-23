@@ -28,12 +28,8 @@ var (
 	errCommitEmpty = errors.New("git commit is empty")
 	// errCommitInvalid indicates the commit cannot be used in a Docker Git fragment.
 	errCommitInvalid = errors.New("invalid git commit")
-	// errNeedsHTTPS indicates a token was given for a non-HTTP Git context.
-	errNeedsHTTPS = errors.New("git build token requires an HTTPS remote")
 	// errPathEscape indicates a context subdirectory left the repository.
 	errPathEscape = errors.New("git build path escapes checkout")
-
-	errMalformedRemote = errors.New("parse git remote: malformed URL")
 )
 
 // RemoteContext builds a Docker Git build-context URL.
@@ -75,46 +71,6 @@ func RemoteContext(repo, commit, contextRel string) (string, error) {
 	}
 
 	return httpsURL + "#" + commit + ":" + subdir, nil
-}
-
-// WithAuth embeds a token in an HTTPS Git context URL for the builder.
-//
-// Parameters:
-//   - remote: Git context URL from RemoteContext.
-//   - username: Basic-auth user (for example x-access-token).
-//   - token: Token or password. Empty leaves remote unchanged.
-//
-// Returns:
-//   - string: URL with userinfo, or the original remote.
-//   - error: Non-nil when remote is not HTTPS, has no host, or cannot be parsed.
-func WithAuth(remote, username, token string) (string, error) {
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return remote, nil
-	}
-
-	parsed, err := url.Parse(remote)
-	if err != nil {
-		return "", errMalformedRemote
-	}
-
-	if parsed.Scheme != "https" {
-		return "", fmt.Errorf("%w: remote scheme must be https", errNeedsHTTPS)
-	}
-
-	// An opaque URL such as https:host has no host, and its string form drops
-	// userinfo, so the token would be lost. A port alone names no server.
-	if parsed.Hostname() == "" {
-		return "", fmt.Errorf("%w: missing host", errMalformedRemote)
-	}
-
-	if username == "" {
-		username = "git"
-	}
-
-	parsed.User = url.UserPassword(username, token)
-
-	return parsed.String(), nil
 }
 
 // httpsRemote converts a clone URL to an HTTPS (or HTTP) remote without userinfo.

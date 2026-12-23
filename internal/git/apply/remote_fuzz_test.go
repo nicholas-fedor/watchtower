@@ -1,7 +1,6 @@
 package apply
 
 import (
-	"net/url"
 	"path"
 	"path/filepath"
 	"strings"
@@ -101,40 +100,5 @@ func FuzzSafeRelPath(f *testing.F) {
 		cleaned := path.Clean(got)
 		assert.False(t, path.IsAbs(cleaned))
 		assert.True(t, filepath.IsLocal(filepath.FromSlash(cleaned)))
-	})
-}
-
-// FuzzWithAuth verifies token embedding never panics, empty tokens leave the
-// remote unchanged, and a successful result carries the token.
-func FuzzWithAuth(f *testing.F) {
-	f.Add("https://github.com/org/app.git#abc", "x-access-token", "secret")
-	f.Add("https://github.com/org/app.git#abc", "git", "")
-	f.Add("https://github.com/org/app.git#abc", "", "secret")
-	f.Add("ssh://git@github.com/org/app.git", "git", "secret")
-	f.Add("://", "git", "secret")
-	f.Add("", "user", "pw")
-	f.Add("https:0", "0", "0")
-
-	f.Fuzz(func(t *testing.T, remote, username, token string) {
-		got, err := WithAuth(remote, username, token)
-		if strings.TrimSpace(token) == "" {
-			require.NoError(t, err)
-			assert.Equal(t, remote, got)
-
-			return
-		}
-
-		if err != nil {
-			return
-		}
-
-		parsed, err := url.Parse(got)
-		require.NoError(t, err)
-
-		assert.Equal(t, "https", parsed.Scheme)
-		require.NotNil(t, parsed.User)
-		pw, ok := parsed.User.Password()
-		assert.True(t, ok)
-		assert.Equal(t, strings.TrimSpace(token), pw)
 	})
 }

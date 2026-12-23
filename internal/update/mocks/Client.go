@@ -6,6 +6,7 @@ package mocks
 
 import (
 	"context"
+	"net/url"
 	"time"
 
 	container0 "github.com/moby/moby/api/types/container"
@@ -55,8 +56,8 @@ func (_m *MockClient) EXPECT() *MockClient_Expecter {
 }
 
 // BuildRemoteImage provides a mock function for the type MockClient
-func (_mock *MockClient) BuildRemoteImage(ctx context.Context, remote string, dockerfile string, tags []string) (container.ImageID, error) {
-	ret := _mock.Called(ctx, remote, dockerfile, tags)
+func (_mock *MockClient) BuildRemoteImage(ctx context.Context, remote string, credentials *url.Userinfo, dockerfile string, tags []string) (container.ImageID, error) {
+	ret := _mock.Called(ctx, remote, credentials, dockerfile, tags)
 
 	if len(ret) == 0 {
 		panic("no return value specified for BuildRemoteImage")
@@ -64,16 +65,16 @@ func (_mock *MockClient) BuildRemoteImage(ctx context.Context, remote string, do
 
 	var r0 container.ImageID
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, []string) (container.ImageID, error)); ok {
-		return returnFunc(ctx, remote, dockerfile, tags)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, *url.Userinfo, string, []string) (container.ImageID, error)); ok {
+		return returnFunc(ctx, remote, credentials, dockerfile, tags)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, []string) container.ImageID); ok {
-		r0 = returnFunc(ctx, remote, dockerfile, tags)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, *url.Userinfo, string, []string) container.ImageID); ok {
+		r0 = returnFunc(ctx, remote, credentials, dockerfile, tags)
 	} else {
 		r0 = ret.Get(0).(container.ImageID)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, []string) error); ok {
-		r1 = returnFunc(ctx, remote, dockerfile, tags)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, *url.Userinfo, string, []string) error); ok {
+		r1 = returnFunc(ctx, remote, credentials, dockerfile, tags)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -88,13 +89,14 @@ type MockClient_BuildRemoteImage_Call struct {
 // BuildRemoteImage is a helper method to define mock.On call
 //   - ctx context.Context
 //   - remote string
+//   - credentials *url.Userinfo
 //   - dockerfile string
 //   - tags []string
-func (_e *MockClient_Expecter) BuildRemoteImage(ctx any, remote any, dockerfile any, tags any) *MockClient_BuildRemoteImage_Call {
-	return &MockClient_BuildRemoteImage_Call{Call: _e.mock.On("BuildRemoteImage", ctx, remote, dockerfile, tags)}
+func (_e *MockClient_Expecter) BuildRemoteImage(ctx any, remote any, credentials any, dockerfile any, tags any) *MockClient_BuildRemoteImage_Call {
+	return &MockClient_BuildRemoteImage_Call{Call: _e.mock.On("BuildRemoteImage", ctx, remote, credentials, dockerfile, tags)}
 }
 
-func (_c *MockClient_BuildRemoteImage_Call) Run(run func(ctx context.Context, remote string, dockerfile string, tags []string)) *MockClient_BuildRemoteImage_Call {
+func (_c *MockClient_BuildRemoteImage_Call) Run(run func(ctx context.Context, remote string, credentials *url.Userinfo, dockerfile string, tags []string)) *MockClient_BuildRemoteImage_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -104,19 +106,24 @@ func (_c *MockClient_BuildRemoteImage_Call) Run(run func(ctx context.Context, re
 		if args[1] != nil {
 			arg1 = args[1].(string)
 		}
-		var arg2 string
+		var arg2 *url.Userinfo
 		if args[2] != nil {
-			arg2 = args[2].(string)
+			arg2 = args[2].(*url.Userinfo)
 		}
-		var arg3 []string
+		var arg3 string
 		if args[3] != nil {
-			arg3 = args[3].([]string)
+			arg3 = args[3].(string)
+		}
+		var arg4 []string
+		if args[4] != nil {
+			arg4 = args[4].([]string)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
 			arg3,
+			arg4,
 		)
 	})
 	return _c
@@ -127,7 +134,7 @@ func (_c *MockClient_BuildRemoteImage_Call) Return(imageID container.ImageID, er
 	return _c
 }
 
-func (_c *MockClient_BuildRemoteImage_Call) RunAndReturn(run func(ctx context.Context, remote string, dockerfile string, tags []string) (container.ImageID, error)) *MockClient_BuildRemoteImage_Call {
+func (_c *MockClient_BuildRemoteImage_Call) RunAndReturn(run func(ctx context.Context, remote string, credentials *url.Userinfo, dockerfile string, tags []string) (container.ImageID, error)) *MockClient_BuildRemoteImage_Call {
 	_c.Call.Return(run)
 	return _c
 }

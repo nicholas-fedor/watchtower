@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -335,22 +336,20 @@ func TestBuildAuth(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name     string
-		client   *Client
-		remote   string
-		username string
-		token    string
+		name   string
+		client *Client
+		remote string
+		// want is nil when the builder should clone anonymously.
+		want *url.Userinfo
 	}{
 		{
-			name:     "nil client is anonymous git",
-			remote:   "https://github.com/org/app.git",
-			username: tokenUserGit,
+			name:   "nil client is anonymous",
+			remote: "https://github.com/org/app.git",
 		},
 		{
-			name:     "empty client is anonymous git",
-			client:   &Client{},
-			remote:   "https://github.com/org/app.git",
-			username: tokenUserGit,
+			name:   "empty client is anonymous",
+			client: &Client{},
+			remote: "https://github.com/org/app.git",
 		},
 		{
 			name: "token uses host username",
@@ -359,16 +358,14 @@ func TestBuildAuth(t *testing.T) {
 				Username: "ignored",
 				Password: "ignored",
 			}},
-			remote:   "https://github.com/org/app.git",
-			username: tokenUserGitHub,
-			token:    "tok",
+			remote: "https://github.com/org/app.git",
+			want:   url.UserPassword(tokenUserGitHub, "tok"),
 		},
 		{
-			name:     "token on codeberg uses the gitea username",
-			client:   &Client{opts: Options{Token: "tok"}},
-			remote:   "https://codeberg.org/org/app.git",
-			username: tokenUserGitea,
-			token:    "tok",
+			name:   "token on codeberg uses the gitea username",
+			client: &Client{opts: Options{Token: "tok"}},
+			remote: "https://codeberg.org/org/app.git",
+			want:   url.UserPassword(tokenUserGitea, "tok"),
 		},
 		{
 			name: "password with username",
@@ -376,83 +373,89 @@ func TestBuildAuth(t *testing.T) {
 				Username: "octocat",
 				Password: "pw",
 			}},
-			remote:   "https://git.example.com/org/app.git",
-			username: "octocat",
-			token:    "pw",
+			remote: "https://git.example.com/org/app.git",
+			want:   url.UserPassword("octocat", "pw"),
 		},
 		{
 			name: "password without username defaults to git",
 			client: &Client{opts: Options{
 				Password: "pw",
 			}},
-			remote:   "https://git.example.com/org/app.git",
-			username: tokenUserGit,
-			token:    "pw",
+			remote: "https://git.example.com/org/app.git",
+			want:   url.UserPassword(tokenUserGit, "pw"),
 		},
 		{
-			name:     "self-hosted host receives the token",
-			client:   &Client{opts: Options{Token: "tok", Password: "pw"}},
-			remote:   "https://git.example.com/org/app.git",
-			username: tokenUserGit,
-			token:    "tok",
+			name:   "self-hosted host receives the token",
+			client: &Client{opts: Options{Token: "tok", Password: "pw"}},
+			remote: "https://git.example.com/org/app.git",
+			want:   url.UserPassword(tokenUserGit, "tok"),
 		},
 		{
-			name:     "context url with a commit and subdirectory receives the token",
-			client:   &Client{opts: Options{Token: "tok"}},
-			remote:   "https://git.example.com/org/app.git#abc123:apps/api",
-			username: tokenUserGit,
-			token:    "tok",
+			name:   "context url with a commit and subdirectory receives the token",
+			client: &Client{opts: Options{Token: "tok"}},
+			remote: "https://git.example.com/org/app.git#abc123:apps/api",
+			want:   url.UserPassword(tokenUserGit, "tok"),
 		},
 		{
-			name:     "ssh url is not a build context and is anonymous",
-			client:   &Client{opts: Options{Token: "tok"}},
-			remote:   "git@git.example.com:org/app.git",
-			username: tokenUserGit,
+			name:   "ssh url is not a build context and is anonymous",
+			client: &Client{opts: Options{Token: "tok"}},
+			remote: "git@git.example.com:org/app.git",
 		},
 		{
-			name:     "https url without a host is anonymous",
-			client:   &Client{opts: Options{Token: "tok", Password: "pw"}},
-			remote:   "https:///org/app.git",
-			username: tokenUserGit,
+			name:   "https url without a host is anonymous",
+			client: &Client{opts: Options{Token: "tok", Password: "pw"}},
+			remote: "https:///org/app.git",
 		},
 		{
-			name:     "ssh url without a host is anonymous",
-			client:   &Client{opts: Options{Token: "tok", Password: "pw"}},
-			remote:   "ssh:///org/app.git",
-			username: tokenUserGit,
+			name:   "ssh url without a host is anonymous",
+			client: &Client{opts: Options{Token: "tok", Password: "pw"}},
+			remote: "ssh:///org/app.git",
 		},
 		{
-			name:     "file url is anonymous",
-			client:   &Client{opts: Options{Token: "tok", Password: "pw"}},
-			remote:   "file:///srv/git/app.git",
-			username: tokenUserGit,
+			name:   "file url is anonymous",
+			client: &Client{opts: Options{Token: "tok", Password: "pw"}},
+			remote: "file:///srv/git/app.git",
 		},
 		{
-			name:     "git protocol url is not a build context and is anonymous",
-			client:   &Client{opts: Options{Token: "tok", Password: "pw"}},
-			remote:   "git://git.example.com/org/app.git",
-			username: tokenUserGit,
+			name:   "git protocol url is not a build context and is anonymous",
+			client: &Client{opts: Options{Token: "tok", Password: "pw"}},
+			remote: "git://git.example.com/org/app.git",
 		},
 		{
-			name:     "self-hosted url without an owner receives the token",
-			client:   &Client{opts: Options{Token: "tok"}},
-			remote:   "https://git.example.com/app.git",
-			username: tokenUserGit,
-			token:    "tok",
+			name:   "self-hosted url without an owner receives the token",
+			client: &Client{opts: Options{Token: "tok"}},
+			remote: "https://git.example.com/app.git",
+			want:   url.UserPassword(tokenUserGit, "tok"),
 		},
 		{
 			name: "plaintext http is anonymous",
 			client: &Client{opts: Options{
 				Token: "tok",
 			}},
-			remote:   "http://git.example.com/org/app.git",
-			username: tokenUserGit,
+			remote: "http://git.example.com/org/app.git",
 		},
 		{
-			name:     "username without password is anonymous",
-			client:   &Client{opts: Options{Username: "octocat"}},
-			remote:   "https://github.com/org/app.git",
-			username: tokenUserGit,
+			name:   "whitespace around the token is trimmed",
+			client: &Client{opts: Options{Token: " tok\n"}},
+			remote: "https://github.com/org/app.git",
+			want:   url.UserPassword(tokenUserGitHub, "tok"),
+		},
+		{
+			name:   "whitespace around the password is kept",
+			client: &Client{opts: Options{Username: "octocat", Password: " pw "}},
+			remote: "https://github.com/org/app.git",
+			want:   url.UserPassword("octocat", " pw "),
+		},
+		{
+			name:   "blank token falls back to the password",
+			client: &Client{opts: Options{Token: " ", Username: "octocat", Password: "pw"}},
+			remote: "https://github.com/org/app.git",
+			want:   url.UserPassword("octocat", "pw"),
+		},
+		{
+			name:   "username without password is anonymous",
+			client: &Client{opts: Options{Username: "octocat"}},
+			remote: "https://github.com/org/app.git",
 		},
 	}
 
@@ -460,9 +463,7 @@ func TestBuildAuth(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			username, token := tt.client.BuildAuth(tt.remote)
-			assert.Equal(t, tt.username, username)
-			assert.Equal(t, tt.token, token)
+			assert.Equal(t, tt.want, tt.client.BuildAuth(tt.remote))
 		})
 	}
 }
