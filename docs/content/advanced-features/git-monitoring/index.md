@@ -627,12 +627,11 @@ Use HTTPS with the [Git Auth Token](../../configuration/git-monitoring/#git-auth
 {{< /callout >}}
 
 Watchtower gives the credentials to BuildKit as a [build secret](https://docs.docker.com/build/building/secrets/#git-authentication-for-remote-contexts), so they are not stored in the image or in Docker's build history.
-The Dockerfile can still read them during the build, so use a token that can only read the repositories you build.
+BuildKit clones the repository with them in a separate step, which Docker's build history shows as a failed build because it stops after the clone.
+The build that follows runs without them, so the Dockerfile can't read them or use them to fetch from another private repository.
 
 BuildKit sends the credentials with its first request, and the build fails when the host rejects them, even for a public repository.
-On `github.com`, it also sends them for private submodules and for Git URLs on `github.com` in the Dockerfile.
-Write those URLs with `https://`, because BuildKit sends the credentials unencrypted to a plain `http://` URL.
-On any other host, it doesn't send them for submodules, and the build fails when the repository has a private one.
+It sends them for private submodules on `github.com` alone, and on any other host the build fails when the repository has one.
 
 {{< callout type="warning" >}}
 **The classic builder can store the credentials in the image**
@@ -649,6 +648,8 @@ Keep the context at the repository root when the Dockerfile `COPY`s files from o
 
 Set `com.centurylinklabs.watchtower.git-dockerfile` to `build/docker/Dockerfile`.
 Set `com.centurylinklabs.watchtower.git-context`, or the [Git Context](../../configuration/git-monitoring/#git-context) configuration option, only when the daemon should receive a subdirectory as the context.
+
+When that subdirectory is a Git submodule or contains one, use Docker 28.4 or later, because BuildKit in older versions [puts the submodule in the wrong directory](https://github.com/moby/buildkit/issues/6138).
 
 #### Example
 

@@ -3,6 +3,7 @@ package image
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -55,8 +56,8 @@ var (
 // BuildFromGit builds an image from a Git URL context.
 //
 // The Docker daemon clones the repository, so Watchtower does not check it out.
-// The build runs on the builder that the daemon recommends, or on BuildKit when
-// the daemon can't be asked.
+// The build runs on the builder that the daemon recommends. BuildKit uses the
+// credentials to clone the repository, and the Dockerfile can't read them.
 //
 // Parameters:
 //   - log: Logger for the build.
@@ -98,13 +99,16 @@ func BuildFromGit(
 
 	ping, err := api.Ping(ctx, dockerClient.PingOptions{})
 	if err != nil {
-		// A proxy can refuse the ping and still allow the build. The Docker CLI
-		// assumes BuildKit in that case too.
+		// A proxy can refuse the ping and still allow the build. The daemon then
+		// chooses the builder of a public repository. A private one is built with
+		// BuildKit, because the classic builder can store credentials in the image.
 		clog.Debug().
 			Err(err).
-			Msg("Ping failed. Building with BuildKit")
+			Msg("Ping failed. Building without a recommended builder")
 
-		ping.BuilderVersion = build.BuilderBuildKit
+		if credentials != nil {
+			ping.BuilderVersion = build.BuilderBuildKit
+		}
 	}
 
 	options := dockerClient.ImageBuildOptions{
@@ -115,8 +119,6 @@ func BuildFromGit(
 		Version:       ping.BuilderVersion,
 	}
 
-	var secrets map[string][]byte
-
 	if credentials != nil {
 		parsed, err := url.Parse(remote)
 		if err != nil {
@@ -126,20 +128,14 @@ func BuildFromGit(
 		// BuildKit keeps the context URL in its build history, so it gets the
 		// credentials as a secret. The classic builder takes them only in the URL.
 		if options.Version == build.BuilderBuildKit {
-			// BuildKit looks the secret up by the host of a Git URL, whatever its
-			// scheme. With the port, a plain http:// URL in the Dockerfile doesn't
-			// match. On github.com, the port would stop BuildKit from using the
-			// secret for private submodules.
-			if parsed.Port() == "" && strings.TrimPrefix(parsed.Host, "www.") != "github.com" {
-				parsed.Host = net.JoinHostPort(parsed.Hostname(), "443")
+			err = cloneWithBuildKit(ctx, api, options, gitAuthSecret(parsed.Host, credentials))
+			if err != nil {
+				return "", err
 			}
-
-			secrets = gitAuthSecret(parsed.Host, credentials)
 		} else {
 			parsed.User = credentials
+			options.RemoteContext = parsed.String()
 		}
-
-		options.RemoteContext = parsed.String()
 	}
 
 	var imageID container.ImageID
@@ -147,7 +143,7 @@ func BuildFromGit(
 	// BuildKit before v0.31 can't pull even a public base image without a
 	// session. See https://github.com/moby/buildkit/pull/6744.
 	if options.Version == build.BuilderBuildKit {
-		imageID, err = runBuildWithSession(ctx, api, options, secrets)
+		imageID, err = runBuildWithSession(ctx, api, options, nil)
 	} else {
 		imageID, err = runBuild(ctx, api, options)
 	}
@@ -216,6 +212,39 @@ func gitAuthSecret(host string, credentials *url.Userinfo) map[string][]byte {
 	// Git sends the secret as its Authorization header.
 	// See https://docs.docker.com/build/building/secrets/#git-authentication-for-remote-contexts.
 	return map[string][]byte{llb.GitAuthHeaderKey + "." + host: []byte("basic " + encoded)}
+}
+
+// cloneWithBuildKit clones a private repository into BuildKit's cache.
+//
+// The build that follows uses that clone instead of the credentials, because a
+// Dockerfile can read every secret of its build.
+//
+// Parameters:
+//   - ctx: Cancellation and timeout.
+//   - api: Docker client that runs the build.
+//   - options: Request of the build that needs the clone.
+//   - secrets: Secrets that BuildKit clones the repository with.
+//
+// Returns:
+//   - error: Non-nil when BuildKit cannot clone the repository.
+func cloneWithBuildKit(
+	ctx context.Context,
+	api dockerClient.APIClient,
+	options dockerClient.ImageBuildOptions,
+	secrets map[string][]byte,
+) error {
+	// BuildKit has no request that only clones. It clones the repository to read
+	// the Dockerfile and stops when that file is missing. The name is random, so
+	// the repository can't provide the file.
+	options.Dockerfile = rand.Text()
+	options.Tags = nil
+
+	_, err := runBuildWithSession(ctx, api, options, secrets)
+	if err != nil && !strings.Contains(err.Error(), options.Dockerfile+": no such file") {
+		return fmt.Errorf("clone repository: %w", err)
+	}
+
+	return nil
 }
 
 // runBuild sends one build request and waits for the build to finish.
