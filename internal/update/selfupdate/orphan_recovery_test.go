@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -367,10 +368,11 @@ func Test_startOrphanedReplacement(t *testing.T) {
 	})
 }
 
-// Test_retireOldInstance verifies that the restart policy of an old Watchtower
-// container is set to "no". When that fails, the container gets an old name
-// without its original name, unless it already has one. Failures are logged at
-// debug.
+// Test_retireOldInstance verifies that an old Watchtower container gets the
+// restart policy "no" so that Docker doesn't start it again. When that fails,
+// it gets an old name without its original name, unless it already has one. A
+// policy change that times out leaves the rename its full timeout. Failures are
+// logged at debug.
 func Test_retireOldInstance(t *testing.T) {
 	t.Parallel()
 
@@ -385,6 +387,8 @@ func Test_retireOldInstance(t *testing.T) {
 		Message string `json:"message"`
 		Error   string `json:"error"`
 	}
+
+	errRefused := errors.New("update refused")
 
 	policyFailure := failureEntry{
 		Level:   "debug",
@@ -411,14 +415,14 @@ func Test_retireOldInstance(t *testing.T) {
 		{
 			name:      "the update fails",
 			oldName:   retiredName + "-watchtower",
-			updateErr: errors.New("update refused"),
+			updateErr: errRefused,
 			renames:   true,
 			wantLog:   []failureEntry{policyFailure},
 		},
 		{
 			name:      "the update and the rename fail",
 			oldName:   retiredName + "-watchtower",
-			updateErr: errors.New("update refused"),
+			updateErr: errRefused,
 			renames:   true,
 			renameErr: errors.New("rename refused"),
 			wantLog:   []failureEntry{policyFailure, renameFailure},
@@ -426,8 +430,19 @@ func Test_retireOldInstance(t *testing.T) {
 		{
 			name:      "the update fails without the original name",
 			oldName:   retiredName,
-			updateErr: errors.New("update refused"),
+			updateErr: errRefused,
 			wantLog:   []failureEntry{policyFailure},
+		},
+		{
+			name:      "the update times out",
+			oldName:   retiredName + "-watchtower",
+			updateErr: context.DeadlineExceeded,
+			renames:   true,
+			wantLog: []failureEntry{{
+				Level:   "debug",
+				Message: policyFailure.Message,
+				Error:   context.DeadlineExceeded.Error(),
+			}},
 		},
 	}
 
@@ -435,20 +450,32 @@ func Test_retireOldInstance(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			oldContainer := recoveryContainer(oldID, tt.oldName, true, "")
+			synctest.Test(t, func(t *testing.T) {
+				oldContainer := recoveryContainer(oldID, tt.oldName, true, "")
 
-			client := mockSelfupdate.NewMockRetireClient(t)
-			client.EXPECT().SetRestartPolicy(mock.Anything, oldContainer.ID(),
-				dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyDisabled}).Return(tt.updateErr).Once()
+				client := mockSelfupdate.NewMockRetireClient(t)
+				client.EXPECT().SetRestartPolicy(boundedLiveContext, oldContainer.ID(),
+					dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyDisabled}).
+					RunAndReturn(func(ctx context.Context, _ container.ContainerID, _ dockerContainer.RestartPolicy) error {
+						if errors.Is(tt.updateErr, context.DeadlineExceeded) {
+							<-ctx.Done()
+						}
 
-			if tt.renames {
-				client.EXPECT().RenameContainer(mock.Anything, oldContainer.ID(), retiredName).Return(tt.renameErr).Once()
-			}
+						return tt.updateErr
+					}).Once()
 
-			log, buf := logcapture.NewJSON(zerolog.DebugLevel)
-			retireOldInstance(log, t.Context(), oldContainer, client)
+				if tt.renames {
+					client.EXPECT().RenameContainer(boundedLiveContext, oldContainer.ID(), retiredName).Return(tt.renameErr).Once()
+				}
 
-			assert.Equal(t, tt.wantLog, logcapture.Entries[failureEntry](t, buf.String()))
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+
+				log, buf := logcapture.NewJSON(zerolog.DebugLevel)
+				retireOldInstance(log, ctx, oldContainer, client, time.Minute)
+
+				assert.Equal(t, tt.wantLog, logcapture.Entries[failureEntry](t, buf.String()))
+			})
 		})
 	}
 }

@@ -101,14 +101,14 @@ func SettleOldInstance(
 				(c.Name() == originalName && c.NormalizedScope() == labels.NormalizeScope(scope))
 		})
 
-	changeCtx, changeCancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
-	defer changeCancel()
-
 	if restorable && !replaced {
+		renameCtx, renameCancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer renameCancel()
+
 		// The daemon reserves a name before it lists the new container, so
 		// this rename fails while it still creates the replacement. A later
 		// attempt then finds that replacement.
-		err = client.RenameContainer(changeCtx, oldContainer.ID(), originalName)
+		err = client.RenameContainer(renameCtx, oldContainer.ID(), originalName)
 		if err != nil {
 			return false, err //nolint:wrapcheck // The client's error already names the failed rename.
 		}
@@ -123,7 +123,7 @@ func SettleOldInstance(
 
 	log.Debug().Str("container", oldContainer.Name()).Msg("Retiring old Watchtower container")
 
-	retireOldInstance(log, changeCtx, oldContainer, client)
+	retireOldInstance(log, ctx, oldContainer, client, timeout)
 
 	return false, nil
 }
@@ -195,19 +195,27 @@ func startOrphanedReplacement(
 // It then retires again after a restart, even when its replacement is gone.
 // Failures are logged at debug only.
 //
+// Each step has its own timeout and keeps ctx's values but not its
+// cancellation.
+//
 // Parameters:
 //   - log: Logger for the failures.
-//   - ctx: Context for the restart policy update and the rename.
+//   - ctx: The caller's context.
 //   - oldContainer: The old Watchtower container.
 //   - client: Container client for Docker operations.
+//   - timeout: The bound of each step.
 func retireOldInstance(
 	log *zerolog.Logger,
 	ctx context.Context,
 	oldContainer *container.Container,
 	client RetireClient,
+	timeout time.Duration,
 ) {
+	policyCtx, policyCancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer policyCancel()
+
 	err := client.SetRestartPolicy(
-		ctx,
+		policyCtx,
 		oldContainer.ID(),
 		dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyDisabled},
 	)
@@ -225,7 +233,10 @@ func retireOldInstance(
 		return
 	}
 
-	err = client.RenameContainer(ctx, oldContainer.ID(), retiredName)
+	renameCtx, renameCancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer renameCancel()
+
+	err = client.RenameContainer(renameCtx, oldContainer.ID(), retiredName)
 	if err != nil {
 		log.Debug().
 			Err(err).

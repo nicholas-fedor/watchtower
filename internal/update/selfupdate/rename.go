@@ -187,17 +187,21 @@ func (p *Predecessor) HasOldName() bool {
 // once its replacement runs, so the runtime does not start it again. When that
 // fails, the container loses its original name and retires again when it starts.
 //
+// Each step keeps ctx's values but not its cancellation or deadline and gets
+// the stop timeout plus 30 seconds.
+//
 // Parameters:
-//   - ctx: Context for the restart policy update and the rename.
+//   - ctx: The self-update's context.
 //   - client: Container client for the restart policy and the rename.
-func (p *Predecessor) Retire(ctx context.Context, client RetireClient) {
+//   - config: Update options holding the stop timeout.
+func (p *Predecessor) Retire(ctx context.Context, client RetireClient, config updateParams.Params) {
 	if !p.HasOldName() {
 		return
 	}
 
 	p.log.Debug().Msg("Updating restart policy for old Watchtower container")
 
-	retireOldInstance(p.log, ctx, p.rename.source, client)
+	retireOldInstance(p.log, ctx, p.rename.source, client, config.DetachedTimeout())
 }
 
 // NewTemporaryRename returns the rename of a container that still has its

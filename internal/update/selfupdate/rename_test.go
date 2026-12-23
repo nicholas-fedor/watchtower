@@ -300,8 +300,8 @@ func TestPredecessor_Abort(t *testing.T) {
 }
 
 // TestPredecessor_Retire verifies that the container under its old name gets the
-// restart policy "no" once its replacement runs, and that a restart that
-// renamed nothing changes no restart policy.
+// restart policy "no" once its replacement runs, even after a canceled update.
+// A restart that renamed nothing leaves the restart policy alone.
 func TestPredecessor_Retire(t *testing.T) {
 	t.Parallel()
 
@@ -312,10 +312,13 @@ func TestPredecessor_Retire(t *testing.T) {
 		predecessor := predecessorOf(t, source)
 
 		client := mockSelfupdate.NewMockRetireClient(t)
-		client.EXPECT().SetRestartPolicy(mock.Anything, source.ID(),
+		client.EXPECT().SetRestartPolicy(boundedLiveContext, source.ID(),
 			dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyDisabled}).Return(nil).Once()
 
-		predecessor.Retire(t.Context(), client)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		predecessor.Retire(ctx, client, updateParams.Params{})
 	})
 
 	t.Run("does nothing when nothing was renamed", func(t *testing.T) {
@@ -324,7 +327,7 @@ func TestPredecessor_Retire(t *testing.T) {
 		var predecessor Predecessor
 
 		// The mock fails the test on any call.
-		predecessor.Retire(t.Context(), mockSelfupdate.NewMockRetireClient(t))
+		predecessor.Retire(t.Context(), mockSelfupdate.NewMockRetireClient(t), updateParams.Params{})
 	})
 }
 
