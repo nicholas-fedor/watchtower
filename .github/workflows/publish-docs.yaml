@@ -58,7 +58,7 @@ jobs:
       - name: Setup Hugo
         uses: peaceiris/actions-hugo@d1c81a15d4e6dca7086a17b9c2565cb70fd576bf # v3.3.0
         with:
-          hugo-version: "0.172.4"
+          hugo-version: "0.173.0"
           extended: true
 
       - name: Build Template Preview
