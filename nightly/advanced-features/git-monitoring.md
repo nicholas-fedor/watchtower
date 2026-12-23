@@ -595,8 +595,10 @@ Use a [local path context](#local-path-context) when the compose file is the sou
 On a stale session:
 
 1. Watchtower builds a Docker Git URL context: `https://git.example.com/org/app.git#COMMIT`, or `#COMMIT:SUBDIRECTORY` when `com.centurylinklabs.watchtower.git-context` or the [Git Context](../../configuration/git-monitoring/#git-context) configuration option is set. Here *`COMMIT`* is the commit to build and *`SUBDIRECTORY`* is the build context directory.
-2. The Docker daemon (BuildKit) performs a shallow clone of that commit.
+2. The Docker daemon clones the repository and builds that commit with the builder that it recommends, which is [BuildKit](https://docs.docker.com/build/buildkit/) by default on Linux.
    Watchtower does not clone the tree first.
+   BuildKit leaves the `.git` directory out of the build context, while the [classic builder](#private-repositories) includes it.
+   A socket proxy must allow the `/_ping`, `/build`, and `/session` endpoints.
 3. The Dockerfile is `com.centurylinklabs.watchtower.git-dockerfile`, or the [Git Dockerfile](../../configuration/git-monitoring/#git-dockerfile) configuration option, defaulting to `Dockerfile`.
 4. Watchtower tags the image with the container's image name and with `NAME:git-SHORT_SHA`, where *`SHORT_SHA`* is the commit's first 12 hex characters.
 5. Watchtower recreates the container from the running inspect config. The container keeps its image name.
@@ -621,12 +623,30 @@ Use HTTPS with the [Git Auth Token](../../configuration/git-monitoring/#git-auth
 
 {{< /callout >}}
 
+Watchtower gives the credentials to BuildKit as a [build secret](https://docs.docker.com/build/building/secrets/#git-authentication-for-remote-contexts), so they are not stored in the image or in Docker's build history.
+BuildKit clones the repository with them in a separate step, which Docker's build history shows as a failed build because it stops after the clone.
+The build that follows runs without them, so the Dockerfile can't read them or use them to fetch from another private repository.
+
+BuildKit sends the credentials with its first request, and the build fails when the host rejects them, even for a public repository.
+It sends them for private submodules on `github.com` alone, and on any other host the build fails when the repository has one.
+
+{{< callout type="warning" >}}
+**The classic builder can store the credentials in the image**
+Docker uses its classic builder when BuildKit is turned off in the daemon and for Windows containers.
+That builder takes the credentials in the Git URL and leaves them in the `.git/config` file of the build context, so `COPY . .` copies them into the image.
+A `.dockerignore` file does not prevent this.
+In the Dockerfile, copy only the paths that the image needs.
+
+{{< /callout >}}
+
 #### Nested Dockerfiles
 
 Keep the context at the repository root when the Dockerfile `COPY`s files from outside its own directory.
 
 Set `com.centurylinklabs.watchtower.git-dockerfile` to `build/docker/Dockerfile`.
 Set `com.centurylinklabs.watchtower.git-context`, or the [Git Context](../../configuration/git-monitoring/#git-context) configuration option, only when the daemon should receive a subdirectory as the context.
+
+When that subdirectory is a Git submodule or contains one, use Docker 28.4 or later, because BuildKit in older versions [puts the submodule in the wrong directory](https://github.com/moby/buildkit/issues/6138).
 
 #### Example
 
@@ -1047,7 +1067,7 @@ Watchtower sends these credentials to the host that a container's `com.centuryli
 An image can carry that label, so configure them only when you trust the Git labels of the containers Watchtower monitors.
 
 A [Git URL context](#git-url-context) build is performed by the Docker daemon, not by Watchtower.
-The daemon is given those credentials inside an `https://` clone URL.
+The daemon is given those credentials for an `https://` clone URL, as described under [Private Repositories](#private-repositories).
 It is not given an SSH key.
 A private repository on this path needs an `https://` URL and either a token or a username and password.
 
