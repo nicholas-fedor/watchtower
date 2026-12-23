@@ -1,0 +1,22 @@
+{{- /*
+  Sets the page's edit link, then renders the table of contents with Hextra's
+  own partial, which hugo.yaml mounts under another name.
+
+  Hextra builds the edit link from Hugo's internal file metadata. Hugo 0.173.0
+  and later do not let templates read it, and the build fails. Hextra skips
+  that step for a page with an editURL param, so this partial sets one from the
+  page's path under docs/content. An editURL in the page's front matter wins.
+
+  Delete this partial and its mount once Hextra stops reading that metadata.
+*/ -}}
+{{- $context := . -}}
+{{- with .File -}}
+  {{- $editURL := urls.JoinPath site.Params.editURL.base (replace .Path "\\" "/") -}}
+  {{- $context = dict
+    "Params" (merge (dict "editURL" $editURL) $.Params)
+    "Fragments" $.Fragments
+    "Content" $.Content
+    "Site" $.Site
+  -}}
+{{- end -}}
+{{- partial "hextra/toc.html" $context -}}
