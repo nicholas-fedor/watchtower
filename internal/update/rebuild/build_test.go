@@ -168,14 +168,9 @@ func TestSession_build(t *testing.T) {
 		commit := "0123456789abcdef0123456789abcdef01234567"
 		c := gitAssociatedContainer("digest", "/digest", image, nil)
 
-		var tags []string
-
 		docker := mockRebuild.NewMockImageBuilder(t)
 		docker.EXPECT().
-			BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-			Run(func(_ context.Context, _, _ string, got []string) {
-				tags = append([]string(nil), got...)
-			}).
+			BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, []string{"ghcr.io/org/app:git-0123456789ab"}).
 			Return(container.ImageID("sha256:built"), nil)
 
 		err := sess.build(
@@ -188,9 +183,34 @@ func TestSession_build(t *testing.T) {
 			nil,
 		)
 		require.NoError(t, err)
-		require.Len(t, tags, 1)
-		assert.Equal(t, "ghcr.io/org/app:git-0123456789ab", tags[0])
-		assert.NotContains(t, tags[0], "@")
+		assert.Equal(t, "ghcr.io/org/app:git-0123456789ab", c.ImageName())
+	})
+
+	t.Run("moves the image name of the container to the new image", func(t *testing.T) {
+		t.Parallel()
+
+		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
+		commit := "0123456789abcdef0123456789abcdef01234567"
+		c := gitAssociatedContainer("tag", "/tag", "myapp:latest", nil)
+
+		docker := mockRebuild.NewMockImageBuilder(t)
+		docker.EXPECT().
+			BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything,
+				[]string{"docker.io/library/myapp:git-0123456789ab", "myapp:latest"}).
+			Return(container.ImageID("sha256:built"), nil)
+
+		err := sess.build(
+			newTestLogger(t),
+			t.Context(),
+			docker,
+			c,
+			git.CheckResult{Stale: true, Commit: commit},
+			updateParams.Params{Git: gitConfig.Defaults{Enable: true}},
+			nil,
+		)
+		require.NoError(t, err)
+		assert.Equal(t, "myapp:latest", c.ImageName())
+		assert.Equal(t, container.ImageID("sha256:built"), c.ReplacementImage())
 	})
 
 	t.Run("bounds the URL-context build by the rebuild timeout, not the Git timeout", func(t *testing.T) {
@@ -342,34 +362,6 @@ func Test_gitImageTag(t *testing.T) {
 			image, commit, want := tt.image, tt.commit, tt.want
 
 			assert.Equal(t, want, gitImageTag(image, commit))
-		})
-	}
-}
-
-// Test_validDockerTag verifies which image names a Git build may also tag, so a
-// digest-pinned or unparseable name is never passed to Docker as a tag.
-func Test_validDockerTag(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name  string
-		image string
-		want  bool
-	}{
-		{name: "tagged image", image: "myapp:latest", want: true},
-		{name: "bare image", image: "myapp", want: true},
-		{name: "digest image", image: "myapp@sha256:" + strings.Repeat("a", 64), want: false},
-		{name: "tagged digest image", image: "myapp:latest@sha256:" + strings.Repeat("a", 64), want: false},
-		{name: "invalid image", image: "not a ref:dev", want: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			image, want := tt.image, tt.want
-
-			assert.Equal(t, want, validDockerTag(image))
 		})
 	}
 }

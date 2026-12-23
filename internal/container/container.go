@@ -1,6 +1,7 @@
 package container
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,10 +35,13 @@ type Container struct {
 	// imageName is the image reference with its tag. It is resolved when the
 	// container is built and replaced by SetImageName.
 	imageName string
+	// builtImage is the ID of the image that a Git rebuild built for the
+	// container, or empty when none did.
+	builtImage ImageID
 	// volumesFromDestinations holds the cleaned mount destinations of the
 	// containers its volumes-from names, as they were when it was listed.
 	volumesFromDestinations []string
-	// mu guards containerInfo, imageName, volumesFromDestinations,
+	// mu guards containerInfo, imageName, builtImage, volumesFromDestinations,
 	// LinkedToRestarting, Rebinding and Stale.
 	mu sync.RWMutex
 	// LinkedToRestarting reports whether the container restarts because a
@@ -308,6 +312,41 @@ func (c *Container) RestartsForAnother() bool {
 	defer c.mu.RUnlock()
 
 	return c.LinkedToRestarting || c.Rebinding
+}
+
+// SetBuiltImage records the image that a Git rebuild built for the container.
+//
+// Parameters:
+//   - id: ID of the built image.
+func (c *Container) SetBuiltImage(id ImageID) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.builtImage = id
+}
+
+// ReplacementImage returns the ID of the image that the container's replacement
+// must run, whatever image its image name refers to by then.
+//
+// A container recreated because of another container keeps the image it runs.
+// One that a Git rebuild built an image for gets that image. Containers that
+// share an image name can follow different branches, so the name alone can refer
+// to another container's build.
+//
+// Returns:
+//   - ImageID: The image ID, or empty when the replacement runs the image that
+//     the image name refers to.
+func (c *Container) ReplacementImage() ImageID {
+	// The container's own inspect data has the running image's ID even when the
+	// image inspect failed.
+	if info := c.ContainerInfo(); info != nil && c.RestartsForAnother() {
+		return ImageID(info.Image)
+	}
+
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	return c.builtImage
 }
 
 // ContainerInfo returns the full Docker container metadata.
@@ -619,6 +658,9 @@ func (c *Container) ImageName() string {
 
 // SetImageName updates Config.Image and the cached image name used by ImageName.
 //
+// It removes the Zodiac original-image label, which would take precedence over
+// the new name in the container's replacement.
+//
 // An untagged name receives a ":latest" suffix so ImageName stays consistent
 // with resolveImageName. Registry host ports are not treated as tags.
 //
@@ -638,6 +680,10 @@ func (c *Container) SetImageName(name string) {
 	if c.containerInfo != nil && c.containerInfo.Config != nil {
 		c.replaceInspectLocked(func(info *dockerContainer.InspectResponse) {
 			info.Config.Image = normalized
+
+			// The label map is shared with inspect data that callers hold.
+			info.Config.Labels = maps.Clone(info.Config.Labels)
+			delete(info.Config.Labels, labels.ZodiacOriginalImage)
 		})
 	}
 

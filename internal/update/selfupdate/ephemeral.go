@@ -1,6 +1,7 @@
 package selfupdate
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -166,13 +167,10 @@ func StartOrchestrator(log *zerolog.Logger, ctx context.Context,
 	)
 	defer cancelDetached()
 
-	// The image name from the source container reflects the latest pulled
-	// image. A container recreated because of another container keeps the
-	// image it runs, and the orchestrator receives that image's ID instead.
-	newImage := sourceContainer.ImageName()
-	if info := sourceContainer.ContainerInfo(); sourceContainer.RestartsForAnother() && info != nil && info.Image != "" {
-		newImage = info.Image
-	}
+	// The image name refers to the image pulled last. A container recreated
+	// because of another container keeps the image it runs, so the orchestrator
+	// receives that image's ID instead.
+	newImage := cmp.Or(string(sourceContainer.ReplacementImage()), sourceContainer.ImageName())
 
 	// An orchestrator from v1.26.0 or older sets this chain on the replacement's
 	// label. A later one computes the same chain itself.

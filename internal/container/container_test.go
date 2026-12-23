@@ -578,6 +578,27 @@ func TestContainerModel(t *testing.T) {
 				assert.Equal(t, "registry.example:5000/app:latest", container.ContainerInfo().Config.Image)
 				assert.Equal(t, "registry.example:5000/app:latest", container.ImageName())
 			})
+
+			// The label takes precedence over Config.Image, so a replacement
+			// with the label would report the old name.
+			t.Run("removes the Zodiac original-image label", func(t *testing.T) {
+				t.Parallel()
+
+				info := &dockerContainer.InspectResponse{
+					Name: "/app",
+					Config: &dockerContainer.Config{
+						Image:  "sha256:running",
+						Labels: map[string]string{labels.ZodiacOriginalImage: "app:v1", "kept": "true"},
+					},
+				}
+				container := NewContainer(nopLog(), info, nil)
+
+				container.SetImageName("app:v2")
+
+				assert.Equal(t, map[string]string{"kept": "true"}, container.ContainerInfo().Config.Labels)
+				assert.Equal(t, "app:v2", NewContainer(nopLog(), container.ContainerInfo(), nil).ImageName())
+				assert.Contains(t, info.Config.Labels, labels.ZodiacOriginalImage, "the inspect data of a caller is not changed")
+			})
 		})
 
 		t.Run("fetching image ID", func(t *testing.T) {
@@ -1863,6 +1884,49 @@ func TestContainer_KeepsAnonymousVolumes(t *testing.T) {
 			c.SetLinkedToRestarting(tt.linked)
 			c.SetRebinding(tt.rebinding)
 			assert.Equal(t, tt.want, c.KeepsAnonymousVolumes())
+		})
+	}
+}
+
+// TestContainer_ReplacementImage verifies that a container recreated because of
+// another container keeps the image it runs, and that any other container gets
+// the image a Git rebuild built for it.
+func TestContainer_ReplacementImage(t *testing.T) {
+	t.Parallel()
+
+	running := &dockerContainer.InspectResponse{Image: "sha256:running"}
+
+	tests := []struct {
+		name      string
+		info      *dockerContainer.InspectResponse
+		built     ImageID
+		linked    bool
+		rebinding bool
+		want      ImageID
+	}{
+		{name: "update without a Git rebuild", info: running, want: ""},
+		{name: "Git rebuild", info: running, built: "sha256:built", want: "sha256:built"},
+		{name: "linked restart", info: running, linked: true, want: "sha256:running"},
+		{name: "rebound", info: running, rebinding: true, want: "sha256:running"},
+		{
+			name:   "restored after a Git rebuild that failed to start",
+			info:   running,
+			built:  "sha256:built",
+			linked: true,
+			want:   "sha256:running",
+		},
+		{name: "linked restart without inspect data", linked: true, want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := NewContainer(nil, tt.info, nil)
+			c.SetBuiltImage(tt.built)
+			c.SetLinkedToRestarting(tt.linked)
+			c.SetRebinding(tt.rebinding)
+			assert.Equal(t, tt.want, c.ReplacementImage())
 		})
 	}
 }

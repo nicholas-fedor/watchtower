@@ -84,7 +84,7 @@ func (a Association) Validate() error {
 
 // Labels returns the Git association labels a rebuilt replacement carries.
 //
-// They keep a git-image mapping working after the image is renamed to
+// They keep a git-image mapping working when a rebuild renames the image to
 // name:git-<sha>. The repository is written without credentials, and the host
 // as its API origin. Ref, policy, Dockerfile, and context labels are written
 // only when a label or image mapping supplied them. Later changes to the

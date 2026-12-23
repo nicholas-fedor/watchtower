@@ -372,11 +372,59 @@ func TestSession_PrepareRebuilds(t *testing.T) {
 
 		assert.Empty(t, failed)
 		assert.Contains(t, sess.built, c.ID())
-		assert.True(t, strings.HasPrefix(c.ImageName(), "docker.io/library/myapp:git-"))
+		assert.Equal(t, "myapp:latest", c.ImageName())
+		assert.Equal(t, sess.built[c.ID()], c.ReplacementImage())
 		commit, tag := provenance.LastStamp(c)
 		assert.Equal(t, "0123456789abcdef0123456789abcdef01234567", commit)
 		assert.Equal(t, "v1.0.0", tag)
 		assert.Empty(t, sess.applied)
+	})
+
+	t.Run("leaves the image name to a container outside Git monitoring that updates to it", func(t *testing.T) {
+		t.Parallel()
+
+		const (
+			imageName = "docker.io/library/myapp:latest"
+			commitTag = "docker.io/library/myapp:git-0123456789ab"
+		)
+
+		tests := []struct {
+			name  string
+			image string
+			stale bool
+			tags  []string
+		}{
+			{name: "same name", image: imageName, stale: true, tags: []string{commitTag}},
+			{name: "same name in another form", image: "myapp:latest", stale: true, tags: []string{commitTag}},
+			{name: "same name without an update", image: imageName, stale: false, tags: []string{commitTag, imageName}},
+			{name: "another name", image: "myapp:dev", stale: true, tags: []string{commitTag, imageName}},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+
+				sess := NewSession(gitTestClient(t), mockRebuild.NewMockApplier(t))
+				built := gitAssociatedContainer("built", "/built", imageName, nil)
+				built.SetStale(true)
+				sess.store(built.ID(), git.CheckResult{Stale: true, Commit: "0123456789abcdef0123456789abcdef01234567"})
+
+				pulled := mockUpdate.CreateMockContainer("pulled", "/pulled", tt.image, time.Now())
+				pulled.SetStale(tt.stale)
+
+				docker := mockRebuild.NewMockImageBuilder(t)
+				docker.EXPECT().BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, tt.tags).
+					Return(container.ImageID("sha256:built"), nil).Once()
+
+				failed := map[container.ContainerID]error{}
+				err := sess.PrepareRebuilds(newTestLogger(t), t.Context(), docker, []*container.Container{built, pulled}, updateParams.Params{Git: gitConfig.Defaults{Enable: true}}, nil, failed)
+
+				require.NoError(t, err)
+				assert.Empty(t, failed)
+				assert.Equal(t, imageName, built.ImageName())
+				assert.Equal(t, container.ImageID("sha256:built"), built.ReplacementImage())
+			})
+		}
 	})
 
 	t.Run("skips when compose-dir is set but the path is not a compose project", func(t *testing.T) {

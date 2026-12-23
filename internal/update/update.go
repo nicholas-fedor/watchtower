@@ -1174,8 +1174,8 @@ func holdUnverifiedImages(
 	monitored []*container.Container,
 ) error {
 	// A container's staleness check verifies the image it pulls. The pull or
-	// the Git build for another container with the same tag can follow it and
-	// leave another image under the tag, which the container would then be
+	// the Compose build for another container with the same tag can follow it
+	// and leave another image under the tag, which the container would then be
 	// recreated from.
 	for i, c := range monitored {
 		// An image built from Git is outside the signature policy.
@@ -1430,8 +1430,8 @@ func planRestarts(
 
 	// The checks' pulls and the rebuilds are the session's last writes to
 	// image tags, so the image under each tag is now the one its container
-	// would be recreated from. A Git build also tags its image with the
-	// container's image name, which a registry container can share.
+	// would be recreated from. Compose tags an image it builds with the image
+	// name of the service, which a registry container can share.
 	recheckErr := holdUnverifiedImages(log, ctx, client, config, registrySession, gitSession, progress, filteredContainers)
 
 	// Work out the implicit restarts again without the failed rebuilds, which are no longer stale.

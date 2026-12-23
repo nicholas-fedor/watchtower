@@ -61,6 +61,9 @@ type Session struct {
 	// including one whose result matched no instance and one a failed apply
 	// replaced before it failed.
 	applied map[container.ContainerID]struct{}
+	// reserved holds the image names that containers outside Git monitoring
+	// are about to update to.
+	reserved map[string]struct{}
 	// created holds the IDs of the containers Compose reported after the
 	// session's applies that recreate containers.
 	created []container.ContainerID
@@ -85,6 +88,7 @@ func NewSession(client *git.Client, apply Applier) *Session {
 		results:  make(map[container.ContainerID]git.CheckResult),
 		built:    make(map[container.ContainerID]container.ImageID),
 		applied:  make(map[container.ContainerID]struct{}),
+		reserved: make(map[string]struct{}),
 	}
 }
 
@@ -154,11 +158,16 @@ func (s *Session) PrepareRebuilds(
 	ordered := orderedComposeContainers(log, containers, params.UseComposeDependsOn)
 
 	for _, c := range ordered {
-		if !s.needsApply(c, params) {
+		result, watched := s.result(c.ID())
+		if c.IsStale() && !watched {
+			s.reserved[familiarImage(c.ImageName())] = struct{}{}
+
 			continue
 		}
 
-		result, _ := s.result(c.ID())
+		if !s.needsApply(c, params) {
+			continue
+		}
 
 		if s.reuseUnrestartedBuild(log, c, result, params, progress) {
 			continue

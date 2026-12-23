@@ -19,6 +19,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/image/trust"
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
+	"github.com/nicholas-fedor/watchtower/internal/container/provenance"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/registry"
 	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
@@ -209,11 +210,12 @@ func NewClient(
 // IsContainerStale determines if a container's image is outdated.
 //
 // It checks only the local image cache when no-pull applies or the daemon
-// built the image without pushing or pulling it. A digest-pinned image is
-// never stale. Otherwise a registry digest that matches the running image
-// reports it as current. For any other image, it pulls the tag and compares
-// the result with the running image. An image the engine cannot find is
-// current, unless the registry denied the digest check access to it.
+// built the image without pushing or pulling it. A container created from the
+// ID of its Git build is never stale, and neither is one with a digest-pinned
+// image. Otherwise a registry digest that matches the running image reports it
+// as current. For any other image, it pulls the tag and compares the result
+// with the running image. An image the engine cannot find is current, unless
+// the registry denied the digest check access to it.
 // When a cooldown holds the update back, it returns false with a
 // [CooldownError]. When the image signature policy blocks it, it returns
 // false with a [SignatureError].
@@ -240,6 +242,12 @@ func (c Client) IsContainerStale(
 		Str("image", sourceContainer.ImageName()).
 		Logger()
 	clog := &clogVal
+
+	if provenance.HasPinnedBuild(sourceContainer) {
+		clog.Debug().Msg("Skipping update check for an image built from Git")
+
+		return false, sourceContainer.ImageID(), "", nil
+	}
 
 	if reason := c.localCheckReason(ctx, sourceContainer, policy); reason != "" {
 		return c.verifiedLocalStaleness(ctx, sourceContainer, policy, reason, clog)
@@ -324,9 +332,10 @@ func (c Client) IsContainerStale(
 // CheckContainerUpdate reports whether a newer image is available without
 // downloading image layers.
 //
-// When no-pull applies or the daemon built the image without pushing or
-// pulling it, it inspects the local Docker cache only. Otherwise it compares
-// the container's local digests against the registry (HEAD with GET fallback).
+// A container created from the ID of its Git build has no update. When no-pull
+// applies or the daemon built the image without pushing or pulling it, it
+// inspects the local Docker cache only. Otherwise it compares the container's
+// local digests against the registry (HEAD with GET fallback).
 // Neither the cooldown nor the image signature policy is applied. Both are
 // checked when an update is applied.
 //
@@ -350,6 +359,12 @@ func (c Client) CheckContainerUpdate(
 		Str("image", sourceContainer.ImageName()).
 		Logger()
 	clog := &clogVal
+
+	if provenance.HasPinnedBuild(sourceContainer) {
+		clog.Debug().Msg("Skipping update check for an image built from Git")
+
+		return false, sourceContainer.ImageID(), "", nil
+	}
 
 	// Check no-pull and locally built images against their local tag only.
 	if reason := c.localCheckReason(ctx, sourceContainer, policy); reason != "" {

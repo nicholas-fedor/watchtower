@@ -43,6 +43,11 @@ var (
 // build creates a new image for one container from its Git URL context and
 // stamps the container with the commit and tag the image was built from.
 //
+// The image gets the tag name:git-<shortsha>. The container's image name also
+// moves to it, unless a container outside Git monitoring is about to update to
+// the image under that name. The container keeps its name in both cases. If the
+// name can't move, the container takes the new tag as its name.
+//
 // Parameters:
 //   - log: Process logger.
 //   - ctx: Cancellation and timeout.
@@ -89,12 +94,19 @@ func (s *Session) build(
 		return fmt.Errorf("git remote auth: %w", err)
 	}
 
-	originalName := c.ImageName()
-	tag := gitImageTag(originalName, result.Commit)
+	name := c.ImageName()
+	tag := gitImageTag(name, result.Commit)
 	tags := []string{tag}
 
-	if originalName != "" && originalName != tag && validDockerTag(originalName) {
-		tags = append(tags, originalName)
+	_, reserved := s.reserved[familiarImage(name)]
+
+	switch {
+	case !provenance.CanMoveImageName(name):
+		name = tag
+	case reserved:
+		// The other container would otherwise be recreated from this build.
+	default:
+		tags = append(tags, name)
 	}
 
 	logFoundGitRevision(log, c, params, result.Tag, result.Commit)
@@ -108,7 +120,8 @@ func (s *Session) build(
 	}
 
 	provenance.ApplyGitAssociation(c, assoc)
-	c.SetImageName(tag)
+	c.SetImageName(name)
+	c.SetBuiltImage(imageID)
 	provenance.ApplyGitStamp(c, result.Commit, result.Tag)
 
 	s.mu.Lock()
@@ -170,24 +183,6 @@ func endedBySession(ctx context.Context, err error) bool {
 	}
 
 	return errors.Is(err, ctx.Err()) || errors.Is(err, context.Cause(ctx))
-}
-
-// validDockerTag reports whether an image name is a valid Docker reference without a digest.
-//
-// Parameters:
-//   - imageName: Docker image reference to validate.
-//
-// Returns:
-//   - bool: True when the reference is valid and does not use a digest.
-func validDockerTag(imageName string) bool {
-	ref, err := reference.ParseDockerRef(imageName)
-	if err != nil {
-		return false
-	}
-
-	_, isDigest := ref.(reference.Digested)
-
-	return !isDigest
 }
 
 // gitImageTag builds name:git-<shortsha> from the current image name.
