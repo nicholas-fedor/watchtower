@@ -220,15 +220,18 @@ func TestCreateTargetContainer(t *testing.T) {
 			"Using full network config for API version >= 1.44 or single network")
 	})
 	// A rebound container and a linked restart both keep their image and
-	// anonymous volumes, since neither is an update. An ordinary recreation of
-	// a container that kept its volumes earlier mounts them anonymously again.
-	t.Run("should keep the image and anonymous volumes of a container recreated for another container", func(t *testing.T) {
+	// anonymous volumes, since neither is an update. A Git rebuild gets the
+	// image it built. An ordinary recreation of a container that kept its
+	// volumes earlier mounts them anonymously again.
+	t.Run("should choose the image and anonymous volumes by the reason for the recreation", func(t *testing.T) {
 		t.Parallel()
 
 		tests := []struct {
 			name      string
 			rebinding bool
 			linked    bool
+			// built is the image a Git rebuild built, empty for none.
+			built container.ImageID
 			// keeps reports whether the recreation keeps the image and the
 			// anonymous volumes.
 			keeps bool
@@ -257,6 +260,13 @@ func TestCreateTargetContainer(t *testing.T) {
 				binds:  []string{"anonymous-data:/data:nocopy"},
 			},
 			{name: "other container", image: "example/app:latest", label: "", binds: nil},
+			{
+				name:  "Git rebuild whose image name refers to another container's build",
+				built: "sha256:built",
+				image: "sha256:built",
+				label: "example/app:latest",
+				binds: nil,
+			},
 			{
 				name:     "container that kept its volumes earlier",
 				recorded: true,
@@ -290,11 +300,12 @@ func TestCreateTargetContainer(t *testing.T) {
 				source := modelfixture.Container(updates...)
 				source.SetRebinding(tt.rebinding)
 				source.SetLinkedToRestarting(tt.linked)
+				source.SetBuiltImage(tt.built)
 
-				// The strict mock fails when a container that does not keep
-				// its image inspects its image reference.
+				// The strict mock fails when a container without a pinned
+				// image inspects its image reference.
 				api := mockContainer.NewMockAPIClient(t)
-				if tt.keeps {
+				if tt.label != "" {
 					api.EXPECT().ImageInspect(mock.Anything, "example/app:latest").
 						Return(dockerClient.ImageInspectResult{ID: "sha256:newer"}, nil).Once()
 				}
@@ -741,54 +752,33 @@ func newMultiNetworkSource() *container.Container {
 	)
 }
 
-// TestKeepRunningImage verifies that a new container is created from the
-// image the source container runs when its image reference names another
-// image or none. It also verifies that the reference is kept in the Zodiac
-// original-image label so later scans still check it against its registry.
-func TestKeepRunningImage(t *testing.T) {
+// TestPinImage verifies that a new container is created from the image ID when
+// its image reference refers to another image or none. The Zodiac original-image
+// label then keeps the reference for later scans.
+func TestPinImage(t *testing.T) {
 	t.Parallel()
 
 	const (
-		running  = "sha256:running"
+		pinned   = "sha256:pinned"
 		imageRef = "example/app:latest"
 	)
 
 	tests := []struct {
 		name string
-		// named is the image the reference names, empty when it names none.
+		// named is the image the reference refers to, empty for none.
 		named string
 		want  string
 		// wantLabel is the Zodiac original-image label, empty for none.
 		wantLabel string
-		// withoutImageInfo builds the source as when its image inspect failed,
-		// which leaves only the container inspect to name the running image.
-		withoutImageInfo bool
 	}{
-		{name: "reference names the running image", named: running, want: imageRef, wantLabel: ""},
-		{name: "reference names a newer image", named: "sha256:newer", want: running, wantLabel: imageRef},
-		{name: "reference names no image", named: "", want: running, wantLabel: imageRef},
-		{
-			name:             "running image known only from the container",
-			named:            "sha256:newer",
-			want:             running,
-			wantLabel:        imageRef,
-			withoutImageInfo: true,
-		},
+		{name: "reference to the image", named: pinned, want: imageRef, wantLabel: ""},
+		{name: "reference to another image", named: "sha256:other", want: pinned, wantLabel: imageRef},
+		{name: "reference to no image", named: "", want: pinned, wantLabel: imageRef},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-
-			build := modelfixture.Container
-			if tt.withoutImageInfo {
-				build = modelfixture.ContainerWithoutImageInfo
-			}
-
-			source := build(
-				containerfixture.WithImageName(imageRef),
-				containerfixture.WithImageID(running),
-			)
 
 			api := mockContainer.NewMockAPIClient(t)
 
@@ -799,15 +789,13 @@ func TestKeepRunningImage(t *testing.T) {
 				call.Return(dockerClient.ImageInspectResult{ID: tt.named}, nil).Once()
 			}
 
-			config := source.GetCreateConfig(false)
+			config := &dockerContainer.Config{Image: imageRef}
 			log, _ := logcapture.New(zerolog.DebugLevel)
 
-			keepRunningImage(t.Context(), api, log, source, config)
+			pinImage(t.Context(), api, log, config, pinned)
 
 			assert.Equal(t, tt.want, config.Image)
 			assert.Equal(t, tt.wantLabel, config.Labels[labels.ZodiacOriginalImage])
-			assert.NotContains(t, source.ContainerInfo().Config.Labels, labels.ZodiacOriginalImage,
-				"the inspect data is not changed")
 		})
 	}
 }

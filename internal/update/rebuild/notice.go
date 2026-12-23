@@ -129,7 +129,8 @@ func gitNoticePath(repo string) string {
 	return strings.TrimPrefix(repo, "/")
 }
 
-// familiarImage returns the image name a notification should show.
+// familiarImage returns the short form of an image name, with its tag. Names
+// of the same image reference have the same short form.
 //
 // Parameters:
 //   - imageName: Docker image reference, possibly with the default registry prefix.

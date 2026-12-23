@@ -1,6 +1,7 @@
 package provenance
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -72,6 +73,70 @@ func TestBaseline(t *testing.T) {
 		assert.Empty(t, commit)
 		assert.Empty(t, tag)
 	})
+}
+
+// TestCanMoveImageName verifies that a Git rebuild can move any tag except a
+// commit tag. A digest, an image ID or an invalid name can't move.
+func TestCanMoveImageName(t *testing.T) {
+	t.Parallel()
+
+	digest := "sha256:" + strings.Repeat("a", 64)
+
+	tests := []struct {
+		name  string
+		image string
+		want  bool
+	}{
+		{name: "tag", image: "app:latest", want: true},
+		{name: "tag that starts like a commit tag", image: "app:git-main", want: true},
+		{name: "commit tag", image: "docker.io/library/app:git-aaa111bbbbcc", want: false},
+		{name: "digest", image: "app@" + digest, want: false},
+		{name: "tag and digest", image: "app:latest@" + digest, want: false},
+		{name: "image ID", image: digest, want: false},
+		{name: "invalid name", image: "not a ref:dev", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, CanMoveImageName(tt.image))
+		})
+	}
+}
+
+// TestHasPinnedBuild verifies that a container counts as pinned to its build
+// when it has a commit stamp and was created from the ID of its image.
+func TestHasPinnedBuild(t *testing.T) {
+	t.Parallel()
+
+	imageID := "sha256:" + strings.Repeat("a", 64)
+	stamp := map[string]string{labels.GitLastCommit: "abc123"}
+
+	tests := []struct {
+		name   string
+		image  string
+		labels map[string]string
+		want   bool
+	}{
+		{name: "build created from its image ID", image: imageID, labels: stamp, want: true},
+		{name: "build created from its image name", image: "app:latest", labels: stamp, want: false},
+		{name: "other image created from its image ID", image: imageID, labels: nil, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := modelfixture.Container(
+				containerfixture.WithImageName(tt.image),
+				containerfixture.WithImageID(imageID),
+				containerfixture.WithLabels(tt.labels),
+			)
+
+			assert.Equal(t, tt.want, HasPinnedBuild(c))
+		})
+	}
 }
 
 func TestImageRevision(t *testing.T) {

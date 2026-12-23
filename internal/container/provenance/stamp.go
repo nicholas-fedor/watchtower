@@ -4,6 +4,8 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/distribution/reference"
+
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
@@ -51,6 +53,51 @@ func Baseline(c *container.Container) (string, string) {
 	}
 
 	return imageRevision(c)
+}
+
+// CanMoveImageName reports whether a Git rebuild can move an image name to its
+// new image.
+//
+// An image ID, a digest or a name:git-<shortsha> tag always refers to the same
+// image, so none of them moves. A name that isn't a valid reference can't be a
+// tag.
+//
+// Parameters:
+//   - name: Image name to check.
+//
+// Returns:
+//   - bool: True when the name can move, false otherwise.
+func CanMoveImageName(name string) bool {
+	ref, err := reference.ParseAnyReference(name)
+	if err != nil {
+		return false
+	}
+
+	_, pinned := ref.(reference.Digested)
+
+	return !pinned && gitSHAFromRef(name) == ""
+}
+
+// HasPinnedBuild reports whether a container was created from the ID of an
+// image that Watchtower built from Git.
+//
+// The image name of such a container refers to another image, which isn't an
+// update for the container.
+//
+// Parameters:
+//   - c: Container to inspect.
+//
+// Returns:
+//   - bool: True when the container is pinned to its build, false otherwise.
+func HasPinnedBuild(c *container.Container) bool {
+	commit, _ := LastStamp(c)
+	if commit == "" {
+		return false
+	}
+
+	info := c.ContainerInfo()
+
+	return info != nil && info.Config != nil && info.Config.Image == info.Image
 }
 
 // imageRevision returns a commit and tag inferred from the running image.

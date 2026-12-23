@@ -20,6 +20,7 @@ import (
 	dockerClient "github.com/moby/moby/client"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	mockContainer "github.com/nicholas-fedor/watchtower/internal/container/mocks"
 	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/digest"
@@ -1416,6 +1417,46 @@ func TestIsImagePinnedByDigest(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, tt.wantPinned, IsImagePinnedByDigest(tt.imageName))
+		})
+	}
+}
+
+// TestImageClient_pinnedGitBuild verifies that a container created from the ID
+// of its Git build has no update, although its image name refers to another
+// local image. The API mock fails the test on any call it receives.
+func TestImageClient_pinnedGitBuild(t *testing.T) {
+	t.Parallel()
+
+	imageID := "sha256:" + containerfixture.RandomID()
+
+	target := modelfixture.Container(
+		containerfixture.WithImageName(imageID),
+		containerfixture.WithImageID(imageID),
+		containerfixture.WithImageIdentity(&dockerImage.Identity{Build: buildIdentity}),
+		containerfixture.WithLabels(map[string]string{
+			labels.GitLastCommit:       "abc123",
+			labels.ZodiacOriginalImage: "local/app:latest",
+		}),
+	)
+
+	for name, policy := range map[string]updateConfig.Policy{
+		"with pulls":    {},
+		"without pulls": {NoPull: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			c := newTestImageClient(newImageAPI(t), newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
+
+			stale, latestID, _, err := c.IsContainerStale(t.Context(), target, policy, "")
+			require.NoError(t, err)
+			assert.False(t, stale)
+			assert.Equal(t, imageID, string(latestID))
+
+			available, latestID, _, err := c.CheckContainerUpdate(t.Context(), target, policy)
+			require.NoError(t, err)
+			assert.False(t, available)
+			assert.Equal(t, imageID, string(latestID))
 		})
 	}
 }

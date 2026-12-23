@@ -46,7 +46,8 @@ var (
 // and network settings under the name passed in, without starting it. On API
 // versions before 1.44 it connects the networks beyond the first one after the
 // create. A container recreated because of another container keeps the image
-// it runs and its anonymous volumes.
+// it runs and its anonymous volumes. A container with an image from a Git
+// rebuild gets that image.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -83,19 +84,19 @@ func CreateTarget(log *zerolog.Logger,
 	config := sourceContainer.GetCreateConfig(isPodman)
 	hostConfig := sourceContainer.GetCreateHostConfig()
 
+	if image := sourceContainer.ReplacementImage(); image != "" {
+		pinImage(ctx, api, clog, config, image)
+	}
+
 	// A container recreated because of another container is not updated, so
 	// its Compose image label still names its image. One with AutoRemove keeps
 	// the volumes an earlier recreation mounted by name, since Docker does not
 	// remove those with it.
-	if sourceContainer.RestartsForAnother() {
-		keepRunningImage(ctx, api, clog, sourceContainer, config)
-
-		if sourceContainer.KeepsAnonymousVolumes() {
-			keepAnonymousVolumes(clog, sourceContainer, config, hostConfig)
-		}
-	} else {
+	if !sourceContainer.RestartsForAnother() {
 		syncComposeImageLabel(ctx, api, clog, sourceContainer, config, clientVersion)
 		restoreAnonymousVolumes(clog, sourceContainer, config, hostConfig)
+	} else if sourceContainer.KeepsAnonymousVolumes() {
+		keepAnonymousVolumes(clog, sourceContainer, config, hostConfig)
 	}
 
 	// Set MemorySwappiness to nil for Podman compatibility if flag is enabled.
@@ -192,54 +193,47 @@ func CreateTarget(log *zerolog.Logger,
 	return createdContainerID, nil
 }
 
-// keepRunningImage creates the new container from the image the source
-// container runs.
+// pinImage makes config create the new container from an exact image.
 //
-// When the image reference the source container was created from now names
-// another image or none, config is changed to use the running image's ID.
-// The reference is then kept in the Zodiac original-image label, so the new
-// container still reports it as its image and is updated from it.
+// When the image reference in config refers to another image or to none,
+// config gets the image ID instead. The Zodiac original-image label then keeps
+// the reference, so the new container still reports it as its image and later
+// updates follow it.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
 //   - api: Docker API client.
 //   - clog: Logger with container context fields.
-//   - sourceContainer: Source container the new container replaces.
 //   - config: Creation config for the new container, updated in place.
-func keepRunningImage(
+//   - image: ID of the image the new container must run.
+func pinImage(
 	ctx context.Context,
 	api dockerClient.APIClient,
 	clog *zerolog.Logger,
-	sourceContainer *container.Container,
 	config *dockerContainer.Config,
+	image container.ImageID,
 ) {
-	// The container inspect names the running image even when the image's
-	// own inspect failed.
-	info := sourceContainer.ContainerInfo()
-	if info == nil || info.Image == "" || config.Image == info.Image {
+	if config.Image == string(image) {
 		return
 	}
 
 	named, err := api.ImageInspect(ctx, config.Image)
-	if err == nil && named.ID == info.Image {
+	if err == nil && named.ID == string(image) {
 		return
 	}
 
 	clog.Debug().
 		Err(err).
 		Str("image", config.Image).
-		Str("image_id", info.Image).
-		Msg("Image reference no longer names the running image. Recreating the container from its image ID")
+		Str("image_id", string(image)).
+		Msg("Image reference refers to another image. Creating the container from the image ID")
 
-	if _, ok := config.Labels[labels.ZodiacOriginalImage]; !ok {
-		if config.Labels == nil {
-			config.Labels = make(map[string]string, 1)
-		}
-
-		config.Labels[labels.ZodiacOriginalImage] = config.Image
+	if config.Labels == nil {
+		config.Labels = make(map[string]string, 1)
 	}
 
-	config.Image = info.Image
+	config.Labels[labels.ZodiacOriginalImage] = config.Image
+	config.Image = string(image)
 }
 
 // keepAnonymousVolumes mounts the source container's anonymous volumes in the
