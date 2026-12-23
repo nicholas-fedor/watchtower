@@ -72,9 +72,9 @@ func (b *sessionBatch) record(report *state.Report) {
 
 // newMockClient returns a client mock whose copy file calls succeed without
 // storing anything and whose listings of dependents outside the
-// session, of containers an interrupted update left under a temporary name
-// and of containers with a revive-stopped label return nothing. It also
-// accepts the image each container is recreated from. The update
+// session, of containers an interrupted update left under a temporary name,
+// of containers with a revive-stopped label and of orchestrators return
+// nothing. It also accepts the image each container is recreated from. The update
 // tests leave those calls unchecked because copy files and that recovery have
 // their own tests in the restart package, while TestPlanRestarts_rebinds
 // covers those dependents, Test_reportIgnoredReviveLabels those labels and
@@ -94,6 +94,7 @@ func newMockClient(t *testing.T) *mockUpdate.MockClient {
 	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
 	client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil).Maybe()
 	client.EXPECT().ListAllContainersWithLabel(mock.Anything, labels.ReviveStopped).Return(nil, nil).Maybe()
+	client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).Return(nil, nil).Maybe()
 	client.EXPECT().VerifyUpdateImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return(nil).Maybe()
 

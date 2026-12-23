@@ -299,6 +299,127 @@ func TestPredecessor_Abort(t *testing.T) {
 	})
 }
 
+// TestPredecessor_KeepRestarting verifies that only a container with the
+// "unless-stopped" restart policy gets the "always" policy for the handoff, and
+// that a restart that renamed nothing leaves the policy alone.
+func TestPredecessor_KeepRestarting(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sets always on an unless-stopped container", func(t *testing.T) {
+		t.Parallel()
+
+		source := newRenameSource("/watchtower")
+		source.ContainerInfo().HostConfig.RestartPolicy.Name = dockerContainer.RestartPolicyUnlessStopped
+		predecessor := predecessorOf(t, source)
+
+		client := mockSelfupdate.NewMockRetireClient(t)
+		client.EXPECT().SetRestartPolicy(mock.Anything, source.ID(),
+			dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyAlways}).Return(nil).Once()
+
+		predecessor.KeepRestarting(t.Context(), client)
+	})
+
+	t.Run("leaves every other policy alone", func(t *testing.T) {
+		t.Parallel()
+
+		for _, policy := range []dockerContainer.RestartPolicyMode{
+			"",
+			dockerContainer.RestartPolicyDisabled,
+			dockerContainer.RestartPolicyAlways,
+			dockerContainer.RestartPolicyOnFailure,
+		} {
+			source := newRenameSource("/watchtower")
+			source.ContainerInfo().HostConfig.RestartPolicy.Name = policy
+			predecessor := predecessorOf(t, source)
+
+			// The mock fails the test on any call.
+			predecessor.KeepRestarting(t.Context(), mockSelfupdate.NewMockRetireClient(t))
+		}
+	})
+
+	t.Run("does nothing when nothing was renamed", func(t *testing.T) {
+		t.Parallel()
+
+		var predecessor Predecessor
+
+		// The mock fails the test on any call.
+		predecessor.KeepRestarting(t.Context(), mockSelfupdate.NewMockRetireClient(t))
+	})
+}
+
+// TestPredecessor_Restore verifies that a failed handoff starts the container
+// again and returns the cause.
+//
+// The container gets its own restart policy back once it runs, even when the
+// change to "always" reported an error that Docker may have applied anyway. A
+// failed rename back and a failed start are both added to the returned error. A
+// restart that renamed nothing returns the cause alone.
+func TestPredecessor_Restore(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("failed to start container replacement-id: port is already allocated")
+
+	t.Run("returns the policy after a policy change that reported an error", func(t *testing.T) {
+		t.Parallel()
+
+		source := newRenameSource("/watchtower")
+		source.ContainerInfo().HostConfig.RestartPolicy.Name = dockerContainer.RestartPolicyUnlessStopped
+		predecessor := predecessorOf(t, source)
+
+		client := mockSelfupdate.NewMockHandoffClient(t)
+		mock.InOrder(
+			client.EXPECT().SetRestartPolicy(mock.Anything, source.ID(),
+				dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyAlways}).
+				Return(errors.New("failed to update container: request timed out")).Once(),
+			client.EXPECT().RenameContainer(boundedLiveContext, source.ID(), "watchtower").Return(nil).Once(),
+			client.EXPECT().StartContainerByID(boundedLiveContext, source.ID()).Return(nil).Once(),
+			client.EXPECT().SetRestartPolicy(boundedLiveContext, source.ID(), source.RestartPolicy()).Return(nil).Once(),
+		)
+
+		predecessor.KeepRestarting(t.Context(), client)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		err := predecessor.Restore(ctx, client, "", updateParams.Params{}, cause)
+		require.Same(t, cause, err)
+		assert.False(t, predecessor.HasOldName())
+	})
+
+	t.Run("adds a failed rename back and a failed start to the error", func(t *testing.T) {
+		t.Parallel()
+
+		source := newRenameSource("/watchtower")
+		predecessor := predecessorOf(t, source)
+
+		client := mockSelfupdate.NewMockHandoffClient(t)
+		client.EXPECT().RenameContainer(mock.Anything, source.ID(), "watchtower").
+			Return(errors.New("failed to rename container: daemon unavailable")).Once()
+		client.EXPECT().StartContainerByID(mock.Anything, source.ID()).
+			Return(errors.New("failed to start container abc123def456: daemon unavailable")).Once()
+
+		err := predecessor.Restore(t.Context(), client, "", updateParams.Params{}, cause)
+		require.ErrorIs(t, err, cause)
+		require.ErrorIs(t, err, errNameNotRestored)
+		require.ErrorIs(t, err, errNotRestarted)
+		require.EqualError(t, err, cause.Error()+
+			", and could not restore Watchtower's container name watchtower from "+source.OldWatchtowerName()+
+			": failed to rename container: daemon unavailable"+
+			", and could not restart the old Watchtower container"+
+			": failed to start container abc123def456: daemon unavailable")
+	})
+
+	t.Run("returns the cause when nothing was renamed", func(t *testing.T) {
+		t.Parallel()
+
+		var predecessor Predecessor
+
+		// The mock fails the test on any call.
+		err := predecessor.Restore(t.Context(), mockSelfupdate.NewMockHandoffClient(t), renameReplacementID, updateParams.Params{}, cause)
+		require.Same(t, cause, err)
+	})
+}
+
 // TestPredecessor_Retire verifies that the container under its old name gets the
 // restart policy "no" once its replacement runs, even after a canceled update.
 // A restart that renamed nothing leaves the restart policy alone.

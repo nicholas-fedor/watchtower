@@ -1293,7 +1293,7 @@ func IsSuperseded(container *Container) bool {
 }
 
 // IsOrphanedReplacement reports whether a container counts as a replacement
-// that an interrupted self-update left in the created state.
+// that an interrupted self-update left stopped.
 //
 // Any Watchtower instance in the created state counts when it is in the given
 // scope or its chain label names the current container, unless it is the
@@ -1303,6 +1303,11 @@ func IsSuperseded(container *Container) bool {
 // the configured scope can differ from that label. An empty scope is the scope
 // "none".
 //
+// A replacement of the current container also counts once it has exited, unless
+// the "no" restart policy keeps it stopped. When the daemon restarts both
+// containers, the current one can take the published port first and keep its
+// replacement from starting.
+//
 // Parameters:
 //   - candidate: The container to check.
 //   - currentID: ID of the running Watchtower container.
@@ -1311,10 +1316,13 @@ func IsSuperseded(container *Container) bool {
 // Returns:
 //   - bool: True when the candidate is an orphaned replacement.
 func IsOrphanedReplacement(candidate *Container, currentID ContainerID, scope string) bool {
-	return candidate.IsWatchtowerInstance() &&
-		candidate.ID() != currentID &&
-		!IsOldContainer(candidate.Name()) &&
-		candidate.IsCreated() &&
-		(candidate.NormalizedScope() == labels.NormalizeScope(scope) ||
-			slices.Contains(candidate.ChainIDs(), currentID))
+	if !candidate.IsWatchtowerInstance() || candidate.ID() == currentID || IsOldContainer(candidate.Name()) {
+		return false
+	}
+
+	if slices.Contains(candidate.ChainIDs(), currentID) {
+		return candidate.IsCreated() || (candidate.IsStopped() && candidate.RestartsAutomatically())
+	}
+
+	return candidate.IsCreated() && candidate.NormalizedScope() == labels.NormalizeScope(scope)
 }

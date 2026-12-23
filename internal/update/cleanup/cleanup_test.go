@@ -2477,6 +2477,75 @@ func watchtowerLabels(scope string) map[string]string {
 	return containerLabels
 }
 
+// newLeftoverClient returns a client mock without a running orchestrator, which
+// lets the cleanup of old Watchtower containers go ahead.
+//
+// Parameters:
+//   - t: Test the mock belongs to.
+//
+// Returns:
+//   - *mockCleanup.MockClient: The client mock.
+func newLeftoverClient(t *testing.T) *mockCleanup.MockClient {
+	t.Helper()
+
+	client := mockCleanup.NewMockClient(t)
+	client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).Return(nil, nil).Once()
+
+	return client
+}
+
+// TestRemoveOldWatchtowerContainers_Orchestrator verifies that the cleanup
+// leaves the containers of a running ephemeral self-update alone. Its
+// replacement stays in the created state until the old container has stopped. An
+// orchestrator that is not running doesn't hold the cleanup back. A failed
+// listing of the orchestrators fails the cleanup.
+func TestRemoveOldWatchtowerContainers_Orchestrator(t *testing.T) {
+	t.Parallel()
+
+	errDocker := errors.New("daemon unavailable")
+	replacement := createMockCreatedContainer("new-id", "watchtower", time.Now(), watchtowerLabels(""))
+
+	// orchestrator returns an orchestrator in the given running state.
+	orchestrator := func(running bool) *container.Container {
+		return createMockContainer("orchestrator-id", "watchtower-orchestrator-old-id", "watchtower:latest", running, false, time.Now(),
+			map[string]string{labels.EphemeralOrchestrator: "true"})
+	}
+
+	tests := []struct {
+		name          string
+		orchestrators []*container.Container
+		listErr       error
+		// cleans reports whether the cleanup lists and removes containers.
+		cleans      bool
+		wantRemoved int
+	}{
+		{name: "running", orchestrators: []*container.Container{orchestrator(true)}},
+		{name: "not running", orchestrators: []*container.Container{orchestrator(false)}, cleans: true, wantRemoved: 1},
+		{name: "not listed", listErr: errDocker},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// The mock fails the test on a removal it doesn't expect.
+			client := mockCleanup.NewMockClient(t)
+			client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).
+				Return(tt.orchestrators, tt.listErr).Once()
+
+			if tt.cleans {
+				client.EXPECT().ListLabeledContainers(mock.Anything, labels.Watchtower).
+					Return([]*container.Container{currentWatchtowerContainer(""), replacement}, nil).Once()
+				client.EXPECT().StopAndRemoveContainer(mock.Anything, replacement, mock.Anything).Return(nil).Once()
+			}
+
+			removed, err := RemoveOldWatchtowerContainers(newTestLogger(t), t.Context(), client, false, "", "current-id", nil)
+			require.ErrorIs(t, err, tt.listErr)
+			assert.Equal(t, tt.wantRemoved, removed)
+		})
+	}
+}
+
 // TestRemoveOldWatchtowerContainers covers the cleanup of old Watchtower
 // containers in the scope the instance runs in. It checks the following:
 //   - Old and orphaned created-state containers in that scope are removed,
@@ -2493,7 +2562,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 		t.Run("should return nil when no containers exist", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			mockClient.EXPECT().
 				ListLabeledContainers(mock.Anything, labels.Watchtower).
@@ -2515,7 +2584,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 		t.Run("should return nil when only current non-old Watchtower exists", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			current := createMockContainer(
 				"current-id",
@@ -2553,7 +2622,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 		t.Run("should match unscoped old containers when scope is empty", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			oldContainer := createMockContainer(
 				"old-id",
@@ -2594,7 +2663,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 		t.Run("should skip old containers in different scope", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			oldScopedContainer := createMockContainer(
 				"old-id",
@@ -2629,7 +2698,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 		t.Run("should skip old containers with explicit scope when current is unscoped", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			oldScopedContainer := createMockContainer(
 				"old-id",
@@ -2665,7 +2734,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 			t.Parallel()
 
 			// The mock fails the test on any removal.
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			oldUnscopedContainer := createMockContainer(
 				"old-id",
@@ -2703,7 +2772,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 		t.Run("should clean only the given scope", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			// Another, unscoped instance's predecessor and its replacement in
 			// the middle of a self-update.
@@ -2744,7 +2813,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 		t.Run("should clean the current container's own predecessor and replacement", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			// The current container's chain names its predecessor, and the
 			// replacement's chain names the current container. Both carry the
@@ -2792,7 +2861,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 		t.Run("should remove old container in same scope", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			oldContainer := createMockContainer(
 				"old-id",
@@ -2831,7 +2900,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 
 			// A predecessor the ephemeral orchestrator stopped before it died
 			// is listed too, since the listing includes stopped containers.
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			stoppedOld := createMockContainer(
 				"old-id",
@@ -2868,7 +2937,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 		t.Run("should remove old container with matching explicit scope", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			oldContainer := createMockContainer(
 				"old-id",
@@ -2906,7 +2975,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 		t.Run("should skip old container with same ID as current container", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			oldContainer := createMockContainer(
 				"current-id",
@@ -2940,7 +3009,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 		t.Run("should remove multiple old containers in same scope", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			old1 := createMockContainer(
 				"old-1",
@@ -2997,7 +3066,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 		t.Run("should remove old container and collect its image", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			currentContainer := createMockContainer(
 				"current-id",
@@ -3050,7 +3119,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 
 			// The removal retries wait on the synctest clock.
 			synctest.Test(t, func(t *testing.T) {
-				mockClient := mockCleanup.NewMockClient(t)
+				mockClient := newLeftoverClient(t)
 
 				oldContainer := createMockContainer(
 					"old-id",
@@ -3093,7 +3162,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 		t.Run("should return an error", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			mockClient.EXPECT().
 				ListLabeledContainers(mock.Anything, labels.Watchtower).
@@ -3120,7 +3189,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 			t.Parallel()
 
 			// The mock fails the test on any removal.
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			oldContainer := createMockContainer(
 				"old-id",
@@ -3176,13 +3245,13 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 		})
 	})
 
-	t.Run("orphaned created-state containers exist", func(t *testing.T) {
+	t.Run("orphaned replacements exist", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("should remove Watchtower containers stuck in created state", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			orphaned := createMockCreatedContainer(
 				"orphaned-id",
@@ -3213,10 +3282,41 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 			assert.Equal(t, 1, removed)
 		})
 
+		t.Run("should remove the current container's own exited replacement", func(t *testing.T) {
+			t.Parallel()
+
+			mockClient := newLeftoverClient(t)
+
+			replacement := createMockContainer("replacement-id", "watchtower-abc123", "watchtower:latest", false, false, time.Now(),
+				watchtowerLabels(""))
+			replacement.SetLabel(labels.ContainerChain, "current-id")
+			replacement.ContainerInfo().State.Status = dockerContainer.StateExited
+			replacement.ContainerInfo().HostConfig.RestartPolicy.Name = dockerContainer.RestartPolicyUnlessStopped
+
+			mockClient.EXPECT().
+				ListLabeledContainers(mock.Anything, labels.Watchtower).
+				Return([]*container.Container{currentWatchtowerContainer(""), replacement}, nil)
+			mockClient.EXPECT().
+				StopAndRemoveContainer(mock.Anything, replacement, 10*time.Minute).
+				Return(nil)
+
+			removed, err := RemoveOldWatchtowerContainers(newTestLogger(t),
+				t.Context(),
+				mockClient,
+				false,
+				"",
+				"current-id",
+				nil,
+			)
+
+			require.NoError(t, err)
+			assert.Equal(t, 1, removed)
+		})
+
 		t.Run("should skip the current container even if it is in created state", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			current := createMockCreatedContainer(
 				"current-id",
@@ -3247,7 +3347,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 		t.Run("should remove both old and orphaned created-state containers together", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			oldContainer := createMockContainer(
 				"old-id",
@@ -3295,7 +3395,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 		t.Run("should skip created-state containers from a different scope", func(t *testing.T) {
 			t.Parallel()
 
-			mockClient := mockCleanup.NewMockClient(t)
+			mockClient := newLeftoverClient(t)
 
 			differentScopeOrphaned := createMockCreatedContainer(
 				"orphaned-scoped-id",

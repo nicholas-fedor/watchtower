@@ -206,31 +206,9 @@ func update(
 		return nil, nil, err
 	}
 
-	// Fetch all containers for monitoring
-	allContainers, err := client.ListContainers(
-		ctx,
-		filters.NoFilter,
-	)
-	if err != nil {
-		return nil, nil, err //nolint:wrapcheck // The client's error already names the failed listing.
-	}
-
-	restored, err := settleOwnContainer(log, ctx, client, allContainers, config)
+	allContainers, err := listSettled(log, ctx, client, config)
 	if err != nil {
 		return nil, nil, err
-	}
-
-	// Recovery waits for the old-instance check, since the current instance
-	// may be replacing the container an old one would recover. The session
-	// lists the containers again after a recovery, since this listing may
-	// show a replacement that recovery removed or a recovered container's
-	// dependents bound to it under its temporary name. It also shows a restored
-	// Watchtower container under its old name.
-	if restart.RecoverReplaced(log, ctx, client, config) || restored {
-		allContainers, err = client.ListContainers(ctx, filters.NoFilter)
-		if err != nil {
-			return nil, nil, err //nolint:wrapcheck // The client's error already names the failed listing.
-		}
 	}
 
 	// Initialize a slice to collect cleaned image info for cleanup after updates.
@@ -513,6 +491,64 @@ func postCheckFilter(config updateParams.Params, targets []*container.Container)
 
 		return targeted && (config.Filter == nil || config.Filter(c))
 	}
+}
+
+// listSettled settles unfinished updates and lists the containers.
+//
+// It first waits for an ephemeral self-update that is still replacing the
+// session's own container. After that it recovers from interrupted updates.
+//
+// Parameters:
+//   - log: Process logger.
+//   - ctx: The session's context.
+//   - client: Container client for the listing and the recovery.
+//   - config: The session's parameters.
+//
+// Returns:
+//   - []*container.Container: Every listed container.
+//   - error: errOldSelfDetected when the session's own container retired.
+//     Otherwise the error of the wait, a listing or the recovery.
+func listSettled(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	config updateParams.Params,
+) ([]*container.Container, error) {
+	// An update that waited for the lock can start while the orchestrator of
+	// the last session's self-update still works. The recovery below would
+	// take that self-update for an interrupted one.
+	if config.EphemeralSelfUpdate {
+		err := selfupdate.WaitForOrchestrator(log, ctx, client, config.CurrentContainerID)
+		if err != nil {
+			return nil, err //nolint:wrapcheck // The error already names the wait or the failed listing.
+		}
+	}
+
+	containers, err := client.ListContainers(ctx, filters.NoFilter)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // The client's error already names the failed listing.
+	}
+
+	restored, err := settleOwnContainer(log, ctx, client, containers, config)
+	if err != nil {
+		return nil, err
+	}
+
+	// Recovery waits for the old-instance check, since the current instance
+	// may be replacing the container an old one would recover.
+	if !restart.RecoverReplaced(log, ctx, client, config) && !restored {
+		return containers, nil
+	}
+
+	// The first listing may show a replacement that recovery removed or a
+	// recovered container's dependents bound to it under its temporary name. It
+	// also shows a restored Watchtower container under its old name.
+	containers, err = client.ListContainers(ctx, filters.NoFilter)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // The client's error already names the failed listing.
+	}
+
+	return containers, nil
 }
 
 // settleOwnContainer restores or retires the session's own container when it

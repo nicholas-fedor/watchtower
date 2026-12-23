@@ -445,14 +445,15 @@ func TestRun_RunOnce(t *testing.T) {
 			want:       []string{"GetVersion", "ListContainers filtered", "ListContainersNamed", "ListAllContainersWithLabel"},
 		},
 		{
-			// The old-instance cleanup lists the Watchtower containers first,
-			// to find the current one's scope, and skips when it is not listed.
+			// The old-instance cleanup lists the orchestrators, then the
+			// Watchtower containers. It skips when the current one is not listed.
 			name:    "in a container",
 			current: currentWatchtower(),
 			want: []string{
 				"GetVersion",
 				"ListContainers filtered",
 				"ListContainersNamed",
+				"ListLabeledContainers",
 				"ListLabeledContainers",
 				"ListAllContainersWithLabel",
 				"SetRestartPolicy c0c0 no",
@@ -467,6 +468,7 @@ func TestRun_RunOnce(t *testing.T) {
 			mockClient.EXPECT().ListContainers(mock.Anything, withFilter).Return(nil, nil)
 			mockClient.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(nil, nil)
 			mockClient.EXPECT().ListAllContainersWithLabel(mock.Anything, reviveStoppedLabelKey).Return(nil, nil)
+			mockClient.EXPECT().ListLabeledContainers(mock.Anything, orchestratorLabelKey).Return(nil, nil).Maybe()
 			mockClient.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).Return(nil, nil).Maybe()
 			mockClient.EXPECT().SetRestartPolicy(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 

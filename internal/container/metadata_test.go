@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dockerContainer "github.com/moby/moby/api/types/container"
+	dockerImage "github.com/moby/moby/api/types/image"
 	dockerMount "github.com/moby/moby/api/types/mount"
 
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
@@ -2177,16 +2178,18 @@ func TestNormalizedScope(t *testing.T) {
 }
 
 // TestIsOrphanedReplacement verifies which containers count as replacements
-// that an interrupted self-update left in the created state. Only a created
+// that an interrupted self-update left stopped. Only a created
 // Watchtower container in the given scope or with the current container in its
 // chain label counts, unless it is the current container or a renamed
-// predecessor. An unset scope label, an empty one and an empty scope are the
-// same scope.
+// predecessor. One with the current container in its chain label also counts
+// once it has exited, unless the "no" restart policy keeps it stopped. An unset
+// scope label, an empty one and an empty scope are the same scope.
 func TestIsOrphanedReplacement(t *testing.T) {
 	t.Parallel()
 
 	created := containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateCreated})
 	running := containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateRunning, Running: true})
+	exited := containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited})
 	watchtower := func(scope string) containerfixture.Update {
 		containerLabels := map[string]string{labels.Watchtower: "true"}
 		if scope != "" {
@@ -2196,7 +2199,15 @@ func TestIsOrphanedReplacement(t *testing.T) {
 		return containerfixture.WithLabels(containerLabels)
 	}
 
+	withPolicy := func(name dockerContainer.RestartPolicyMode) containerfixture.Update {
+		return func(info *dockerContainer.InspectResponse, _ *dockerImage.InspectResponse) {
+			info.HostConfig.RestartPolicy = dockerContainer.RestartPolicy{Name: name}
+		}
+	}
+
 	const currentID = ContainerID("current")
+
+	replacement := containerfixture.WithLabels(map[string]string{labels.Watchtower: "true", labels.ContainerChain: string(currentID)})
 
 	tests := []struct {
 		name      string
@@ -2247,6 +2258,35 @@ func TestIsOrphanedReplacement(t *testing.T) {
 				containerfixture.WithLabels(map[string]string{labels.Watchtower: "true", labels.ContainerChain: "older," + string(currentID)})),
 			scope: "prod",
 			want:  true,
+		},
+		{
+			name: "exited replacement of the current container that Docker restarts",
+			candidate: MockContainer(containerfixture.WithID("new"), containerfixture.WithName("/watchtower"), exited, replacement,
+				withPolicy(dockerContainer.RestartPolicyUnlessStopped)),
+			scope: "",
+			want:  true,
+		},
+		{
+			// An instance that gives up on an error disables its own restarts.
+			name: "exited replacement of the current container that Docker leaves stopped",
+			candidate: MockContainer(containerfixture.WithID("new"), containerfixture.WithName("/watchtower"), exited, replacement,
+				withPolicy(dockerContainer.RestartPolicyDisabled)),
+			scope: "",
+			want:  false,
+		},
+		{
+			name: "running replacement of the current container",
+			candidate: MockContainer(containerfixture.WithID("new"), containerfixture.WithName("/watchtower"), running, replacement,
+				withPolicy(dockerContainer.RestartPolicyUnlessStopped)),
+			scope: "",
+			want:  false,
+		},
+		{
+			name: "exited Watchtower container in the same scope",
+			candidate: MockContainer(containerfixture.WithID("new"), containerfixture.WithName("/watchtower-new"), exited, watchtower(""),
+				withPolicy(dockerContainer.RestartPolicyUnlessStopped)),
+			scope: "",
+			want:  false,
 		},
 		{
 			name:      "not created",

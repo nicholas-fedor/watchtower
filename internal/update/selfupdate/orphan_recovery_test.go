@@ -60,10 +60,10 @@ func recoveryContainer(id, name string, running bool, scope string) *container.C
 // TestSettleOldInstance verifies which old Watchtower containers take their
 // original name back and which retire. A container without a started replacement
 // takes it back when its old name includes it and its restart policy starts the
-// container again. Its own replacement that can't start is removed first. A
-// failed step doesn't change the policy. Each step gets a live context with a
-// deadline even when the caller's context is already canceled. The strict client
-// mock fails the test on any other call.
+// container again. Its own replacement that can't start is removed first, once
+// the container has that replacement's restart policy. Each step gets a live
+// context with a deadline even when the caller's context is already canceled.
+// The strict client mock fails the test on any other call.
 func TestSettleOldInstance(t *testing.T) {
 	t.Parallel()
 
@@ -79,8 +79,20 @@ func TestSettleOldInstance(t *testing.T) {
 	renamedReplacement := recoveryContainer("new-id", "/renamed", true, "")
 	renamedReplacement.SetLabel(labels.ContainerChain, oldID)
 
-	ownOrphan := recoveryContainer("orphan-id", "/watchtower", false, "")
-	ownOrphan.SetLabel(labels.ContainerChain, oldID)
+	always := dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyAlways}
+	unlessStopped := dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyUnlessStopped}
+
+	// ownReplacement returns the old container's replacement that doesn't run.
+	ownReplacement := func(status dockerContainer.ContainerState, policy dockerContainer.RestartPolicy) *container.Container {
+		c := recoveryContainer("orphan-id", "/watchtower", false, "")
+		c.SetLabel(labels.ContainerChain, oldID)
+		c.ContainerInfo().State.Status = status
+		c.ContainerInfo().HostConfig.RestartPolicy = policy
+
+		return c
+	}
+
+	ownOrphan := ownReplacement(dockerContainer.StateCreated, always)
 
 	errDocker := errors.New("daemon unavailable")
 
@@ -97,6 +109,10 @@ func TestSettleOldInstance(t *testing.T) {
 		// returns startErr.
 		startsOrphan bool
 		startErr     error
+		// setsPolicy expects the old container to get the "unless-stopped"
+		// restart policy, which returns policyErr.
+		setsPolicy bool
+		policyErr  error
 		// removesOrphan expects the removal of the first other container, which
 		// returns removeErr.
 		removesOrphan bool
@@ -143,6 +159,65 @@ func TestSettleOldInstance(t *testing.T) {
 				{Message: logging.OrphanStartFailed, Container: "watchtower"},
 				{Message: logging.ReplacedNameRestored, Container: "watchtower"},
 			},
+		},
+		{
+			name:          "replacement with the original restart policy that cannot start",
+			oldName:       oldName,
+			policy:        dockerContainer.RestartPolicyAlways,
+			others:        []*container.Container{ownReplacement(dockerContainer.StateCreated, unlessStopped)},
+			startsOrphan:  true,
+			startErr:      errDocker,
+			setsPolicy:    true,
+			removesOrphan: true,
+			wantRestored:  true,
+			wantLog: []recoveryEntry{
+				{Message: logging.OrphanStartFailed, Container: "watchtower"},
+				{Message: logging.ReplacedNameRestored, Container: "watchtower"},
+			},
+		},
+		{
+			// The replacement stays, since it holds the original policy that
+			// the next attempt needs.
+			name:         "restart policy that cannot be restored",
+			oldName:      oldName,
+			policy:       dockerContainer.RestartPolicyAlways,
+			others:       []*container.Container{ownReplacement(dockerContainer.StateCreated, unlessStopped)},
+			startsOrphan: true,
+			startErr:     errDocker,
+			setsPolicy:   true,
+			policyErr:    errDocker,
+			wantErr:      errDocker,
+			wantLog:      []recoveryEntry{{Message: logging.OrphanStartFailed, Container: "watchtower"}},
+		},
+		{
+			name:         "exited replacement that Docker has not started yet",
+			oldName:      oldName,
+			policy:       dockerContainer.RestartPolicyAlways,
+			others:       []*container.Container{ownReplacement(dockerContainer.StateExited, unlessStopped)},
+			startsOrphan: true,
+			wantLog:      []recoveryEntry{{Message: logging.OrphanRecovered, Container: "watchtower"}},
+		},
+		{
+			// The old container took the published port first.
+			name:          "exited replacement that cannot start",
+			oldName:       oldName,
+			policy:        dockerContainer.RestartPolicyAlways,
+			others:        []*container.Container{ownReplacement(dockerContainer.StateExited, unlessStopped)},
+			startsOrphan:  true,
+			startErr:      errDocker,
+			setsPolicy:    true,
+			removesOrphan: true,
+			wantRestored:  true,
+			wantLog: []recoveryEntry{
+				{Message: logging.OrphanStartFailed, Container: "watchtower"},
+				{Message: logging.ReplacedNameRestored, Container: "watchtower"},
+			},
+		},
+		{
+			name:    "exited replacement that disabled its own restarts",
+			oldName: oldName,
+			policy:  dockerContainer.RestartPolicyAlways,
+			others:  []*container.Container{ownReplacement(dockerContainer.StateExited, dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyDisabled})},
 		},
 		{
 			name:          "replacement that can neither start nor be removed",
@@ -247,6 +322,10 @@ func TestSettleOldInstance(t *testing.T) {
 				client.EXPECT().StartContainerByID(boundedLiveContext, tt.others[0].ID()).Return(tt.startErr).Once()
 			}
 
+			if tt.setsPolicy {
+				client.EXPECT().SetRestartPolicy(boundedLiveContext, old.ID(), unlessStopped).Return(tt.policyErr).Once()
+			}
+
 			if tt.removesOrphan {
 				client.EXPECT().RemoveStoppedContainer(boundedLiveContext, tt.others[0]).Return(tt.removeErr).Once()
 			}
@@ -277,8 +356,8 @@ func TestSettleOldInstance(t *testing.T) {
 	}
 }
 
-// Test_startOrphanedReplacement verifies which Watchtower replacement left in
-// the created state it starts. It ignores one that is neither in the scope nor
+// Test_startOrphanedReplacement verifies which Watchtower replacement in the
+// created state it starts. It ignores one that is neither in the scope nor
 // the current container's own. When a start fails, it logs the failure and tries
 // the next one. The client mocks expect the starts each case makes.
 func Test_startOrphanedReplacement(t *testing.T) {

@@ -580,6 +580,41 @@ func TestEphemeralOrchestrator(t *testing.T) {
 	})
 }
 
+// TestIsReplacing verifies that only a running orchestrator named after the
+// source container counts as replacing it.
+func TestIsReplacing(t *testing.T) {
+	t.Parallel()
+
+	const sourceID = "source123"
+
+	tests := []struct {
+		name          string
+		containerName string
+		label         string
+		running       bool
+		want          bool
+	}{
+		{name: "running orchestrator", containerName: "/watchtower-orchestrator-source123", label: "true", running: true, want: true},
+		{name: "orchestrator that is not running", containerName: "/watchtower-orchestrator-source123", label: "true"},
+		{name: "orchestrator of another container", containerName: "/watchtower-orchestrator-source456", label: "true", running: true},
+		{name: "container without the orchestrator label", containerName: "/watchtower-orchestrator-source123", running: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			candidate := modelfixture.Container(
+				containerfixture.WithName(tt.containerName),
+				containerfixture.WithLabels(map[string]string{labels.EphemeralOrchestrator: tt.label}),
+				containerfixture.WithContainerState(dockerContainer.State{Running: tt.running}),
+			)
+
+			assert.Equal(t, tt.want, IsReplacing(candidate, sourceID))
+		})
+	}
+}
+
 // TestCreateOrchestrator_connectsNetworks verifies that the orchestrator joins
 // the source container's networks that the create left out before it starts,
 // with their gateway priorities but without the addresses and aliases the

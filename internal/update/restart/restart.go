@@ -379,8 +379,8 @@ func replaceContainer(
 
 	// Wait for the container to become healthy if it has a health check.
 	// An ephemeral self-update returns no container ID, because the
-	// orchestrator creates the new container after this process stops. A
-	// replacement left stopped runs no health check.
+	// orchestrator creates the new container later. A replacement left
+	// stopped runs no health check.
 	if newContainerID != "" && replacementStarts(c, config) {
 		waitErr := client.WaitForContainerHealthy(
 			ctx,
