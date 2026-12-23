@@ -37,16 +37,19 @@ type OldInstanceClient interface {
 	ListLabeledContainers(ctx context.Context, label string) ([]*container.Container, error)
 	// StartContainerByID starts an existing container.
 	StartContainerByID(ctx context.Context, containerID container.ContainerID) error
+	// RemoveStoppedContainer removes the container unless it runs. A
+	// container already gone counts as removed.
+	RemoveStoppedContainer(ctx context.Context, target *container.Container) error
 }
 
 // SettleOldInstance restores or retires a Watchtower container that has its
 // old name.
 //
 // It first starts a replacement that a self-update created but never started.
-// Without any replacement, the container takes its original name back, so it
-// can keep running. That needs an old name that includes the original one and
-// a restart policy that still starts the container again. Every other
-// container retires with "no" as its restart policy.
+// Without a replacement that has started, the container takes its original name
+// back, so it can keep running. That needs an old name that includes the
+// original one and a restart policy that still starts the container again. Every
+// other container retires with "no" as its restart policy.
 //
 // Each step has its own timeout and keeps ctx's values but not its
 // cancellation.
@@ -62,9 +65,8 @@ type OldInstanceClient interface {
 // Returns:
 //   - bool: True when the container took its original name back and should keep
 //     running. The caller inspects it again to read that name.
-//   - error: The client's error when the listing or the rename failed for a
-//     container that could take its name back. Its restart policy stays the
-//     same.
+//   - error: The client's error when a container that could take its name back
+//     didn't get it. Its restart policy stays the same.
 func SettleOldInstance(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -93,15 +95,21 @@ func SettleOldInstance(
 			Msg("Failed to list containers for orphaned Watchtower recovery")
 	}
 
-	// An instance in another scope can take the free name without replacing the
+	// A replacement that is still in the created state couldn't start. An
+	// instance in another scope can take the free name without replacing the
 	// container.
 	replaced := startOrphanedReplacement(log, recoverCtx, client, watchtowers, oldContainer, scope) ||
 		slices.ContainsFunc(watchtowers, func(c *container.Container) bool {
-			return slices.Contains(c.ChainIDs(), oldContainer.ID()) ||
-				(c.Name() == originalName && c.NormalizedScope() == labels.NormalizeScope(scope))
+			return !c.IsCreated() && (slices.Contains(c.ChainIDs(), oldContainer.ID()) ||
+				(c.Name() == originalName && c.NormalizedScope() == labels.NormalizeScope(scope)))
 		})
 
 	if restorable && !replaced {
+		err = removeUnstartedReplacements(ctx, client, watchtowers, oldContainer, timeout)
+		if err != nil {
+			return false, err
+		}
+
 		renameCtx, renameCancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer renameCancel()
 
@@ -186,6 +194,48 @@ func startOrphanedReplacement(
 	}
 
 	return false
+}
+
+// removeUnstartedReplacements removes an old Watchtower container's own
+// replacements that couldn't start, which frees its original name.
+//
+// It leaves other Watchtower containers in the created state alone, since they
+// may not be replacements. Each removal has its own timeout and keeps ctx's
+// values but not its cancellation.
+//
+// Parameters:
+//   - ctx: The caller's context.
+//   - client: Container client for the removals.
+//   - watchtowers: Every Watchtower container, including the stopped ones.
+//   - oldContainer: The old Watchtower container.
+//   - timeout: The bound of each removal.
+//
+// Returns:
+//   - error: The client's error when a removal fails, as for a replacement that
+//     runs by now.
+func removeUnstartedReplacements(
+	ctx context.Context,
+	client OldInstanceClient,
+	watchtowers []*container.Container,
+	oldContainer *container.Container,
+	timeout time.Duration,
+) error {
+	for _, c := range watchtowers {
+		if !c.IsCreated() || !slices.Contains(c.ChainIDs(), oldContainer.ID()) {
+			continue
+		}
+
+		removeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		err := client.RemoveStoppedContainer(removeCtx, c)
+
+		cancel()
+
+		if err != nil {
+			return err //nolint:wrapcheck // The client's error already names the failed removal.
+		}
+	}
+
+	return nil
 }
 
 // retireOldInstance sets the restart policy of an old Watchtower container to

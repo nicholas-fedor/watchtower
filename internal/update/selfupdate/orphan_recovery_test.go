@@ -58,11 +58,12 @@ func recoveryContainer(id, name string, running bool, scope string) *container.C
 }
 
 // TestSettleOldInstance verifies which old Watchtower containers take their
-// original name back and which retire. A container without a replacement takes
-// it back when its old name includes it and its restart policy starts the
-// container again. A failed listing or rename doesn't change the policy. Each
-// step gets a live context with a deadline even when the caller's context is
-// already canceled. The strict client mock fails the test on any other call.
+// original name back and which retire. A container without a started replacement
+// takes it back when its old name includes it and its restart policy starts the
+// container again. Its own replacement that can't start is removed first. A
+// failed step doesn't change the policy. Each step gets a live context with a
+// deadline even when the caller's context is already canceled. The strict client
+// mock fails the test on any other call.
 func TestSettleOldInstance(t *testing.T) {
 	t.Parallel()
 
@@ -77,6 +78,9 @@ func TestSettleOldInstance(t *testing.T) {
 	oldName := recoveryContainer(oldID, "/watchtower", true, "").OldWatchtowerName()
 	renamedReplacement := recoveryContainer("new-id", "/renamed", true, "")
 	renamedReplacement.SetLabel(labels.ContainerChain, oldID)
+
+	ownOrphan := recoveryContainer("orphan-id", "/watchtower", false, "")
+	ownOrphan.SetLabel(labels.ContainerChain, oldID)
 
 	errDocker := errors.New("daemon unavailable")
 
@@ -93,6 +97,10 @@ func TestSettleOldInstance(t *testing.T) {
 		// returns startErr.
 		startsOrphan bool
 		startErr     error
+		// removesOrphan expects the removal of the first other container, which
+		// returns removeErr.
+		removesOrphan bool
+		removeErr     error
 		// renameErr fails the expected rename to watchtower.
 		renameErr    error
 		wantRestored bool
@@ -123,10 +131,47 @@ func TestSettleOldInstance(t *testing.T) {
 			wantLog:      []recoveryEntry{{Message: logging.OrphanRecovered, Container: "watchtower"}},
 		},
 		{
-			name:         "replacement that cannot start",
+			name:          "replacement that cannot start",
+			oldName:       oldName,
+			policy:        dockerContainer.RestartPolicyAlways,
+			others:        []*container.Container{ownOrphan},
+			startsOrphan:  true,
+			startErr:      errDocker,
+			removesOrphan: true,
+			wantRestored:  true,
+			wantLog: []recoveryEntry{
+				{Message: logging.OrphanStartFailed, Container: "watchtower"},
+				{Message: logging.ReplacedNameRestored, Container: "watchtower"},
+			},
+		},
+		{
+			name:          "replacement that can neither start nor be removed",
+			oldName:       oldName,
+			policy:        dockerContainer.RestartPolicyAlways,
+			others:        []*container.Container{ownOrphan},
+			startsOrphan:  true,
+			startErr:      errDocker,
+			removesOrphan: true,
+			removeErr:     errDocker,
+			wantErr:       errDocker,
+			wantLog:       []recoveryEntry{{Message: logging.OrphanStartFailed, Container: "watchtower"}},
+		},
+		{
+			name:         "another container that cannot start under the original name",
 			oldName:      oldName,
 			policy:       dockerContainer.RestartPolicyAlways,
 			others:       []*container.Container{recoveryContainer("orphan-id", "/watchtower", false, "")},
+			startsOrphan: true,
+			startErr:     errDocker,
+			renameErr:    errDocker,
+			wantErr:      errDocker,
+			wantLog:      []recoveryEntry{{Message: logging.OrphanStartFailed, Container: "watchtower"}},
+		},
+		{
+			name:         "replacement that cannot start with restarts already disabled",
+			oldName:      oldName,
+			policy:       dockerContainer.RestartPolicyDisabled,
+			others:       []*container.Container{ownOrphan},
 			startsOrphan: true,
 			startErr:     errDocker,
 			wantLog:      []recoveryEntry{{Message: logging.OrphanStartFailed, Container: "watchtower"}},
@@ -200,6 +245,10 @@ func TestSettleOldInstance(t *testing.T) {
 
 			if tt.startsOrphan {
 				client.EXPECT().StartContainerByID(boundedLiveContext, tt.others[0].ID()).Return(tt.startErr).Once()
+			}
+
+			if tt.removesOrphan {
+				client.EXPECT().RemoveStoppedContainer(boundedLiveContext, tt.others[0]).Return(tt.removeErr).Once()
 			}
 
 			if tt.wantRestored || tt.renameErr != nil {
