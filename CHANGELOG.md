@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/nicholas-fedor/shoutrrr to v0.28.0 by @renovate[bot] in [#4488](https://github.com/nicholas-fedor/watchtower/pull/4488)
 - Update go-openapi packages to v0.36.0 by @renovate[bot] in [#4484](https://github.com/nicholas-fedor/watchtower/pull/4484)
 - Update nicholas-fedor/go-proxy-pull-action action to v1.1.53 by @renovate[bot] in [#4480](https://github.com/nicholas-fedor/watchtower/pull/4480)
 - Update nicholas-fedor/actionlint-action action to v1.0.20 by @renovate[bot] in [#4478](https://github.com/nicholas-fedor/watchtower/pull/4478)
