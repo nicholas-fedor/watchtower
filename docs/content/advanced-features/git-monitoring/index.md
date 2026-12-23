@@ -598,8 +598,10 @@ Use a [local path context](#local-path-context) when the compose file is the sou
 On a stale session:
 
 1. Watchtower builds a Docker Git URL context: `https://git.example.com/org/app.git#COMMIT`, or `#COMMIT:SUBDIRECTORY` when `com.centurylinklabs.watchtower.git-context` or the [Git Context](../../configuration/git-monitoring/#git-context) configuration option is set. Here *`COMMIT`* is the commit to build and *`SUBDIRECTORY`* is the build context directory.
-2. The Docker daemon (BuildKit) performs a shallow clone of that commit.
+2. The Docker daemon clones the repository and builds that commit with the builder that it recommends, which is [BuildKit](https://docs.docker.com/build/buildkit/) by default on Linux.
    Watchtower does not clone the tree first.
+   BuildKit leaves the `.git` directory out of the build context, while the [classic builder](#private-repositories) includes it.
+   A socket proxy must allow the `/build` and `/session` endpoints.
 3. The Dockerfile is `com.centurylinklabs.watchtower.git-dockerfile`, or the [Git Dockerfile](../../configuration/git-monitoring/#git-dockerfile) configuration option, defaulting to `Dockerfile`.
 4. Watchtower tags the image with the container's image name and with `NAME:git-SHORT_SHA`, where *`SHORT_SHA`* is the commit's first 12 hex characters.
 5. Watchtower recreates the container from the running inspect config. The container keeps its image name.
@@ -621,6 +623,21 @@ An image name can also belong to a container outside Git monitoring. When that c
 **Private Git URL builds require HTTPS**
 The Docker daemon's Git URL context cannot use the Watchtower SSH key.
 Use HTTPS with the [Git Auth Token](../../configuration/git-monitoring/#git-auth-token) configuration option, or the [Git Username](../../configuration/git-monitoring/#git-username) and [Git Password](../../configuration/git-monitoring/#git-password) configuration options.
+
+{{< /callout >}}
+
+Watchtower gives the credentials to BuildKit as a [build secret](https://docs.docker.com/build/building/secrets/#git-authentication-for-remote-contexts), so they are not stored in the image or in Docker's build history.
+The Dockerfile can still read them during the build, so use a token that can only read the repositories you build.
+
+BuildKit sends the credentials with its first request, and the build fails when the host rejects them, even for a public repository.
+It sends them for submodules only on `github.com`, so a repository on any other host fails to build when it has a private submodule.
+
+{{< callout type="warning" >}}
+**The classic builder can store the credentials in the image**
+Docker uses its classic builder when BuildKit is turned off in the daemon and for Windows containers.
+That builder takes the credentials in the Git URL and leaves them in the `.git/config` file of the build context, so `COPY . .` copies them into the image.
+A `.dockerignore` file does not prevent this.
+In the Dockerfile, copy only the paths that the image needs.
 
 {{< /callout >}}
 
@@ -1050,7 +1067,7 @@ Watchtower sends these credentials to the host that a container's `com.centuryli
 An image can carry that label, so configure them only when you trust the Git labels of the containers Watchtower monitors.
 
 A [Git URL context](#git-url-context) build is performed by the Docker daemon, not by Watchtower.
-The daemon is given those credentials inside an `https://` clone URL.
+The daemon is given those credentials for an `https://` clone URL, as described under [Private Repositories](#private-repositories).
 It is not given an SSH key.
 A private repository on this path needs an `https://` URL and either a token or a username and password.
 

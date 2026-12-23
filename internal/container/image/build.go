@@ -3,16 +3,24 @@ package image
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strings"
 
+	"github.com/moby/buildkit/client/llb"
+	"github.com/moby/buildkit/session"
+	"github.com/moby/buildkit/session/secrets/secretsprovider"
+	"github.com/moby/moby/api/types/build"
 	"github.com/rs/zerolog"
+	"golang.org/x/sync/errgroup"
 
 	dockerClient "github.com/moby/moby/client"
 
@@ -35,7 +43,7 @@ type redactedError struct {
 
 // Errors for image builds.
 var (
-	// errImageBuildFailed indicates the daemon reported a build error, or wraps a build error with redacted credentials.
+	// errImageBuildFailed indicates the build request failed or the daemon reported a build error.
 	errImageBuildFailed = errors.New("image build failed")
 	// errGitDockerfileEscape indicates a Dockerfile path left the build context.
 	errGitDockerfileEscape = errors.New("git dockerfile path escapes context")
@@ -47,13 +55,15 @@ var (
 
 // BuildFromGit builds an image from a Git URL context.
 //
-// The Docker daemon clones the repository. Watchtower does not.
+// The Docker daemon clones the repository, so Watchtower does not check it out.
+// The build runs on the builder that the daemon recommends.
 //
 // Parameters:
 //   - log: Logger for the build.
 //   - ctx: Cancellation and timeout.
 //   - api: Docker client that runs the build.
-//   - remote: Docker Git context URL.
+//   - remote: Docker Git context URL, without credentials.
+//   - credentials: User and password for the clone, or nil for an anonymous clone.
 //   - dockerfile: Dockerfile path relative to that context. Empty means Dockerfile.
 //   - tags: Image tags to apply.
 //
@@ -64,7 +74,9 @@ func BuildFromGit(
 	log *zerolog.Logger,
 	ctx context.Context,
 	api dockerClient.APIClient,
-	remote, dockerfile string,
+	remote string,
+	credentials *url.Userinfo,
+	dockerfile string,
 	tags []string,
 ) (container.ImageID, error) {
 	remote = strings.TrimSpace(remote)
@@ -84,20 +96,49 @@ func BuildFromGit(
 		Logger()
 	clog := &clogVal
 
-	result, err := api.ImageBuild(ctx, http.NoBody, dockerClient.ImageBuildOptions{
+	ping, err := api.Ping(ctx, dockerClient.PingOptions{})
+	if err != nil {
+		return "", fmt.Errorf("ask daemon for its builder: %w", err)
+	}
+
+	options := dockerClient.ImageBuildOptions{
 		RemoteContext: remote,
 		Tags:          tags,
 		Remove:        true,
 		Dockerfile:    dockerfile,
-	})
-	if err != nil {
-		return "", fmt.Errorf("image build: %w", redactBuildError(err, remote))
+		Version:       ping.BuilderVersion,
 	}
-	defer result.Body.Close()
 
-	imageID, err := consumeBuildStream(result.Body)
+	var secrets map[string][]byte
+
+	if credentials != nil {
+		parsed, err := url.Parse(remote)
+		if err != nil {
+			return "", fmt.Errorf("parse git remote: %w", err)
+		}
+
+		// BuildKit keeps the context URL in its build history, so it gets the
+		// credentials as a secret. The classic builder takes them only in the URL.
+		if options.Version == build.BuilderBuildKit {
+			secrets = gitAuthSecret(parsed.Host, credentials)
+		} else {
+			parsed.User = credentials
+			options.RemoteContext = parsed.String()
+		}
+	}
+
+	var imageID container.ImageID
+
+	// BuildKit before v0.31 can't pull even a public base image without a
+	// session. See https://github.com/moby/buildkit/pull/6744.
+	if options.Version == build.BuilderBuildKit {
+		imageID, err = runBuildWithSession(ctx, api, options, secrets)
+	} else {
+		imageID, err = runBuild(ctx, api, options)
+	}
+
 	if err != nil {
-		return "", redactBuildError(err, remote)
+		return "", redactBuildError(err, options.RemoteContext)
 	}
 
 	if imageID == "" && len(tags) > 0 {
@@ -140,6 +181,116 @@ func confinedDockerfile(dockerfile string) (string, error) {
 	}
 
 	return cleaned, nil
+}
+
+// gitAuthSecret returns the build secret that BuildKit clones a repository with.
+//
+// The secret applies only to host, so BuildKit does not send it to another Git
+// server that the Dockerfile fetches from.
+//
+// Parameters:
+//   - host: Host of the Git context URL, with its port when the URL has one.
+//   - credentials: User and password for the host.
+//
+// Returns:
+//   - map[string][]byte: Secret by its BuildKit name.
+func gitAuthSecret(host string, credentials *url.Userinfo) map[string][]byte {
+	password, _ := credentials.Password()
+	encoded := base64.StdEncoding.EncodeToString([]byte(credentials.Username() + ":" + password))
+
+	// Git sends the secret as its Authorization header.
+	// See https://docs.docker.com/build/building/secrets/#git-authentication-for-remote-contexts.
+	return map[string][]byte{llb.GitAuthHeaderKey + "." + host: []byte("basic " + encoded)}
+}
+
+// runBuild sends one build request and waits for the build to finish.
+//
+// Parameters:
+//   - ctx: Cancellation and timeout.
+//   - api: Docker client that runs the build.
+//   - options: Build request.
+//
+// Returns:
+//   - container.ImageID: Image ID from the build stream, or empty when it has none.
+//   - error: Non-nil when the request or the build fails.
+func runBuild(
+	ctx context.Context,
+	api dockerClient.APIClient,
+	options dockerClient.ImageBuildOptions,
+) (container.ImageID, error) {
+	result, err := api.ImageBuild(ctx, http.NoBody, options)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errImageBuildFailed, err)
+	}
+	defer result.Body.Close()
+
+	return consumeBuildStream(result.Body)
+}
+
+// runBuildWithSession runs one BuildKit build with a client session.
+//
+// The session is a second connection to the daemon that is open during the
+// build. BuildKit reads the secrets over it. The build stops when the daemon
+// refuses that connection.
+//
+// Parameters:
+//   - ctx: Cancellation and timeout.
+//   - api: Docker client that runs the build.
+//   - options: Build request.
+//   - secrets: Secret values by name, or nil for none.
+//
+// Returns:
+//   - container.ImageID: Image ID from the build stream, or empty when it has none.
+//   - error: Non-nil when the session, the request, or the build fails.
+func runBuildWithSession(
+	ctx context.Context,
+	api dockerClient.APIClient,
+	options dockerClient.ImageBuildOptions,
+	secrets map[string][]byte,
+) (container.ImageID, error) {
+	buildSession, err := session.NewSession(ctx, "")
+	if err != nil {
+		return "", fmt.Errorf("create build session: %w", err)
+	}
+
+	buildSession.Allow(secretsprovider.FromMap(secrets))
+	options.SessionID = buildSession.ID()
+
+	var imageID container.ImageID
+
+	group, groupCtx := errgroup.WithContext(ctx)
+
+	sessionCtx, endSession := context.WithCancel(groupCtx)
+	defer endSession()
+
+	group.Go(func() error {
+		err := buildSession.Run(sessionCtx, func(ctx context.Context, proto string, meta map[string][]string) (net.Conn, error) {
+			return api.DialHijack(ctx, "/session", proto, meta)
+		})
+		// The end of the build cancels a connection that is still being opened.
+		if err != nil && sessionCtx.Err() == nil {
+			return fmt.Errorf("open build session: %w", err)
+		}
+
+		return nil
+	})
+
+	group.Go(func() error {
+		defer endSession()
+
+		var err error
+
+		imageID, err = runBuild(groupCtx, api, options)
+
+		return err
+	})
+
+	err = group.Wait()
+	if err != nil {
+		return "", err //nolint:wrapcheck // Both goroutines wrap their own errors.
+	}
+
+	return imageID, nil
 }
 
 // consumeBuildStream reads a Docker build stream and returns the last image ID.
@@ -231,31 +382,21 @@ func (e *redactedError) Is(target error) bool {
 
 // redactBuildError removes Git credentials from a build error.
 //
-// The Docker daemon receives the credentialed remote and may echo it.
-// The original error is returned unchanged when it contains no userinfo.
-// A redacted error still matches the original cause, and it matches
-// errImageBuildFailed without repeating its text.
+// The Docker daemon may echo the context URL that it was given. The original
+// error is returned unchanged when it contains no userinfo. A redacted error
+// still matches the original cause.
 //
 // Parameters:
 //   - err: Build client or stream error.
-//   - remote: Credentialed Git context URL sent to the daemon.
+//   - remote: Git context URL sent to the daemon.
 //
 // Returns:
 //   - error: err, or an error with userinfo replaced.
 func redactBuildError(err error, remote string) error {
-	if err == nil {
-		return nil
-	}
-
 	msg := redact.Userinfo(err.Error(), remote)
 	if msg == err.Error() {
 		return err
 	}
 
-	redacted := &redactedError{cause: err, msg: msg}
-	if errors.Is(err, errImageBuildFailed) {
-		return redacted
-	}
-
-	return fmt.Errorf("%w: %w", errImageBuildFailed, redacted)
+	return &redactedError{cause: err, msg: msg}
 }

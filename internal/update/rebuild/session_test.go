@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -71,8 +72,8 @@ func gitTestClient(t *testing.T) *git.Client {
 // Parameters:
 //   - client: Mocked container client.
 func expectGitBuild(client *mockRebuild.MockImageBuilder) {
-	client.EXPECT().BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
-		func(ctx context.Context, _, _ string, tags []string) (container.ImageID, error) {
+	client.EXPECT().BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
+		func(ctx context.Context, _ string, _ *url.Userinfo, _ string, tags []string) (container.ImageID, error) {
 			err := ctx.Err()
 			if err != nil {
 				return "", err
@@ -413,7 +414,7 @@ func TestSession_PrepareRebuilds(t *testing.T) {
 				pulled.SetStale(tt.stale)
 
 				docker := mockRebuild.NewMockImageBuilder(t)
-				docker.EXPECT().BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, tt.tags).
+				docker.EXPECT().BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, tt.tags).
 					Return(container.ImageID("sha256:built"), nil).Once()
 
 				failed := map[container.ContainerID]error{}
@@ -740,8 +741,8 @@ func TestSession_PrepareRebuilds_endAfterFailedStep(t *testing.T) {
 				var projectLabels map[string]string
 
 				if tt.build != nil {
-					builder.EXPECT().BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-						RunAndReturn(func(ctx context.Context, _, _ string, _ []string) (container.ImageID, error) {
+					builder.EXPECT().BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+						RunAndReturn(func(ctx context.Context, _ string, _ *url.Userinfo, _ string, _ []string) (container.ImageID, error) {
 							err := tt.build(ctx)
 
 							time.Sleep(20 * time.Second)
@@ -784,8 +785,8 @@ func TestSession_PrepareRebuilds_stoppedBuild(t *testing.T) {
 	errSignal := errors.New("terminated signal received")
 
 	builder := mockRebuild.NewMockImageBuilder(t)
-	builder.EXPECT().BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(ctx context.Context, _, _ string, _ []string) (container.ImageID, error) {
+	builder.EXPECT().BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(ctx context.Context, _ string, _ *url.Userinfo, _ string, _ []string) (container.ImageID, error) {
 			stop(errSignal)
 
 			return "", fmt.Errorf("read build stream: %w", context.Cause(ctx))

@@ -2,19 +2,27 @@ package image
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 
+	"github.com/moby/buildkit/session"
+	"github.com/moby/buildkit/session/secrets"
+	"github.com/moby/moby/api/types/build"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	sessionAuth "github.com/moby/buildkit/session/auth"
+	sessionTest "github.com/moby/buildkit/session/testutil"
 	dockerClient "github.com/moby/moby/client"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
@@ -73,30 +81,6 @@ func Test_consumeBuildStream(t *testing.T) {
 		require.ErrorIs(t, err, errImageBuildFailed)
 	})
 
-	t.Run("redacts a token echoed by the daemon", func(t *testing.T) {
-		t.Parallel()
-
-		remote := "https://git:secret@github.com/org/app.git#abc"
-		streamErr := fmt.Errorf("%w: failed %s", errImageBuildFailed, remote)
-		got := redactBuildError(streamErr, remote)
-		assert.NotContains(t, got.Error(), "secret")
-		assert.Contains(t, got.Error(), "xxxxx:xxxxx")
-
-		clientErr := fmt.Errorf("image build: Get %q: denied", remote)
-		got = redactBuildError(clientErr, remote)
-		assert.NotContains(t, got.Error(), "secret")
-		assert.Contains(t, got.Error(), "xxxxx:xxxxx")
-
-		tokenOnly := redactBuildError(errors.New("clone https://token@github.com/org/app.git failed"), "")
-		assert.NotContains(t, tokenOnly.Error(), "token@")
-		assert.Contains(t, tokenOnly.Error(), "xxxxx:xxxxx@")
-
-		// A password containing @ is redacted whole, not up to its first @.
-		atPassword := redactBuildError(errors.New(`clone "https://user:p@ss@github.com/org/app.git" failed`), "")
-		assert.NotContains(t, atPassword.Error(), "ss@")
-		assert.Contains(t, atPassword.Error(), "https://xxxxx:xxxxx@github.com/org/app.git")
-	})
-
 	t.Run("returns a decode error for invalid JSON", func(t *testing.T) {
 		t.Parallel()
 
@@ -126,63 +110,22 @@ func Test_consumeBuildStream(t *testing.T) {
 }
 
 // TestRedactBuildError verifies that a build error whose text carries
-// credentials keeps matching its cause and its build sentinel once redacted.
-// No error reachable through Unwrap may still carry the credentials.
+// credentials keeps matching its causes once redacted. It must not unwrap to
+// them, since their text contains the credentials.
 func TestRedactBuildError(t *testing.T) {
 	t.Parallel()
 
 	const remote = "https://git:secret@github.com/org/app.git#abc"
 
-	// unwrapChain returns err and every error reachable from it through Unwrap.
-	unwrapChain := func(err error) []error {
-		chain := []error{}
-		queue := []error{err}
-
-		for len(queue) > 0 {
-			current := queue[0]
-			queue = queue[1:]
-
-			chain = append(chain, current)
-
-			switch wrapped := current.(type) {
-			case interface{ Unwrap() []error }:
-				queue = append(queue, wrapped.Unwrap()...)
-			case interface{ Unwrap() error }:
-				next := wrapped.Unwrap()
-				if next != nil {
-					queue = append(queue, next)
-				}
-			}
-		}
-
-		return chain
-	}
-
-	t.Run("keeps the cause of a canceled build", func(t *testing.T) {
+	t.Run("redacts an error with credentials", func(t *testing.T) {
 		t.Parallel()
 
-		got := redactBuildError(fmt.Errorf("Post %q: %w", remote, context.Canceled), remote)
+		got := redactBuildError(fmt.Errorf("%w: Post %q: %w", errImageBuildFailed, remote, context.Canceled), remote)
 
-		require.ErrorIs(t, got, context.Canceled)
-		require.ErrorIs(t, got, errImageBuildFailed)
 		assert.Equal(t, `image build failed: Post "https://xxxxx:xxxxx@github.com/org/app.git#abc": context canceled`, got.Error())
-
-		for _, err := range unwrapChain(got) {
-			assert.NotContains(t, err.Error(), "secret")
-		}
-	})
-
-	t.Run("does not repeat the build failure prefix", func(t *testing.T) {
-		t.Parallel()
-
-		got := redactBuildError(fmt.Errorf("%w: failed %s", errImageBuildFailed, remote), remote)
-
 		require.ErrorIs(t, got, errImageBuildFailed)
-		assert.Equal(t, "image build failed: failed https://xxxxx:xxxxx@github.com/org/app.git#abc", got.Error())
-
-		for _, err := range unwrapChain(got) {
-			assert.NotContains(t, err.Error(), "secret")
-		}
+		require.ErrorIs(t, got, context.Canceled)
+		require.NoError(t, errors.Unwrap(got))
 	})
 
 	t.Run("returns an error without credentials unchanged", func(t *testing.T) {
@@ -194,32 +137,75 @@ func TestRedactBuildError(t *testing.T) {
 	})
 }
 
+// Test_gitAuthSecret verifies the name and the content of the secret that
+// BuildKit clones a private repository with.
+func Test_gitAuthSecret(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		host string
+		// credentials are the user and password for the host.
+		credentials *url.Userinfo
+		// wantName is the name that BuildKit looks up for the host.
+		wantName string
+		// wantDecoded is the Basic value before its encoding.
+		wantDecoded string
+	}{
+		{
+			name:        "host",
+			host:        "github.com",
+			credentials: url.UserPassword("x-access-token", "secret"),
+			wantName:    "GIT_AUTH_HEADER.github.com",
+			wantDecoded: "x-access-token:secret",
+		},
+		{
+			name:        "host with a port",
+			host:        "git.example.com:8443",
+			credentials: url.UserPassword("user", "secret"),
+			wantName:    "GIT_AUTH_HEADER.git.example.com:8443",
+			wantDecoded: "user:secret",
+		},
+		{
+			name:        "characters that a URL escapes",
+			host:        "github.com",
+			credentials: url.UserPassword("us@er", "p/a:ss"),
+			wantName:    "GIT_AUTH_HEADER.github.com",
+			wantDecoded: "us@er:p/a:ss",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			want := "basic " + base64.StdEncoding.EncodeToString([]byte(tt.wantDecoded))
+			assert.Equal(t, map[string][]byte{tt.wantName: []byte(want)}, gitAuthSecret(tt.host, tt.credentials))
+		})
+	}
+}
+
 // TestBuildFromGit verifies that a remote build sends the Git context, tags,
 // and Dockerfile to Docker, takes the image ID from the build stream or else
 // from an inspect of the first tag, and keeps credentials out of its errors.
 func TestBuildFromGit(t *testing.T) {
 	t.Parallel()
 
-	const remote = "https://user:secret@github.com/org/app.git#abc"
+	const (
+		remote = "https://github.com/org/app.git#abc"
+		// urlWithCredentials is the context URL that the classic builder gets.
+		urlWithCredentials = "https://user:secret@github.com/org/app.git#abc"
+	)
 
-	// expectBuild expects one build of remote tagged app:latest and answers it
-	// with the given stream body.
-	expectBuild := func(api *mockContainer.MockAPIClient, body string, err error) {
-		api.EXPECT().ImageBuild(mock.Anything, http.NoBody, dockerClient.ImageBuildOptions{
-			RemoteContext: remote,
-			Tags:          []string{"app:latest"},
-			Remove:        true,
-			Dockerfile:    provenance.DefaultDockerfile,
-		}).Return(dockerClient.ImageBuildResult{Body: io.NopCloser(strings.NewReader(body))}, err).Once()
-	}
+	credentials := url.UserPassword("user", "secret")
 
 	t.Run("returns the image ID from the build stream", func(t *testing.T) {
 		t.Parallel()
 
 		api := mockContainer.NewMockAPIClient(t)
-		expectBuild(api, `{"aux":{"ID":"sha256:built"}}`, nil)
+		expectBuild(api, build.BuilderV1, remote, `{"aux":{"ID":"sha256:built"}}`, nil)
 
-		id, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, "", []string{"app:latest"})
+		id, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, nil, "", []string{"app:latest"})
 		require.NoError(t, err)
 		assert.Equal(t, container.ImageID("sha256:built"), id)
 	})
@@ -228,10 +214,10 @@ func TestBuildFromGit(t *testing.T) {
 		t.Parallel()
 
 		api := mockContainer.NewMockAPIClient(t)
-		expectBuild(api, `{"stream":"Step 1/1"}`, nil)
+		expectBuild(api, build.BuilderV1, remote, `{"stream":"Step 1/1"}`, nil)
 		api.EXPECT().ImageInspect(mock.Anything, "app:latest").Return(inspected("sha256:tagged"), nil).Once()
 
-		id, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, "", []string{"app:latest"})
+		id, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, nil, "", []string{"app:latest"})
 		require.NoError(t, err)
 		assert.Equal(t, container.ImageID("sha256:tagged"), id)
 	})
@@ -240,10 +226,10 @@ func TestBuildFromGit(t *testing.T) {
 		t.Parallel()
 
 		api := mockContainer.NewMockAPIClient(t)
-		expectBuild(api, `{"stream":"Step 1/1"}`, nil)
+		expectBuild(api, build.BuilderV1, remote, `{"stream":"Step 1/1"}`, nil)
 		api.EXPECT().ImageInspect(mock.Anything, "app:latest").Return(inspected(""), nil).Once()
 
-		_, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, "", []string{"app:latest"})
+		_, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, nil, "", []string{"app:latest"})
 		require.ErrorIs(t, err, errBuildImageIDMissing)
 	})
 
@@ -251,9 +237,9 @@ func TestBuildFromGit(t *testing.T) {
 		t.Parallel()
 
 		api := mockContainer.NewMockAPIClient(t)
-		expectBuild(api, "", fmt.Errorf("unable to prepare context: %s", remote))
+		expectBuild(api, build.BuilderV1, urlWithCredentials, "", fmt.Errorf("unable to prepare context: %s", urlWithCredentials))
 
-		_, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, "", []string{"app:latest"})
+		_, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, credentials, "", []string{"app:latest"})
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "secret")
 	})
@@ -264,9 +250,10 @@ func TestBuildFromGit(t *testing.T) {
 		// The client sends the remote as a query parameter, so its error can
 		// echo the request URL with the remote query-escaped.
 		api := mockContainer.NewMockAPIClient(t)
-		expectBuild(api, "", fmt.Errorf(`Post "http://docker/build?remote=%s": EOF`, url.QueryEscape(remote)))
+		expectBuild(api, build.BuilderV1, urlWithCredentials, "",
+			fmt.Errorf(`Post "http://docker/build?remote=%s": EOF`, url.QueryEscape(urlWithCredentials)))
 
-		_, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, "", []string{"app:latest"})
+		_, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, credentials, "", []string{"app:latest"})
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "secret")
 		assert.Contains(t, err.Error(), url.QueryEscape("https://xxxxx:xxxxx@github.com"))
@@ -276,7 +263,259 @@ func TestBuildFromGit(t *testing.T) {
 		t.Parallel()
 
 		// The mock has no expectations, so any Docker call fails the test.
-		_, err := BuildFromGit(newTestLogger(t), t.Context(), mockContainer.NewMockAPIClient(t), "", "", []string{"app:latest"})
+		_, err := BuildFromGit(newTestLogger(t), t.Context(), mockContainer.NewMockAPIClient(t), "", nil, "", []string{"app:latest"})
 		require.ErrorIs(t, err, errGitRemoteEmpty)
 	})
+}
+
+// TestBuildFromGit_builder verifies that a build runs on the builder the daemon
+// recommends. BuildKit always gets a session, which holds the credentials of a
+// private repository as a secret. Any other builder gets them in the URL.
+func TestBuildFromGit_builder(t *testing.T) {
+	t.Parallel()
+
+	const (
+		remote = "https://github.com/org/app.git#abc"
+		stream = `{"aux":{"ID":"sha256:built"}}`
+	)
+
+	credentials := url.UserPassword("user", "secret")
+
+	// A mock without a session expectation fails the test when one is opened.
+	tests := []struct {
+		name string
+		// version is the builder the daemon recommends, or empty when it names none.
+		version     build.BuilderVersion
+		credentials *url.Userinfo
+		// wantContext is the context URL sent to the daemon.
+		wantContext string
+	}{
+		{
+			name:        "classic builder with a public repository",
+			version:     build.BuilderV1,
+			wantContext: remote,
+		},
+		{
+			name:        "classic builder with a private repository",
+			version:     build.BuilderV1,
+			credentials: credentials,
+			wantContext: "https://user:secret@github.com/org/app.git#abc",
+		},
+		{
+			name:        "no recommendation with a private repository",
+			credentials: credentials,
+			wantContext: "https://user:secret@github.com/org/app.git#abc",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			api := mockContainer.NewMockAPIClient(t)
+			expectBuild(api, tt.version, tt.wantContext, stream, nil)
+
+			id, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, tt.credentials, "", []string{"app:latest"})
+			require.NoError(t, err)
+			assert.Equal(t, container.ImageID("sha256:built"), id)
+		})
+	}
+
+	sessionTests := []struct {
+		name        string
+		credentials *url.Userinfo
+		// wantHeader is the Git secret that BuildKit reads, or empty when it finds none.
+		wantHeader string
+	}{
+		{
+			name:        "BuildKit reads the credentials of a private repository as a secret",
+			credentials: credentials,
+			wantHeader:  "basic " + base64.StdEncoding.EncodeToString([]byte("user:secret")),
+		},
+		{
+			name: "BuildKit gets a session without a secret for a public repository",
+		},
+	}
+
+	for _, tt := range sessionTests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			daemon, err := session.NewManager()
+			require.NoError(t, err)
+
+			dial := sessionTest.TestStream(daemon.HandleConn)
+
+			api := mockContainer.NewMockAPIClient(t)
+			expectBuilder(api, build.BuilderBuildKit)
+			api.EXPECT().DialHijack(mock.Anything, "/session", "h2c", mock.Anything).RunAndReturn(
+				func(ctx context.Context, _, proto string, meta map[string][]string) (net.Conn, error) {
+					return dial(ctx, proto, meta)
+				},
+			).Once()
+
+			var (
+				options     dockerClient.ImageBuildOptions
+				header      []byte
+				secretErr   error
+				registryErr error
+			)
+
+			api.EXPECT().ImageBuild(mock.Anything, http.NoBody, mock.Anything).RunAndReturn(
+				func(ctx context.Context, _ io.Reader, got dockerClient.ImageBuildOptions) (dockerClient.ImageBuildResult, error) {
+					options = got
+
+					caller, err := daemon.Get(ctx, got.SessionID, false)
+					if err != nil {
+						return dockerClient.ImageBuildResult{}, err
+					}
+
+					header, secretErr = secrets.GetSecret(ctx, caller, "GIT_AUTH_HEADER.github.com")
+
+					// BuildKit asks for credentials before it pulls a base image.
+					// Without a session, the answer is an error that fails the build.
+					group := session.NewGroup(got.SessionID)
+					_, _, _, registryErr = sessionAuth.CredentialsFunc(ctx, daemon, group)("registry-1.docker.io")
+
+					return dockerClient.ImageBuildResult{Body: io.NopCloser(strings.NewReader(stream))}, nil
+				},
+			).Once()
+
+			// The fake daemon waits for a session that never opens until ctx ends.
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+
+			id, err := BuildFromGit(newTestLogger(t), ctx, api, remote, tt.credentials, "", []string{"app:latest"})
+			require.NoError(t, err)
+			assert.Equal(t, container.ImageID("sha256:built"), id)
+			assert.Equal(t, build.BuilderBuildKit, options.Version)
+			assert.Equal(t, remote, options.RemoteContext)
+			require.NoError(t, registryErr)
+
+			if tt.wantHeader == "" {
+				require.ErrorIs(t, secretErr, secrets.ErrNotFound)
+			} else {
+				require.NoError(t, secretErr)
+			}
+
+			assert.Equal(t, tt.wantHeader, string(header))
+		})
+	}
+
+	t.Run("stops the build when the daemon refuses the session", func(t *testing.T) {
+		t.Parallel()
+
+		errRefused := errors.New("unable to upgrade to h2c, received 403")
+
+		api := mockContainer.NewMockAPIClient(t)
+		expectBuilder(api, build.BuilderBuildKit)
+		api.EXPECT().DialHijack(mock.Anything, "/session", "h2c", mock.Anything).Return(nil, errRefused).Once()
+		// BuildKit waits for the session until the request is canceled.
+		api.EXPECT().ImageBuild(mock.Anything, http.NoBody, mock.Anything).RunAndReturn(
+			func(ctx context.Context, _ io.Reader, _ dockerClient.ImageBuildOptions) (dockerClient.ImageBuildResult, error) {
+				<-ctx.Done()
+
+				return dockerClient.ImageBuildResult{}, ctx.Err()
+			},
+		).Once()
+
+		_, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, credentials, "", []string{"app:latest"})
+		require.ErrorIs(t, err, errRefused)
+		assert.ErrorContains(t, err, "open build session")
+	})
+
+	errBuild := errors.New("no space left on device")
+
+	stalledTests := []struct {
+		name string
+		// buildErr is the error of the build request, or nil for a finished build.
+		buildErr error
+		wantID   container.ImageID
+	}{
+		{
+			name:     "a failed build does not wait for a stalled session",
+			buildErr: errBuild,
+		},
+		{
+			name:   "a finished build does not wait for a stalled session",
+			wantID: "sha256:built",
+		},
+	}
+
+	for _, tt := range stalledTests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dialing := make(chan struct{})
+
+			api := mockContainer.NewMockAPIClient(t)
+			expectBuilder(api, build.BuilderBuildKit)
+			api.EXPECT().DialHijack(mock.Anything, "/session", "h2c", mock.Anything).RunAndReturn(
+				func(ctx context.Context, _, _ string, _ map[string][]string) (net.Conn, error) {
+					close(dialing)
+					<-ctx.Done()
+
+					return nil, ctx.Err()
+				},
+			).Once()
+			api.EXPECT().ImageBuild(mock.Anything, http.NoBody, mock.Anything).RunAndReturn(
+				func(context.Context, io.Reader, dockerClient.ImageBuildOptions) (dockerClient.ImageBuildResult, error) {
+					<-dialing
+
+					return dockerClient.ImageBuildResult{Body: io.NopCloser(strings.NewReader(stream))}, tt.buildErr
+				},
+			).Once()
+
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+
+			id, err := BuildFromGit(newTestLogger(t), ctx, api, remote, credentials, "", []string{"app:latest"})
+			require.ErrorIs(t, err, tt.buildErr)
+			require.NoError(t, ctx.Err())
+			assert.Equal(t, tt.wantID, id)
+		})
+	}
+
+	t.Run("fails when the daemon cannot be asked for its builder", func(t *testing.T) {
+		t.Parallel()
+
+		errPing := errors.New("connection refused")
+
+		api := mockContainer.NewMockAPIClient(t)
+		api.EXPECT().Ping(mock.Anything, dockerClient.PingOptions{}).Return(dockerClient.PingResult{}, errPing).Once()
+
+		_, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, nil, "", []string{"app:latest"})
+		require.ErrorIs(t, err, errPing)
+	})
+}
+
+// expectBuilder expects one ping and answers it with the builder the daemon
+// recommends.
+//
+// Parameters:
+//   - api: Docker API mock.
+//   - version: Recommended builder, or empty for none.
+func expectBuilder(api *mockContainer.MockAPIClient, version build.BuilderVersion) {
+	api.EXPECT().Ping(mock.Anything, dockerClient.PingOptions{}).
+		Return(dockerClient.PingResult{BuilderVersion: version}, nil).Once()
+}
+
+// expectBuild expects one build of app:latest on the builder the daemon
+// recommends, without a session.
+//
+// Parameters:
+//   - api: Docker API mock.
+//   - version: Recommended builder, or empty for none.
+//   - remote: Context URL that the daemon must get.
+//   - body: Build stream to answer with.
+//   - err: Error to answer the request with, or nil.
+func expectBuild(api *mockContainer.MockAPIClient, version build.BuilderVersion, remote, body string, err error) {
+	expectBuilder(api, version)
+	api.EXPECT().ImageBuild(mock.Anything, http.NoBody, dockerClient.ImageBuildOptions{
+		RemoteContext: remote,
+		Tags:          []string{"app:latest"},
+		Remove:        true,
+		Dockerfile:    provenance.DefaultDockerfile,
+		Version:       version,
+	}).Return(dockerClient.ImageBuildResult{Body: io.NopCloser(strings.NewReader(body))}, err).Once()
 }

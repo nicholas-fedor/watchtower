@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"net/url"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -248,8 +249,8 @@ func TestRunUpdatesWithNotifications_EndDuringGitRebuild(t *testing.T) {
 
 						return nil, nil
 					}).Once()
-				client.EXPECT().BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-					RunAndReturn(func(ctx context.Context, _, _ string, _ []string) (container.ImageID, error) {
+				client.EXPECT().BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+					RunAndReturn(func(ctx context.Context, _ string, _ *url.Userinfo, _ string, _ []string) (container.ImageID, error) {
 						endSession()
 
 						return "", ctx.Err()

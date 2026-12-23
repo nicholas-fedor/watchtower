@@ -2,6 +2,8 @@ package git
 
 import (
 	"fmt"
+	"net/url"
+	"strings"
 
 	"github.com/go-git/go-git/v5/plumbing/transport"
 
@@ -31,37 +33,34 @@ func (c *Client) TLSSettings() ([]byte, bool) {
 	return c.opts.CABundle, c.opts.InsecureSkipTLS
 }
 
-// BuildAuth returns HTTPS credentials the Docker builder can embed in remote.
+// BuildAuth returns the HTTPS credentials that the Docker builder clones remote
+// with.
 //
 // Credentials are returned only when remote is an HTTPS URL with a host, and
 // they are for that host. The Git context URL is HTTPS for HTTPS, SSH and git
 // clone URLs, and plaintext HTTP for an http clone URL.
 //
 // Parameters:
-//   - remote: Docker Git context URL that the credentials will be embedded in.
+//   - remote: Docker Git context URL.
 //
 // Returns:
-//   - username: Basic user for the token or configured username.
-//   - token: Token or password. Empty when the builder should clone anonymously.
-func (c *Client) BuildAuth(remote string) (string, string) {
+//   - *url.Userinfo: Basic user with its token or password, or nil when the builder should clone anonymously.
+func (c *Client) BuildAuth(remote string) *url.Userinfo {
 	if c == nil || !httpsRemote(remote) {
-		return tokenUserGit, ""
+		return nil
 	}
 
-	if c.opts.Token != "" {
-		return tokenUsername(remote), c.opts.Token
+	username, password := tokenUsername(remote), strings.TrimSpace(c.opts.Token)
+	if password == "" {
+		// A password can start or end with a space, so it is not trimmed.
+		username, password = cmpOr(c.opts.Username, tokenUserGit), c.opts.Password
 	}
 
-	if c.opts.Password != "" {
-		username := c.opts.Username
-		if username == "" {
-			username = tokenUserGit
-		}
-
-		return username, c.opts.Password
+	if password == "" {
+		return nil
 	}
 
-	return tokenUserGit, ""
+	return url.UserPassword(username, password)
 }
 
 // Auth returns the process-wide go-git auth method for repo, which matches

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -675,7 +676,13 @@ func (client FakeClient) Ping(ctx context.Context) error {
 }
 
 // BuildRemoteImage simulates building an image from a Git URL context.
-func (client FakeClient) BuildRemoteImage(ctx context.Context, _, _ string, tags []string) (container.ImageID, error) {
+func (client FakeClient) BuildRemoteImage(
+	ctx context.Context,
+	_ string,
+	_ *url.Userinfo,
+	_ string,
+	tags []string,
+) (container.ImageID, error) {
 	if err := client.checkContextCancellation(ctx); err != nil {
 		return "", err
 	}

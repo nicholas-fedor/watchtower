@@ -3,6 +3,7 @@ package rebuild
 import (
 	"bytes"
 	"context"
+	"net/url"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -170,7 +171,7 @@ func TestSession_build(t *testing.T) {
 
 		docker := mockRebuild.NewMockImageBuilder(t)
 		docker.EXPECT().
-			BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, []string{"ghcr.io/org/app:git-0123456789ab"}).
+			BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, []string{"ghcr.io/org/app:git-0123456789ab"}).
 			Return(container.ImageID("sha256:built"), nil)
 
 		err := sess.build(
@@ -195,7 +196,7 @@ func TestSession_build(t *testing.T) {
 
 		docker := mockRebuild.NewMockImageBuilder(t)
 		docker.EXPECT().
-			BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything,
+			BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 				[]string{"docker.io/library/myapp:git-0123456789ab", "myapp:latest"}).
 			Return(container.ImageID("sha256:built"), nil)
 
@@ -223,8 +224,8 @@ func TestSession_build(t *testing.T) {
 
 			docker := mockRebuild.NewMockImageBuilder(t)
 			docker.EXPECT().
-				BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-				Run(func(ctx context.Context, _, _ string, _ []string) {
+				BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+				Run(func(ctx context.Context, _ string, _ *url.Userinfo, _ string, _ []string) {
 					deadline, ok := ctx.Deadline()
 					assert.True(t, ok)
 					assert.Equal(t, rebuildTimeout, time.Until(deadline))
@@ -254,8 +255,8 @@ func TestSession_build(t *testing.T) {
 
 			docker := mockRebuild.NewMockImageBuilder(t)
 			docker.EXPECT().
-				BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-				RunAndReturn(func(ctx context.Context, _, _ string, _ []string) (container.ImageID, error) {
+				BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+				RunAndReturn(func(ctx context.Context, _ string, _ *url.Userinfo, _ string, _ []string) (container.ImageID, error) {
 					<-ctx.Done()
 
 					return "sha256:built", nil
@@ -277,28 +278,31 @@ func TestSession_build(t *testing.T) {
 		})
 	})
 
-	// The builder fetches every non-http clone URL over HTTPS, so its context
-	// URL carries the token for the clone host. A plaintext http clone URL
-	// stays http and carries none.
-	t.Run("embeds the token in the https context of each clone url", func(t *testing.T) {
+	// The builder fetches every non-http clone URL over HTTPS, so it gets the
+	// token for the clone host. A plaintext http clone URL stays http, and the
+	// builder clones it anonymously.
+	t.Run("gives the builder the credentials for the https context of each clone url", func(t *testing.T) {
 		t.Parallel()
 
 		const commit = "ffffffffffffffffffffffffffffffffffffffff"
 
 		tests := []struct {
-			name   string
-			repo   string
-			remote string
+			name        string
+			repo        string
+			remote      string
+			credentials *url.Userinfo
 		}{
 			{
-				name:   "git protocol",
-				repo:   "git://github.com/org/app.git",
-				remote: "https://x-access-token:tok@github.com/org/app.git#" + commit,
+				name:        "git protocol",
+				repo:        "git://github.com/org/app.git",
+				remote:      "https://github.com/org/app.git#" + commit,
+				credentials: url.UserPassword("x-access-token", "tok"),
 			},
 			{
-				name:   "self-hosted ssh without an owner",
-				repo:   "git@git.example.com:app.git",
-				remote: "https://git:tok@git.example.com/app.git#" + commit,
+				name:        "self-hosted ssh without an owner",
+				repo:        "git@git.example.com:app.git",
+				remote:      "https://git.example.com/app.git#" + commit,
+				credentials: url.UserPassword("git", "tok"),
 			},
 			{
 				name:   "plaintext http",
@@ -318,7 +322,7 @@ func TestSession_build(t *testing.T) {
 				})
 				docker := mockRebuild.NewMockImageBuilder(t)
 				docker.EXPECT().
-					BuildRemoteImage(mock.Anything, tt.remote, mock.Anything, mock.Anything).
+					BuildRemoteImage(mock.Anything, tt.remote, tt.credentials, mock.Anything, mock.Anything).
 					Return("sha256:built", nil).
 					Once()
 
