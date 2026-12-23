@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/prometheus/common to v0.75.0 by @renovate[bot] in [#4504](https://github.com/nicholas-fedor/watchtower/pull/4504)
+- Update module github.com/sigstore/rekor-tiles/v2 to v2.4.12 by @renovate[bot] in [#4503](https://github.com/nicholas-fedor/watchtower/pull/4503)
 - Update module github.com/pandatix/go-abnf to v0.6.0 by @renovate[bot] in [#4495](https://github.com/nicholas-fedor/watchtower/pull/4495)
 
 ## [1.26.0] - 2026-12-23
