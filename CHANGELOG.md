@@ -36,8 +36,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replace the site footer with a row of project links by @nicholas-fedor in [#4437](https://github.com/nicholas-fedor/watchtower/pull/4437)
 - Migrate the documentation site from MkDocs to Hugo by @nicholas-fedor in [#4427](https://github.com/nicholas-fedor/watchtower/pull/4427)
 
+### Tests
+
+- Wait for an open stream before the shutdown by @nicholas-fedor in [#4479](https://github.com/nicholas-fedor/watchtower/pull/4479)
+
 ### Chores
 
+- Update nicholas-fedor/actionlint-action action to v1.0.20 by @renovate[bot] in [#4478](https://github.com/nicholas-fedor/watchtower/pull/4478)
+- Update module github.com/gofiber/schema to v1.11.4 by @renovate[bot] in [#4477](https://github.com/nicholas-fedor/watchtower/pull/4477)
 - Update module github.com/containerd/containerd/v2 to v2.4.4 by @renovate[bot] in [#4473](https://github.com/nicholas-fedor/watchtower/pull/4473)
 - Update go-openapi packages by @renovate[bot] in [#4472](https://github.com/nicholas-fedor/watchtower/pull/4472)
 - Update module github.com/mattn/go-shellwords to v1.0.18 by @renovate[bot] in [#4468](https://github.com/nicholas-fedor/watchtower/pull/4468)
