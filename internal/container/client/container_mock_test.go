@@ -379,14 +379,17 @@ func mustFileTar(t *testing.T, name string, body []byte) []byte {
 	return mustFileTarWithMode(t, name, body, 0o444)
 }
 
-// expectInfo expects one daemon info request and answers it with info.
+// expectEngine expects one server version request and answers it with the
+// engine's component.
 //
 // Parameters:
 //   - api: Mocked Docker API.
-//   - info: Daemon information to answer with.
-func expectInfo(api *mockContainer.MockAPIClient, info dockerSystem.Info) {
-	api.EXPECT().Info(mock.Anything, dockerClient.InfoOptions{}).
-		Return(dockerClient.SystemInfoResult{Info: info}, nil).Once()
+//   - component: "Engine" for Docker or "Podman Engine" for Podman.
+func expectEngine(api *mockContainer.MockAPIClient, component string) {
+	api.EXPECT().ServerVersion(mock.Anything, dockerClient.ServerVersionOptions{}).
+		Return(dockerClient.ServerVersionResult{
+			Components: []dockerSystem.ComponentVersion{{Name: component}},
+		}, nil).Once()
 }
 
 // newImageAPI returns a mock Docker API whose daemon reports no registry mirrors.

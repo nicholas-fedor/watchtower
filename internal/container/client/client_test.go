@@ -29,7 +29,6 @@ import (
 	dockerEvents "github.com/moby/moby/api/types/events"
 	dockerImage "github.com/moby/moby/api/types/image"
 	dockerMount "github.com/moby/moby/api/types/mount"
-	dockerSystem "github.com/moby/moby/api/types/system"
 	dockerClient "github.com/moby/moby/client"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
@@ -677,19 +676,13 @@ func TestClient(t *testing.T) {
 				t.Parallel()
 
 				api := newDockerAPI(t)
+				expectEngine(api, "Engine")
 				expectImagesInUse(api)
 				expectLabeledStopped(api)
 				expectContainerList(t, api, "running", "restarting")
 				expectContainerFixtures(t, api, fixtureWatchtower, fixtureRunning, fixtureRestarting)
 
-				// A Docker marker resolves the runtime without an API call.
-				fsys := fstest.MapFS{".dockerenv": {}}
-
-				c := &Client{
-					log:               newTestLogger(t),
-					api:               api,
-					IncludeRestarting: true, Fs: fsys,
-				}
+				c := &Client{log: newTestLogger(t), api: api, IncludeRestarting: true}
 
 				containers, err := c.ListContainers(t.Context(), filters.NoFilter)
 				require.NoError(t, err)
@@ -929,40 +922,6 @@ func TestClient(t *testing.T) {
 						WaitForContainerHealthy(t.Context(), mockContainerID, 5*time.Second)
 					require.ErrorContains(t, err, "health check failed")
 				})
-			})
-		})
-	})
-
-	t.Run("isPodmanRuntime", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("CPUCopyMode is auto", func(t *testing.T) {
-			t.Parallel()
-
-			t.Run("should detect Podman via marker file", func(t *testing.T) {
-				t.Parallel()
-
-				memFs := fstest.MapFS{"run/.containerenv": {}}
-
-				testClient := &Client{
-					log:         newTestLogger(t),
-					api:         mockContainer.NewMockAPIClient(t),
-					CPUCopyMode: cpuCopyModeAuto, Fs: memFs,
-				}
-				assert.True(t, testClient.isPodmanRuntime(t.Context()))
-			})
-
-			t.Run("should detect Docker via marker file", func(t *testing.T) {
-				t.Parallel()
-
-				memFs := fstest.MapFS{".dockerenv": {}}
-
-				testClient := &Client{
-					log:         newTestLogger(t),
-					api:         mockContainer.NewMockAPIClient(t),
-					CPUCopyMode: cpuCopyModeAuto, Fs: memFs,
-				}
-				assert.False(t, testClient.isPodmanRuntime(t.Context()))
 			})
 		})
 	})
@@ -1470,71 +1429,6 @@ func TestClient(t *testing.T) {
 	})
 }
 
-// TestClientEnvironment verifies the client behavior that depends on
-// environment variables, which is runtime detection by the container variables.
-//
-// The test sets environment variables, so it does not run in parallel.
-func TestClientEnvironment(t *testing.T) {
-	t.Run("isPodmanRuntime", func(t *testing.T) {
-		t.Run("CPUCopyMode is auto", func(t *testing.T) {
-			// newAutoClient returns a client in auto CPU copy mode with no
-			// runtime marker files.
-			newAutoClient := func(t *testing.T, api dockerClient.APIClient) *Client {
-				t.Helper()
-
-				return &Client{
-					log:         newTestLogger(t),
-					api:         api,
-					CPUCopyMode: cpuCopyModeAuto, Fs: fstest.MapFS{},
-				}
-			}
-
-			t.Run("should detect Podman via CONTAINER environment variable", func(t *testing.T) {
-				t.Setenv("CONTAINER", "podman")
-
-				assert.True(t, newAutoClient(t, mockContainer.NewMockAPIClient(t)).isPodmanRuntime(t.Context()))
-			})
-
-			t.Run("should detect Podman via API Name field", func(t *testing.T) {
-				// Podman sets the lowercase variable, so clear both forms.
-				t.Setenv("container", "")
-				t.Setenv("CONTAINER", "")
-
-				api := newDockerAPI(t)
-				expectInfo(api, dockerSystem.Info{Name: "podman"})
-
-				assert.True(t, newAutoClient(t, api).isPodmanRuntime(t.Context()))
-			})
-
-			t.Run("should detect Podman via API ServerVersion field", func(t *testing.T) {
-				t.Setenv("container", "")
-				t.Setenv("CONTAINER", "")
-
-				api := newDockerAPI(t)
-				expectInfo(api, dockerSystem.Info{ServerVersion: "podman/4.0.0"})
-
-				assert.True(t, newAutoClient(t, api).isPodmanRuntime(t.Context()))
-			})
-
-			t.Run("should fall back to Docker when detection fails", func(t *testing.T) {
-				t.Setenv("container", "")
-				t.Setenv("CONTAINER", "")
-
-				api := newDockerAPI(t)
-				api.EXPECT().Info(mock.Anything, dockerClient.InfoOptions{}).
-					Return(dockerClient.SystemInfoResult{}, daemonError("server error")).Once()
-
-				log, logOutput := logcapture.New(zerolog.DebugLevel)
-				testClient := newAutoClient(t, api)
-				testClient.log = log
-
-				assert.False(t, testClient.isPodmanRuntime(t.Context()))
-				assert.Contains(t, logOutput.String(), "Failed to detect container runtime, falling back to Docker")
-			})
-		})
-	})
-}
-
 // TestNewClient verifies that the client connects with its Docker settings:
 // over TLS with the configured certificates, with a fixed or negotiated API
 // version, and with a fallback to negotiation when the fixed version is
@@ -1788,34 +1682,32 @@ func TestListContainers_RestartingFilterFollowsRuntime(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name   string
-		marker string
+		name      string
+		component string
 		// statuses are the statuses the list request filters by.
 		statuses []string
 	}{
-		{name: "Docker", marker: ".dockerenv", statuses: []string{"running", "restarting"}},
-		{name: "Podman", marker: "run/.containerenv", statuses: []string{"running"}},
+		{name: "Docker", component: "Engine", statuses: []string{"running", "restarting"}},
+		{name: "Podman", component: "Podman Engine", statuses: []string{"running"}},
 	}
 
 	for _, tt := range tests {
-		for _, mode := range []string{cpuCopyModeAuto, "full", "none"} {
+		for _, mode := range []string{"auto", "full", "none"} {
 			t.Run(tt.name+"/"+mode, func(t *testing.T) {
 				t.Parallel()
 
 				api := newDockerAPI(t)
+				expectEngine(api, tt.component)
 				expectImagesInUse(api)
 				expectLabeledStopped(api)
 				api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{Filters: statusFilters(tt.statuses...)}).
 					Return(dockerClient.ContainerListResult{}, nil).Once()
-
-				fsys := fstest.MapFS{tt.marker: {}}
 
 				c := &Client{
 					log:               newTestLogger(t),
 					api:               api,
 					CPUCopyMode:       mode,
 					IncludeRestarting: true,
-					Fs:                fsys,
 				}
 
 				_, err := c.ListContainers(t.Context(), filters.NoFilter)
@@ -1825,47 +1717,36 @@ func TestListContainers_RestartingFilterFollowsRuntime(t *testing.T) {
 	}
 }
 
-// TestIsPodmanRuntime_RetriesFailedDetection verifies that a failed detection is
-// not cached, so a later call detects the runtime, and that a successful
-// detection is cached. It sets environment variables, so it runs sequentially.
-func TestIsPodmanRuntime_RetriesFailedDetection(t *testing.T) {
-	t.Setenv("container", "")
-	t.Setenv("CONTAINER", "")
+// TestIsPodmanRuntime_AsksAgainWithoutAnswer verifies that the client asks the
+// daemon until it answers and then keeps the answer. Until then, the marker
+// files on the client's filesystem decide.
+func TestIsPodmanRuntime_AsksAgainWithoutAnswer(t *testing.T) {
+	t.Parallel()
 
-	// The first info request fails and the second identifies Podman. A
-	// third request would fail the test, so the detection must be cached.
+	// A third request would fail the test.
 	api := newDockerAPI(t)
-	api.EXPECT().Info(mock.Anything, dockerClient.InfoOptions{}).
-		Return(dockerClient.SystemInfoResult{}, daemonError("server error")).Once()
-	expectInfo(api, dockerSystem.Info{Name: "podman"})
+	api.EXPECT().ServerVersion(mock.Anything, dockerClient.ServerVersionOptions{}).
+		Return(dockerClient.ServerVersionResult{}, daemonError("server error")).Once()
+	expectEngine(api, "Engine")
 
-	c := &Client{
-		log:         newTestLogger(t),
-		api:         api,
-		CPUCopyMode: cpuCopyModeAuto, Fs: fstest.MapFS{},
-	}
+	c := &Client{log: newTestLogger(t), api: api, Fs: fstest.MapFS{"run/.containerenv": {}}}
 
-	assert.False(t, c.isPodmanRuntime(t.Context()), "a failed detection falls back to Docker")
-	assert.True(t, c.isPodmanRuntime(t.Context()), "the next call detects Podman")
-	assert.True(t, c.isPodmanRuntime(t.Context()), "the detection is cached")
+	assert.True(t, c.isPodmanRuntime(t.Context()), "the marker file decides without an answer")
+	assert.False(t, c.isPodmanRuntime(t.Context()), "the daemon's answer decides")
+	assert.False(t, c.isPodmanRuntime(t.Context()), "the answer is cached")
 }
 
 // TestIsPodmanRuntime_NoFilesystem verifies that a client built without a
-// filesystem detects the runtime from the host's filesystem instead of
-// panicking. The host's marker files decide the result, so only the absence of
-// a panic is checked. It sets environment variables, so it runs sequentially.
+// filesystem reads the host's marker files instead of panicking. The test
+// ignores the result, which depends on the host.
 func TestIsPodmanRuntime_NoFilesystem(t *testing.T) {
-	t.Setenv("CONTAINER", "")
-	t.Setenv("container", "")
+	t.Parallel()
 
-	// The daemon is asked only when the host has no marker file.
 	api := newDockerAPI(t)
-	api.EXPECT().Info(mock.Anything, dockerClient.InfoOptions{}).
-		Return(dockerClient.SystemInfoResult{Info: dockerSystem.Info{Name: "docker"}}, nil).Maybe()
 	api.EXPECT().ServerVersion(mock.Anything, dockerClient.ServerVersionOptions{}).
-		Return(dockerClient.ServerVersionResult{}, nil).Maybe()
+		Return(dockerClient.ServerVersionResult{}, daemonError("server error")).Once()
 
-	c := &Client{log: newTestLogger(t), api: api, CPUCopyMode: cpuCopyModeAuto}
+	c := &Client{log: newTestLogger(t), api: api}
 
 	assert.NotPanics(t, func() { c.isPodmanRuntime(t.Context()) })
 }
@@ -2126,6 +2007,7 @@ func TestCreateFailureNamedOnce(t *testing.T) {
 	t.Parallel()
 
 	api := newDockerAPI(t)
+	expectEngine(api, "Engine")
 	api.EXPECT().ContainerCreate(mock.Anything, mock.Anything).
 		Return(dockerClient.ContainerCreateResult{}, daemonError("create failed")).Once()
 
@@ -2161,6 +2043,7 @@ func TestCreateContainer_storesImageInfo(t *testing.T) {
 			imageID := "sha256:" + containerfixture.RandomID()
 
 			api := newDockerAPI(t)
+			expectEngine(api, "Engine")
 			api.EXPECT().ContainerCreate(mock.Anything, mock.Anything).
 				Return(dockerClient.ContainerCreateResult{ID: testTargetID}, nil).Once()
 			api.EXPECT().ContainerInspect(mock.Anything, testTargetID, dockerClient.ContainerInspectOptions{}).
@@ -2186,6 +2069,60 @@ func TestCreateContainer_storesImageInfo(t *testing.T) {
 	}
 }
 
+// TestCreateContainer_StopSignalFollowsRuntime verifies that the client creates
+// a container for the runtime of the daemon, in every CPU copy mode, although
+// Watchtower itself runs on the other one. Podman reports the image's SIGQUIT as
+// 3 for the container, while on Docker a 3 is the user's own signal.
+func TestCreateContainer_StopSignalFollowsRuntime(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		component string
+		// marker is the marker file of the runtime Watchtower runs on.
+		marker string
+		want   string
+	}{
+		{name: "Docker", component: "Engine", marker: "run/.containerenv", want: "3"},
+		{name: "Podman", component: "Podman Engine", marker: ".dockerenv", want: ""},
+	}
+
+	for _, tt := range tests {
+		for _, mode := range []string{"auto", "full", "none"} {
+			t.Run(tt.name+"/"+mode, func(t *testing.T) {
+				t.Parallel()
+
+				var created dockerClient.ContainerCreateOptions
+
+				api := newDockerAPI(t)
+				expectEngine(api, tt.component)
+				api.EXPECT().ContainerCreate(mock.Anything, mock.Anything).
+					RunAndReturn(func(_ context.Context, options dockerClient.ContainerCreateOptions) (dockerClient.ContainerCreateResult, error) {
+						created = options
+
+						return dockerClient.ContainerCreateResult{ID: testTargetID}, nil
+					}).Once()
+				api.EXPECT().ContainerInspect(mock.Anything, testTargetID, dockerClient.ContainerInspectOptions{}).
+					Return(dockerClient.ContainerInspectResult{}, daemonError("inspect failed")).Once()
+
+				client := &Client{log: newTestLogger(t), api: api, CPUCopyMode: mode, Fs: fstest.MapFS{tt.marker: {}}}
+				source := modelfixture.Container(
+					containerfixture.WithNetworkMode("bridge"),
+					func(containerInfo *dockerContainer.InspectResponse, imageInfo *dockerImage.InspectResponse) {
+						containerInfo.Config.StopSignal = "3"
+						imageInfo.Config.StopSignal = "SIGQUIT"
+					},
+				)
+
+				_, err := client.CreateContainer(t.Context(), source, source.Name())
+				require.NoError(t, err)
+				require.NotNil(t, created.Config)
+				assert.Equal(t, tt.want, created.Config.StopSignal)
+			})
+		}
+	}
+}
+
 // TestClientIsContainerStale_NamesEngine verifies that a pull the engine
 // fails names the engine the client detects, Docker or Podman, so a
 // notification can say which one failed.
@@ -2194,11 +2131,11 @@ func TestCreateContainer_storesImageInfo(t *testing.T) {
 // in parallel.
 func TestClientIsContainerStale_NamesEngine(t *testing.T) {
 	tests := []struct {
-		engine string
-		marker string
+		engine    string
+		component string
 	}{
-		{engine: "Docker", marker: ".dockerenv"},
-		{engine: "Podman", marker: "run/.containerenv"},
+		{engine: "Docker", component: "Engine"},
+		{engine: "Podman", component: "Podman Engine"},
 	}
 
 	for _, tt := range tests {
@@ -2211,14 +2148,11 @@ func TestClientIsContainerStale_NamesEngine(t *testing.T) {
 			image := registry.Addr() + "/app:latest"
 
 			api := newImageAPI(t)
+			expectEngine(api, tt.component)
 			api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).
 				Return(nil, daemonError("pull refused")).Once()
 
-			client := &Client{
-				log: newTestLogger(t),
-				api: api,
-				Fs:  fstest.MapFS{tt.marker: {}},
-			}
+			client := &Client{log: newTestLogger(t), api: api}
 
 			c := modelfixture.Container(
 				containerfixture.WithImageName(image),
@@ -3908,6 +3842,7 @@ func TestClient_reportsInspectedContainers(t *testing.T) {
 
 				const imageID = "sha256:created"
 
+				expectEngine(api, "Engine")
 				api.EXPECT().ContainerCreate(mock.Anything, mock.Anything).
 					Return(dockerClient.ContainerCreateResult{ID: testTargetID}, nil).Once()
 				api.EXPECT().ContainerInspect(mock.Anything, testTargetID, dockerClient.ContainerInspectOptions{}).

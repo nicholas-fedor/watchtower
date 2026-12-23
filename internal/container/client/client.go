@@ -37,12 +37,7 @@ import (
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 )
 
-// Constants for CPUCopyMode values.
 const (
-	// cpuCopyModeAuto indicates automatic detection of container runtime for
-	// CPU copying behavior.
-	cpuCopyModeAuto = "auto"
-
 	// daemonStartupTimeout bounds the wait for a Docker daemon that is not
 	// serving its API yet. dockerd starts every container that has a restart
 	// policy before it serves its API. Watchtower is one of them, and the
@@ -129,9 +124,9 @@ type Client struct {
 
 	// runtimeMu protects the cached runtime detection result.
 	runtimeMu sync.Mutex
-	// runtimeDetected is true once the container runtime was detected successfully.
+	// runtimeDetected is true once the daemon has reported its container runtime.
 	runtimeDetected bool
-	// podmanRuntime caches the result of Podman runtime detection.
+	// podmanRuntime is the result of the last Podman runtime detection.
 	podmanRuntime bool
 }
 
@@ -1119,8 +1114,6 @@ func (c *Client) CreateContainer(
 		Str("image", target.ImageName()).
 		Logger()
 	clog := &clogVal
-	// Only the auto CPU copy mode depends on the runtime.
-	isPodmanRuntime := c.CPUCopyMode == cpuCopyModeAuto && c.isPodmanRuntime(ctx)
 
 	clientVersion := c.GetVersion()
 
@@ -1139,7 +1132,7 @@ func (c *Client) CreateContainer(
 		name,
 		c.DisableMemorySwappiness,
 		c.CPUCopyMode,
-		isPodmanRuntime,
+		c.isPodmanRuntime(ctx),
 	)
 	if err != nil {
 		return "", err //nolint:wrapcheck // The recreation's error already names the step that failed.
@@ -1781,11 +1774,10 @@ func (c *Client) removeWith(
 
 // isPodmanRuntime reports whether the container runtime is Podman.
 //
-// Callers ask only when the answer changes what the client does or reports. A
-// successful detection is cached to avoid repeated API calls and filesystem
-// checks. The runtime is assumed to not change during the lifetime of the
-// client. A failed or canceled detection is not cached, so the next call tries
-// again.
+// Callers ask when the answer changes what the client does or reports. The
+// client keeps the daemon's answer, since the runtime stays the same for the
+// client's lifetime. Without an answer after 10 seconds, the call returns a
+// guess, and the next call sends the request again.
 //
 // Parameters:
 //   - ctx: Context for the detection's API call.
@@ -1806,19 +1798,9 @@ func (c *Client) isPodmanRuntime(ctx context.Context) bool {
 		fsys = os.DirFS("/")
 	}
 
-	podmanRuntime, err := containerRuntime.IsPodman(c.logger(), ctx, c.api, fsys)
-	if err != nil {
-		c.logger().Debug().
-			Err(err).
-			Msg("Failed to detect container runtime, falling back to Docker")
+	c.podmanRuntime, c.runtimeDetected = containerRuntime.IsPodman(c.logger(), ctx, c.api, fsys)
 
-		return false
-	}
-
-	c.podmanRuntime = podmanRuntime
-	c.runtimeDetected = true
-
-	return podmanRuntime
+	return c.podmanRuntime
 }
 
 // isDaemonConnectionError checks if an error is a transient Docker daemon connection error.

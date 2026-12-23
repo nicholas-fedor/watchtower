@@ -54,9 +54,6 @@ type imageLookup struct {
 }
 
 const (
-	// defaultStopSignal is the default signal for stopping containers ("SIGTERM").
-	defaultStopSignal = "SIGTERM"
-
 	// autoRemoveTimeout is how long the client waits for Docker to remove a
 	// container, after the stop of an AutoRemove container or after its own
 	// removal call failed.
@@ -895,12 +892,7 @@ func stopSourceContainer(log *zerolog.Logger,
 	// A timeout of 0 is valid in Docker (means no grace period - immediate SIGKILL after stop signal).
 	effectiveTimeout := sourceContainer.StopTimeout(timeout)
 
-	// Retrieve the container's configured stop signal, falling back to SIGTERM if not specified.
 	signal := sourceContainer.StopSignal()
-	if signal == "" {
-		// Use default SIGTERM signal if no custom signal is provided.
-		signal = defaultStopSignal
-	}
 
 	// Log the stop attempt with the signal and configured timeout for clarity.
 	message := logging.StoppingContainer

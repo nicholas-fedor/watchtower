@@ -209,6 +209,7 @@ func TestClientCopyFileStore(t *testing.T) {
 		api := newDockerAPI(t)
 		expectConfigCopy(t, api)
 		expectDaemonInfo(api)
+		expectEngine(api, "Engine")
 		api.EXPECT().ContainerCreate(mock.Anything, mock.Anything).
 			Return(dockerClient.ContainerCreateResult{ID: testTargetID}, nil).Once()
 		api.EXPECT().CopyToContainer(mock.Anything, testTargetID, mock.Anything).

@@ -64,6 +64,10 @@ type hookTimeoutMessages struct {
 // timeout label is unset or invalid.
 const defaultHookTimeout = 1
 
+// defaultStopSignal is the signal that stops a container when neither the user
+// nor its image sets one.
+const defaultStopSignal = "SIGTERM"
+
 // How a container declared an anonymous volume that a recreation kept.
 const (
 	// KeptAsBind is a bind of the destination alone.
@@ -941,7 +945,7 @@ func (c *Container) StopSignal() string {
 	// Default to SIGTERM
 	clog.Debug().Msg("Stop signal not set, using default SIGTERM")
 
-	return "SIGTERM"
+	return defaultStopSignal
 }
 
 // StopTimeout returns how long a stop waits for the container to exit before

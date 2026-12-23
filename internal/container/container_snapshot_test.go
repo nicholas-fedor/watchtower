@@ -112,7 +112,7 @@ func TestContainer_GetCreateConfigLeavesInspectDataUnchanged(t *testing.T) {
 		},
 	)
 
-	config := c.GetCreateConfig()
+	config := c.GetCreateConfig(false)
 	require.NotNil(t, config)
 	assert.Nil(t, config.Healthcheck.Test, "the create config drops the image's health check")
 	assert.NotContains(t, config.ExposedPorts, dockerNetwork.MustParsePort("80/tcp"))
@@ -148,7 +148,7 @@ func TestContainer_ConcurrentAccess(t *testing.T) {
 		func(int) { _ = c.VerifyConfiguration() },
 		func(int) { _ = ResolveContainerIdentifier(c) },
 		func(int) { _ = c.ContainerInfo().Config.Labels[labels.ContainerChain] },
-		func(int) { _ = c.GetCreateConfig() },
+		func(int) { _ = c.GetCreateConfig(false) },
 		func(int) { _ = c.GetCreateHostConfig() },
 		func(int) { _, _ = c.GetContainerChain() },
 	} {

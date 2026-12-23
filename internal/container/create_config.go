@@ -1,15 +1,61 @@
 package container
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
 
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerNetwork "github.com/moby/moby/api/types/network"
 
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 )
+
+// podmanSignals maps signal names to the numbers that Podman reports. They are
+// Linux's numbers, whichever platform Watchtower runs on.
+//
+//nolint:mnd // The key says what each number is.
+var podmanSignals = map[string]int{
+	"HUP":    1,
+	"INT":    2,
+	"QUIT":   3,
+	"ILL":    4,
+	"TRAP":   5,
+	"ABRT":   6,
+	"IOT":    6,
+	"BUS":    7,
+	"FPE":    8,
+	"KILL":   9,
+	"USR1":   10,
+	"SEGV":   11,
+	"USR2":   12,
+	"PIPE":   13,
+	"ALRM":   14,
+	"TERM":   15,
+	"STKFLT": 16,
+	"CHLD":   17,
+	"CLD":    17,
+	"CONT":   18,
+	"STOP":   19,
+	"TSTP":   20,
+	"TTIN":   21,
+	"TTOU":   22,
+	"URG":    23,
+	"XCPU":   24,
+	"XFSZ":   25,
+	"VTALRM": 26,
+	"PROF":   27,
+	"WINCH":  28,
+	"IO":     29,
+	"POLL":   29,
+	"PWR":    30,
+	"SYS":    31,
+	"RTMIN":  34,
+	"RTMAX":  64,
+}
 
 // Errors for building a container's create configuration.
 var (
@@ -26,9 +72,12 @@ var (
 // It isolates runtime overrides from image defaults and sets the image name.
 // The labels map belongs to the caller, which may change it.
 //
+// Parameters:
+//   - isPodman: Whether the runtime is Podman.
+//
 // Returns:
 //   - *dockerContainer.Config: Configuration for container creation.
-func (c *Container) GetCreateConfig() *dockerContainer.Config {
+func (c *Container) GetCreateConfig(isPodman bool) *dockerContainer.Config {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
@@ -89,34 +138,15 @@ func (c *Container) GetCreateConfig() *dockerContainer.Config {
 			config.Cmd = nil
 		}
 	}
-	// Clear HEALTHCHECK if it matches the image default. Work on a copy, as
-	// the health check is shared with the container's inspect data.
-	if config.Healthcheck != nil && imageConfig.Healthcheck != nil {
-		healthcheck := *config.Healthcheck
-		config.Healthcheck = &healthcheck
 
-		if slices.Equal(config.Healthcheck.Test, imageConfig.Healthcheck.Test) {
-			config.Healthcheck.Test = nil
-		}
-
-		if config.Healthcheck.Retries == imageConfig.Healthcheck.Retries {
-			config.Healthcheck.Retries = 0
-		}
-
-		if config.Healthcheck.Interval == imageConfig.Healthcheck.Interval {
-			config.Healthcheck.Interval = 0
-		}
-
-		if config.Healthcheck.Timeout == imageConfig.Healthcheck.Timeout {
-			config.Healthcheck.Timeout = 0
-		}
-
-		if config.Healthcheck.StartPeriod == imageConfig.Healthcheck.StartPeriod {
-			config.Healthcheck.StartPeriod = 0
-		}
+	// On Windows, Docker sets this again when the new image has it.
+	if config.ArgsEscaped == imageConfig.ArgsEscaped { //nolint:staticcheck // Docker still copies the deprecated field.
+		config.ArgsEscaped = false
 	}
 
 	// Subtract image defaults from config.
+	config.Healthcheck = healthcheckSubtract(config.Healthcheck, imageConfig.Healthcheck)
+	config.StopSignal = stopSignalSubtract(config.StopSignal, imageConfig.StopSignal, isPodman)
 	config.Env = sliceSubtract(config.Env, imageConfig.Env)
 
 	// Preserve the watchtower label if present, as it may be subtracted as an image default.
@@ -384,6 +414,105 @@ func (c *Container) RestartPolicy() dockerContainer.RestartPolicy {
 	}
 
 	return c.containerInfo.HostConfig.RestartPolicy
+}
+
+// healthcheckSubtract returns a container's health check without the settings
+// that match its image's.
+//
+// Parameters:
+//   - healthcheck: The container's health check, or nil.
+//   - imageHealthcheck: The image's health check, or nil.
+//
+// Returns:
+//   - *dockerContainer.HealthConfig: A copy with the remaining settings, or
+//     healthcheck itself when either is nil.
+func healthcheckSubtract(healthcheck, imageHealthcheck *dockerContainer.HealthConfig) *dockerContainer.HealthConfig {
+	if healthcheck == nil || imageHealthcheck == nil {
+		return healthcheck
+	}
+
+	result := *healthcheck
+
+	if slices.Equal(result.Test, imageHealthcheck.Test) {
+		result.Test = nil
+	}
+
+	if result.Interval == imageHealthcheck.Interval {
+		result.Interval = 0
+	}
+
+	if result.Timeout == imageHealthcheck.Timeout {
+		result.Timeout = 0
+	}
+
+	if result.StartPeriod == imageHealthcheck.StartPeriod {
+		result.StartPeriod = 0
+	}
+
+	if result.StartInterval == imageHealthcheck.StartInterval {
+		result.StartInterval = 0
+	}
+
+	if result.Retries == imageHealthcheck.Retries {
+		result.Retries = 0
+	}
+
+	return &result
+}
+
+// stopSignalSubtract returns a container's stop signal, or an empty string when
+// the container has its image's signal.
+//
+// Parameters:
+//   - stopSignal: The container's stop signal.
+//   - imageSignal: The image's stop signal, empty when the image sets none.
+//   - isPodman: Whether the runtime is Podman.
+//
+// Returns:
+//   - string: The container's own stop signal, or an empty string.
+func stopSignalSubtract(stopSignal, imageSignal string, isPodman bool) string {
+	if stopSignal == imageSignal {
+		return ""
+	}
+
+	// Docker reports the exact text that the user or the image set, so any
+	// other text is the user's own signal.
+	if !isPodman {
+		return stopSignal
+	}
+
+	// Podman reports a container's signal as a number and an image's signal as
+	// the image states it. When the image sets none, it reports the number of
+	// SIGTERM both for a user's own SIGTERM and for no signal at all.
+	imageNumber, ok := podmanSignalNumber(cmp.Or(imageSignal, defaultStopSignal))
+	if ok && stopSignal == strconv.Itoa(imageNumber) {
+		return ""
+	}
+
+	return stopSignal
+}
+
+// podmanSignalNumber returns the number that Podman reports for a signal name,
+// such as SIGQUIT, quit or SIGRTMIN+3.
+//
+// Parameters:
+//   - name: The signal's name, in any case and with or without the SIG prefix.
+//
+// Returns:
+//   - int: The signal's number.
+//   - bool: Whether the name is known.
+func podmanSignalNumber(name string) (int, bool) {
+	name, offset := strings.TrimPrefix(strings.ToUpper(name), "SIG"), "0"
+
+	// Only the names of realtime signals have an offset.
+	if i := strings.IndexAny(name, "+-"); i >= 0 {
+		name, offset = name[:i], name[i:]
+	}
+
+	number, ok := podmanSignals[name]
+	distance, err := strconv.Atoi(offset)
+
+	return number + distance, ok && err == nil
 }
 
 // sliceSubtract returns elements in the first slice that are not in the second slice.

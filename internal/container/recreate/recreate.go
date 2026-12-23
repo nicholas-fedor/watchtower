@@ -57,7 +57,7 @@ var (
 //   - name: Name of the new container.
 //   - disableMemorySwappiness: If true, disables memory swappiness for Podman compatibility.
 //   - cpuCopyMode: CPU copy mode for container recreation, used for compatibility with Podman.
-//   - isPodman: If true, indicates Podman is being used for CPU compatibility.
+//   - isPodman: Whether the runtime is Podman.
 //
 // Returns:
 //   - container.ContainerID: ID of the new container.
@@ -80,7 +80,7 @@ func CreateTarget(log *zerolog.Logger,
 	clog := &clogVal
 
 	// Extract configuration from the source container.
-	config := sourceContainer.GetCreateConfig()
+	config := sourceContainer.GetCreateConfig(isPodman)
 	hostConfig := sourceContainer.GetCreateHostConfig()
 
 	// A container recreated because of another container is not updated, so
