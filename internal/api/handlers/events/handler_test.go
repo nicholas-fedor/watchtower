@@ -472,10 +472,17 @@ func TestHandler_Handle_EndsStreamsOnShutdown(t *testing.T) {
 
 			defer resp.Body.Close()
 
-			// The retry field is the first thing the stream writes.
-			line, err := bufio.NewReader(resp.Body).ReadString('\n')
-			require.NoError(t, err)
-			assert.Equal(t, "retry: 5000\n", line)
+			// The stream sends the retry field before the handler watches for a
+			// shutdown. The handler sends an event after it starts to watch, so a
+			// received event shows that the shutdown can start.
+			b.Publish(observabilityEvents.Event{Type: "scan_started"})
+
+			body := bufio.NewReader(resp.Body)
+			for _, want := range []string{"retry: 5000\n", "\n", "event: scan_started\n"} {
+				line, err := body.ReadString('\n')
+				require.NoError(t, err)
+				require.Equal(t, want, line)
+			}
 
 			if tt.disconnect {
 				require.NoError(t, resp.Body.Close())
