@@ -5,7 +5,7 @@ If Watchtower is monitoring the same Docker daemon under which the Watchtower co
 
 If a new version of the `nickfedor/watchtower` image is pushed to the Docker Hub, your Watchtower will pull down the new image and restart itself automatically.
 
-If Docker or the host stops during a default self-update, Watchtower retries the update once its container restarts, which requires the `always` or `unless-stopped` restart policy.
+If Docker or the host stops during a self-update, Watchtower finishes or retries the update once its container restarts, which requires the `always` or `unless-stopped` restart policy.
 
 ## Port Configuration Limitation
 
