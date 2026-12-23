@@ -601,7 +601,7 @@ On a stale session:
 2. The Docker daemon clones the repository and builds that commit with the builder that it recommends, which is [BuildKit](https://docs.docker.com/build/buildkit/) by default on Linux.
    Watchtower does not clone the tree first.
    BuildKit leaves the `.git` directory out of the build context, while the [classic builder](#private-repositories) includes it.
-   A socket proxy must allow the `/build` and `/session` endpoints.
+   A socket proxy must allow the `/_ping`, `/build`, and `/session` endpoints.
 3. The Dockerfile is `com.centurylinklabs.watchtower.git-dockerfile`, or the [Git Dockerfile](../../configuration/git-monitoring/#git-dockerfile) configuration option, defaulting to `Dockerfile`.
 4. Watchtower tags the image with the container's image name and with `NAME:git-SHORT_SHA`, where *`SHORT_SHA`* is the commit's first 12 hex characters.
 5. Watchtower recreates the container from the running inspect config. The container keeps its image name.
@@ -630,7 +630,9 @@ Watchtower gives the credentials to BuildKit as a [build secret](https://docs.do
 The Dockerfile can still read them during the build, so use a token that can only read the repositories you build.
 
 BuildKit sends the credentials with its first request, and the build fails when the host rejects them, even for a public repository.
-It sends them for submodules only on `github.com`, so a repository on any other host fails to build when it has a private submodule.
+On `github.com`, it also sends them for private submodules and for Git URLs on `github.com` in the Dockerfile.
+Write those URLs with `https://`, because BuildKit sends the credentials unencrypted to a plain `http://` URL.
+On any other host, it doesn't send them for submodules, and the build fails when the repository has a private one.
 
 {{< callout type="warning" >}}
 **The classic builder can store the credentials in the image**

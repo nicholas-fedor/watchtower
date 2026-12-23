@@ -8,8 +8,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"testing/iotest"
 	"testing/synctest"
@@ -30,6 +32,9 @@ import (
 	mockContainer "github.com/nicholas-fedor/watchtower/internal/container/mocks"
 	"github.com/nicholas-fedor/watchtower/internal/container/provenance"
 )
+
+// sessionURL is the URL of the build session on a local Docker socket.
+const sessionURL = "//api.moby.localhost/session"
 
 func Test_confinedDockerfile(t *testing.T) {
 	t.Parallel()
@@ -323,32 +328,66 @@ func TestBuildFromGit_builder(t *testing.T) {
 		})
 	}
 
+	header := "basic " + base64.StdEncoding.EncodeToString([]byte("user:secret"))
+
 	sessionTests := []struct {
-		name string
-		// host is the Docker host that the client is configured with.
-		host        string
+		name        string
+		remote      string
 		credentials *url.Userinfo
-		// wantPath is the path that the session connects to.
-		wantPath string
-		// wantHeader is the Git secret that BuildKit reads, or empty when it finds none.
+		// pingErr is the error of the ping, or nil when the daemon recommends BuildKit.
+		pingErr error
+		// wantContext is the context URL sent to the daemon.
+		wantContext string
+		// secret is the name of the secret that the build reads.
+		secret string
+		// wantHeader is the value of that secret, or empty when there is none.
 		wantHeader string
 	}{
 		{
 			name:        "BuildKit reads the credentials of a private repository as a secret",
-			host:        "unix:///var/run/docker.sock",
+			remote:      remote,
 			credentials: credentials,
-			wantPath:    "/session",
-			wantHeader:  "basic " + base64.StdEncoding.EncodeToString([]byte("user:secret")),
+			wantContext: remote,
+			secret:      "GIT_AUTH_HEADER.github.com",
+			wantHeader:  header,
 		},
 		{
-			name:     "BuildKit gets a session without a secret for a public repository",
-			host:     "unix:///var/run/docker.sock",
-			wantPath: "/session",
+			name:        "BuildKit gets a session without a secret for a public repository",
+			remote:      remote,
+			wantContext: remote,
+			secret:      "GIT_AUTH_HEADER.github.com",
 		},
 		{
-			name:     "the session connects under the path of the Docker host",
-			host:     "tcp://proxy:2375/docker",
-			wantPath: "/docker/session",
+			name:        "the secret of a host other than github.com names the HTTPS port",
+			remote:      "https://git.example.com/org/app.git#abc:apps/api",
+			credentials: credentials,
+			wantContext: "https://git.example.com:443/org/app.git#abc:apps/api",
+			secret:      "GIT_AUTH_HEADER.git.example.com:443",
+			wantHeader:  header,
+		},
+		{
+			name:        "a plain http URL on the same host finds no secret",
+			remote:      "https://git.example.com/org/app.git#abc",
+			credentials: credentials,
+			wantContext: "https://git.example.com:443/org/app.git#abc",
+			secret:      "GIT_AUTH_HEADER.git.example.com",
+		},
+		{
+			name:        "a port in the URL is kept",
+			remote:      "https://git.example.com:8443/org/app.git#abc",
+			credentials: credentials,
+			wantContext: "https://git.example.com:8443/org/app.git#abc",
+			secret:      "GIT_AUTH_HEADER.git.example.com:8443",
+			wantHeader:  header,
+		},
+		{
+			name:        "BuildKit builds when the ping is refused",
+			remote:      remote,
+			credentials: credentials,
+			pingErr:     errors.New("403 Forbidden"),
+			wantContext: remote,
+			secret:      "GIT_AUTH_HEADER.github.com",
+			wantHeader:  header,
 		},
 	}
 
@@ -362,22 +401,24 @@ func TestBuildFromGit_builder(t *testing.T) {
 			dial := sessionTest.TestStream(daemon.HandleConn)
 
 			api := mockContainer.NewMockAPIClient(t)
-			expectBuilder(api, build.BuilderBuildKit)
-			api.EXPECT().DaemonHost().Return(tt.host).Once()
+			api.EXPECT().Ping(mock.Anything, dockerClient.PingOptions{}).
+				RunAndReturn(func(context.Context, dockerClient.PingOptions) (dockerClient.PingResult, error) {
+					if tt.pingErr != nil {
+						return dockerClient.PingResult{}, tt.pingErr
+					}
 
-			var sessionPath string
-
-			api.EXPECT().DialHijack(mock.Anything, mock.Anything, "h2c", mock.Anything).RunAndReturn(
-				func(ctx context.Context, path, proto string, meta map[string][]string) (net.Conn, error) {
-					sessionPath = path
-
+					return dockerClient.PingResult{BuilderVersion: build.BuilderBuildKit}, nil
+				}).Once()
+			api.EXPECT().DaemonHost().Return("unix:///var/run/docker.sock").Once()
+			api.EXPECT().DialHijack(mock.Anything, sessionURL, "h2c", mock.Anything).RunAndReturn(
+				func(ctx context.Context, _, proto string, meta map[string][]string) (net.Conn, error) {
 					return dial(ctx, proto, meta)
 				},
 			).Once()
 
 			var (
 				options     dockerClient.ImageBuildOptions
-				header      []byte
+				gotHeader   []byte
 				secretErr   error
 				registryErr error
 			)
@@ -391,7 +432,7 @@ func TestBuildFromGit_builder(t *testing.T) {
 						return dockerClient.ImageBuildResult{}, err
 					}
 
-					header, secretErr = secrets.GetSecret(ctx, caller, "GIT_AUTH_HEADER.github.com")
+					gotHeader, secretErr = secrets.GetSecret(ctx, caller, tt.secret)
 
 					// BuildKit asks for credentials before it pulls a base image.
 					// Without a session, the answer is an error that fails the build.
@@ -406,12 +447,11 @@ func TestBuildFromGit_builder(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 
-			id, err := BuildFromGit(newTestLogger(t), ctx, api, remote, tt.credentials, "", []string{"app:latest"})
+			id, err := BuildFromGit(newTestLogger(t), ctx, api, tt.remote, tt.credentials, "", []string{"app:latest"})
 			require.NoError(t, err)
 			assert.Equal(t, container.ImageID("sha256:built"), id)
 			assert.Equal(t, build.BuilderBuildKit, options.Version)
-			assert.Equal(t, remote, options.RemoteContext)
-			assert.Equal(t, tt.wantPath, sessionPath)
+			assert.Equal(t, tt.wantContext, options.RemoteContext)
 			require.NoError(t, registryErr)
 
 			if tt.wantHeader == "" {
@@ -420,7 +460,7 @@ func TestBuildFromGit_builder(t *testing.T) {
 				require.NoError(t, secretErr)
 			}
 
-			assert.Equal(t, tt.wantHeader, string(header))
+			assert.Equal(t, tt.wantHeader, string(gotHeader))
 		})
 	}
 
@@ -488,7 +528,7 @@ func TestBuildFromGit_builder(t *testing.T) {
 			api := mockContainer.NewMockAPIClient(t)
 			expectBuilder(api, build.BuilderBuildKit)
 			api.EXPECT().DaemonHost().Return("unix:///var/run/docker.sock").Once()
-			api.EXPECT().DialHijack(mock.Anything, "/session", "h2c", mock.Anything).RunAndReturn(
+			api.EXPECT().DialHijack(mock.Anything, sessionURL, "h2c", mock.Anything).RunAndReturn(
 				func(ctx context.Context, _, _ string, _ map[string][]string) (net.Conn, error) {
 					close(dialing)
 					<-ctx.Done()
@@ -513,18 +553,68 @@ func TestBuildFromGit_builder(t *testing.T) {
 			assert.Equal(t, tt.wantID, id)
 		})
 	}
+}
 
-	t.Run("fails when the daemon cannot be asked for its builder", func(t *testing.T) {
-		t.Parallel()
+// TestBuildFromGit_proxy verifies that the ping, the build and the session all
+// use the HTTP host and the path of the configured Docker host. A proxy in front
+// of the daemon can route by either one.
+func TestBuildFromGit_proxy(t *testing.T) {
+	t.Parallel()
 
-		errPing := errors.New("connection refused")
+	var (
+		mu    sync.Mutex
+		hosts = map[string]string{}
+	)
 
-		api := mockContainer.NewMockAPIClient(t)
-		api.EXPECT().Ping(mock.Anything, dockerClient.PingOptions{}).Return(dockerClient.PingResult{}, errPing).Once()
+	sessionAsked := make(chan struct{})
 
-		_, err := BuildFromGit(newTestLogger(t), t.Context(), api, remote, nil, "", []string{"app:latest"})
-		require.ErrorIs(t, err, errPing)
-	})
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hosts[r.URL.Path] = r.Host
+		mu.Unlock()
+
+		switch r.URL.Path {
+		case "/docker/_ping":
+			w.Header().Set("Builder-Version", string(build.BuilderBuildKit))
+		case "/docker/session":
+			close(sessionAsked)
+			w.WriteHeader(http.StatusForbidden)
+		case "/docker/v1.51/build":
+			select {
+			case <-sessionAsked:
+				_, _ = io.WriteString(w, `{"aux":{"ID":"sha256:built"}}`)
+			case <-r.Context().Done():
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(proxy.Close)
+
+	address := proxy.Listener.Addr().String()
+
+	api, err := dockerClient.New(
+		dockerClient.WithHost("tcp://"+address+"/docker"),
+		dockerClient.WithAPIVersion("1.51"),
+	)
+	require.NoError(t, err)
+
+	// The build waits for the session, so a session with a wrong path ends here.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	id, err := BuildFromGit(newTestLogger(t), ctx, api, "https://github.com/org/app.git#abc", nil, "", []string{"app:latest"})
+	require.NoError(t, err)
+	assert.Equal(t, container.ImageID("sha256:built"), id)
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	assert.Equal(t, map[string]string{
+		"/docker/_ping":       address,
+		"/docker/session":     address,
+		"/docker/v1.51/build": address,
+	}, hosts)
 }
 
 // expectBuilder expects one ping and answers it with the builder the daemon
@@ -546,7 +636,7 @@ func expectBuilder(api *mockContainer.MockAPIClient, version build.BuilderVersio
 func expectRefusedSession(api *mockContainer.MockAPIClient, err error) {
 	expectBuilder(api, build.BuilderBuildKit)
 	api.EXPECT().DaemonHost().Return("unix:///var/run/docker.sock").Once()
-	api.EXPECT().DialHijack(mock.Anything, "/session", "h2c", mock.Anything).Return(nil, err).Once()
+	api.EXPECT().DialHijack(mock.Anything, sessionURL, "h2c", mock.Anything).Return(nil, err).Once()
 }
 
 // expectBuild expects one build of app:latest on the builder the daemon

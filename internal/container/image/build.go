@@ -55,14 +55,15 @@ var (
 // BuildFromGit builds an image from a Git URL context.
 //
 // The Docker daemon clones the repository, so Watchtower does not check it out.
-// The build runs on the builder that the daemon recommends.
+// The build runs on the builder that the daemon recommends, or on BuildKit when
+// the daemon can't be asked.
 //
 // Parameters:
 //   - log: Logger for the build.
 //   - ctx: Cancellation and timeout.
 //   - api: Docker client that runs the build.
 //   - remote: Docker Git context URL, without credentials.
-//   - credentials: User and password for the clone, or nil for an anonymous clone.
+//   - credentials: User and password for an HTTPS clone, or nil for an anonymous clone.
 //   - dockerfile: Dockerfile path relative to that context. Empty means Dockerfile.
 //   - tags: Image tags to apply.
 //
@@ -97,7 +98,13 @@ func BuildFromGit(
 
 	ping, err := api.Ping(ctx, dockerClient.PingOptions{})
 	if err != nil {
-		return "", fmt.Errorf("ask daemon for its builder: %w", err)
+		// A proxy can refuse the ping and still allow the build. The Docker CLI
+		// assumes BuildKit in that case too.
+		clog.Debug().
+			Err(err).
+			Msg("Ping failed. Building with BuildKit")
+
+		ping.BuilderVersion = build.BuilderBuildKit
 	}
 
 	options := dockerClient.ImageBuildOptions{
@@ -119,11 +126,20 @@ func BuildFromGit(
 		// BuildKit keeps the context URL in its build history, so it gets the
 		// credentials as a secret. The classic builder takes them only in the URL.
 		if options.Version == build.BuilderBuildKit {
+			// BuildKit looks the secret up by the host of a Git URL, whatever its
+			// scheme. With the port, a plain http:// URL in the Dockerfile doesn't
+			// match. On github.com, the port would stop BuildKit from using the
+			// secret for private submodules.
+			if parsed.Port() == "" && strings.TrimPrefix(parsed.Host, "www.") != "github.com" {
+				parsed.Host = net.JoinHostPort(parsed.Hostname(), "443")
+			}
+
 			secrets = gitAuthSecret(parsed.Host, credentials)
 		} else {
 			parsed.User = credentials
-			options.RemoteContext = parsed.String()
 		}
+
+		options.RemoteContext = parsed.String()
 	}
 
 	var imageID container.ImageID
@@ -247,14 +263,18 @@ func runBuildWithSession(
 	options dockerClient.ImageBuildOptions,
 	secrets map[string][]byte,
 ) (container.ImageID, error) {
-	// DialHijack sends its path as given, while the client's other requests start
-	// with the path of the Docker host, such as /docker in tcp://proxy:2375/docker.
+	// DialHijack takes the HTTP host and the path from its URL. The client's other
+	// requests get both from the Docker host, such as tcp://proxy:2375/docker. A
+	// proxy can route by either one.
 	host, err := dockerClient.ParseHostURL(api.DaemonHost())
 	if err != nil {
 		return "", fmt.Errorf("parse Docker host: %w", err)
 	}
 
-	sessionURL := url.URL{Path: path.Join(host.Path, "/session")}
+	sessionURL := url.URL{Host: host.Host, Path: path.Join(host.Path, "/session")}
+	if host.Scheme == "unix" || host.Scheme == "npipe" {
+		sessionURL.Host = dockerClient.DummyHost
+	}
 
 	buildSession, err := session.NewSession(ctx, "")
 	if err != nil {
