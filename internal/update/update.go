@@ -206,13 +206,13 @@ func update(
 		return nil, nil, err
 	}
 
-	allContainers, err := listSettled(log, ctx, client, config)
-	if err != nil {
-		return nil, nil, err
-	}
-
 	// Initialize a slice to collect cleaned image info for cleanup after updates.
 	cleanupImageInfos := []cleanup.RemovedImageInfo{}
+
+	allContainers, replacedEarlier, err := listSettled(log, ctx, client, config, &cleanupImageInfos)
+	if err != nil {
+		return nil, cleanupImageInfos, err
+	}
 
 	// Clean up any old Watchtower containers that linger from a previous
 	// self-update. This runs each update cycle to catch containers that the
@@ -332,8 +332,13 @@ func update(
 		progress,
 	)
 
-	// A restarted container without image cleanup keeps the image it ran.
-	cleanupImageInfos = cleanup.RemovableImages(cleanupImageInfos, allContainersToRestart, config.Policy)
+	// A replaced container without image cleanup keeps the image it ran, also
+	// when an earlier session replaced it and the recovery removed it.
+	cleanupImageInfos = cleanup.RemovableImages(
+		cleanupImageInfos,
+		slices.Concat(replacedEarlier, gitSession.IncludeApplied(allContainersToRestart, allContainers)),
+		config.Policy,
+	)
 
 	if planErr != nil {
 		return progress.Report(log), cleanupImageInfos, planErr
@@ -503,9 +508,13 @@ func postCheckFilter(config updateParams.Params, targets []*container.Container)
 //   - ctx: The session's context.
 //   - client: Container client for the listing and the recovery.
 //   - config: The session's parameters.
+//   - cleanupImageInfos: Images to remove after the session. The recovery adds
+//     the images of the replaced containers it removes.
 //
 // Returns:
 //   - []*container.Container: Every listed container.
+//   - []*container.Container: The containers an earlier session replaced,
+//     which the recovery removed.
 //   - error: errOldSelfDetected when the session's own container retired.
 //     Otherwise the error of the wait, a listing or the recovery.
 func listSettled(
@@ -513,31 +522,33 @@ func listSettled(
 	ctx context.Context,
 	client Client,
 	config updateParams.Params,
-) ([]*container.Container, error) {
+	cleanupImageInfos *[]cleanup.RemovedImageInfo,
+) ([]*container.Container, []*container.Container, error) {
 	// An update that waited for the lock can start while the orchestrator of
 	// the last session's self-update still works. The recovery below would
 	// take that self-update for an interrupted one.
 	if config.EphemeralSelfUpdate {
 		err := selfupdate.WaitForOrchestrator(log, ctx, client, config.CurrentContainerID)
 		if err != nil {
-			return nil, err //nolint:wrapcheck // The error already names the wait or the failed listing.
+			return nil, nil, err //nolint:wrapcheck // The error already names the wait or the failed listing.
 		}
 	}
 
 	containers, err := client.ListContainers(ctx, filters.NoFilter)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // The client's error already names the failed listing.
+		return nil, nil, err //nolint:wrapcheck // The client's error already names the failed listing.
 	}
 
 	restored, err := settleOwnContainer(log, ctx, client, containers, config)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Recovery waits for the old-instance check, since the current instance
 	// may be replacing the container an old one would recover.
-	if !restart.RecoverReplaced(log, ctx, client, config) && !restored {
-		return containers, nil
+	replaced, recovered := restart.RecoverReplaced(log, ctx, client, config, cleanupImageInfos)
+	if !recovered && !restored {
+		return containers, replaced, nil
 	}
 
 	// The first listing may show a replacement that recovery removed or a
@@ -545,10 +556,10 @@ func listSettled(
 	// also shows a restored Watchtower container under its old name.
 	containers, err = client.ListContainers(ctx, filters.NoFilter)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // The client's error already names the failed listing.
+		return nil, nil, err //nolint:wrapcheck // The client's error already names the failed listing.
 	}
 
-	return containers, nil
+	return containers, replaced, nil
 }
 
 // settleOwnContainer restores or retires the session's own container when it

@@ -2016,6 +2016,42 @@ func TestRun(t *testing.T) {
 	}
 }
 
+// TestRun_collectsImagesOfReplacedContainers verifies that in both restart
+// modes Run adds the old image of a container the session replaced before the
+// restart phase, even when nothing restarts and the update was canceled.
+func TestRun_collectsImagesOfReplacedContainers(t *testing.T) {
+	t.Parallel()
+
+	for _, rolling := range []bool{true, false} {
+		t.Run(fmt.Sprintf("rolling restart %t", rolling), func(t *testing.T) {
+			t.Parallel()
+
+			replaced := modelfixture.Container(
+				containerfixture.WithName("/app"),
+				containerfixture.WithID("app-id"),
+				containerfixture.WithImageName("app:latest"),
+				containerfixture.WithImageID("sha256:old"),
+			)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			var images []cleanup.RemovedImageInfo
+
+			err := Run(newTestLogger(t), ctx, nil, []*container.Container{replaced}, mockRestart.NewMockClient(t),
+				updateParams.Params{RollingRestart: rolling}, &images, &state.Progress{})
+
+			require.NoError(t, err)
+			assert.Equal(t, []cleanup.RemovedImageInfo{{
+				ImageID:       "sha256:old",
+				ContainerID:   "app-id",
+				ImageName:     "app:latest",
+				ContainerName: "app",
+			}}, images)
+		})
+	}
+}
+
 // TestRun_endAfterLastReplacement verifies that a session whose context ends
 // once every container has its outcome returns no error. The update ends while
 // the replacement of app starts. By then Watchtower couldn't stop other or

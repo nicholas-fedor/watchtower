@@ -174,14 +174,17 @@ Environment Variable: WATCHTOWER_CLEANUP
 ```
 
 {{< callout type="info" >}}
-During Watchtower self-updates, cleanup is deferred to the new container to prevent premature image deletion.
-
-Can be set per container via the `com.centurylinklabs.watchtower.cleanup` label.
-When one session updates several containers that shared an old image, Watchtower keeps that image unless cleanup is on for each of them.
-Watchtower still removes a kept image when a later session updates another container that ran it with cleanup on.
-The label has no effect on Watchtower's own containers, whose old images follow this option alone.
-
+The `com.centurylinklabs.watchtower.cleanup` label sets this option for one container, except for Watchtower's own.
 See [Label Precedence](../container-selection/#label-precedence).
+
+Watchtower keeps an old image in these cases:
+
+- Another container still uses it, even a stopped one.
+- Cleanup is off for another container that ran it and was updated in the same session.
+
+A later session that updates another container from a kept image removes that image, unless one of these cases applies again.
+
+After a self-update, Watchtower removes its own old image once the new container has taken over.
 
 {{< /callout >}}
 

@@ -132,6 +132,12 @@ func Run(
 	// started, as soon as that replacement runs.
 	repairs := needingReplaced(containers, replaced)
 
+	// The session already replaced these containers, so no restart adds their old
+	// images.
+	for _, c := range replaced {
+		cleanup.AddImage(cleanupImageInfos, c.ImageID(), c.ImageName(), c.Name(), c.ID())
+	}
+
 	if config.RollingRestart {
 		failed := performRollingRestart(
 			log,

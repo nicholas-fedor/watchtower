@@ -143,7 +143,7 @@ func TestUpdate_ListingFailure(t *testing.T) {
 	require.ErrorIs(t, err, listErr)
 	require.EqualError(t, err, listErr.Error())
 	assert.Nil(t, report)
-	assert.Nil(t, cleanupImages)
+	assert.Empty(t, cleanupImages)
 }
 
 // TestUpdate_RecoversContainersLeftRenamed verifies that a session lists the
@@ -190,6 +190,48 @@ func TestUpdate_RecoversContainersLeftRenamed(t *testing.T) {
 	}
 
 	assert.Equal(t, []container.ContainerID{restored.ID()}, scanned)
+}
+
+// TestUpdate_CollectsImageOfRecoveredContainer verifies that a session returns
+// the image of a stopped container the recovery removed, whose replacement took
+// over in an earlier session, so the session's image cleanup removes it. The
+// test builds the mock without the shared helper, whose recovery listing finds
+// nothing.
+func TestUpdate_CollectsImageOfRecoveredContainer(t *testing.T) {
+	t.Parallel()
+
+	left := modelfixture.Container(
+		containerfixture.WithName("/vpn-replaced-vpn-id"),
+		containerfixture.WithID("vpn-id"),
+		containerfixture.WithImageName("vpn:latest"),
+		containerfixture.WithImageID("sha256:old"),
+		containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited}),
+	)
+	replacement := modelfixture.Container(
+		containerfixture.WithName("/vpn"),
+		containerfixture.WithID("new-vpn-id"),
+		containerfixture.WithImageID("sha256:new"),
+		containerfixture.WithContainerState(dockerContainer.State{Running: true}),
+	)
+
+	client := mockUpdate.NewMockClient(t)
+	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	client.EXPECT().ListAllContainersWithLabel(mock.Anything, labels.ReviveStopped).Return(nil, nil).Maybe()
+	mock.InOrder(
+		client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{replacement}, nil).Once(),
+		client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).
+			Return([]*container.Container{left}, nil).Once(),
+		client.EXPECT().ListContainersNamed(mock.Anything, container.NamePattern("vpn")).
+			Return([]*container.Container{replacement}, nil).Once(),
+		client.EXPECT().RemoveStoppedContainer(mock.Anything, left).Return(nil).Once(),
+		client.EXPECT().IsContainerStale(mock.Anything, replacement, mock.Anything, mock.Anything).
+			Return(false, container.ImageID("sha256:new"), "", nil).Once(),
+	)
+
+	_, images, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"sha256:old vpn"}, imageEntries(images))
 }
 
 // TestUpdate_LeavesContainersUnderTemporaryName verifies that a session does

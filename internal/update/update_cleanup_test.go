@@ -24,6 +24,27 @@ import (
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 )
 
+// recoveryClient is a fake client that lists a container an interrupted update
+// left under its temporary name, and the replacement that took it over.
+type recoveryClient struct {
+	mockUpdate.FakeClient
+
+	// left is the container under its temporary name.
+	left *container.Container
+	// replacement is the running container that has the name.
+	replacement *container.Container
+}
+
+// ListContainersNamed returns the leftover for the pattern of temporary names
+// and the replacement for any other pattern.
+func (c recoveryClient) ListContainersNamed(_ context.Context, pattern string) ([]*container.Container, error) {
+	if pattern == container.TemporaryNamePattern {
+		return []*container.Container{c.left}, nil
+	}
+
+	return []*container.Container{c.replacement}, nil
+}
+
 // cleanupTestWatchtower returns a running Watchtower container with the given
 // ID, name, and image. Its image ID is the image name.
 func cleanupTestWatchtower(id, name, image string) *container.Container {
@@ -112,6 +133,53 @@ func TestUpdate_cleanupLabel(t *testing.T) {
 	require.Len(t, report.Updated(), 2)
 
 	assert.Equal(t, []string{"labeled"}, removedContainerNames(cleanupImageInfos))
+}
+
+// TestUpdate_cleanupLabelOfRecoveredContainer verifies that a session without
+// the cleanup option removes an old image that a container it updates shared with
+// one that recovery removed only when both have the cleanup label.
+func TestUpdate_cleanupLabelOfRecoveredContainer(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// label is the cleanup label of the recovered container.
+		label string
+		want  []string
+	}{
+		{name: "recovered container has cleanup off", want: []string{}},
+		{name: "both containers have cleanup on", label: "true", want: []string{"shared:latest vpn", "shared:latest app"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			replacement := staleWithCleanupLabel("vpn", "vpn:latest", tt.label)
+
+			client := recoveryClient{
+				FakeClient: mockUpdate.CreateFakeClient(&mockUpdate.TestData{
+					Containers: []*container.Container{replacement, staleWithCleanupLabel("app", "shared:latest", "true")},
+					Staleness:  map[string]bool{"app": true, "vpn": false},
+				}, false, false),
+				left: modelfixture.Container(
+					containerfixture.WithID("vpn-id"),
+					containerfixture.WithName("/vpn-replaced-vpn-id"),
+					containerfixture.WithImageID("shared:latest"),
+					containerfixture.WithImageName("shared:latest"),
+					containerfixture.WithLabels(map[string]string{labels.Cleanup: tt.label}),
+					containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited}),
+				),
+				replacement: replacement,
+			}
+
+			report, images, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New())
+			require.NoError(t, err)
+			require.Len(t, report.Updated(), 1)
+
+			assert.Equal(t, tt.want, imageEntries(images))
+		})
+	}
 }
 
 // TestRunUpdatesWithNotifications_cleanupLabelRemovesImage verifies that a

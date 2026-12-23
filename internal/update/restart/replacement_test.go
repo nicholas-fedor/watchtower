@@ -25,6 +25,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
+	"github.com/nicholas-fedor/watchtower/internal/update/cleanup"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 	mockRestart "github.com/nicholas-fedor/watchtower/internal/update/restart/mocks"
 )
@@ -905,6 +906,8 @@ func TestRestartStaleContainer_replacement(t *testing.T) {
 //     it replaces exists and Docker is not removing it, and keeps it otherwise
 //   - Watchtower leaves a container in another scope alone
 //   - the monitor-only option does not stop the recovery
+//   - the image of a removed container joins the session's image cleanup under
+//     the container's own name when cleanup is on for it
 func TestRecoverReplaced(t *testing.T) {
 	t.Parallel()
 
@@ -992,6 +995,10 @@ func TestRecoverReplaced(t *testing.T) {
 		want bool
 		// wantLog is a line the recovery logs, empty for none checked.
 		wantLog string
+		// cleanup sets the cleanup option.
+		cleanup bool
+		// wantImages holds the images the recovery adds to the cleanup.
+		wantImages []cleanup.RemovedImageInfo
 	}{
 		{
 			name:     "running container takes its free name back",
@@ -1202,6 +1209,34 @@ func TestRecoverReplaced(t *testing.T) {
 			},
 		},
 		{
+			name:     "image of a stopped container whose replacement took over is collected under cleanup",
+			leftover: func() *container.Container { return aside(exited, containerfixture.WithImageName("vpn:latest")) },
+			cleanup:  true,
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				mock.InOrder(
+					client.EXPECT().ListContainersNamed(mock.Anything, container.NamePattern("vpn")).Return([]*container.Container{holder(running)}, nil).Once(),
+					client.EXPECT().RemoveStoppedContainer(mock.Anything, c).Return(nil).Once(),
+				)
+			},
+			wantImages: []cleanup.RemovedImageInfo{{
+				ImageID:       oldImage,
+				ContainerID:   "0123456789abcdef",
+				ImageName:     "vpn:latest",
+				ContainerName: "vpn",
+			}},
+		},
+		{
+			name:     "image of a stopped container that cannot be removed is not collected",
+			leftover: func() *container.Container { return aside(exited) },
+			cleanup:  true,
+			expect: func(client *mockRestart.MockClient, c *container.Container) {
+				mock.InOrder(
+					client.EXPECT().ListContainersNamed(mock.Anything, container.NamePattern("vpn")).Return([]*container.Container{holder(running)}, nil).Once(),
+					client.EXPECT().RemoveStoppedContainer(mock.Anything, c).Return(errors.New("remove failed")).Once(),
+				)
+			},
+		},
+		{
 			name:      "stopped container whose replacement stays stopped under no-restart is removed",
 			leftover:  func() *container.Container { return aside(exited) },
 			noRestart: true,
@@ -1319,14 +1354,18 @@ func TestRecoverReplaced(t *testing.T) {
 
 			log, output := logcapture.New(zerolog.DebugLevel)
 
-			got := RecoverReplaced(log, t.Context(), client, updateParams.Params{
+			var images []cleanup.RemovedImageInfo
+
+			_, got := RecoverReplaced(log, t.Context(), client, updateParams.Params{
 				Scope:         tt.scope,
 				MonitorOnly:   true,
 				NoRestart:     tt.noRestart,
 				ReviveStopped: tt.revive,
-			})
+				Cleanup:       tt.cleanup,
+			}, &images)
 
 			assert.Equal(t, tt.want, got)
+			assert.ElementsMatch(t, tt.wantImages, images)
 
 			if tt.wantLog != "" {
 				assert.Contains(t, output.String(), tt.wantLog)
@@ -1341,6 +1380,72 @@ func TestRecoverReplaced(t *testing.T) {
 		client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).
 			Return(nil, errors.New("list failed")).Once()
 
-		assert.False(t, RecoverReplaced(newTestLogger(t), t.Context(), client, updateParams.Params{}))
+		removed, recovered := RecoverReplaced(newTestLogger(t), t.Context(), client, updateParams.Params{}, &[]cleanup.RemovedImageInfo{})
+		assert.Empty(t, removed)
+		assert.False(t, recovered)
 	})
+}
+
+// TestRecoverReplaced_sharedImage verifies that recovery collects an image that
+// two removed containers shared only when both have cleanup on, and returns both
+// containers either way.
+func TestRecoverReplaced_sharedImage(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// label is the cleanup label of the second container.
+		label string
+		want  []string
+	}{
+		{name: "one container has cleanup off", label: "false", want: []string{}},
+		{name: "both containers have cleanup on", label: "true", want: []string{"vpn", "app"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := mockRestart.NewMockClient(t)
+
+			// leftover returns a stopped container under its temporary name, whose
+			// replacement runs, and expects recovery to remove it.
+			leftover := func(name, cleanupLabel string) *container.Container {
+				c := modelfixture.Container(
+					containerfixture.WithName("/"+name+"-replaced-"+name+"-id"),
+					containerfixture.WithID(name+"-id"),
+					containerfixture.WithImageID("sha256:shared"),
+					containerfixture.WithLabels(map[string]string{labels.Cleanup: cleanupLabel}),
+					containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited}),
+				)
+				replacement := modelfixture.Container(
+					containerfixture.WithName("/"+name),
+					containerfixture.WithContainerState(dockerContainer.State{Running: true, Status: dockerContainer.StateRunning}),
+				)
+
+				client.EXPECT().ListContainersNamed(mock.Anything, container.NamePattern(name)).
+					Return([]*container.Container{replacement}, nil).Once()
+				client.EXPECT().RemoveStoppedContainer(mock.Anything, c).Return(nil).Once()
+
+				return c
+			}
+
+			leftovers := []*container.Container{leftover("vpn", "true"), leftover("app", tt.label)}
+			client.EXPECT().ListContainersNamed(mock.Anything, container.TemporaryNamePattern).Return(leftovers, nil).Once()
+
+			var images []cleanup.RemovedImageInfo
+
+			removed, recovered := RecoverReplaced(newTestLogger(t), t.Context(), client, updateParams.Params{}, &images)
+
+			assert.Equal(t, leftovers, removed)
+			assert.False(t, recovered)
+
+			names := make([]string, 0, len(images))
+			for _, info := range images {
+				names = append(names, info.ContainerName)
+			}
+
+			assert.Equal(t, tt.want, names)
+		})
+	}
 }
