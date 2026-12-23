@@ -369,6 +369,23 @@ func (c *Container) RestartsAutomatically() bool {
 	return !c.containerInfo.HostConfig.RestartPolicy.IsNone()
 }
 
+// RestartPolicy returns the restart policy the container had when it was
+// inspected.
+//
+// Returns:
+//   - dockerContainer.RestartPolicy: The policy, or the zero value without
+//     inspect data.
+func (c *Container) RestartPolicy() dockerContainer.RestartPolicy {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	if c.containerInfo == nil || c.containerInfo.HostConfig == nil {
+		return dockerContainer.RestartPolicy{}
+	}
+
+	return c.containerInfo.HostConfig.RestartPolicy
+}
+
 // sliceSubtract returns elements in the first slice that are not in the second slice.
 //
 // Parameters:

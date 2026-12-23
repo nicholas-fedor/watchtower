@@ -34,7 +34,8 @@ const (
 	OrchestratorNewImageEnv = "WT_ORCHESTRATOR_NEW_IMAGE"
 	// OrchestratorOriginalNameEnv holds the name the replacement takes over.
 	OrchestratorOriginalNameEnv = "WT_ORCHESTRATOR_ORIGINAL_NAME"
-	// OrchestratorContainerChainEnv holds the container chain label.
+	// OrchestratorContainerChainEnv holds the container chain label. Only an
+	// orchestrator from v1.26.0 or older reads it.
 	OrchestratorContainerChainEnv = "WT_ORCHESTRATOR_CONTAINER_CHAIN"
 	// OrchestratorCleanupEnv holds whether the old image is removed after the
 	// handoff.
@@ -145,13 +146,10 @@ func CreateOrchestrator(
 
 	hostConfig := buildOrchestratorHostConfig(binds, mounts, sourceContainer)
 
-	// Generate a deterministic container name based on the full source container ID.
-	// Using the full ID instead of ShortID() guarantees uniqueness and avoids
-	// potential collisions from the 12-character truncation.
-	orchestratorName := "watchtower-orchestrator-" + string(sourceContainer.ID())
+	name := orchestratorName(sourceContainer.ID())
 
 	clog.Debug().
-		Str("orchestrator_name", orchestratorName).
+		Str("orchestrator_name", name).
 		Msg("Creating ephemeral orchestrator container")
 
 	// Create the container without specifying a platform.
@@ -159,11 +157,11 @@ func CreateOrchestrator(
 		Config:           config,
 		HostConfig:       hostConfig,
 		NetworkingConfig: buildOrchestratorNetworkingConfig(sourceContainer),
-		Name:             orchestratorName,
+		Name:             name,
 	}
 
 	resp, err := api.ContainerCreate(ctx, createOptions)
-	if cerrdefs.IsConflict(err) && removeLeftoverOrchestrator(clog, ctx, api, orchestratorName) {
+	if cerrdefs.IsConflict(err) && removeLeftoverOrchestrator(clog, ctx, api, name) {
 		resp, err = api.ContainerCreate(ctx, createOptions)
 	}
 
@@ -202,6 +200,32 @@ func CreateOrchestrator(
 	}
 
 	return orchestratorID, nil
+}
+
+// IsReplacing reports whether a container is a running orchestrator that
+// replaces the source container.
+//
+// Parameters:
+//   - candidate: The container to check.
+//   - sourceID: ID of the Watchtower container that started the orchestrator.
+//
+// Returns:
+//   - bool: True while the orchestrator runs.
+func IsReplacing(candidate *container.Container, sourceID container.ContainerID) bool {
+	return candidate.IsEphemeralOrchestrator() && candidate.IsRunning() && candidate.Name() == orchestratorName(sourceID)
+}
+
+// orchestratorName returns the name of the orchestrator that replaces a
+// container.
+//
+// Parameters:
+//   - sourceID: ID of the Watchtower container to replace.
+//
+// Returns:
+//   - string: "watchtower-orchestrator-" followed by the full ID, which can't
+//     collide as a short ID could.
+func orchestratorName(sourceID container.ContainerID) string {
+	return "watchtower-orchestrator-" + string(sourceID)
 }
 
 // removeLeftoverOrchestrator removes the container holding the name a new

@@ -858,10 +858,13 @@ func TestPreRun_Exit(t *testing.T) {
 		},
 		{
 			// A completed handoff ends the orchestrator before the rest of
-			// startup runs.
+			// startup runs. Its only restart policy change is the one that
+			// lets Docker restart the stopped old container.
 			helperCase:     "orchestrator-handoff-completes",
 			wantExitCode:   0,
-			unwantedOutput: []string{"SetRestartPolicy", "Orchestration failed"},
+			wantOutput:     []string{"SetRestartPolicy cccccccccccc always"},
+			wantOnce:       []string{"SetRestartPolicy"},
+			unwantedOutput: []string{"Orchestration failed"},
 		},
 		{
 			helperCase:   "invalid-restart-of-old-instance",
@@ -1123,13 +1126,13 @@ func preRunExitHelper(t *testing.T, helperCase string) {
 			nil,
 		)
 
-		// The old container steps aside under its old name before the
-		// orchestrator creates the replacement under the original one.
+		// The old container steps aside under its old name, and it runs until
+		// the replacement exists under the original one.
 		mock.InOrder(
 			mockClient.EXPECT().GetContainer(mock.Anything, selfID).Return(old, nil).Once(),
-			mockClient.EXPECT().StopContainer(mock.Anything, old, mock.Anything).Return(nil).Once(),
 			mockClient.EXPECT().RenameContainer(mock.Anything, old.ID(), old.OldWatchtowerName()).Return(nil).Once(),
 			mockClient.EXPECT().CreateContainer(mock.Anything, old, "watchtower").Return(replacementID, nil).Once(),
+			mockClient.EXPECT().StopContainer(mock.Anything, old, mock.Anything).Return(nil).Once(),
 			mockClient.EXPECT().StartContainerByID(mock.Anything, replacementID).Return(nil).Once(),
 			mockClient.EXPECT().GetContainer(mock.Anything, replacementID).Return(replacement, nil).Once(),
 			mockClient.EXPECT().RemoveContainer(mock.Anything, old).Return(nil).Once(),
@@ -1235,7 +1238,6 @@ func preRunExitHelper(t *testing.T, helperCase string) {
 		ephemeral.OrchestratorOldIDEnv,
 		ephemeral.OrchestratorNewImageEnv,
 		ephemeral.OrchestratorOriginalNameEnv,
-		ephemeral.OrchestratorContainerChainEnv,
 		ephemeral.OrchestratorCleanupEnv,
 		ephemeral.OrchestratorNetworkContainerEnv,
 	} {

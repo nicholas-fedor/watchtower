@@ -45,11 +45,13 @@ type OldInstanceClient interface {
 // SettleOldInstance restores or retires a Watchtower container that has its
 // old name.
 //
-// It first starts a replacement that a self-update created but never started.
-// Without a replacement that has started, the container takes its original name
-// back, so it can keep running. That needs an old name that includes the
-// original one and a restart policy that still starts the container again. Every
-// other container retires with "no" as its restart policy.
+// It first starts a replacement that an interrupted self-update left stopped.
+// Without a replacement that runs, the container takes its original name and
+// restart policy back, so it can keep running.
+//
+// Taking the name back needs an old name that includes the original one and a
+// restart policy that still starts the container again. Every other container
+// retires with "no" as its restart policy.
 //
 // Each step has its own timeout and keeps ctx's values but not its
 // cancellation.
@@ -66,7 +68,7 @@ type OldInstanceClient interface {
 //   - bool: True when the container took its original name back and should keep
 //     running. The caller inspects it again to read that name.
 //   - error: The client's error when a container that could take its name back
-//     didn't get it. Its restart policy stays the same.
+//     didn't get it. Docker still starts such a container again.
 func SettleOldInstance(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -95,17 +97,17 @@ func SettleOldInstance(
 			Msg("Failed to list containers for orphaned Watchtower recovery")
 	}
 
-	// A replacement that is still in the created state couldn't start. An
-	// instance in another scope can take the free name without replacing the
-	// container.
+	// An orphaned replacement couldn't start, so it doesn't count. An instance
+	// in another scope can take the free name without replacing the container.
 	replaced := startOrphanedReplacement(log, recoverCtx, client, watchtowers, oldContainer, scope) ||
 		slices.ContainsFunc(watchtowers, func(c *container.Container) bool {
-			return !c.IsCreated() && (slices.Contains(c.ChainIDs(), oldContainer.ID()) ||
-				(c.Name() == originalName && c.NormalizedScope() == labels.NormalizeScope(scope)))
+			return !container.IsOrphanedReplacement(c, oldContainer.ID(), scope) &&
+				(slices.Contains(c.ChainIDs(), oldContainer.ID()) ||
+					(c.Name() == originalName && c.NormalizedScope() == labels.NormalizeScope(scope)))
 		})
 
 	if restorable && !replaced {
-		err = removeUnstartedReplacements(ctx, client, watchtowers, oldContainer, timeout)
+		err = discardReplacements(ctx, client, watchtowers, oldContainer, timeout)
 		if err != nil {
 			return false, err
 		}
@@ -136,10 +138,9 @@ func SettleOldInstance(
 	return false, nil
 }
 
-// startOrphanedReplacement attempts to start a Watchtower container that is
-// stuck in the Docker "created" state. This can happen when a self-update
-// creates a replacement container but fails to start it, leaving the old container
-// running and the new container never started.
+// startOrphanedReplacement attempts to start a replacement that an interrupted
+// self-update left stopped. The self-update created it but never started it, or
+// Docker restarted and could not start it again.
 //
 // It tries each container that [container.IsOrphanedReplacement] reports as an
 // orphaned replacement in the scope or of the current container until one
@@ -196,33 +197,53 @@ func startOrphanedReplacement(
 	return false
 }
 
-// removeUnstartedReplacements removes an old Watchtower container's own
-// replacements that couldn't start, which frees its original name.
+// discardReplacements removes an old Watchtower container's own replacement
+// that couldn't start, which frees its original name. A self-update creates the
+// replacement under that name, so a container has at most one.
 //
-// It leaves other Watchtower containers in the created state alone, since they
-// may not be replacements. Each removal has its own timeout and keeps ctx's
-// values but not its cancellation.
+// The container first gets the restart policy of the replacement. An
+// interrupted self-update may have changed the container's own policy, while the
+// replacement still has the original one.
+//
+// It leaves other Watchtower containers that never started alone, since they
+// may not be replacements. Each step has its own timeout and keeps ctx's values
+// but not its cancellation.
 //
 // Parameters:
 //   - ctx: The caller's context.
-//   - client: Container client for the removals.
+//   - client: Container client for the policy changes and the removals.
 //   - watchtowers: Every Watchtower container, including the stopped ones.
 //   - oldContainer: The old Watchtower container.
-//   - timeout: The bound of each removal.
+//   - timeout: The bound of each step.
 //
 // Returns:
-//   - error: The client's error when a removal fails, as for a replacement that
-//     runs by now.
-func removeUnstartedReplacements(
+//   - error: The client's error when a policy change or a removal fails, as for
+//     a replacement that runs by now.
+func discardReplacements(
 	ctx context.Context,
 	client OldInstanceClient,
 	watchtowers []*container.Container,
 	oldContainer *container.Container,
 	timeout time.Duration,
 ) error {
+	currentPolicy := oldContainer.RestartPolicy()
+
 	for _, c := range watchtowers {
-		if !c.IsCreated() || !slices.Contains(c.ChainIDs(), oldContainer.ID()) {
+		if !slices.Contains(c.ChainIDs(), oldContainer.ID()) {
 			continue
+		}
+
+		// The policy change comes first. When it fails, the next attempt still
+		// finds the original policy on the replacement.
+		if policy := c.RestartPolicy(); !policy.IsSame(&currentPolicy) {
+			policyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+			err := client.SetRestartPolicy(policyCtx, oldContainer.ID(), policy)
+
+			cancel()
+
+			if err != nil {
+				return err //nolint:wrapcheck // The client's error already names the failed change.
+			}
 		}
 
 		removeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)

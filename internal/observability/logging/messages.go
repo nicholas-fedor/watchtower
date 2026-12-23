@@ -44,11 +44,10 @@ const (
 	// APIServerEnabled is logged once the HTTP API server is set up.
 	APIServerEnabled = "HTTP API server is enabled"
 	// OrphanRecovered is logged when an old Watchtower instance starts the
-	// replacement that an interrupted self-update left in the created state.
+	// replacement that an interrupted self-update left stopped.
 	OrphanRecovered = "Recovered orphaned Watchtower container"
 	// OrphanStartFailed is logged when an old Watchtower instance cannot start
-	// the replacement that an interrupted self-update left in the created
-	// state.
+	// the replacement that an interrupted self-update left stopped.
 	OrphanStartFailed = "Could not start orphaned Watchtower container"
 )
 

@@ -9,6 +9,7 @@ import (
 	"github.com/rs/zerolog"
 
 	cerrdefs "github.com/containerd/errdefs"
+	dockerContainer "github.com/moby/moby/api/types/container"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
@@ -45,17 +46,19 @@ type ReplacementRemover interface {
 	StopAndRemoveContainer(ctx context.Context, target *container.Container, timeout time.Duration) error
 }
 
-// Predecessor is the running Watchtower container during a rename-based
-// self-update.
+// Predecessor is the running Watchtower container that a self-update replaces.
 //
 // The running container takes its old name, so its replacement can be created
-// under the original name while this process keeps running. Its methods do
+// under the original name while the container keeps running. Its methods do
 // nothing on the zero value, which renamed nothing.
 type Predecessor struct {
 	// log names the container and its image.
 	log *zerolog.Logger
 	// rename is the running Watchtower container's rename to its old name.
 	rename TemporaryRename
+	// changedPolicy is the container's own restart policy while the handoff
+	// uses another one. It is empty when the policy did not change.
+	changedPolicy dockerContainer.RestartPolicy
 }
 
 // TemporaryRename is a container's rename to a temporary name, so its
@@ -73,8 +76,14 @@ type TemporaryRename struct {
 	renamed bool
 }
 
-// errNameNotRestored indicates that a failed self-update left Watchtower under its "watchtower-old-" name.
-var errNameNotRestored = errors.New("could not restore Watchtower's container name")
+// Errors that a failed self-update adds to its cause when it can't fully undo
+// itself.
+var (
+	// errNameNotRestored indicates that a failed self-update left Watchtower under its "watchtower-old-" name.
+	errNameNotRestored = errors.New("could not restore Watchtower's container name")
+	// errNotRestarted indicates that a failed self-update left no Watchtower running.
+	errNotRestarted = errors.New("could not restart the old Watchtower container")
+)
 
 // NewPredecessor renames the running Watchtower container to its old name and
 // adds it to the container chain its replacement is created with.
@@ -106,14 +115,29 @@ func NewPredecessor(
 		Logger()
 	clog := &clogVal
 
-	// Docker can finish a rename that the client gave up on, which would leave
-	// the container under its old name.
-	renameCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedTimeout())
-	defer cancel()
+	rename := NewTemporaryRename(source)
 
-	rename, err := renameToOldName(clog, renameCtx, client, source)
-	if err != nil {
-		return Predecessor{}, err
+	if container.IsOldContainer(source.Name()) {
+		clog.Debug().Msg("Skipping rename of a Watchtower container that already has its old name")
+
+		// A rollback leaves the container under the old name it already had.
+		rename = ResumeRename(source, "")
+	} else {
+		// Docker can finish a rename that the client gave up on, which would
+		// leave the container under its old name.
+		renameCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedTimeout())
+		defer cancel()
+
+		oldName := source.OldWatchtowerName()
+
+		err := rename.Rename(renameCtx, client, oldName)
+		if err != nil {
+			return Predecessor{}, err
+		}
+
+		clog.Debug().
+			Str("old_name", oldName).
+			Msg("Renamed Watchtower container to its old name")
 	}
 
 	// The replacement is created from the source's configuration, so it
@@ -124,7 +148,7 @@ func NewPredecessor(
 		Str("container_chain", chain).
 		Msg("Updated container chain label for Watchtower self-update")
 
-	return Predecessor{log: clog, rename: rename}, nil
+	return Predecessor{log: clog, rename: rename, changedPolicy: dockerContainer.RestartPolicy{}}, nil
 }
 
 // Abort undoes the rename after the replacement failed to be created or
@@ -171,6 +195,105 @@ func (p *Predecessor) Abort(
 	p.log.Debug().
 		Str("old_name", p.rename.source.OldWatchtowerName()).
 		Msg("Restored Watchtower container name after a failed self-update")
+
+	return cause
+}
+
+// KeepRestarting makes Docker start the container again when Docker or the host
+// stops during the handoff.
+//
+// Docker doesn't restart a stopped container with the "unless-stopped" restart
+// policy, so such a container gets the "always" policy until
+// [Predecessor.Restore] gives its own policy back. A failed change is logged at
+// debug only.
+//
+// Parameters:
+//   - ctx: The self-update's context.
+//   - client: Container client for the restart policy.
+func (p *Predecessor) KeepRestarting(ctx context.Context, client RetireClient) {
+	if !p.HasOldName() {
+		return
+	}
+
+	policy := p.rename.source.RestartPolicy()
+	if !policy.IsUnlessStopped() {
+		return
+	}
+
+	// Docker can finish a change that the client gave up on. Recording the
+	// policy before the call lets a restore undo that change too.
+	p.changedPolicy = policy
+
+	err := client.SetRestartPolicy(
+		ctx,
+		p.rename.source.ID(),
+		dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyAlways},
+	)
+	if err != nil {
+		p.log.Debug().
+			Err(err).
+			Msg("Failed to keep the old Watchtower container restarting during the handoff")
+	}
+}
+
+// Restore removes a failed replacement and starts the container again with its
+// original name and restart policy.
+//
+// It starts the container even when the rename back fails, since the container
+// takes its name back itself once it runs. A container that still runs keeps
+// running. Each step keeps ctx's values but not its cancellation or deadline.
+//
+// Parameters:
+//   - ctx: The self-update's context.
+//   - client: Container client for the removal, the rename back and the start.
+//   - newContainerID: The failed replacement.
+//   - config: Update options. The removal waits up to the stop timeout.
+//   - cause: The error that failed the self-update.
+//
+// Returns:
+//   - error: cause, joined with the errors of a failed rename back and a failed
+//     start.
+func (p *Predecessor) Restore(
+	ctx context.Context,
+	client HandoffClient,
+	newContainerID container.ContainerID,
+	config updateParams.Params,
+	cause error,
+) error {
+	if !p.HasOldName() {
+		return cause
+	}
+
+	p.log.Warn().Msg("Restoring old Watchtower container after handoff failure")
+
+	containerID := p.rename.source.ID()
+	cause = p.Abort(ctx, client, newContainerID, config, cause)
+
+	startCtx, cancelStart := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedTimeout())
+	defer cancelStart()
+
+	err := client.StartContainerByID(startCtx, containerID)
+	if err != nil {
+		return fmt.Errorf("%w, and %w: %w", cause, errNotRestarted, err)
+	}
+
+	p.log.Info().Msg("Restarted old Watchtower container after handoff failure")
+
+	if p.changedPolicy.Name == "" {
+		return cause
+	}
+
+	// The policy comes back only once the container runs, since Docker doesn't
+	// restart a stopped container with it.
+	policyCtx, cancelPolicy := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedTimeout())
+	defer cancelPolicy()
+
+	err = client.SetRestartPolicy(policyCtx, containerID, p.changedPolicy)
+	if err != nil {
+		p.log.Warn().
+			Err(err).
+			Msg("Failed to restore the restart policy of the old Watchtower container")
+	}
 
 	return cause
 }
@@ -315,51 +438,6 @@ func (tr *TemporaryRename) Rollback(
 //   - bool: True while the container has its temporary name.
 func (tr *TemporaryRename) HasTemporaryName() bool {
 	return tr.renamed
-}
-
-// renameToOldName gives a Watchtower container its old name, so a replacement
-// can take its original name.
-//
-// A container that already has its old name, left by an earlier self-update,
-// is not renamed again.
-//
-// Parameters:
-//   - log: Logger that names the container.
-//   - ctx: Context for the rename.
-//   - client: Container client for the rename.
-//   - c: The Watchtower container to rename.
-//
-// Returns:
-//   - TemporaryRename: The container's rename to its old name.
-//   - error: The client's error when the rename fails.
-func renameToOldName(
-	log *zerolog.Logger,
-	ctx context.Context,
-	client Renamer,
-	c *container.Container,
-) (TemporaryRename, error) {
-	if container.IsOldContainer(c.Name()) {
-		log.Debug().
-			Str("old_name", c.Name()).
-			Msg("Skipping rename of a Watchtower container that already has its old name")
-
-		// A rollback leaves the container under the old name it already had.
-		return ResumeRename(c, ""), nil
-	}
-
-	oldName := c.OldWatchtowerName()
-	rename := NewTemporaryRename(c)
-
-	err := rename.Rename(ctx, client, oldName)
-	if err != nil {
-		return rename, err
-	}
-
-	log.Debug().
-		Str("old_name", oldName).
-		Msg("Renamed Watchtower container to its old name")
-
-	return rename, nil
 }
 
 // removeFailedReplacement stops and removes a replacement that failed, so the

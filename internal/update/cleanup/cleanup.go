@@ -155,8 +155,8 @@ func RemoveExcessWatchtowerInstances(log *zerolog.Logger, ctx context.Context,
 // It lists the Watchtower containers whatever the include-stopped
 // configuration option says, leaving out only those being removed or left
 // dead. It removes the predecessors named with the watchtower-old- prefix in
-// the given scope, running or stopped. It also removes a replacement that a
-// self-update left in the created state in that scope. With cleanupImages,
+// the given scope, running or stopped. It also removes a replacement in that
+// scope that an interrupted self-update left stopped. With cleanupImages,
 // their images are cleaned up too, as removeImageInfos describes.
 //
 // The scope is the one this instance runs in, so the cleanup stays out of
@@ -166,7 +166,9 @@ func RemoveExcessWatchtowerInstances(log *zerolog.Logger, ctx context.Context,
 // They carry the current container's scope label, which can differ from the
 // configured scope. Nothing is removed when the current
 // container ID is empty or that container is not among the listed Watchtower
-// containers, so a wrongly detected ID removes nothing.
+// containers, so a wrongly detected ID removes nothing. The cleanup also waits
+// for a later call while an ephemeral orchestrator runs, since the containers
+// of its self-update look like leftovers.
 //
 // Parameters:
 //   - log: Process logger. Required and must be non-nil. A nil logger panics on the first log call.
@@ -189,6 +191,20 @@ func RemoveOldWatchtowerContainers(log *zerolog.Logger, ctx context.Context,
 	removeImageInfos *[]RemovedImageInfo,
 ) (int, error) {
 	if currentContainerID == "" {
+		return 0, nil
+	}
+
+	// The check comes before the listing. In the other order, an orchestrator
+	// that finished in between would have started a replacement that the listing
+	// still shows as never started.
+	orchestrators, err := client.ListLabeledContainers(ctx, labels.EphemeralOrchestrator)
+	if err != nil {
+		return 0, err //nolint:wrapcheck // The client's error already names the failed listing.
+	}
+
+	if slices.ContainsFunc(orchestrators, (*container.Container).IsRunning) {
+		log.Debug().Msg("Skipping old container cleanup: an ephemeral self-update is running")
+
 		return 0, nil
 	}
 
@@ -242,16 +258,16 @@ func RemoveOldWatchtowerContainers(log *zerolog.Logger, ctx context.Context,
 		oldContainers = append(oldContainers, c)
 	}
 
-	// Add replacements that an interrupted self-update left in the created state.
-	var orphanedCreatedContainers []*container.Container
+	// Add replacements that an interrupted self-update left stopped.
+	var orphanedReplacements []*container.Container
 
 	for _, c := range watchtowers {
 		if container.IsOrphanedReplacement(c, currentContainerID, scope) {
-			orphanedCreatedContainers = append(orphanedCreatedContainers, c)
+			orphanedReplacements = append(orphanedReplacements, c)
 		}
 	}
 
-	oldContainers = append(oldContainers, orphanedCreatedContainers...)
+	oldContainers = append(oldContainers, orphanedReplacements...)
 
 	if len(oldContainers) == 0 {
 		log.Debug().Msg("No old or orphaned Watchtower containers found")
@@ -261,8 +277,8 @@ func RemoveOldWatchtowerContainers(log *zerolog.Logger, ctx context.Context,
 
 	log.Info().
 		Int("count", len(oldContainers)).
-		Int("old_count", len(oldContainers)-len(orphanedCreatedContainers)).
-		Int("orphaned_created_count", len(orphanedCreatedContainers)).
+		Int("old_count", len(oldContainers)-len(orphanedReplacements)).
+		Int("orphaned_created_count", len(orphanedReplacements)).
 		Strs("containers", containerNames(oldContainers)).
 		Msg("Found old or orphaned Watchtower containers, cleaning up")
 

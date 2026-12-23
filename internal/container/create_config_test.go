@@ -37,6 +37,36 @@ func TestRestartsAutomatically(t *testing.T) {
 	}
 }
 
+// TestRestartPolicy verifies that a container reports its inspected restart
+// policy with the retry count, and the zero value without inspect data.
+func TestRestartPolicy(t *testing.T) {
+	t.Parallel()
+
+	onFailure := dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyOnFailure, MaximumRetryCount: 3}
+
+	tests := []struct {
+		name string
+		info *dockerContainer.InspectResponse
+		want dockerContainer.RestartPolicy
+	}{
+		{name: "no inspect data", info: nil},
+		{name: "no host config", info: &dockerContainer.InspectResponse{}},
+		{
+			name: "on-failure with a retry count",
+			info: &dockerContainer.InspectResponse{HostConfig: &dockerContainer.HostConfig{RestartPolicy: onFailure}},
+			want: onFailure,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, NewContainer(nil, tt.info, nil).RestartPolicy())
+		})
+	}
+}
+
 // withRestartPolicy returns inspect data whose host config has the named
 // restart policy.
 func withRestartPolicy(name dockerContainer.RestartPolicyMode) *dockerContainer.InspectResponse {

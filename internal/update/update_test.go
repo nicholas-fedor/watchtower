@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"testing/synctest"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -310,6 +311,66 @@ func TestUpdate_InterruptedSelfUpdate(t *testing.T) {
 		_, _, err := update(newTestLogger(t), t.Context(), client, params, ratelimit.New())
 		require.ErrorIs(t, err, errDocker)
 		assert.NotErrorIs(t, err, errOldSelfDetected)
+	})
+}
+
+// TestUpdate_UnfinishedSelfUpdate verifies that a session which starts while an
+// orchestrator replaces its own container leaves the self-update alone. The
+// session lists the containers only once the orchestrator has exited. It ends
+// without listing them when the orchestrator stops the process.
+func TestUpdate_UnfinishedSelfUpdate(t *testing.T) {
+	t.Parallel()
+
+	const selfID = "01d0000000000000000000000000000000000000000000000000000000000000"
+
+	errDocker := errors.New("daemon unavailable")
+	orchestrator := modelfixture.Container(
+		containerfixture.WithName("/watchtower-orchestrator-"+selfID),
+		containerfixture.WithLabels(map[string]string{labels.EphemeralOrchestrator: "true"}),
+		containerfixture.WithContainerState(dockerContainer.State{Running: true}),
+	)
+	params := updateParams.Params{
+		CurrentContainerID:  container.ContainerID(selfID),
+		EphemeralSelfUpdate: true,
+		Filter:              filters.NoFilter,
+		MonitorOnly:         true,
+	}
+
+	t.Run("goes on once the orchestrator exits", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			client := mockUpdate.NewMockClient(t)
+			mock.InOrder(
+				client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).
+					Return([]*container.Container{orchestrator}, nil).Once(),
+				client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).Return(nil, nil).Once(),
+				client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return(nil, errDocker).Once(),
+			)
+
+			_, _, err := update(newTestLogger(t), t.Context(), client, params, ratelimit.New())
+			require.ErrorIs(t, err, errDocker)
+		})
+	})
+
+	t.Run("ends when the orchestrator stops the process", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		// The mock fails the test on any other call.
+		client := mockUpdate.NewMockClient(t)
+		client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).
+			RunAndReturn(func(context.Context, string) ([]*container.Container, error) {
+				cancel()
+
+				return []*container.Container{orchestrator}, nil
+			}).Once()
+
+		_, _, err := update(newTestLogger(t), ctx, client, params, ratelimit.New())
+		require.ErrorIs(t, err, context.Canceled)
+		assert.True(t, stoppedBy(ctx, err), "the session ends as a stopped one")
 	})
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -14,6 +15,7 @@ import (
 	dockerContainer "github.com/moby/moby/api/types/container"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
 	mockUpdate "github.com/nicholas-fedor/watchtower/internal/update/mocks"
@@ -87,6 +89,90 @@ func expectOrchestrator(t *testing.T, source *container.Container, chain string,
 		Return(container.ContainerID("orchestrator-id"), err).Once()
 
 	return client
+}
+
+// TestWaitForOrchestrator verifies that the wait lasts while an orchestrator
+// replaces the container and ends once that orchestrator is gone. A container
+// without a running orchestrator of its own is not held up. A failed listing
+// and a stop signal end the wait with an error. Each case runs in a synctest
+// bubble, whose clock measures the wait.
+func TestWaitForOrchestrator(t *testing.T) {
+	t.Parallel()
+
+	const sourceID = "source-123"
+
+	errDocker := errors.New("daemon unavailable")
+
+	// orchestrator returns the running orchestrator that replaces a container.
+	orchestrator := func(replaced string) []*container.Container {
+		return []*container.Container{mockUpdate.CreateMockContainerWithConfig(
+			"orchestrator-id", "/watchtower-orchestrator-"+replaced, "watchtower:latest", true, false, time.Now(),
+			&dockerContainer.Config{Labels: map[string]string{labels.EphemeralOrchestrator: "true"}},
+		)}
+	}
+
+	tests := []struct {
+		name string
+		// listings holds the orchestrators of each listing, in order.
+		listings [][]*container.Container
+		// listErr fails the listing after those.
+		listErr error
+		// stopAfter is when a stop signal arrives. Zero sends none.
+		stopAfter time.Duration
+		wantWait  time.Duration
+		wantErr   error
+	}{
+		{name: "no orchestrator", listings: [][]*container.Container{nil}},
+		{name: "orchestrator of another container", listings: [][]*container.Container{orchestrator("source-456")}},
+		{
+			name:     "orchestrator that exits",
+			listings: [][]*container.Container{orchestrator(sourceID), orchestrator(sourceID), nil},
+			wantWait: 2 * time.Second,
+		},
+		{
+			name:     "listing that fails during the wait",
+			listings: [][]*container.Container{orchestrator(sourceID)},
+			listErr:  errDocker,
+			wantWait: time.Second,
+			wantErr:  errDocker,
+		},
+		{
+			name:      "stop signal during the wait",
+			listings:  [][]*container.Container{orchestrator(sourceID)},
+			stopAfter: 500 * time.Millisecond,
+			wantWait:  500 * time.Millisecond,
+			wantErr:   context.Canceled,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+
+				if tt.stopAfter > 0 {
+					time.AfterFunc(tt.stopAfter, cancel)
+				}
+
+				client := mockSelfupdate.NewMockOrchestratorLister(t)
+				for _, listing := range tt.listings {
+					client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).Return(listing, nil).Once()
+				}
+
+				if tt.listErr != nil {
+					client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).Return(nil, tt.listErr).Once()
+				}
+
+				start := time.Now()
+
+				require.ErrorIs(t, WaitForOrchestrator(newTestLogger(t), ctx, client, sourceID), tt.wantErr)
+				assert.Equal(t, tt.wantWait, time.Since(start))
+			})
+		})
+	}
 }
 
 // TestStartOrchestrator verifies that an ephemeral self-update only creates
