@@ -1880,7 +1880,7 @@ func inspectedIn(state dockerContainer.ContainerState) dockerContainer.InspectRe
 //   - *mock.Call: The expectation, for ordering it against others.
 func expectStop(api *mockContainer.MockAPIClient, containerID string, timeout int, err error) *mock.Call {
 	return api.EXPECT().ContainerStop(mock.Anything, containerID, dockerClient.ContainerStopOptions{
-		Signal:  defaultStopSignal,
+		Signal:  "SIGTERM",
 		Timeout: &timeout,
 	}).Return(dockerClient.ContainerStopResult{}, err).Once()
 }

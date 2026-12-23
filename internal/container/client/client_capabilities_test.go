@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -219,7 +220,7 @@ func TestClientCopyFileStore(t *testing.T) {
 			}).Once()
 		expectForceRemove(api)
 
-		cli := &Client{log: newTestLogger(t), api: api}
+		cli := &Client{log: newTestLogger(t), api: api, Fs: fstest.MapFS{".dockerenv": {}}}
 		require.NoError(t, cli.SnapshotCopyFiles(ctx, source))
 
 		newID, err := cli.CreateContainer(ctx, source, source.Name())

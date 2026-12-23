@@ -799,7 +799,7 @@ func TestKeepRunningImage(t *testing.T) {
 				call.Return(dockerClient.ImageInspectResult{ID: tt.named}, nil).Once()
 			}
 
-			config := source.GetCreateConfig()
+			config := source.GetCreateConfig(false)
 			log, _ := logcapture.New(zerolog.DebugLevel)
 
 			keepRunningImage(t.Context(), api, log, source, config)
@@ -845,7 +845,7 @@ func TestKeepAnonymousVolumes(t *testing.T) {
 		}),
 	)
 
-	config := source.GetCreateConfig()
+	config := source.GetCreateConfig(false)
 	hostConfig := source.GetCreateHostConfig()
 	log, _ := logcapture.New(zerolog.DebugLevel)
 
@@ -928,7 +928,7 @@ func TestRestoreAnonymousVolumes(t *testing.T) {
 				{Type: dockerMount.TypeVolume, Name: "anonymous-data", Destination: "/data"},
 				{Type: dockerMount.TypeVolume, Name: "anonymous-cache", Destination: "/cache"},
 			}))
-		config := source.GetCreateConfig()
+		config := source.GetCreateConfig(false)
 		hostConfig := &dockerContainer.HostConfig{
 			Binds:  []string{"user-data:/data", "config:/config"},
 			Mounts: []dockerMount.Mount{{Type: dockerMount.TypeVolume, Source: "anonymous-cache", Target: "/cache"}},
@@ -949,7 +949,7 @@ func TestRestoreAnonymousVolumes(t *testing.T) {
 		t.Parallel()
 
 		source := modelfixture.Container(containerfixture.WithLabels(map[string]string{labels.KeptVolumes: "not json"}))
-		config := source.GetCreateConfig()
+		config := source.GetCreateConfig(false)
 		hostConfig := &dockerContainer.HostConfig{Binds: []string{"anonymous-data:/data:nocopy"}}
 
 		restoreAnonymousVolumes(log, source, config, hostConfig)
@@ -978,7 +978,7 @@ func TestKeepAnonymousVolumes_volumesFrom(t *testing.T) {
 	)
 	source.SetVolumesFromDestinations([]string{"/state"})
 
-	config := source.GetCreateConfig()
+	config := source.GetCreateConfig(false)
 	hostConfig := source.GetCreateHostConfig()
 	log, _ := logcapture.New(zerolog.DebugLevel)
 

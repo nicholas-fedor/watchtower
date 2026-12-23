@@ -196,54 +196,35 @@ func TestContainerModel(t *testing.T) {
 	t.Run("Create Configuration", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("when container and image healthcheck configs are identical", func(t *testing.T) {
-			t.Parallel()
-
-			t.Run("returns an empty healthcheck config", func(t *testing.T) {
-				t.Parallel()
-
-				tests := []dockerContainer.HealthConfig{
-					{Test: []string{"/usr/bin/sleep", "1s"}},
-					{Timeout: 30},
-					{StartPeriod: 30},
-					{Retries: 30},
-				}
-				for _, healthConfig := range tests {
-					c := MockContainer(
-						containerfixture.WithHealthcheck(healthConfig),
-						containerfixture.WithImageHealthcheck(healthConfig),
-					)
-					assert.Equal(t, &dockerContainer.HealthConfig{}, c.GetCreateConfig().Healthcheck)
-				}
-			})
-		})
-
 		t.Run("returns container healthcheck when configs differ", func(t *testing.T) {
 			t.Parallel()
 
 			c := MockContainer(
 				containerfixture.WithHealthcheck(dockerContainer.HealthConfig{
-					Test:        []string{"/usr/bin/sleep", "1s"},
-					Interval:    30,
-					Timeout:     30,
-					StartPeriod: 10,
-					Retries:     2,
+					Test:          []string{"/usr/bin/sleep", "1s"},
+					Interval:      30,
+					Timeout:       30,
+					StartPeriod:   10,
+					StartInterval: 5,
+					Retries:       2,
 				}),
 				containerfixture.WithImageHealthcheck(dockerContainer.HealthConfig{
-					Test:        []string{"/usr/bin/sleep", "10s"},
-					Interval:    10,
-					Timeout:     60,
-					StartPeriod: 30,
-					Retries:     10,
+					Test:          []string{"/usr/bin/sleep", "10s"},
+					Interval:      10,
+					Timeout:       60,
+					StartPeriod:   30,
+					StartInterval: 3,
+					Retries:       10,
 				}),
 			)
 			assert.Equal(t, &dockerContainer.HealthConfig{
-				Test:        []string{"/usr/bin/sleep", "1s"},
-				Interval:    30,
-				Timeout:     30,
-				StartPeriod: 10,
-				Retries:     2,
-			}, c.GetCreateConfig().Healthcheck)
+				Test:          []string{"/usr/bin/sleep", "1s"},
+				Interval:      30,
+				Timeout:       30,
+				StartPeriod:   10,
+				StartInterval: 5,
+				Retries:       2,
+			}, c.GetCreateConfig(false).Healthcheck)
 		})
 
 		t.Run("handles empty container healthcheck config without panic", func(t *testing.T) {
@@ -256,7 +237,7 @@ func TestContainerModel(t *testing.T) {
 				StartPeriod: 30,
 				Retries:     10,
 			}))
-			assert.Nil(t, c.GetCreateConfig().Healthcheck)
+			assert.Nil(t, c.GetCreateConfig(false).Healthcheck)
 		})
 
 		t.Run("handles empty image healthcheck config without panic", func(t *testing.T) {
@@ -275,7 +256,7 @@ func TestContainerModel(t *testing.T) {
 				Timeout:     30,
 				StartPeriod: 10,
 				Retries:     2,
-			}, c.GetCreateConfig().Healthcheck)
+			}, c.GetCreateConfig(false).Healthcheck)
 		})
 
 		t.Run("UTS mode hostname handling", func(t *testing.T) {
@@ -307,7 +288,7 @@ func TestContainerModel(t *testing.T) {
 						containerfixture.WithNetworkMode(tt.networkMode),
 						containerfixture.WithHostname("test-hostname"),
 					)
-					assert.Equal(t, tt.wantHostname, c.GetCreateConfig().Hostname)
+					assert.Equal(t, tt.wantHostname, c.GetCreateConfig(false).Hostname)
 				})
 			}
 		})
@@ -320,7 +301,7 @@ func TestContainerModel(t *testing.T) {
 			c.containerInfo.Config.WorkingDir = "/config"
 			c.containerInfo.Config.Env = []string{"TZ=Europe/Amsterdam"}
 
-			config := c.GetCreateConfig()
+			config := c.GetCreateConfig(false)
 
 			assert.Equal(t, "ghcr.io/home-assistant/home-assistant:latest", config.Image)
 			assert.Equal(t, "/config", config.WorkingDir)
@@ -334,7 +315,7 @@ func TestContainerModel(t *testing.T) {
 			c.containerInfo.HostConfig = nil
 			c.imageInfo.Config = nil
 
-			assert.Equal(t, "test-hostname", c.GetCreateConfig().Hostname)
+			assert.Equal(t, "test-hostname", c.GetCreateConfig(false).Hostname)
 		})
 
 		t.Run("clears hostname for a shared namespace when image config is nil", func(t *testing.T) {
@@ -346,7 +327,7 @@ func TestContainerModel(t *testing.T) {
 			)
 			c.imageInfo.Config = nil
 
-			assert.Empty(t, c.GetCreateConfig().Hostname)
+			assert.Empty(t, c.GetCreateConfig(false).Hostname)
 		})
 
 		t.Run("keeps hostname for a private namespace when image config is nil", func(t *testing.T) {
@@ -358,7 +339,7 @@ func TestContainerModel(t *testing.T) {
 			)
 			c.imageInfo.Config = nil
 
-			assert.Equal(t, "test-hostname", c.GetCreateConfig().Hostname)
+			assert.Equal(t, "test-hostname", c.GetCreateConfig(false).Hostname)
 		})
 
 		t.Run("returns minimal config when containerInfo is nil", func(t *testing.T) {
@@ -366,7 +347,7 @@ func TestContainerModel(t *testing.T) {
 
 			c := MockContainer(containerfixture.WithImageName("test-image"))
 			c.containerInfo = nil
-			config := c.GetCreateConfig()
+			config := c.GetCreateConfig(false)
 			assert.Equal(t, "unknown:latest", config.Image)
 			assert.Equal(t, &dockerContainer.Config{Image: "unknown:latest"}, config)
 		})

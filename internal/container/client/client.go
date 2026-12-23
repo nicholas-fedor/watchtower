@@ -37,12 +37,7 @@ import (
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 )
 
-// Constants for CPUCopyMode values.
 const (
-	// cpuCopyModeAuto indicates automatic detection of container runtime for
-	// CPU copying behavior.
-	cpuCopyModeAuto = "auto"
-
 	// daemonStartupTimeout bounds the wait for a Docker daemon that is not
 	// serving its API yet. dockerd starts every container that has a restart
 	// policy before it serves its API. Watchtower is one of them, and the
@@ -1119,8 +1114,6 @@ func (c *Client) CreateContainer(
 		Str("image", target.ImageName()).
 		Logger()
 	clog := &clogVal
-	// Only the auto CPU copy mode depends on the runtime.
-	isPodmanRuntime := c.CPUCopyMode == cpuCopyModeAuto && c.isPodmanRuntime(ctx)
 
 	clientVersion := c.GetVersion()
 
@@ -1139,7 +1132,7 @@ func (c *Client) CreateContainer(
 		name,
 		c.DisableMemorySwappiness,
 		c.CPUCopyMode,
-		isPodmanRuntime,
+		c.isPodmanRuntime(ctx),
 	)
 	if err != nil {
 		return "", err //nolint:wrapcheck // The recreation's error already names the step that failed.
