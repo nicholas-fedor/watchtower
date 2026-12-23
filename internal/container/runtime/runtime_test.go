@@ -1,11 +1,14 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -235,6 +238,33 @@ func TestIsPodman(t *testing.T) {
 			assert.Equal(t, tt.confirmed, confirmed)
 		})
 	}
+}
+
+// TestIsPodman_DaemonHangs verifies that a version request without a response ends
+// after 10 seconds, which leaves the caller the rest of its deadline.
+func TestIsPodman_DaemonHangs(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+
+		api := newDockerAPI(t)
+		api.EXPECT().ServerVersion(mock.Anything, dockerClient.ServerVersionOptions{}).
+			RunAndReturn(func(ctx context.Context, _ dockerClient.ServerVersionOptions) (dockerClient.ServerVersionResult, error) {
+				<-ctx.Done()
+
+				return dockerClient.ServerVersionResult{}, ctx.Err()
+			}).Once()
+
+		start := time.Now()
+
+		podman, confirmed := IsPodman(newTestLogger(t), ctx, api, newDeniedFS([]string{"run/.containerenv"}, nil))
+		assert.True(t, podman, "the marker file decides")
+		assert.False(t, confirmed)
+		assert.Equal(t, 10*time.Second, time.Since(start))
+		assert.NoError(t, ctx.Err())
+	})
 }
 
 // TestDetectRuntimeByEnv verifies which container environment variable values

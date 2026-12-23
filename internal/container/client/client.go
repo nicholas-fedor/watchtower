@@ -1774,10 +1774,10 @@ func (c *Client) removeWith(
 
 // isPodmanRuntime reports whether the container runtime is Podman.
 //
-// Callers ask only when the answer changes what the client does or reports. The
-// daemon's answer is cached, as its runtime is assumed to not change during the
-// lifetime of the client. Without an answer, the next call sends the request
-// again.
+// Callers ask when the answer changes what the client does or reports. The
+// client keeps the daemon's answer, since the runtime stays the same for the
+// client's lifetime. Without an answer after 10 seconds, the call returns a
+// guess, and the next call sends the request again.
 //
 // Parameters:
 //   - ctx: Context for the detection's API call.

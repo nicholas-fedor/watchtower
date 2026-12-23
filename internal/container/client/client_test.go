@@ -1717,13 +1717,13 @@ func TestListContainers_RestartingFilterFollowsRuntime(t *testing.T) {
 	}
 }
 
-// TestIsPodmanRuntime_AsksAgainWithoutAnswer verifies that the client caches the
-// daemon's answer only. While the daemon doesn't answer, the marker files on the
-// client's filesystem decide.
+// TestIsPodmanRuntime_AsksAgainWithoutAnswer verifies that the client asks the
+// daemon until it answers and then keeps the answer. Until then, the marker
+// files on the client's filesystem decide.
 func TestIsPodmanRuntime_AsksAgainWithoutAnswer(t *testing.T) {
 	t.Parallel()
 
-	// A third request would fail the test, so the answer must be cached.
+	// A third request would fail the test.
 	api := newDockerAPI(t)
 	api.EXPECT().ServerVersion(mock.Anything, dockerClient.ServerVersionOptions{}).
 		Return(dockerClient.ServerVersionResult{}, daemonError("server error")).Once()

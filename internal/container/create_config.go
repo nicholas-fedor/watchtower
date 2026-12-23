@@ -482,8 +482,8 @@ func stopSignalSubtract(stopSignal, imageSignal string, isPodman bool) string {
 	}
 
 	// Podman reports a container's signal as a number and an image's signal as
-	// the image states it. When neither the user nor the image sets a signal,
-	// it reports the number of SIGTERM for the container.
+	// the image states it. When the image sets none, it reports the number of
+	// SIGTERM both for a user's own SIGTERM and for no signal at all.
 	imageNumber, ok := podmanSignalNumber(cmp.Or(imageSignal, defaultStopSignal))
 	if ok && stopSignal == strconv.Itoa(imageNumber) {
 		return ""

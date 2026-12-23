@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/rs/zerolog"
 
@@ -25,11 +26,15 @@ const (
 	runtimePodman
 )
 
+// versionTimeout bounds the version request, since the caller's own deadline also
+// covers the daemon calls that follow.
+const versionTimeout = 10 * time.Second
+
 // IsPodman reports whether the container runtime is Podman.
 //
-// The daemon's own answer decides. When it doesn't answer, the marker files and
-// the environment identify the runtime that Watchtower runs on, which can differ
-// from the runtime of a remote daemon.
+// The daemon's own answer decides. When it doesn't answer within 10 seconds, the
+// marker files and the environment identify the runtime that Watchtower runs on,
+// which can differ from the runtime of a remote daemon.
 //
 // Parameters:
 //   - log: Logger for detection diagnostics.
@@ -166,8 +171,12 @@ func detectRuntimeByEnv(log *zerolog.Logger) bool {
 //
 // Returns:
 //   - bool: True if the daemon is Podman, false otherwise.
-//   - error: Non-nil if the daemon doesn't answer, nil on success.
+//   - error: Non-nil if the daemon doesn't answer within 10 seconds, nil on
+//     success.
 func detectRuntimeByAPI(log *zerolog.Logger, ctx context.Context, api dockerClient.APIClient) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
+	defer cancel()
+
 	version, err := api.ServerVersion(ctx, dockerClient.ServerVersionOptions{})
 	if err != nil {
 		log.Debug().

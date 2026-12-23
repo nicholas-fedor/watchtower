@@ -133,6 +133,7 @@ Watchtower talks to Podman through its Docker-compatible API. It recreates a con
 | Umask (`--umask`) | It exists only in Podman's own API | The OCI runtime's default umask, normally `0022` |
 | A `k8s-file` log driver and its options, such as `max-size` | The API reports the driver as `json-file` and leaves out its options | `json-file` without those options, so the log size limit falls back to `log_size_max` in `containers.conf` (unlimited by default) |
 | Podman metadata, such as `CreateCommand` and the systemd notify mode | It is not part of the Docker API | Not set |
+| A stop signal of `SIGTERM` set with `--stop-signal`, when the image sets none | Podman reports the same signal for a container without one | The new image's stop signal, if it has one |
 | A static IP address set with `--ip` or `--ip6`, or with `ipv4_address` or `ipv6_address` in Compose | Podman does not report it | A new address from the network, except that Podman 5.8 keeps the IPv4 address |
 
 To work around these losses:
