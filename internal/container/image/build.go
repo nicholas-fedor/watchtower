@@ -63,7 +63,7 @@ var (
 //   - log: Logger for the build.
 //   - ctx: Cancellation and timeout.
 //   - api: Docker client that runs the build.
-//   - remote: Docker Git context URL, without credentials.
+//   - remote: Docker Git context URL with a full commit SHA, without credentials.
 //   - credentials: User and password for an HTTPS clone, or nil for an anonymous clone.
 //   - dockerfile: Dockerfile path relative to that context. Empty means Dockerfile.
 //   - tags: Image tags to apply.
@@ -222,7 +222,8 @@ func gitAuthSecret(host string, credentials *url.Userinfo) map[string][]byte {
 // Parameters:
 //   - ctx: Cancellation and timeout.
 //   - api: Docker client that runs the build.
-//   - options: Request of the build that needs the clone.
+//   - options: Request of the build that needs the clone. Its URL needs a full
+//     commit SHA, because BuildKit asks the host again about any other ref.
 //   - secrets: Secrets that BuildKit clones the repository with.
 //
 // Returns:

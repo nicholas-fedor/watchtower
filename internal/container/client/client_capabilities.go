@@ -17,7 +17,7 @@ import (
 //
 // Parameters:
 //   - ctx: Cancellation and timeout.
-//   - remote: Docker Git context URL, without credentials.
+//   - remote: Docker Git context URL with a full commit SHA, without credentials.
 //   - credentials: User and password for the clone, or nil for an anonymous clone.
 //   - dockerfile: Dockerfile path relative to that context. Empty means Dockerfile.
 //   - tags: Image tags to apply.
