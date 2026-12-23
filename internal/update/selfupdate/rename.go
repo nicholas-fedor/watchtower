@@ -20,7 +20,7 @@ import (
 // disables its restarts once the replacement runs.
 type PredecessorClient interface {
 	RollbackClient
-	RestartPolicySetter
+	RetireClient
 }
 
 // RollbackClient removes a failed replacement and gives the container it was
@@ -184,19 +184,20 @@ func (p *Predecessor) HasOldName() bool {
 }
 
 // Retire sets the restart policy of the container under its old name to "no"
-// once its replacement runs, so the runtime does not start it again.
+// once its replacement runs, so the runtime does not start it again. When that
+// fails, the container loses its original name and retires again when it starts.
 //
 // Parameters:
-//   - ctx: Context for the restart policy update.
-//   - client: Container client for the restart policy.
-func (p *Predecessor) Retire(ctx context.Context, client RestartPolicySetter) {
+//   - ctx: Context for the restart policy update and the rename.
+//   - client: Container client for the restart policy and the rename.
+func (p *Predecessor) Retire(ctx context.Context, client RetireClient) {
 	if !p.HasOldName() {
 		return
 	}
 
 	p.log.Debug().Msg("Updating restart policy for old Watchtower container")
 
-	DisableOldRestarts(p.log, ctx, p.rename.source, client)
+	retireOldInstance(p.log, ctx, p.rename.source, client)
 }
 
 // NewTemporaryRename returns the rename of a container that still has its

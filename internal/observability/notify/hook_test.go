@@ -302,8 +302,8 @@ func TestNotifier_SetContainerLevel(t *testing.T) {
 
 // TestNotifier_SetContainerLevel_renamed verifies that a container that an
 // interrupted update left renamed also sets the level of the name it had
-// before. The name keeps a level it already has, since that level belongs to
-// the container that took the name.
+// before. A container that took the name decides its level instead, also when
+// its labels set none.
 func TestNotifier_SetContainerLevel_renamed(t *testing.T) {
 	t.Parallel()
 
@@ -337,7 +337,11 @@ func TestNotifier_SetContainerLevel_renamed(t *testing.T) {
 
 			n.SetContainerLevel(labeledContainer(test.ownName, map[string]string{labels.Notify: "true"}))
 			n.SetContainerLevel(silent)
-			assert.True(t, n.Notifies(test.ownName, zerolog.InfoLevel), "after another container took the name")
+			assert.True(t, n.Notifies(test.ownName, zerolog.InfoLevel), "after a container with a level took the name")
+
+			n.SetContainerLevel(labeledContainer(test.ownName, nil))
+			n.SetContainerLevel(silent)
+			assert.True(t, n.Notifies(test.ownName, zerolog.InfoLevel), "after a container without a level took the name")
 		})
 	}
 }

@@ -14,8 +14,10 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 )
 
-// RestartPolicySetter changes a container's restart policy.
-type RestartPolicySetter interface {
+// RetireClient retires an old Watchtower container.
+type RetireClient interface {
+	Renamer
+
 	// SetRestartPolicy sets the container's restart policy. An empty container
 	// ID does nothing.
 	SetRestartPolicy(
@@ -28,8 +30,7 @@ type RestartPolicySetter interface {
 // OldInstanceClient restores or retires an old Watchtower container and starts
 // its orphaned replacement.
 type OldInstanceClient interface {
-	Renamer
-	RestartPolicySetter
+	RetireClient
 
 	// ListLabeledContainers returns the containers whose label is set to
 	// "true", stopped or not, except those being removed or left dead.
@@ -75,8 +76,9 @@ func SettleOldInstance(
 	recoverCtx, recoverCancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer recoverCancel()
 
-	// A completed self-update sets the restart policy to "no", so a policy that
-	// still restarts the container points to an interrupted one.
+	// A completed self-update sets the restart policy to "no" or, when that
+	// fails, removes the original name from the old one. A container without
+	// either change points to an interrupted self-update.
 	originalName, recorded := oldContainer.NameBeforeSelfUpdate()
 	restorable := recorded && oldContainer.RestartsAutomatically()
 
@@ -121,7 +123,7 @@ func SettleOldInstance(
 
 	log.Debug().Str("container", oldContainer.Name()).Msg("Retiring old Watchtower container")
 
-	DisableOldRestarts(log, changeCtx, oldContainer, client)
+	retireOldInstance(log, changeCtx, oldContainer, client)
 
 	return false, nil
 }
@@ -186,33 +188,48 @@ func startOrphanedReplacement(
 	return false
 }
 
-// DisableOldRestarts sets the restart policy of an old Watchtower container to
+// retireOldInstance sets the restart policy of an old Watchtower container to
 // "no", so the runtime does not start it again.
 //
-// A failure is logged at debug only. An old Watchtower container that starts
-// again detects that it is old and exits, and the instance that replaced it
-// removes it.
+// When that fails, the container gets an old name without its original name.
+// It then retires again after a restart, even when its replacement is gone.
+// Failures are logged at debug only.
 //
 // Parameters:
-//   - log: Logger for the failure.
-//   - ctx: Context for the restart policy update.
+//   - log: Logger for the failures.
+//   - ctx: Context for the restart policy update and the rename.
 //   - oldContainer: The old Watchtower container.
 //   - client: Container client for Docker operations.
-func DisableOldRestarts(
+func retireOldInstance(
 	log *zerolog.Logger,
 	ctx context.Context,
 	oldContainer *container.Container,
-	client RestartPolicySetter,
+	client RetireClient,
 ) {
 	err := client.SetRestartPolicy(
 		ctx,
 		oldContainer.ID(),
 		dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyDisabled},
 	)
+	if err == nil {
+		return
+	}
+
+	log.Debug().
+		Err(err).
+		Str("container", oldContainer.Name()).
+		Msg("Failed to disable the restart policy of the old Watchtower container")
+
+	retiredName := oldContainer.RetiredWatchtowerName()
+	if oldContainer.Name() == retiredName {
+		return
+	}
+
+	err = client.RenameContainer(ctx, oldContainer.ID(), retiredName)
 	if err != nil {
 		log.Debug().
 			Err(err).
 			Str("container", oldContainer.Name()).
-			Msg("Failed to disable the restart policy of the old Watchtower container")
+			Msg("Failed to remove the original name from the old Watchtower container's name")
 	}
 }

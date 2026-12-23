@@ -367,41 +367,88 @@ func Test_startOrphanedReplacement(t *testing.T) {
 	})
 }
 
-// TestDisableOldRestarts verifies that the restart policy of an old Watchtower
-// container is set to "no". A failure is logged only at debug, since an old
-// container that starts again exits on its own.
-func TestDisableOldRestarts(t *testing.T) {
+// Test_retireOldInstance verifies that the restart policy of an old Watchtower
+// container is set to "no". When that fails, the container gets an old name
+// without its original name, unless it already has one. Failures are logged at
+// debug.
+func Test_retireOldInstance(t *testing.T) {
 	t.Parallel()
 
+	const (
+		oldID       = "01d0000000000000000000000000000000000000000000000000000000000000"
+		retiredName = "watchtower-old-01d000000000"
+	)
+
+	// failureEntry is a logged failure and its cause.
+	type failureEntry struct {
+		Level   string `json:"level"`
+		Message string `json:"message"`
+		Error   string `json:"error"`
+	}
+
+	policyFailure := failureEntry{
+		Level:   "debug",
+		Message: "Failed to disable the restart policy of the old Watchtower container",
+		Error:   "update refused",
+	}
+	renameFailure := failureEntry{
+		Level:   "debug",
+		Message: "Failed to remove the original name from the old Watchtower container's name",
+		Error:   "rename refused",
+	}
+
 	tests := []struct {
-		name      string
+		name string
+		// oldName is the old container's current name.
+		oldName   string
 		updateErr error
-		wantLog   bool
+		// renames expects the rename, which returns renameErr.
+		renames   bool
+		renameErr error
+		wantLog   []failureEntry
 	}{
-		{name: "the update succeeds", wantLog: false},
-		{name: "the update fails", updateErr: errors.New("update refused"), wantLog: true},
+		{name: "the update succeeds", oldName: retiredName + "-watchtower"},
+		{
+			name:      "the update fails",
+			oldName:   retiredName + "-watchtower",
+			updateErr: errors.New("update refused"),
+			renames:   true,
+			wantLog:   []failureEntry{policyFailure},
+		},
+		{
+			name:      "the update and the rename fail",
+			oldName:   retiredName + "-watchtower",
+			updateErr: errors.New("update refused"),
+			renames:   true,
+			renameErr: errors.New("rename refused"),
+			wantLog:   []failureEntry{policyFailure, renameFailure},
+		},
+		{
+			name:      "the update fails without the original name",
+			oldName:   retiredName,
+			updateErr: errors.New("update refused"),
+			wantLog:   []failureEntry{policyFailure},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			oldContainer := mockUpdate.CreateMockContainer("old-id", "/watchtower-old-000000000000", "nickfedor/watchtower:latest", time.Now())
+			oldContainer := recoveryContainer(oldID, tt.oldName, true, "")
 
-			client := mockSelfupdate.NewMockRestartPolicySetter(t)
+			client := mockSelfupdate.NewMockRetireClient(t)
 			client.EXPECT().SetRestartPolicy(mock.Anything, oldContainer.ID(),
 				dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyDisabled}).Return(tt.updateErr).Once()
 
-			log, logOutput := logcapture.New(zerolog.DebugLevel)
-			DisableOldRestarts(log, t.Context(), oldContainer, client)
-
-			if tt.wantLog {
-				assert.Contains(t, logOutput.String(), "Failed to disable the restart policy of the old Watchtower container")
-				assert.Contains(t, logOutput.String(), "update refused")
-				assert.Contains(t, logOutput.String(), "level=debug")
-			} else {
-				assert.Empty(t, logOutput.String())
+			if tt.renames {
+				client.EXPECT().RenameContainer(mock.Anything, oldContainer.ID(), retiredName).Return(tt.renameErr).Once()
 			}
+
+			log, buf := logcapture.NewJSON(zerolog.DebugLevel)
+			retireOldInstance(log, t.Context(), oldContainer, client)
+
+			assert.Equal(t, tt.wantLog, logcapture.Entries[failureEntry](t, buf.String()))
 		})
 	}
 }

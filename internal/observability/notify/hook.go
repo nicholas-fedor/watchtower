@@ -12,25 +12,27 @@ import (
 
 // containerLevels holds the notification levels that container labels set.
 type containerLevels struct {
-	// byName maps a container's name to the level its labels set.
+	// byName maps the name of each inspected container to its level.
 	byName map[string]containerLevel
 	// session counts the update sessions that have started.
 	session uint64
 	// mu guards the other fields.
 	mu sync.RWMutex
-	// lowest is the lowest level in byName. It has no meaning while byName is
-	// empty.
+	// lowest is the lowest level that labels set in byName. It has no meaning
+	// while byName is empty.
 	lowest zerolog.Level
 }
 
-// containerLevel is the notification level that a container's labels set.
+// containerLevel is the notification level of an inspected container.
 type containerLevel struct {
 	// session is the count of started update sessions when the container was
 	// last inspected.
 	session uint64
 	// level is the lowest level at which Watchtower notifies about the
-	// container.
+	// container. It has no meaning when the labels set none.
 	level zerolog.Level
+	// set is true when the container's labels set the level.
+	set bool
 }
 
 // Run implements the [zerolog.Hook] interface for *Notifier.
@@ -147,7 +149,7 @@ func (n *Notifier) Run(event *zerolog.Event, level zerolog.Level, message string
 // this one removes it.
 //
 // A container that an interrupted update left renamed also sets the level of
-// the name it had before, unless that name already has one.
+// the name it had before, unless another container has that name.
 //
 // Parameters:
 //   - c: A container the Docker client has just inspected.
@@ -163,18 +165,17 @@ func (n *Notifier) SetContainerLevel(c *container.Container) {
 	if set {
 		n.levels.record(name, level)
 	} else {
-		n.levels.clear(name)
+		n.levels.recordUnset(name)
 	}
 
 	// Recovery logs about a renamed container under the name it had before.
-	ownName, renamed := c.NameBeforeReplacement()
+	formerName, renamed := c.NameBeforeReplacement()
 	if !renamed {
-		ownName, renamed = c.NameBeforeSelfUpdate()
+		formerName, renamed = c.NameBeforeSelfUpdate()
 	}
 
-	// The container that took the name decides its level.
-	if _, taken := n.levels.level(ownName); set && renamed && !taken {
-		n.levels.record(ownName, level)
+	if set && renamed {
+		n.levels.recordFormer(formerName, level)
 	}
 
 	// A warning about the labels is a line about the container, which the
@@ -230,14 +231,15 @@ func (l *containerLevels) floor(global zerolog.Level) zerolog.Level {
 //
 // Returns:
 //   - zerolog.Level: The container's level.
-//   - bool: False when no level is recorded for the container.
+//   - bool: False when the container's labels don't set a level or Watchtower
+//     hasn't inspected it.
 func (l *containerLevels) level(name string) (zerolog.Level, bool) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 
-	own, set := l.byName[name]
+	own := l.byName[name]
 
-	return own.level, set
+	return own.level, own.set
 }
 
 // record sets the level of a container that was just inspected.
@@ -249,25 +251,32 @@ func (l *containerLevels) record(name string, level zerolog.Level) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if l.byName == nil {
-		l.byName = map[string]containerLevel{}
-	}
-
-	l.byName[name] = containerLevel{session: l.session, level: level}
-	l.updateLowest()
+	l.put(name, containerLevel{session: l.session, level: level, set: true})
 }
 
-// clear removes the level of a container whose labels set none.
+// recordUnset records an inspected container whose labels don't set a level.
 //
 // Parameters:
 //   - name: Name of the container.
-func (l *containerLevels) clear(name string) {
+func (l *containerLevels) recordUnset(name string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if _, recorded := l.byName[name]; recorded {
-		delete(l.byName, name)
-		l.updateLowest()
+	l.put(name, containerLevel{session: l.session, level: zerolog.NoLevel, set: false})
+}
+
+// recordFormer sets the level of the name a renamed container had before. It
+// does nothing when an inspected container has that name.
+//
+// Parameters:
+//   - name: The name the container had before.
+//   - level: The level its labels set.
+func (l *containerLevels) recordFormer(name string, level zerolog.Level) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if _, taken := l.byName[name]; !taken {
+		l.put(name, containerLevel{session: l.session, level: level, set: true})
 	}
 }
 
@@ -289,11 +298,28 @@ func (l *containerLevels) startSession() {
 	l.updateLowest()
 }
 
-// updateLowest sets the lowest recorded level. The caller holds the lock.
+// put stores the entry of a name. The caller holds the lock.
+//
+// Parameters:
+//   - name: Name of the container.
+//   - own: The container's level.
+func (l *containerLevels) put(name string, own containerLevel) {
+	if l.byName == nil {
+		l.byName = map[string]containerLevel{}
+	}
+
+	l.byName[name] = own
+	l.updateLowest()
+}
+
+// updateLowest sets the lowest level that labels set. The caller holds the
+// lock.
 func (l *containerLevels) updateLowest() {
 	l.lowest = zerolog.Disabled
 
 	for _, own := range l.byName {
-		l.lowest = min(l.lowest, own.level)
+		if own.set {
+			l.lowest = min(l.lowest, own.level)
+		}
 	}
 }

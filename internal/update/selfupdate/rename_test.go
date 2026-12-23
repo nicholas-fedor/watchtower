@@ -311,7 +311,7 @@ func TestPredecessor_Retire(t *testing.T) {
 		source := newRenameSource("/watchtower")
 		predecessor := predecessorOf(t, source)
 
-		client := mockSelfupdate.NewMockRestartPolicySetter(t)
+		client := mockSelfupdate.NewMockRetireClient(t)
 		client.EXPECT().SetRestartPolicy(mock.Anything, source.ID(),
 			dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyDisabled}).Return(nil).Once()
 
@@ -324,7 +324,7 @@ func TestPredecessor_Retire(t *testing.T) {
 		var predecessor Predecessor
 
 		// The mock fails the test on any call.
-		predecessor.Retire(t.Context(), mockSelfupdate.NewMockRestartPolicySetter(t))
+		predecessor.Retire(t.Context(), mockSelfupdate.NewMockRetireClient(t))
 	})
 }
 
