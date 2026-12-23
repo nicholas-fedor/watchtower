@@ -174,7 +174,7 @@ require (
 	github.com/sergi/go-diff v1.4.5 // indirect
 	github.com/shibumi/go-pathspec v1.3.0 // indirect
 	github.com/sigstore/rekor v1.6.6 // indirect
-	github.com/sigstore/rekor-tiles/v2 v2.4.11 // indirect
+	github.com/sigstore/rekor-tiles/v2 v2.4.12 // indirect
 	github.com/sigstore/timestamp-authority/v2 v2.2.2 // indirect
 	github.com/sirupsen/logrus v1.10.2 // indirect
 	github.com/skeema/knownhosts v1.3.3 // indirect
