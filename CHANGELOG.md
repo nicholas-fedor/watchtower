@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update github.com/sigstore/protobuf-specs digest to fd8255b by @renovate[bot] in [#4510](https://github.com/nicholas-fedor/watchtower/pull/4510)
 - Update codecov/codecov-action action to v7.2.0 by @renovate[bot] in [#4505](https://github.com/nicholas-fedor/watchtower/pull/4505)
 - Update module github.com/prometheus/common to v0.75.0 by @renovate[bot] in [#4504](https://github.com/nicholas-fedor/watchtower/pull/4504)
 - Update module github.com/sigstore/rekor-tiles/v2 to v2.4.12 by @renovate[bot] in [#4503](https://github.com/nicholas-fedor/watchtower/pull/4503)
