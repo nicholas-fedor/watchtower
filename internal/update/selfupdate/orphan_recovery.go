@@ -91,9 +91,12 @@ func SettleOldInstance(
 			Msg("Failed to list containers for orphaned Watchtower recovery")
 	}
 
+	// An instance in another scope can take the free name without replacing the
+	// container.
 	replaced := startOrphanedReplacement(log, recoverCtx, client, watchtowers, oldContainer, scope) ||
 		slices.ContainsFunc(watchtowers, func(c *container.Container) bool {
-			return c.Name() == originalName || slices.Contains(c.ChainIDs(), oldContainer.ID())
+			return slices.Contains(c.ChainIDs(), oldContainer.ID()) ||
+				(c.Name() == originalName && c.NormalizedScope() == labels.NormalizeScope(scope))
 		})
 
 	changeCtx, changeCancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)

@@ -146,6 +146,9 @@ func (n *Notifier) Run(event *zerolog.Event, level zerolog.Level, message string
 // again. Without another inspect, the second update session to start after
 // this one removes it.
 //
+// A container that an interrupted update left renamed also sets the level of
+// the name it had before, unless that name already has one.
+//
 // Parameters:
 //   - c: A container the Docker client has just inspected.
 func (n *Notifier) SetContainerLevel(c *container.Container) {
@@ -161,6 +164,17 @@ func (n *Notifier) SetContainerLevel(c *container.Container) {
 		n.levels.record(name, level)
 	} else {
 		n.levels.clear(name)
+	}
+
+	// Recovery logs about a renamed container under the name it had before.
+	ownName, renamed := c.NameBeforeReplacement()
+	if !renamed {
+		ownName, renamed = c.NameBeforeSelfUpdate()
+	}
+
+	// The container that took the name decides its level.
+	if _, taken := n.levels.level(ownName); set && renamed && !taken {
+		n.levels.record(ownName, level)
 	}
 
 	// A warning about the labels is a line about the container, which the

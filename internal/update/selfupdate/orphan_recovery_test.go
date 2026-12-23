@@ -143,6 +143,14 @@ func TestSettleOldInstance(t *testing.T) {
 			others:  []*container.Container{renamedReplacement},
 		},
 		{
+			name:      "original name taken by an instance in another scope",
+			oldName:   oldName,
+			policy:    dockerContainer.RestartPolicyAlways,
+			others:    []*container.Container{recoveryContainer("other-id", "/watchtower", true, "prod")},
+			renameErr: errDocker,
+			wantErr:   errDocker,
+		},
+		{
 			name:    "restarts already disabled",
 			oldName: oldName,
 			policy:  dockerContainer.RestartPolicyDisabled,

@@ -300,6 +300,48 @@ func TestNotifier_SetContainerLevel(t *testing.T) {
 	assert.Equal(t, zerolog.WarnLevel, n.levels.floor(zerolog.WarnLevel), "the lowest level in use")
 }
 
+// TestNotifier_SetContainerLevel_renamed verifies that a container that an
+// interrupted update left renamed also sets the level of the name it had
+// before. The name keeps a level it already has, since that level belongs to
+// the container that took the name.
+func TestNotifier_SetContainerLevel_renamed(t *testing.T) {
+	t.Parallel()
+
+	const id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	tests := map[string]struct {
+		current string
+		ownName string
+	}{
+		"a replaced container":              {current: "/app-replaced-0123456789ab", ownName: "app"},
+		"a stopped replaced container":      {current: "/app-replaced-stopped-0123456789ab", ownName: "app"},
+		"a Watchtower container's old name": {current: "/watchtower-old-0123456789ab-watchtower", ownName: "watchtower"},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			silent := modelfixture.Container(
+				containerfixture.WithID(id),
+				containerfixture.WithName(test.current),
+				containerfixture.WithLabels(map[string]string{labels.Notify: "false"}),
+			)
+
+			n := createTestNotifier(t, newTestLogger(t), []string{}, zerolog.InfoLevel, true, format.StaticData{}, 0)
+			t.Cleanup(n.Close)
+
+			n.SetContainerLevel(silent)
+			assert.False(t, n.Notifies(silent.Name(), zerolog.ErrorLevel), "the current name")
+			assert.False(t, n.Notifies(test.ownName, zerolog.ErrorLevel), "the name before the update")
+
+			n.SetContainerLevel(labeledContainer(test.ownName, map[string]string{labels.Notify: "true"}))
+			n.SetContainerLevel(silent)
+			assert.True(t, n.Notifies(test.ownName, zerolog.InfoLevel), "after another container took the name")
+		})
+	}
+}
+
 // TestNotifier_SetContainerLevel_unnamed verifies that the labels of a
 // container without a name don't set a level. A level under the empty name
 // would apply to every line that is about no container.
