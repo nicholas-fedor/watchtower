@@ -27,4 +27,4 @@ jobs:
           persist-credentials: false
 
       - name: Run actionlint
-        uses: nicholas-fedor/actionlint-action@6e754b24ec9c9714fe66f4d7e01b4affe417cd35 # v1.0.19
+        uses: nicholas-fedor/actionlint-action@67cfeb05ab2c585aeffdd1fba4550cc8d026b95f # v1.0.20
