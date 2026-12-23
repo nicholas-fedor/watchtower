@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Recover from an interrupted ephemeral self-update by @nicholas-fedor in [#4493](https://github.com/nicholas-fedor/watchtower/pull/4493)
 
+### Chores
+
+- Update module github.com/pandatix/go-abnf to v0.6.0 by @renovate[bot] in [#4495](https://github.com/nicholas-fedor/watchtower/pull/4495)
+
 ## [1.26.0] - 2026-12-23
 
 ### Added
