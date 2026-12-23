@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- Build the edit link without Hugo's internal metadata by @nicholas-fedor in [#4490](https://github.com/nicholas-fedor/watchtower/pull/4490)
 - Replace the site footer with a row of project links by @nicholas-fedor in [#4437](https://github.com/nicholas-fedor/watchtower/pull/4437)
 - Migrate the documentation site from MkDocs to Hugo by @nicholas-fedor in [#4427](https://github.com/nicholas-fedor/watchtower/pull/4427)
 
