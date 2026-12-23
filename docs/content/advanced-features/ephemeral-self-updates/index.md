@@ -25,7 +25,7 @@ The ephemeral self-update mechanism is an alternative to the default rename-base
 
 ### Failed and Interrupted Self-Updates
 
-If the new container cannot be created, the old one keeps running. If the new container cannot start, the orchestrator removes it and starts the old one again.
+If Docker cannot create the new container, the old one keeps running. If the new container cannot start, the orchestrator removes it and starts the old one again.
 
 If Docker or the host stops during the self-update, the old container restarts together with Docker. It then starts the new container or, when that fails, takes its original name back and retries the update at the next check. This requires the `always` or `unless-stopped` restart policy.
 
