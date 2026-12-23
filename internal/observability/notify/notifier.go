@@ -313,7 +313,8 @@ func convertLegacyNotifiers(
 //   - error: Non-nil when a legacy type cannot be converted or Shoutrrr rejects
 //     a URL. A rejected configured URL is named by its position, counting from
 //     1. A rejected converted URL is named by its legacy type. The error never
-//     contains the URL.
+//     contains the URL. When a type cannot be converted and cfg has URLs, the
+//     error also says to remove the type.
 func newSender(
 	log *zerolog.Logger,
 	cfg notifyConfig.Notify,
@@ -346,6 +347,12 @@ func newSender(
 
 	for legacy, err := range convertLegacyNotifiers(log, cfg.LegacyTypes, cfg.Legacy) {
 		if err != nil {
+			// After a switch to a notification URL, a leftover type fails here
+			// because its own settings are missing.
+			if len(cfg.URLs) > 0 {
+				err = fmt.Errorf("%w (if a notification URL replaces this type, remove it from the notifications configuration option)", err)
+			}
+
 			return nil, nil, err
 		}
 

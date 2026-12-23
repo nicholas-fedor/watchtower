@@ -7,11 +7,14 @@ weight: 4
 
 The following legacy Gotify notification options are deprecated and subject to removal with the release of Watchtower v2:
 
+- [`notifications`](../../../configuration/notifications/#notifications) with the `gotify` type
 - [`notification-gotify-url`](../../../configuration/notifications/#gotify-url)
 - [`notification-gotify-token`](../../../configuration/notifications/#gotify-token)
 - [`notification-gotify-tls-skip-verify`](../../../configuration/notifications/#gotify-tls-skip-verify)
 
 Use the [`notification-url`](../../../configuration/notifications/#notification-url) configuration option with a `gotify://` Shoutrrr URL instead.
+
+Remove `gotify` from the `notifications` option when you switch to the URL.
 
 {{< /callout >}}
 

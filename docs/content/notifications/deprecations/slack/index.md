@@ -7,11 +7,16 @@ weight: 5
 
 The following legacy Slack notification options are deprecated and subject to removal with the release of Watchtower v2:
 
+- [`notifications`](../../../configuration/notifications/#notifications) with the `slack` type
 - [`notification-slack-hook-url`](../../../configuration/notifications/#slack-hook-url)
 - [`notification-slack-identifier`](../../../configuration/notifications/#slack-identifier)
 - [`notification-slack-channel`](../../../configuration/notifications/#slack-channel)
+- [`notification-slack-icon-emoji`](../../../configuration/notifications/#slack-icon-emoji)
+- [`notification-slack-icon-url`](../../../configuration/notifications/#slack-icon-url)
 
 Use the [`notification-url`](../../../configuration/notifications/#notification-url) configuration option with a `slack://` Shoutrrr URL instead.
+
+Remove `slack` from the `notifications` option when you switch to the URL.
 
 {{< /callout >}}
 
