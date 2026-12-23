@@ -28,7 +28,7 @@ const (
 	orchestratorOldID        = "01d0000000000000000000000000000000000000000000000000000000000000"
 	orchestratorNewID        = "0e00000000000000000000000000000000000000000000000000000000000000"
 	orchestratorOldName      = "/watchtower"
-	orchestratorRenamedName  = "/watchtower-old-01d000000000"
+	orchestratorRenamedName  = "/watchtower-old-01d000000000-watchtower"
 	orchestratorOriginalName = "watchtower"
 	orchestratorNewImage     = "watchtower:v2"
 	orchestratorOldImage     = "watchtower:v1"
@@ -68,6 +68,9 @@ func orchestratorCalls(client *mockSelfupdate.MockHandoffClient) []string {
 		switch call.Method {
 		case "GetContainer", "StartContainerByID":
 			target = string(call.Arguments.Get(1).(container.ContainerID))[:3]
+		case "SetRestartPolicy":
+			target = call.Arguments.Get(1).(container.ContainerID).ShortID()[:3] + " to " +
+				string(call.Arguments.Get(2).(dockerContainer.RestartPolicy).Name)
 		case "RenameContainer":
 			target = call.Arguments.Get(1).(container.ContainerID).ShortID()[:3] + " to " + call.Arguments.String(2)
 		case "StopContainer", "RemoveContainer", "CreateContainer", "StopAndRemoveContainer":
@@ -276,7 +279,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 				"StartContainerByID 0e0",
 				"GetContainer 0e0",
@@ -299,7 +302,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 				"StartContainerByID 0e0",
 				"GetContainer 0e0",
@@ -415,7 +418,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 				"GetContainer 01d",
 				"StopContainer 01d",
 				"GetContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 				"StartContainerByID 0e0",
 				"GetContainer 0e0",
@@ -445,7 +448,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"StartContainerByID 01d",
 			},
 		},
@@ -462,7 +465,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"StartContainerByID 01d",
 			},
 			wantErrorLogs: []string{"Failed to restart old Watchtower container after rename failure. Manual intervention required"},
@@ -481,7 +484,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 				"RenameContainer 01d to watchtower",
 				"StartContainerByID 01d",
@@ -500,7 +503,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 			},
 		},
@@ -517,7 +520,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 				"RenameContainer 01d to watchtower",
 			},
@@ -539,7 +542,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 				"StartContainerByID 0e0",
 				"GetContainer 0e0",
@@ -565,7 +568,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 				"StartContainerByID 0e0",
 				"GetContainer 0e0",
@@ -576,7 +579,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			},
 		},
 		{
-			name: "failure to remove the old container still succeeds",
+			name: "failure to remove the old container retires it and still succeeds",
 			setup: func(client *mockSelfupdate.MockHandoffClient, old *container.Container) {
 				expectOldInspect(client, old)
 				client.EXPECT().StopContainer(mock.Anything, old, orchestratorStopTimeout).Return(nil)
@@ -584,15 +587,17 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 				expectNewStart(client, old, nil)
 				expectNewRunning(client, true)
 				client.EXPECT().RemoveContainer(mock.Anything, old).Return(errOrchestratorTestDocker)
+				client.EXPECT().SetRestartPolicy(mock.Anything, old.ID(), mock.Anything).Return(nil).Once()
 			},
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"CreateContainer 01d",
 				"StartContainerByID 0e0",
 				"GetContainer 0e0",
 				"RemoveContainer 01d",
+				"SetRestartPolicy 01d to no",
 			},
 		},
 	}
@@ -649,7 +654,8 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 // stops the old container lets the stop finish on a context of its own. The
 // rename then fails on the canceled context, and the old container is started
 // again on a live context. When Docker deletes the old container on stop, the
-// replacement is created and started on a live context instead.
+// replacement is created and started on a live context instead. A signal during
+// the final removal still lets the old container retire.
 func TestOrchestrateSelfUpdate_StopSignal(t *testing.T) {
 	t.Parallel()
 
@@ -711,7 +717,7 @@ func TestOrchestrateSelfUpdate_StopSignal(t *testing.T) {
 			wantCalls: []string{
 				"GetContainer 01d",
 				"StopContainer 01d",
-				"RenameContainer 01d to watchtower-old-01d000000000",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
 				"StartContainerByID 01d",
 			},
 		},
@@ -749,6 +755,35 @@ func TestOrchestrateSelfUpdate_StopSignal(t *testing.T) {
 				"CreateContainer 01d",
 				"StartContainerByID 0e0",
 				"GetContainer 0e0",
+			},
+		},
+		{
+			name: "while the old container is removed",
+			setup: func(t *testing.T, client *mockSelfupdate.MockHandoffClient, old *container.Container, cancel context.CancelFunc) {
+				t.Helper()
+
+				expectOldInspect(client, old)
+				client.EXPECT().StopContainer(mock.Anything, old, orchestratorStopTimeout).Return(nil).Once()
+				client.EXPECT().RenameContainer(mock.Anything, old.ID(), orchestratorRenamedName[1:]).Return(nil).Once()
+				expectNewStart(client, old, nil)
+				expectNewRunning(client, true)
+				client.EXPECT().RemoveContainer(mock.Anything, old).
+					RunAndReturn(func(ctx context.Context, _ *container.Container) error {
+						cancel()
+
+						return ctx.Err()
+					}).Once()
+				client.EXPECT().SetRestartPolicy(boundedLiveContext, old.ID(), mock.Anything).Return(nil).Once()
+			},
+			wantCalls: []string{
+				"GetContainer 01d",
+				"StopContainer 01d",
+				"RenameContainer 01d to watchtower-old-01d000000000-watchtower",
+				"CreateContainer 01d",
+				"StartContainerByID 0e0",
+				"GetContainer 0e0",
+				"RemoveContainer 01d",
+				"SetRestartPolicy 01d to no",
 			},
 		},
 	}

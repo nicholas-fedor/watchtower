@@ -20,7 +20,7 @@ import (
 // disables its restarts once the replacement runs.
 type PredecessorClient interface {
 	RollbackClient
-	RestartPolicySetter
+	RetireClient
 }
 
 // RollbackClient removes a failed replacement and gives the container it was
@@ -133,10 +133,9 @@ func NewPredecessor(
 // A replacement that was created holds the original name, so it is removed
 // first. The rename back then runs under the detached timeout, keeping ctx's
 // values but not its cancellation or deadline, since the self-update may have
-// run out of time. An instance left under its old name stops at its next
-// update check or restart, so a failed rename back is added to the returned
-// error, which the update reports once with the container. A restored name
-// logs only at debug.
+// run out of time. A restored name logs at debug while a failed rename back is
+// part of the returned error. The next update check or start tries it again if
+// the restart policy still starts the container.
 //
 // Parameters:
 //   - ctx: The self-update's context.
@@ -185,19 +184,24 @@ func (p *Predecessor) HasOldName() bool {
 }
 
 // Retire sets the restart policy of the container under its old name to "no"
-// once its replacement runs, so the runtime does not start it again.
+// once its replacement runs, so the runtime does not start it again. When that
+// fails, the container loses its original name and retires again when it starts.
+//
+// Each step keeps ctx's values but not its cancellation or deadline and gets
+// the stop timeout plus 30 seconds.
 //
 // Parameters:
-//   - ctx: Context for the restart policy update.
-//   - client: Container client for the restart policy.
-func (p *Predecessor) Retire(ctx context.Context, client RestartPolicySetter) {
+//   - ctx: The self-update's context.
+//   - client: Container client for the restart policy and the rename.
+//   - config: Update options holding the stop timeout.
+func (p *Predecessor) Retire(ctx context.Context, client RetireClient, config updateParams.Params) {
 	if !p.HasOldName() {
 		return
 	}
 
 	p.log.Debug().Msg("Updating restart policy for old Watchtower container")
 
-	DisableOldRestarts(p.log, ctx, p.rename.source, client)
+	retireOldInstance(p.log, ctx, p.rename.source, client, config.DetachedTimeout())
 }
 
 // NewTemporaryRename returns the rename of a container that still has its
@@ -334,17 +338,16 @@ func renameToOldName(
 	client Renamer,
 	c *container.Container,
 ) (TemporaryRename, error) {
-	oldName := c.OldWatchtowerName()
-
 	if container.IsOldContainer(c.Name()) {
 		log.Debug().
-			Str("old_name", oldName).
+			Str("old_name", c.Name()).
 			Msg("Skipping rename of a Watchtower container that already has its old name")
 
 		// A rollback leaves the container under the old name it already had.
 		return ResumeRename(c, ""), nil
 	}
 
+	oldName := c.OldWatchtowerName()
 	rename := NewTemporaryRename(c)
 
 	err := rename.Rename(ctx, client, oldName)

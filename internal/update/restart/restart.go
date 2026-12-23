@@ -1063,7 +1063,7 @@ func replaceWatchtower(
 		}
 	}
 
-	predecessor.Retire(detachedCtx, client)
+	predecessor.Retire(ctx, client, config)
 
 	return newContainerID, predecessor.HasOldName(), nil
 }

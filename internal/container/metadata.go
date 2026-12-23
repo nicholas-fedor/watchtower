@@ -1275,19 +1275,20 @@ func (c *Container) DeleteLabel(key string) {
 }
 
 // IsSuperseded reports whether a container is a Watchtower instance that a
-// self-update has replaced, which renames it with the "watchtower-old-"
-// prefix.
+// self-update renamed with the "watchtower-old-" prefix to replace it.
+//
+// An interrupted self-update can leave such a container without a replacement.
 //
 // Parameters:
 //   - container: The running Watchtower container, or nil when it was not inspected.
 //
 // Returns:
-//   - bool: True when the container has been replaced, false otherwise or for nil.
+//   - bool: True when a self-update renamed the container. False for nil.
 func IsSuperseded(container *Container) bool {
 	// A self-update writes the container chain label only into the
 	// replacement's configuration, and Docker cannot change a container's
 	// labels afterwards. So a container's own chain never lists its own ID.
-	// The name is the only mark a replaced instance carries.
+	// The name is the mark a self-update leaves on the instance it replaces.
 	return container != nil && IsOldContainer(container.Name())
 }
 

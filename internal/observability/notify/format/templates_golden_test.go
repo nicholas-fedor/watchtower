@@ -80,6 +80,7 @@ var legacyTemplateMessages = []string{
 	logging.SelfUnidentified,
 	logging.SelfUninspected,
 	logging.ScopeLabelUnreadable,
+	logging.RestoredSelfUninspected,
 	logging.RestartsKept,
 	logging.RunConfigurationFailed,
 	logging.RollingRestartValidationFailed,
@@ -275,7 +276,8 @@ func goldenEntryData(message string) map[string]any {
 	case logging.SelfUnidentified:
 		return map[string]any{"error": "failed to detect current container ID: no container ID in cgroup file"}
 	case logging.SelfUninspected,
-		logging.ScopeLabelUnreadable:
+		logging.ScopeLabelUnreadable,
+		logging.RestoredSelfUninspected:
 		return map[string]any{"error": "failed to inspect container: context deadline exceeded"}
 	case logging.RestartsKept:
 		return map[string]any{"error": "failed to set restart policy: context deadline exceeded"}

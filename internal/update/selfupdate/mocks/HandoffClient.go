@@ -8,6 +8,7 @@ import (
 	"context"
 	"time"
 
+	container0 "github.com/moby/moby/api/types/container"
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	mock "github.com/stretchr/testify/mock"
 )
@@ -367,6 +368,69 @@ func (_c *MockHandoffClient_RenameContainer_Call) Return(err error) *MockHandoff
 }
 
 func (_c *MockHandoffClient_RenameContainer_Call) RunAndReturn(run func(ctx context.Context, containerID container.ContainerID, newName string) error) *MockHandoffClient_RenameContainer_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SetRestartPolicy provides a mock function for the type MockHandoffClient
+func (_mock *MockHandoffClient) SetRestartPolicy(ctx context.Context, containerID container.ContainerID, policy container0.RestartPolicy) error {
+	ret := _mock.Called(ctx, containerID, policy)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetRestartPolicy")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, container.ContainerID, container0.RestartPolicy) error); ok {
+		r0 = returnFunc(ctx, containerID, policy)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockHandoffClient_SetRestartPolicy_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetRestartPolicy'
+type MockHandoffClient_SetRestartPolicy_Call struct {
+	*mock.Call
+}
+
+// SetRestartPolicy is a helper method to define mock.On call
+//   - ctx context.Context
+//   - containerID container.ContainerID
+//   - policy container0.RestartPolicy
+func (_e *MockHandoffClient_Expecter) SetRestartPolicy(ctx any, containerID any, policy any) *MockHandoffClient_SetRestartPolicy_Call {
+	return &MockHandoffClient_SetRestartPolicy_Call{Call: _e.mock.On("SetRestartPolicy", ctx, containerID, policy)}
+}
+
+func (_c *MockHandoffClient_SetRestartPolicy_Call) Run(run func(ctx context.Context, containerID container.ContainerID, policy container0.RestartPolicy)) *MockHandoffClient_SetRestartPolicy_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 container.ContainerID
+		if args[1] != nil {
+			arg1 = args[1].(container.ContainerID)
+		}
+		var arg2 container0.RestartPolicy
+		if args[2] != nil {
+			arg2 = args[2].(container0.RestartPolicy)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockHandoffClient_SetRestartPolicy_Call) Return(err error) *MockHandoffClient_SetRestartPolicy_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockHandoffClient_SetRestartPolicy_Call) RunAndReturn(run func(ctx context.Context, containerID container.ContainerID, policy container0.RestartPolicy) error) *MockHandoffClient_SetRestartPolicy_Call {
 	_c.Call.Return(run)
 	return _c
 }

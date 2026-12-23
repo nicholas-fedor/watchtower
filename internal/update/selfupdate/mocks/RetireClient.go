@@ -48,70 +48,65 @@ func (_m *MockRetireClient) EXPECT() *MockRetireClient_Expecter {
 	return &MockRetireClient_Expecter{mock: &_m.Mock}
 }
 
-// ListLabeledContainers provides a mock function for the type MockRetireClient
-func (_mock *MockRetireClient) ListLabeledContainers(ctx context.Context, label string) ([]*container.Container, error) {
-	ret := _mock.Called(ctx, label)
+// RenameContainer provides a mock function for the type MockRetireClient
+func (_mock *MockRetireClient) RenameContainer(ctx context.Context, containerID container.ContainerID, newName string) error {
+	ret := _mock.Called(ctx, containerID, newName)
 
 	if len(ret) == 0 {
-		panic("no return value specified for ListLabeledContainers")
+		panic("no return value specified for RenameContainer")
 	}
 
-	var r0 []*container.Container
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) ([]*container.Container, error)); ok {
-		return returnFunc(ctx, label)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) []*container.Container); ok {
-		r0 = returnFunc(ctx, label)
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, container.ContainerID, string) error); ok {
+		r0 = returnFunc(ctx, containerID, newName)
 	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]*container.Container)
-		}
+		r0 = ret.Error(0)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
-		r1 = returnFunc(ctx, label)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
+	return r0
 }
 
-// MockRetireClient_ListLabeledContainers_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListLabeledContainers'
-type MockRetireClient_ListLabeledContainers_Call struct {
+// MockRetireClient_RenameContainer_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RenameContainer'
+type MockRetireClient_RenameContainer_Call struct {
 	*mock.Call
 }
 
-// ListLabeledContainers is a helper method to define mock.On call
+// RenameContainer is a helper method to define mock.On call
 //   - ctx context.Context
-//   - label string
-func (_e *MockRetireClient_Expecter) ListLabeledContainers(ctx any, label any) *MockRetireClient_ListLabeledContainers_Call {
-	return &MockRetireClient_ListLabeledContainers_Call{Call: _e.mock.On("ListLabeledContainers", ctx, label)}
+//   - containerID container.ContainerID
+//   - newName string
+func (_e *MockRetireClient_Expecter) RenameContainer(ctx any, containerID any, newName any) *MockRetireClient_RenameContainer_Call {
+	return &MockRetireClient_RenameContainer_Call{Call: _e.mock.On("RenameContainer", ctx, containerID, newName)}
 }
 
-func (_c *MockRetireClient_ListLabeledContainers_Call) Run(run func(ctx context.Context, label string)) *MockRetireClient_ListLabeledContainers_Call {
+func (_c *MockRetireClient_RenameContainer_Call) Run(run func(ctx context.Context, containerID container.ContainerID, newName string)) *MockRetireClient_RenameContainer_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 string
+		var arg1 container.ContainerID
 		if args[1] != nil {
-			arg1 = args[1].(string)
+			arg1 = args[1].(container.ContainerID)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
 		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
 }
 
-func (_c *MockRetireClient_ListLabeledContainers_Call) Return(containers []*container.Container, err error) *MockRetireClient_ListLabeledContainers_Call {
-	_c.Call.Return(containers, err)
+func (_c *MockRetireClient_RenameContainer_Call) Return(err error) *MockRetireClient_RenameContainer_Call {
+	_c.Call.Return(err)
 	return _c
 }
 
-func (_c *MockRetireClient_ListLabeledContainers_Call) RunAndReturn(run func(ctx context.Context, label string) ([]*container.Container, error)) *MockRetireClient_ListLabeledContainers_Call {
+func (_c *MockRetireClient_RenameContainer_Call) RunAndReturn(run func(ctx context.Context, containerID container.ContainerID, newName string) error) *MockRetireClient_RenameContainer_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -175,63 +170,6 @@ func (_c *MockRetireClient_SetRestartPolicy_Call) Return(err error) *MockRetireC
 }
 
 func (_c *MockRetireClient_SetRestartPolicy_Call) RunAndReturn(run func(ctx context.Context, containerID container.ContainerID, policy container0.RestartPolicy) error) *MockRetireClient_SetRestartPolicy_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// StartContainerByID provides a mock function for the type MockRetireClient
-func (_mock *MockRetireClient) StartContainerByID(ctx context.Context, containerID container.ContainerID) error {
-	ret := _mock.Called(ctx, containerID)
-
-	if len(ret) == 0 {
-		panic("no return value specified for StartContainerByID")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, container.ContainerID) error); ok {
-		r0 = returnFunc(ctx, containerID)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockRetireClient_StartContainerByID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'StartContainerByID'
-type MockRetireClient_StartContainerByID_Call struct {
-	*mock.Call
-}
-
-// StartContainerByID is a helper method to define mock.On call
-//   - ctx context.Context
-//   - containerID container.ContainerID
-func (_e *MockRetireClient_Expecter) StartContainerByID(ctx any, containerID any) *MockRetireClient_StartContainerByID_Call {
-	return &MockRetireClient_StartContainerByID_Call{Call: _e.mock.On("StartContainerByID", ctx, containerID)}
-}
-
-func (_c *MockRetireClient_StartContainerByID_Call) Run(run func(ctx context.Context, containerID container.ContainerID)) *MockRetireClient_StartContainerByID_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 container.ContainerID
-		if args[1] != nil {
-			arg1 = args[1].(container.ContainerID)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockRetireClient_StartContainerByID_Call) Return(err error) *MockRetireClient_StartContainerByID_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockRetireClient_StartContainerByID_Call) RunAndReturn(run func(ctx context.Context, containerID container.ContainerID) error) *MockRetireClient_StartContainerByID_Call {
 	_c.Call.Return(run)
 	return _c
 }

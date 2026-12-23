@@ -25,6 +25,14 @@ import (
 // renameReplacementID is the ID of the replacement a rename-based self-update creates.
 const renameReplacementID container.ContainerID = "replacement-id"
 
+// boundedLiveContext matches a context that has a deadline and is not canceled,
+// as a step that must finish after the caller's cancellation receives.
+var boundedLiveContext = mock.MatchedBy(func(ctx context.Context) bool {
+	_, bounded := ctx.Deadline()
+
+	return ctx.Err() == nil && bounded
+})
+
 // newRenameSource returns a running Watchtower container with the given name,
 // as a rename-based self-update finds it.
 //
@@ -106,11 +114,6 @@ func TestNewPredecessor(t *testing.T) {
 		t.Parallel()
 
 		source := newRenameSource("/watchtower")
-		boundedLiveContext := mock.MatchedBy(func(ctx context.Context) bool {
-			_, bounded := ctx.Deadline()
-
-			return ctx.Err() == nil && bounded
-		})
 
 		renamer := mockSelfupdate.NewMockRenamer(t)
 		renamer.EXPECT().RenameContainer(boundedLiveContext, source.ID(), source.OldWatchtowerName()).Return(nil).Once()
@@ -297,8 +300,8 @@ func TestPredecessor_Abort(t *testing.T) {
 }
 
 // TestPredecessor_Retire verifies that the container under its old name gets the
-// restart policy "no" once its replacement runs, and that a restart that
-// renamed nothing changes no restart policy.
+// restart policy "no" once its replacement runs, even after a canceled update.
+// A restart that renamed nothing leaves the restart policy alone.
 func TestPredecessor_Retire(t *testing.T) {
 	t.Parallel()
 
@@ -308,11 +311,14 @@ func TestPredecessor_Retire(t *testing.T) {
 		source := newRenameSource("/watchtower")
 		predecessor := predecessorOf(t, source)
 
-		client := mockSelfupdate.NewMockRestartPolicySetter(t)
-		client.EXPECT().SetRestartPolicy(mock.Anything, source.ID(),
+		client := mockSelfupdate.NewMockRetireClient(t)
+		client.EXPECT().SetRestartPolicy(boundedLiveContext, source.ID(),
 			dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyDisabled}).Return(nil).Once()
 
-		predecessor.Retire(t.Context(), client)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		predecessor.Retire(ctx, client, updateParams.Params{})
 	})
 
 	t.Run("does nothing when nothing was renamed", func(t *testing.T) {
@@ -321,7 +327,7 @@ func TestPredecessor_Retire(t *testing.T) {
 		var predecessor Predecessor
 
 		// The mock fails the test on any call.
-		predecessor.Retire(t.Context(), mockSelfupdate.NewMockRestartPolicySetter(t))
+		predecessor.Retire(t.Context(), mockSelfupdate.NewMockRetireClient(t), updateParams.Params{})
 	})
 }
 

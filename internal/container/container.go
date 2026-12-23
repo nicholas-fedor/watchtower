@@ -457,13 +457,39 @@ func (c *Container) Name() string {
 // OldWatchtowerName returns the name a self-update gives this Watchtower container
 // before its replacement takes the original name.
 //
-// The name is "watchtower-old-" followed by the container's short ID, so
-// [IsOldContainer] reports it as old.
+// The name is "watchtower-old-" followed by the container's short ID and its
+// name.
 //
 // Returns:
 //   - string: The container's old name.
 func (c *Container) OldWatchtowerName() string {
+	return c.RetiredWatchtowerName() + "-" + c.Name()
+}
+
+// RetiredWatchtowerName returns an old name for this Watchtower container that
+// doesn't include its original name, so the container can't take that name back.
+//
+// Returns:
+//   - string: "watchtower-old-" followed by the container's short ID.
+func (c *Container) RetiredWatchtowerName() string {
 	return watchtowerOldPrefix + c.ID().ShortID()
+}
+
+// NameBeforeSelfUpdate returns the name a Watchtower container had before it
+// took the name [Container.OldWatchtowerName] gives it.
+//
+// Returns:
+//   - string: The container's original name. Empty when its current name
+//     doesn't include it.
+//   - bool: True when the current name includes the original name, false
+//     otherwise.
+func (c *Container) NameBeforeSelfUpdate() (string, bool) {
+	name, found := strings.CutPrefix(c.Name(), c.RetiredWatchtowerName()+"-")
+	if !found || name == "" {
+		return "", false
+	}
+
+	return name, true
 }
 
 // ReplacedName returns the name a container takes once it steps aside for

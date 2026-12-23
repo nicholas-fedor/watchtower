@@ -1559,8 +1559,8 @@ func TestIsOldContainer(t *testing.T) {
 }
 
 // TestContainer_OldName verifies that the old name of a Watchtower container
-// is the watchtower-old- prefix and its short ID, which IsOldContainer
-// reports as old.
+// is the watchtower-old- prefix, its short ID and its name, which
+// IsOldContainer reports as old.
 func TestContainer_OldName(t *testing.T) {
 	t.Parallel()
 
@@ -1569,8 +1569,43 @@ func TestContainer_OldName(t *testing.T) {
 		containerfixture.WithName("/watchtower"),
 	)
 
-	assert.Equal(t, "watchtower-old-0123456789ab", c.OldWatchtowerName())
+	assert.Equal(t, "watchtower-old-0123456789ab-watchtower", c.OldWatchtowerName())
 	assert.True(t, IsOldContainer(c.OldWatchtowerName()))
+}
+
+// TestContainer_NameBeforeSelfUpdate verifies that an old name gives the
+// original name when it includes the container's own short ID and a name.
+func TestContainer_NameBeforeSelfUpdate(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		current   string
+		want      string
+		wantFound bool
+	}{
+		{name: "old name", current: "/watchtower-old-0123456789ab-watchtower", want: "watchtower", wantFound: true},
+		{name: "original name with hyphens", current: "/watchtower-old-0123456789ab-my-watch-tower", want: "my-watch-tower", wantFound: true},
+		{name: "old name without the original name", current: "/watchtower-old-0123456789ab"},
+		{name: "empty original name", current: "/watchtower-old-0123456789ab-"},
+		{name: "another container's short ID", current: "/watchtower-old-ba9876543210-watchtower"},
+		{name: "original name", current: "/watchtower"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := MockContainer(
+				containerfixture.WithID("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+				containerfixture.WithName(tt.current),
+			)
+
+			name, found := c.NameBeforeSelfUpdate()
+			assert.Equal(t, tt.want, name)
+			assert.Equal(t, tt.wantFound, found)
+		})
+	}
 }
 
 // TestContainer_NameBeforeReplacement verifies that a container's own name is

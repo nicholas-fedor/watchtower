@@ -37,6 +37,7 @@ type OrchestratorCreator interface {
 // HandoffClient replaces the old Watchtower container with its successor.
 type HandoffClient interface {
 	RollbackClient
+	RetireClient
 
 	// StopContainer stops the container. The stop waits up to timeout.
 	StopContainer(ctx context.Context, target *container.Container, timeout time.Duration) error
@@ -399,7 +400,7 @@ func readOrchestratorEnv() (orchestratorEnv, error) {
 //  4. Rename the stopped old container off the original name.
 //  5. Create and start the new container under the original name.
 //  6. Verify the new container is running.
-//  7. Remove the renamed predecessor.
+//  7. Remove the renamed predecessor, or retire it when the removal fails.
 //  8. When cleanup is enabled, remove the unused predecessor image.
 //
 // Stop before create releases published host ports. Rename keeps the stopped
@@ -525,6 +526,10 @@ func orchestrateSelfUpdate(log *zerolog.Logger, ctx context.Context,
 			clog.Warn().
 				Err(removeErr).
 				Msg("New Watchtower is running but cleanup of the old container failed")
+
+			// Without its replacement, the container would otherwise take its
+			// name back when Docker starts it again.
+			retireOldInstance(clog, ctx, oldContainer, client, orchestratorRecoveryTimeout)
 		}
 	}
 

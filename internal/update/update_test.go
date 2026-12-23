@@ -260,6 +260,59 @@ func TestUpdate_OldInstanceLeavesContainersRenamed(t *testing.T) {
 	require.ErrorIs(t, err, errOldSelfDetected)
 }
 
+// TestUpdate_InterruptedSelfUpdate verifies the session of a Watchtower that
+// an interrupted self-update left under its old name. The container takes its
+// name back before the session runs with a new listing. A failed rename fails
+// the session. The strict client mock then rejects a restart policy change.
+func TestUpdate_InterruptedSelfUpdate(t *testing.T) {
+	t.Parallel()
+
+	const selfID = "01d0000000000000000000000000000000000000000000000000000000000000"
+
+	errDocker := errors.New("daemon unavailable")
+	old := cleanupTestWatchtower(selfID, "watchtower-old-01d000000000-watchtower", "nickfedor/watchtower:latest")
+	old.ContainerInfo().HostConfig.RestartPolicy = dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyAlways}
+
+	params := updateParams.Params{CurrentContainerID: container.ContainerID(selfID), Filter: filters.NoFilter, MonitorOnly: true}
+
+	t.Run("runs the session under the original name", func(t *testing.T) {
+		t.Parallel()
+
+		restored := cleanupTestWatchtower(selfID, "watchtower", "nickfedor/watchtower:latest")
+
+		client := newMockClient(t)
+		mock.InOrder(
+			client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{old}, nil).Once(),
+			client.EXPECT().ListLabeledContainers(mock.Anything, labels.Watchtower).Return([]*container.Container{old}, nil).Once(),
+			client.EXPECT().RenameContainer(mock.Anything, old.ID(), "watchtower").Return(nil).Once(),
+			client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{restored}, nil).Once(),
+			client.EXPECT().ListLabeledContainers(mock.Anything, labels.Watchtower).Return([]*container.Container{restored}, nil).Once(),
+		)
+		client.EXPECT().IsContainerStale(mock.Anything, restored, mock.Anything, mock.Anything).
+			Return(false, restored.ImageID(), "", nil).Once()
+
+		report, _, err := update(newTestLogger(t), t.Context(), client, params, ratelimit.New())
+		require.NoError(t, err)
+
+		if assert.Len(t, report.Scanned(), 1) {
+			assert.Equal(t, "watchtower", report.Scanned()[0].Name())
+		}
+	})
+
+	t.Run("fails the session when the rename fails", func(t *testing.T) {
+		t.Parallel()
+
+		client := newMockClient(t)
+		client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{old}, nil).Once()
+		client.EXPECT().ListLabeledContainers(mock.Anything, labels.Watchtower).Return([]*container.Container{old}, nil).Once()
+		client.EXPECT().RenameContainer(mock.Anything, old.ID(), "watchtower").Return(errDocker).Once()
+
+		_, _, err := update(newTestLogger(t), t.Context(), client, params, ratelimit.New())
+		require.ErrorIs(t, err, errDocker)
+		assert.NotErrorIs(t, err, errOldSelfDetected)
+	})
+}
+
 // TestCurrentOldInstance verifies that the current container is returned
 // only when it is a listed Watchtower container with the watchtower-old- name
 // prefix.

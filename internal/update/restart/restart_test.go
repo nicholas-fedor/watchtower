@@ -211,9 +211,10 @@ func Test_restartStaleContainer(t *testing.T) {
 
 // TestDetachedContext covers the detached contexts that restartStaleContainer
 // creates from the Timeout setting. The create and start calls get the stop
-// timeout plus 30 seconds, with a 5 minute minimum. A zero or negative Timeout
-// counts as zero, so no detached call can block indefinitely. The detached
-// context keeps the caller's values.
+// timeout plus 30 seconds, with a 5 minute minimum. The restart policy change
+// has a context of its own without that minimum. A zero or negative Timeout
+// counts as zero, so no detached call can block indefinitely. Both contexts
+// keep the caller's values.
 func TestDetachedContext(t *testing.T) {
 	t.Parallel()
 
@@ -225,7 +226,9 @@ func TestDetachedContext(t *testing.T) {
 		name            string
 		timeout         time.Duration
 		expectedTimeout time.Duration
-		description     string
+		// expectedPolicyTimeout is the bound of the restart policy change.
+		expectedPolicyTimeout time.Duration
+		description           string
 	}
 
 	t.Run("restartStaleContainer detached context deadline", func(t *testing.T) {
@@ -233,28 +236,32 @@ func TestDetachedContext(t *testing.T) {
 
 		testCases := []TestDetachedContextDeadlineCase{
 			{
-				name:            "positive timeout above minimum uses the stop timeout plus 30 seconds",
-				timeout:         10 * time.Minute,
-				expectedTimeout: 10*time.Minute + 30*time.Second,
-				description:     "When Timeout exceeds the 5 minute minimum, the detached context allows the stop timeout plus 30 seconds",
+				name:                  "positive timeout above minimum uses the stop timeout plus 30 seconds",
+				timeout:               10 * time.Minute,
+				expectedTimeout:       10*time.Minute + 30*time.Second,
+				expectedPolicyTimeout: 10*time.Minute + 30*time.Second,
+				description:           "When Timeout exceeds the 5 minute minimum, the detached context allows the stop timeout plus 30 seconds",
 			},
 			{
-				name:            "positive timeout below minimum creates context with minimum deadline",
-				timeout:         30 * time.Second,
-				expectedTimeout: 5 * time.Minute,
-				description:     "When Timeout plus 30 seconds is below the 5 minute minimum, the detached context uses the minimum",
+				name:                  "positive timeout below minimum creates context with minimum deadline",
+				timeout:               30 * time.Second,
+				expectedTimeout:       5 * time.Minute,
+				expectedPolicyTimeout: time.Minute,
+				description:           "When Timeout plus 30 seconds is below the 5 minute minimum, the detached context uses the minimum",
 			},
 			{
-				name:            "zero timeout creates context with minimum deadline",
-				timeout:         0,
-				expectedTimeout: 5 * time.Minute,
-				description:     "When Timeout is zero, the detached context uses the 5 minute minimum",
+				name:                  "zero timeout creates context with minimum deadline",
+				timeout:               0,
+				expectedTimeout:       5 * time.Minute,
+				expectedPolicyTimeout: 30 * time.Second,
+				description:           "When Timeout is zero, the detached context uses the 5 minute minimum",
 			},
 			{
-				name:            "negative timeout creates context with minimum deadline",
-				timeout:         -1 * time.Second,
-				expectedTimeout: 5 * time.Minute,
-				description:     "When Timeout is negative, the detached context uses the 5 minute minimum",
+				name:                  "negative timeout creates context with minimum deadline",
+				timeout:               -1 * time.Second,
+				expectedTimeout:       5 * time.Minute,
+				expectedPolicyTimeout: 30 * time.Second,
+				description:           "When Timeout is negative, the detached context uses the 5 minute minimum",
 			},
 		}
 
@@ -310,22 +317,21 @@ func TestDetachedContext(t *testing.T) {
 				assert.True(t, renamed)
 				assert.NotEmpty(t, newID)
 
-				// Verify SetRestartPolicy was called (this uses the detached context).
-				// The detached context is used for updating the restart policy of the
-				// renamed Watchtower container.
+				// The restart policy of the renamed Watchtower container changes once.
 				assert.Equal(t, int32(1), client.TestData.SetRestartPolicyCount.Load())
 
-				// Verify CreateContainer and StartContainerByID also use the detached context.
-				// Both run under one detached context, so they share its deadline.
+				// The create and the start run under one detached context, so
+				// they share its deadline.
 				createCtx := client.TestData.CreateContainerCtx
 				startCtx := client.TestData.StartContainerByIDCtx
-				noRestartCtx := client.TestData.SetRestartPolicyCtx
+				policyCtx := client.TestData.SetRestartPolicyCtx
 
 				require.NotNil(t, createCtx, "CreateContainer should receive a context")
 				require.NotNil(t, startCtx, "StartContainerByID should receive a context")
 				assert.Same(t, startCtx, createCtx, "CreateContainer and StartContainerByID should share the same detached context")
-				assert.Same(t, noRestartCtx, createCtx, "CreateContainer should use the same detached context as SetRestartPolicy")
-				assert.Equal(t, "caller", createCtx.Value(callerKey{}), "the detached context keeps the caller's values")
+				require.NotNil(t, policyCtx, "SetRestartPolicy should receive a context")
+				assert.Equal(t, "caller", createCtx.Value(callerKey{}), "the create context keeps the caller's values")
+				assert.Equal(t, "caller", policyCtx.Value(callerKey{}), "the restart policy context keeps the caller's values")
 				assert.Equal(t, int32(1), client.TestData.CreateContainerCount.Load())
 				assert.Equal(t, int32(1), client.TestData.StartContainerByIDCount.Load())
 
@@ -337,6 +343,10 @@ func TestDetachedContext(t *testing.T) {
 				require.True(t, startHasDeadline)
 				assert.WithinDuration(t, expectedDeadline, createDeadline, time.Second)
 				assert.WithinDuration(t, expectedDeadline, startDeadline, time.Second)
+
+				policyDeadline, policyHasDeadline := policyCtx.Deadline()
+				require.True(t, policyHasDeadline)
+				assert.WithinDuration(t, time.Now().Add(tc.expectedPolicyTimeout), policyDeadline, time.Second)
 			})
 		}
 	})
@@ -794,7 +804,8 @@ func TestDetachedContext(t *testing.T) {
 			t.Parallel()
 
 			// This test verifies that SetRestartPolicy runs after a successful
-			// start on the detached context that the create also receives.
+			// start on a live context, although a stop signal canceled the
+			// update.
 
 			// Create a fake client with a Watchtower container that succeeds.
 			client := mockUpdate.CreateFakeClient(
@@ -829,9 +840,11 @@ func TestDetachedContext(t *testing.T) {
 
 			testContainer := client.TestData.Containers[0]
 
-			// Call restartStaleContainer with a background context.
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
 			newID, renamed, err := restartStaleContainer(newTestLogger(t),
-				t.Context(),
+				ctx,
 				testContainer,
 				nil,
 				client,
@@ -850,7 +863,7 @@ func TestDetachedContext(t *testing.T) {
 
 			restartCtx := client.TestData.SetRestartPolicyCtx
 			require.NotNil(t, restartCtx, "SetRestartPolicy should receive a context")
-			assert.Same(t, client.TestData.CreateContainerCtx, restartCtx, "SetRestartPolicy should use the shared detached context")
+			assert.NotSame(t, client.TestData.CreateContainerCtx, restartCtx, "SetRestartPolicy should have a context of its own")
 
 			_, hasDeadline := restartCtx.Deadline()
 			assert.True(t, hasDeadline, "restart policy context should have a deadline")

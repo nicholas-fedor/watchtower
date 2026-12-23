@@ -13,6 +13,11 @@ const (
 	// read the scope label of its own container.
 	ScopeLabelUnreadable = "Could not inspect Watchtower's own container to read its scope label. " +
 		"Exiting rather than running without a scope"
+	// RestoredSelfUninspected is logged when Watchtower exits because it cannot
+	// inspect its own container after restoring the name an interrupted
+	// self-update changed.
+	RestoredSelfUninspected = "Could not inspect Watchtower's own container after restoring its name. " +
+		"Exiting so that it can start again"
 	// RestartsKept is logged when Watchtower fails to set its container's
 	// restart policy to "no" before it exits.
 	RestartsKept = "Could not disable Watchtower's restart policy. The runtime may start it again"

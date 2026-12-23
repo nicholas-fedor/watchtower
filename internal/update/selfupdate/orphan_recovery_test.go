@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 
 	dockerContainer "github.com/moby/moby/api/types/container"
 
@@ -55,58 +57,209 @@ func recoveryContainer(id, name string, running bool, scope string) *container.C
 	return ctr
 }
 
-// expectListed expects one listing of all containers and answers it with
-// containers.
-//
-// Parameters:
-//   - client: Mocked container client.
-//   - containers: Containers the listing returns.
-func expectListed(client *mockSelfupdate.MockRecoveryClient, containers ...*container.Container) {
-	client.EXPECT().ListLabeledContainers(mock.Anything, labels.Watchtower).Return(containers, nil).Once()
-}
-
-// TestRetireOldInstance verifies that retiring an old Watchtower container
-// starts an orphaned replacement, if there is one, and disables the old
-// container's restarts. Both steps get a live context with a deadline even
-// when the caller's context is already canceled.
-func TestRetireOldInstance(t *testing.T) {
+// TestSettleOldInstance verifies which old Watchtower containers take their
+// original name back and which retire. A container without a started replacement
+// takes it back when its old name includes it and its restart policy starts the
+// container again. Its own replacement that can't start is removed first. A
+// failed step doesn't change the policy. Each step gets a live context with a
+// deadline even when the caller's context is already canceled. The strict client
+// mock fails the test on any other call.
+func TestSettleOldInstance(t *testing.T) {
 	t.Parallel()
 
+	const oldID = "01d0000000000000000000000000000000000000000000000000000000000000"
+
+	// recoveryEntry is a logged recovery step and the container it names.
+	type recoveryEntry struct {
+		Message   string `json:"message"`
+		Container string `json:"container"`
+	}
+
+	oldName := recoveryContainer(oldID, "/watchtower", true, "").OldWatchtowerName()
+	renamedReplacement := recoveryContainer("new-id", "/renamed", true, "")
+	renamedReplacement.SetLabel(labels.ContainerChain, oldID)
+
+	ownOrphan := recoveryContainer("orphan-id", "/watchtower", false, "")
+	ownOrphan.SetLabel(labels.ContainerChain, oldID)
+
+	errDocker := errors.New("daemon unavailable")
+
 	tests := []struct {
-		name   string
-		orphan bool
+		name string
+		// oldName is the old container's current name.
+		oldName string
+		// policy is the old container's restart policy.
+		policy dockerContainer.RestartPolicyMode
+		// others are the other listed Watchtower containers.
+		others  []*container.Container
+		listErr error
+		// startsOrphan expects the start of the first other container, which
+		// returns startErr.
+		startsOrphan bool
+		startErr     error
+		// removesOrphan expects the removal of the first other container, which
+		// returns removeErr.
+		removesOrphan bool
+		removeErr     error
+		// renameErr fails the expected rename to watchtower.
+		renameErr    error
+		wantRestored bool
+		wantErr      error
+		wantLog      []recoveryEntry
 	}{
-		{name: "with an orphaned replacement", orphan: true},
-		{name: "without an orphaned replacement", orphan: false},
+		{
+			name:         "self-update interrupted before the create",
+			oldName:      oldName,
+			policy:       dockerContainer.RestartPolicyAlways,
+			wantRestored: true,
+			wantLog:      []recoveryEntry{{Message: logging.ReplacedNameRestored, Container: "watchtower"}},
+		},
+		{
+			name:         "another Watchtower instance",
+			oldName:      oldName,
+			policy:       dockerContainer.RestartPolicyUnlessStopped,
+			others:       []*container.Container{recoveryContainer("other-id", "/watchtower-prod", true, "prod")},
+			wantRestored: true,
+			wantLog:      []recoveryEntry{{Message: logging.ReplacedNameRestored, Container: "watchtower"}},
+		},
+		{
+			name:         "replacement that never started",
+			oldName:      oldName,
+			policy:       dockerContainer.RestartPolicyAlways,
+			others:       []*container.Container{recoveryContainer("orphan-id", "/watchtower", false, "")},
+			startsOrphan: true,
+			wantLog:      []recoveryEntry{{Message: logging.OrphanRecovered, Container: "watchtower"}},
+		},
+		{
+			name:          "replacement that cannot start",
+			oldName:       oldName,
+			policy:        dockerContainer.RestartPolicyAlways,
+			others:        []*container.Container{ownOrphan},
+			startsOrphan:  true,
+			startErr:      errDocker,
+			removesOrphan: true,
+			wantRestored:  true,
+			wantLog: []recoveryEntry{
+				{Message: logging.OrphanStartFailed, Container: "watchtower"},
+				{Message: logging.ReplacedNameRestored, Container: "watchtower"},
+			},
+		},
+		{
+			name:          "replacement that can neither start nor be removed",
+			oldName:       oldName,
+			policy:        dockerContainer.RestartPolicyAlways,
+			others:        []*container.Container{ownOrphan},
+			startsOrphan:  true,
+			startErr:      errDocker,
+			removesOrphan: true,
+			removeErr:     errDocker,
+			wantErr:       errDocker,
+			wantLog:       []recoveryEntry{{Message: logging.OrphanStartFailed, Container: "watchtower"}},
+		},
+		{
+			name:         "another container that cannot start under the original name",
+			oldName:      oldName,
+			policy:       dockerContainer.RestartPolicyAlways,
+			others:       []*container.Container{recoveryContainer("orphan-id", "/watchtower", false, "")},
+			startsOrphan: true,
+			startErr:     errDocker,
+			renameErr:    errDocker,
+			wantErr:      errDocker,
+			wantLog:      []recoveryEntry{{Message: logging.OrphanStartFailed, Container: "watchtower"}},
+		},
+		{
+			name:         "replacement that cannot start with restarts already disabled",
+			oldName:      oldName,
+			policy:       dockerContainer.RestartPolicyDisabled,
+			others:       []*container.Container{ownOrphan},
+			startsOrphan: true,
+			startErr:     errDocker,
+			wantLog:      []recoveryEntry{{Message: logging.OrphanStartFailed, Container: "watchtower"}},
+		},
+		{
+			name:    "replacement under the original name",
+			oldName: oldName,
+			policy:  dockerContainer.RestartPolicyAlways,
+			others:  []*container.Container{recoveryContainer("new-id", "/watchtower", true, "")},
+		},
+		{
+			name:    "replacement under another name",
+			oldName: oldName,
+			policy:  dockerContainer.RestartPolicyAlways,
+			others:  []*container.Container{renamedReplacement},
+		},
+		{
+			name:      "original name taken by an instance in another scope",
+			oldName:   oldName,
+			policy:    dockerContainer.RestartPolicyAlways,
+			others:    []*container.Container{recoveryContainer("other-id", "/watchtower", true, "prod")},
+			renameErr: errDocker,
+			wantErr:   errDocker,
+		},
+		{
+			name:    "restarts already disabled",
+			oldName: oldName,
+			policy:  dockerContainer.RestartPolicyDisabled,
+		},
+		{
+			name:    "old name without the original name",
+			oldName: "watchtower-old-01d000000000",
+			policy:  dockerContainer.RestartPolicyAlways,
+		},
+		{
+			name:    "failed listing of a container that cannot be restored",
+			oldName: "watchtower-old-01d000000000",
+			policy:  dockerContainer.RestartPolicyAlways,
+			listErr: errDocker,
+		},
+		{
+			name:    "failed listing of a container to restore",
+			oldName: oldName,
+			policy:  dockerContainer.RestartPolicyAlways,
+			listErr: errDocker,
+			wantErr: errDocker,
+		},
+		{
+			name:      "original name taken by an unlisted container",
+			oldName:   oldName,
+			policy:    dockerContainer.RestartPolicyAlways,
+			renameErr: errDocker,
+			wantErr:   errDocker,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			old := recoveryContainer("old-id", "/watchtower-old-000000000000", true, "")
-			listed := []*container.Container{old}
+			old := recoveryContainer(oldID, tt.oldName, true, "")
+			old.ContainerInfo().HostConfig.RestartPolicy = dockerContainer.RestartPolicy{Name: tt.policy}
 
-			// liveContext matches a context with a deadline that the caller's
-			// cancellation did not reach.
-			liveContext := mock.MatchedBy(func(ctx context.Context) bool {
-				_, bounded := ctx.Deadline()
-
-				return bounded && ctx.Err() == nil
-			})
-
-			client := mockSelfupdate.NewMockRetireClient(t)
-
-			if tt.orphan {
-				orphan := recoveryContainer("orphan-id", "/watchtower", false, "")
-				listed = append(listed, orphan)
-
-				client.EXPECT().StartContainerByID(liveContext, orphan.ID()).Return(nil).Once()
+			var listed []*container.Container
+			if tt.listErr == nil {
+				listed = append([]*container.Container{old}, tt.others...)
 			}
 
-			client.EXPECT().ListLabeledContainers(liveContext, labels.Watchtower).Return(listed, nil).Once()
-			client.EXPECT().SetRestartPolicy(liveContext, old.ID(),
-				dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyDisabled}).Return(nil).Once()
+			client := mockSelfupdate.NewMockOldInstanceClient(t)
+			client.EXPECT().ListLabeledContainers(boundedLiveContext, labels.Watchtower).Return(listed, tt.listErr).Once()
+
+			if tt.startsOrphan {
+				client.EXPECT().StartContainerByID(boundedLiveContext, tt.others[0].ID()).Return(tt.startErr).Once()
+			}
+
+			if tt.removesOrphan {
+				client.EXPECT().RemoveStoppedContainer(boundedLiveContext, tt.others[0]).Return(tt.removeErr).Once()
+			}
+
+			if tt.wantRestored || tt.renameErr != nil {
+				client.EXPECT().RenameContainer(boundedLiveContext, old.ID(), "watchtower").Return(tt.renameErr).Once()
+			}
+
+			// A container that neither takes its name back nor fails retires.
+			if !tt.wantRestored && tt.wantErr == nil {
+				client.EXPECT().SetRestartPolicy(boundedLiveContext, old.ID(),
+					dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyDisabled}).Return(nil).Once()
+			}
 
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
@@ -114,79 +267,22 @@ func TestRetireOldInstance(t *testing.T) {
 			// The other recovery lines are at debug, so an info capture holds
 			// only the line reporting the recovery.
 			log, buf := logcapture.NewJSON(zerolog.InfoLevel)
-			RetireOldInstance(log, ctx, client, old, "", time.Minute)
+			restored, err := SettleOldInstance(log, ctx, client, old, "", time.Minute)
 
-			type recoveryEntry struct {
-				Message   string `json:"message"`
-				Container string `json:"container"`
-			}
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, tt.wantRestored, restored)
 
-			var want []recoveryEntry
-			if tt.orphan {
-				want = []recoveryEntry{{Message: logging.OrphanRecovered, Container: "watchtower"}}
-			}
-
-			assert.Equal(t, want, logcapture.Entries[recoveryEntry](t, buf.String()))
+			assert.Equal(t, tt.wantLog, logcapture.Entries[recoveryEntry](t, buf.String()))
 		})
 	}
 }
 
-// Test_tryRecoverOrphanedContainer verifies that a Watchtower replacement left
-// in the created state is started. Recovery gives up quietly when listing
-// fails or when no orphan in the given scope or of the current container
-// exists, and reports a start that fails. The client mocks expect exactly the starts each case makes.
-func Test_tryRecoverOrphanedContainer(t *testing.T) {
+// Test_startOrphanedReplacement verifies which Watchtower replacement left in
+// the created state it starts. It ignores one that is neither in the scope nor
+// the current container's own. When a start fails, it logs the failure and tries
+// the next one. The client mocks expect the starts each case makes.
+func Test_startOrphanedReplacement(t *testing.T) {
 	t.Parallel()
-
-	t.Run("listing containers fails", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("should start nothing", func(t *testing.T) {
-			t.Parallel()
-
-			client := mockSelfupdate.NewMockRecoveryClient(t)
-			client.EXPECT().ListLabeledContainers(mock.Anything, labels.Watchtower).Return(nil, context.DeadlineExceeded).Once()
-
-			current := mockUpdate.CreateMockContainer("current-id", "watchtower", "watchtower:latest", time.Now())
-
-			tryRecoverOrphanedContainer(newTestLogger(t), t.Context(), client, current, "")
-		})
-	})
-
-	t.Run("no orphaned container exists", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("should start nothing", func(t *testing.T) {
-			t.Parallel()
-
-			// The mock has no start expectation, so starting a container fails
-			// the test.
-			oldContainer := recoveryContainer("old-id", "watchtower-old-abc123", true, "")
-			current := mockUpdate.CreateMockContainer("current-id", "watchtower", "watchtower:latest", time.Now())
-
-			client := mockSelfupdate.NewMockRecoveryClient(t)
-			expectListed(client, oldContainer, current)
-
-			tryRecoverOrphanedContainer(newTestLogger(t), t.Context(), client, current, "")
-		})
-	})
-
-	t.Run("an orphaned created-state Watchtower container exists", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("should start it", func(t *testing.T) {
-			t.Parallel()
-
-			orphaned := recoveryContainer("orphaned-id", "watchtower-xyz", false, "")
-			current := recoveryContainer("current-id", "watchtower-old-abc123", true, "")
-
-			client := mockSelfupdate.NewMockRecoveryClient(t)
-			expectListed(client, orphaned, current)
-			client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("orphaned-id")).Return(nil).Once()
-
-			tryRecoverOrphanedContainer(newTestLogger(t), t.Context(), client, current, "")
-		})
-	})
 
 	t.Run("start fails for the orphaned container", func(t *testing.T) {
 		t.Parallel()
@@ -197,13 +293,13 @@ func Test_tryRecoverOrphanedContainer(t *testing.T) {
 			orphaned := recoveryContainer("orphaned-id", "watchtower-xyz", false, "")
 			current := recoveryContainer("current-id", "watchtower-old-abc123", true, "")
 
-			client := mockSelfupdate.NewMockRecoveryClient(t)
-			expectListed(client, orphaned, current)
+			client := mockSelfupdate.NewMockOldInstanceClient(t)
 			client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("orphaned-id")).
 				Return(context.DeadlineExceeded).Once()
 
 			log, buf := logcapture.NewJSON(zerolog.InfoLevel)
-			tryRecoverOrphanedContainer(log, t.Context(), client, current, "")
+			started := startOrphanedReplacement(log, t.Context(), client, []*container.Container{orphaned, current}, current, "")
+			assert.False(t, started)
 
 			// No Watchtower may run once the old instance exits, so the failure
 			// is reported at error with its cause.
@@ -228,8 +324,7 @@ func Test_tryRecoverOrphanedContainer(t *testing.T) {
 			second := recoveryContainer("second-orphan-id", "watchtower-abc", false, "")
 			current := recoveryContainer("current-id", "watchtower-old-abc123", true, "")
 
-			client := mockSelfupdate.NewMockRecoveryClient(t)
-			expectListed(client, first, second, current)
+			client := mockSelfupdate.NewMockOldInstanceClient(t)
 			client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("first-orphan-id")).
 				Return(context.DeadlineExceeded).Once()
 			client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("second-orphan-id")).
@@ -238,7 +333,8 @@ func Test_tryRecoverOrphanedContainer(t *testing.T) {
 			// The attempts log at debug, so an info capture holds the failed
 			// start of the first orphan and the recovery of the second.
 			log, buf := logcapture.NewJSON(zerolog.InfoLevel)
-			tryRecoverOrphanedContainer(log, t.Context(), client, current, "")
+			started := startOrphanedReplacement(log, t.Context(), client, []*container.Container{first, second, current}, current, "")
+			assert.True(t, started)
 
 			type recoveryEntry struct {
 				Level     string `json:"level"`
@@ -274,10 +370,10 @@ func Test_tryRecoverOrphanedContainer(t *testing.T) {
 			orphaned := recoveryContainer("orphaned-id", "watchtower-xyz", false, "scope-b")
 			current := recoveryContainer("current-id", "watchtower-old-abc123", true, "scope-a")
 
-			client := mockSelfupdate.NewMockRecoveryClient(t)
-			expectListed(client, orphaned, current)
+			client := mockSelfupdate.NewMockOldInstanceClient(t)
 
-			tryRecoverOrphanedContainer(newTestLogger(t), t.Context(), client, current, "scope-a")
+			started := startOrphanedReplacement(newTestLogger(t), t.Context(), client, []*container.Container{orphaned, current}, current, "scope-a")
+			assert.False(t, started)
 		})
 	})
 
@@ -290,10 +386,10 @@ func Test_tryRecoverOrphanedContainer(t *testing.T) {
 			orphaned := recoveryContainer("orphaned-id", "watchtower-xyz", false, "scope-b")
 			current := recoveryContainer("current-id", "watchtower-old-abc123", true, "")
 
-			client := mockSelfupdate.NewMockRecoveryClient(t)
-			expectListed(client, orphaned, current)
+			client := mockSelfupdate.NewMockOldInstanceClient(t)
 
-			tryRecoverOrphanedContainer(newTestLogger(t), t.Context(), client, current, "")
+			started := startOrphanedReplacement(newTestLogger(t), t.Context(), client, []*container.Container{orphaned, current}, current, "")
+			assert.False(t, started)
 		})
 	})
 
@@ -309,64 +405,126 @@ func Test_tryRecoverOrphanedContainer(t *testing.T) {
 			// instance's own replacement names it in its chain label.
 			other := recoveryContainer("other-id", "watchtower-other", false, "")
 			current := recoveryContainer("current-id", "watchtower-old-abc123", true, "")
-			own := mockUpdate.CreateMockContainerWithConfig(
-				"own-id",
-				"watchtower",
-				"watchtower:latest",
-				false,
-				false,
-				time.Now(),
-				&dockerContainer.Config{Image: "watchtower:latest", Labels: map[string]string{
-					labels.Watchtower:     "true",
-					labels.ContainerChain: "current-id",
-				}},
-			)
-			own.ContainerInfo().State.Status = dockerContainer.StateCreated
+			own := recoveryContainer("own-id", "watchtower", false, "")
+			own.SetLabel(labels.ContainerChain, "current-id")
 
-			client := mockSelfupdate.NewMockRecoveryClient(t)
-			expectListed(client, other, own, current)
+			client := mockSelfupdate.NewMockOldInstanceClient(t)
 			client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID("own-id")).Return(nil).Once()
 
-			tryRecoverOrphanedContainer(newTestLogger(t), t.Context(), client, current, "prod")
+			started := startOrphanedReplacement(newTestLogger(t), t.Context(), client, []*container.Container{other, own, current}, current, "prod")
+			assert.True(t, started)
 		})
 	})
 }
 
-// TestDisableOldRestarts verifies that the restart policy of an old Watchtower
-// container is set to "no". A failure is logged only at debug, since an old
-// container that starts again exits on its own.
-func TestDisableOldRestarts(t *testing.T) {
+// Test_retireOldInstance verifies that an old Watchtower container gets the
+// restart policy "no" so that Docker doesn't start it again. When that fails,
+// it gets an old name without its original name, unless it already has one. A
+// policy change that times out leaves the rename its full timeout. Failures are
+// logged at debug.
+func Test_retireOldInstance(t *testing.T) {
 	t.Parallel()
 
+	const (
+		oldID       = "01d0000000000000000000000000000000000000000000000000000000000000"
+		retiredName = "watchtower-old-01d000000000"
+	)
+
+	// failureEntry is a logged failure and its cause.
+	type failureEntry struct {
+		Level   string `json:"level"`
+		Message string `json:"message"`
+		Error   string `json:"error"`
+	}
+
+	errRefused := errors.New("update refused")
+
+	policyFailure := failureEntry{
+		Level:   "debug",
+		Message: "Failed to disable the restart policy of the old Watchtower container",
+		Error:   "update refused",
+	}
+	renameFailure := failureEntry{
+		Level:   "debug",
+		Message: "Failed to remove the original name from the old Watchtower container's name",
+		Error:   "rename refused",
+	}
+
 	tests := []struct {
-		name      string
+		name string
+		// oldName is the old container's current name.
+		oldName   string
 		updateErr error
-		wantLog   bool
+		// renames expects the rename, which returns renameErr.
+		renames   bool
+		renameErr error
+		wantLog   []failureEntry
 	}{
-		{name: "the update succeeds", wantLog: false},
-		{name: "the update fails", updateErr: errors.New("update refused"), wantLog: true},
+		{name: "the update succeeds", oldName: retiredName + "-watchtower"},
+		{
+			name:      "the update fails",
+			oldName:   retiredName + "-watchtower",
+			updateErr: errRefused,
+			renames:   true,
+			wantLog:   []failureEntry{policyFailure},
+		},
+		{
+			name:      "the update and the rename fail",
+			oldName:   retiredName + "-watchtower",
+			updateErr: errRefused,
+			renames:   true,
+			renameErr: errors.New("rename refused"),
+			wantLog:   []failureEntry{policyFailure, renameFailure},
+		},
+		{
+			name:      "the update fails without the original name",
+			oldName:   retiredName,
+			updateErr: errRefused,
+			wantLog:   []failureEntry{policyFailure},
+		},
+		{
+			name:      "the update times out",
+			oldName:   retiredName + "-watchtower",
+			updateErr: context.DeadlineExceeded,
+			renames:   true,
+			wantLog: []failureEntry{{
+				Level:   "debug",
+				Message: policyFailure.Message,
+				Error:   context.DeadlineExceeded.Error(),
+			}},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			oldContainer := mockUpdate.CreateMockContainer("old-id", "/watchtower-old-000000000000", "nickfedor/watchtower:latest", time.Now())
+			synctest.Test(t, func(t *testing.T) {
+				oldContainer := recoveryContainer(oldID, tt.oldName, true, "")
 
-			client := mockSelfupdate.NewMockRestartPolicySetter(t)
-			client.EXPECT().SetRestartPolicy(mock.Anything, oldContainer.ID(),
-				dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyDisabled}).Return(tt.updateErr).Once()
+				client := mockSelfupdate.NewMockRetireClient(t)
+				client.EXPECT().SetRestartPolicy(boundedLiveContext, oldContainer.ID(),
+					dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyDisabled}).
+					RunAndReturn(func(ctx context.Context, _ container.ContainerID, _ dockerContainer.RestartPolicy) error {
+						if errors.Is(tt.updateErr, context.DeadlineExceeded) {
+							<-ctx.Done()
+						}
 
-			log, logOutput := logcapture.New(zerolog.DebugLevel)
-			DisableOldRestarts(log, t.Context(), oldContainer, client)
+						return tt.updateErr
+					}).Once()
 
-			if tt.wantLog {
-				assert.Contains(t, logOutput.String(), "Failed to disable the restart policy of the old Watchtower container")
-				assert.Contains(t, logOutput.String(), "update refused")
-				assert.Contains(t, logOutput.String(), "level=debug")
-			} else {
-				assert.Empty(t, logOutput.String())
-			}
+				if tt.renames {
+					client.EXPECT().RenameContainer(boundedLiveContext, oldContainer.ID(), retiredName).Return(tt.renameErr).Once()
+				}
+
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+
+				log, buf := logcapture.NewJSON(zerolog.DebugLevel)
+				retireOldInstance(log, ctx, oldContainer, client, time.Minute)
+
+				assert.Equal(t, tt.wantLog, logcapture.Entries[failureEntry](t, buf.String()))
+			})
 		})
 	}
 }

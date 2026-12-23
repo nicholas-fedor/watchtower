@@ -43,6 +43,7 @@ Skipped app: circular dependency
 Could not identify Watchtower's own container. Self-updates are disabled and old instances will not be removed: failed to detect current container ID: no container ID in cgroup file
 Could not inspect Watchtower's own container. Self-updates are disabled: failed to inspect container: context deadline exceeded
 Could not inspect Watchtower's own container to read its scope label. Exiting rather than running without a scope: failed to inspect container: context deadline exceeded
+Could not inspect Watchtower's own container after restoring its name. Exiting so that it can start again: failed to inspect container: context deadline exceeded
 Could not disable Watchtower's restart policy. The runtime may start it again: failed to set restart policy: context deadline exceeded
 Failed to build run configuration: invalid http-api-host: must be empty or a valid IP address (IPv4 or IPv6): "not-an-ip"
 Rolling restart compatibility validation failed: container has dependencies incompatible with rolling restarts
