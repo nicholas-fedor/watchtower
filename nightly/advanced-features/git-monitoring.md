@@ -598,9 +598,19 @@ On a stale session:
 2. The Docker daemon (BuildKit) performs a shallow clone of that commit.
    Watchtower does not clone the tree first.
 3. The Dockerfile is `com.centurylinklabs.watchtower.git-dockerfile`, or the [Git Dockerfile](../../configuration/git-monitoring/#git-dockerfile) configuration option, defaulting to `Dockerfile`.
-4. Watchtower tags the image with its original name and with `NAME:git-SHORT_SHA`, where *`SHORT_SHA`* is the commit's first 12 hex characters.
-5. Watchtower recreates the container from the running inspect config.
+4. Watchtower tags the image with the container's image name and with `NAME:git-SHORT_SHA`, where *`SHORT_SHA`* is the commit's first 12 hex characters.
+5. Watchtower recreates the container from the running inspect config. The container keeps its image name.
 6. Stamp labels are written onto the new container.
+
+{{< callout type="info" >}}
+**Exceptions to the image name**
+Watchtower never moves a digest or a `git-SHORT_SHA` tag to another image. A container whose image name is one of these takes `NAME:git-SHORT_SHA` as its image name after a rebuild.
+
+When containers share an image name but build from different branches or Dockerfiles, that name refers to the image built last. Watchtower creates the other containers from the image ID of their own build, and `docker ps` shows that ID. They stay on that build after you turn Git monitoring off.
+
+An image name can also belong to a container outside Git monitoring. When that container has an update in the same session, the name stays on its new image and the rebuilt container gets the image ID.
+
+{{< /callout >}}
 
 #### Private Repositories
 
