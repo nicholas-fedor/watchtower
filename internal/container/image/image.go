@@ -12,7 +12,6 @@ import (
 	"github.com/rs/zerolog"
 
 	cerrdefs "github.com/containerd/errdefs"
-	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerImage "github.com/moby/moby/api/types/image"
 	dockerClient "github.com/moby/moby/client"
 
@@ -55,8 +54,8 @@ var (
 
 // Errors for image operations.
 var (
-	// ErrImageInUse indicates that the image is actively used by a container and cannot be removed.
-	ErrImageInUse = errors.New("image is actively used by a container")
+	// ErrImageInUse indicates that a container, running or stopped, uses the image.
+	ErrImageInUse = errors.New("image is used by a container")
 	// errInspectImageFailed indicates a failure to inspect an image from the Docker daemon.
 	errInspectImageFailed = errors.New("failed to inspect image")
 	// errPullImageFailed indicates that Watchtower could not start a pull, such
@@ -555,8 +554,10 @@ func LocalDigest(c *container.Container) string {
 
 // RemoveImageByID deletes an image from the Docker host.
 //
-// It lists containers first to skip images still in use. Context cancellation
-// during that check or the removal itself is returned without a warning.
+// It keeps an image that any container uses, even a stopped one. A container
+// that the daemon is removing or failed to remove doesn't count. Context
+// cancellation during that check or the removal itself is returned without a
+// warning.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -564,7 +565,8 @@ func LocalDigest(c *container.Container) string {
 //   - imageName: Name of the image to remove (for logging purposes).
 //
 // Returns:
-//   - error: Non-nil if removal fails, nil on success.
+//   - error: [ErrImageInUse] when a container uses the image, another error if
+//     removal fails, nil on success.
 func (c Client) RemoveImageByID(ctx context.Context, imageID container.ImageID, imageName string) error {
 	clogVal := c.logger().With().
 		Str("image_id", imageID.ShortID()).
@@ -592,13 +594,11 @@ func (c Client) RemoveImageByID(ctx context.Context, imageID container.ImageID, 
 		return fmt.Errorf("cannot verify image usage: %w", err)
 	}
 
+	// A forced removal also takes the image of a stopped container. Watchtower
+	// can't update a container without its image, and Podman deletes the
+	// container too.
 	for _, c := range containers.Items {
-		state := c.State
-		if c.ImageID == string(imageID) &&
-			(state == dockerContainer.StateRunning ||
-				state == dockerContainer.StateRestarting ||
-				state == dockerContainer.StatePaused ||
-				state == dockerContainer.StateCreated) {
+		if c.ImageID == string(imageID) && !container.IsRemovalState(c.State) {
 			return ErrImageInUse
 		}
 	}

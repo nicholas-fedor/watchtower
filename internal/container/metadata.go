@@ -444,7 +444,8 @@ func (c *Container) IsMonitorOnly(policy updateConfig.Policy) bool {
 // image it ran before.
 //
 // The cleanup label and the cleanup configuration option decide it together,
-// with label precedence applied.
+// with label precedence applied. The option alone decides it for a Watchtower
+// container.
 //
 // Parameters:
 //   - policy: Update policy.
@@ -452,6 +453,10 @@ func (c *Container) IsMonitorOnly(policy updateConfig.Policy) bool {
 // Returns:
 //   - bool: True when the old image is removed.
 func (c *Container) IsCleanupEnabled(policy updateConfig.Policy) bool {
+	if c.IsWatchtower() {
+		return policy.Cleanup
+	}
+
 	return c.getContainerOrGlobalBool(policy.Cleanup, labels.Cleanup, policy.LabelPrecedence)
 }
 

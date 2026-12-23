@@ -13,6 +13,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
+	"github.com/nicholas-fedor/watchtower/internal/update/cleanup"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 	"github.com/nicholas-fedor/watchtower/internal/update/selfupdate"
 )
@@ -68,13 +69,14 @@ var (
 // stopped container that ran before the update then starts again before it
 // takes the name back, while its temporary name still records that it ran.
 // One that cannot start keeps its temporary name for the next session.
-// Recovery removes a stopped container whose name a started replacement has,
-// as the update would have done next. A replacement that never started counts
-// as one that took over when the update leaves it stopped: under the
-// no-restart option, and for a container that was not running unless the
-// revive-stopped option or label applies to it and the replacement runs
-// another image. A replacement on the container's own image was recreated
-// because of another container, which revive-stopped leaves stopped.
+// Recovery removes a stopped container whose name a started replacement has
+// and collects its image for the session's image cleanup, as the update would
+// have done next. A replacement that never started counts as one that took
+// over when the update leaves it stopped: under the no-restart option, and for
+// a container that was not running unless the revive-stopped option or label
+// applies to it and the replacement runs another image. A replacement on the
+// container's own image was recreated because of another container, which
+// revive-stopped leaves stopped.
 // Recovery also removes a replacement that never started and still waits
 // under its own temporary name, while the container it replaces exists and
 // Docker is not removing it.
@@ -89,9 +91,15 @@ var (
 //   - log: Session logger.
 //   - ctx: Context for the listing and the inspects.
 //   - client: Container client for Docker operations.
-//   - config: Update options holding the scope and the stop timeout.
+//   - config: Update options holding the scope, the stop timeout and the
+//     cleanup option.
+//   - cleanupImageInfos: Images to remove after the session. It receives the
+//     image of each container that recovery removed, unless one of them that
+//     ran the image has image cleanup off.
 //
 // Returns:
+//   - []*container.Container: The containers that recovery removed because
+//     their replacements took over.
 //   - bool: True when recovery removed a replacement that had a container's
 //     name or tried to give a container its name back. The caller then lists
 //     the containers again, since its listing may show the removed
@@ -102,13 +110,16 @@ func RecoverReplaced(
 	ctx context.Context,
 	client Client,
 	config updateParams.Params,
-) bool {
+	cleanupImageInfos *[]cleanup.RemovedImageInfo,
+) ([]*container.Container, bool) {
 	leftovers, err := client.ListContainersNamed(ctx, container.TemporaryNamePattern)
 	if err != nil {
 		log.Debug().Err(err).Msg("Failed to list containers an interrupted update may have left")
 
-		return false
+		return nil, false
 	}
+
+	var replaced []*container.Container
 
 	scope := labels.NormalizeScope(config.Scope)
 	recovered := false
@@ -119,7 +130,15 @@ func RecoverReplaced(
 		}
 
 		if name, found := c.NameBeforeReplacement(); found {
-			recovered = recoverSource(log, ctx, client, c, name, config) || recovered
+			removed, changed := recoverSource(log, ctx, client, c, name, config)
+			recovered = recovered || changed
+
+			// The update that replaced the container couldn't remove its image
+			// while the container still used it.
+			if removed {
+				replaced = append(replaced, c)
+				cleanup.AddImage(cleanupImageInfos, c.ImageID(), c.ImageName(), name, c.ID())
+			}
 
 			continue
 		}
@@ -129,7 +148,9 @@ func RecoverReplaced(
 		}
 	}
 
-	return recovered
+	*cleanupImageInfos = cleanup.RemovableImages(*cleanupImageInfos, replaced, config.Policy)
+
+	return replaced, recovered
 }
 
 // newContainerReplacement returns the replacement of a container that still
@@ -704,8 +725,12 @@ func commitAll(
 //     option.
 //
 // Returns:
-//   - bool: True when recovery removed the replacement that had the
+//   - removed: True when recovery removed the container because its
+//     replacement took over.
+//   - changed: True when recovery removed the replacement that had the
 //     container's name or tried to give the container its name back.
+//
+//nolint:nonamedreturns // Same-type returns need names.
 func recoverSource(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -713,7 +738,7 @@ func recoverSource(
 	c *container.Container,
 	name string,
 	config updateParams.Params,
-) bool {
+) (removed, changed bool) {
 	clogVal := log.With().
 		Str("container", name).
 		Str("id", c.ID().ShortID()).
@@ -742,16 +767,16 @@ func recoverSource(
 		if err != nil {
 			clog.Debug().Err(err).Msg("Failed to remove container whose replacement took over")
 
-			return false
+			return false, false
 		}
 
 		clog.Debug().Msg("Removed container whose replacement took over")
 
-		return false
+		return true, false
 	case err != nil:
 		clog.Debug().Err(err).Msg("Leaving container under its temporary name")
 
-		return false
+		return false, false
 	}
 
 	// A replacement started since the lookup keeps the name. Recovery then
@@ -761,7 +786,7 @@ func recoverSource(
 		if err != nil {
 			clog.Warn().Err(err).Msg(logging.ReplacedNameNotRestored)
 
-			return false
+			return false, false
 		}
 	}
 
@@ -776,7 +801,7 @@ func recoverSource(
 		if err != nil {
 			clog.Warn().Err(err).Msg(logging.RestoredContainerNotStarted)
 
-			return holder != nil
+			return false, holder != nil
 		}
 	}
 
@@ -786,12 +811,12 @@ func recoverSource(
 	if err != nil {
 		clog.Warn().Err(err).Msg(logging.ReplacedNameNotRestored)
 
-		return true
+		return false, true
 	}
 
 	clog.Info().Msg(logging.ReplacedNameRestored)
 
-	return true
+	return false, true
 }
 
 // removeUnplacedReplacement removes a replacement that an interrupted update

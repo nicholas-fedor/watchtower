@@ -759,8 +759,8 @@ func AddImage(
 //
 // Parameters:
 //   - images: The old images the session collected for removal.
-//   - containers: The containers the session restarted, each with the image
-//     it ran before.
+//   - containers: The containers whose replacements took over, each with the
+//     image it ran before.
 //   - policy: Update policy that each container's cleanup label is read with.
 //
 // Returns:
@@ -877,7 +877,7 @@ func RemoveImages(log *zerolog.Logger, ctx context.Context,
 				log.Debug().
 					Str("image_id", string(imageID)).
 					Str("image_name", image.ImageName).
-					Msg("Image is in use by active container, skipping removal")
+					Msg("Image is in use by a container, skipping removal")
 			case ctx.Err() != nil,
 				errors.Is(err, context.Canceled),
 				errors.Is(err, context.DeadlineExceeded):

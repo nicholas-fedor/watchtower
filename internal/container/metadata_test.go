@@ -469,7 +469,8 @@ func TestContainer_IsMonitorOnly(t *testing.T) {
 }
 
 // TestContainer_IsCleanupEnabled verifies that the cleanup label, the cleanup
-// configuration option and label precedence each reach the decision.
+// configuration option and label precedence each reach the decision, and that
+// the label has no effect on a Watchtower container.
 func TestContainer_IsCleanupEnabled(t *testing.T) {
 	t.Parallel()
 
@@ -486,6 +487,17 @@ func TestContainer_IsCleanupEnabled(t *testing.T) {
 			labels: map[string]string{labels.Cleanup: "false"},
 			policy: updateConfig.Policy{Cleanup: true, LabelPrecedence: true},
 			want:   false,
+		},
+		{
+			name:   "label true on a Watchtower container",
+			labels: map[string]string{labels.Watchtower: "true", labels.Cleanup: "true"},
+			want:   false,
+		},
+		{
+			name:   "label false with precedence on a Watchtower container",
+			labels: map[string]string{labels.Watchtower: "true", labels.Cleanup: "false"},
+			policy: updateConfig.Policy{Cleanup: true, LabelPrecedence: true},
+			want:   true,
 		},
 	}
 

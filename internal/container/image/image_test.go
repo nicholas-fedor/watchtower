@@ -606,8 +606,9 @@ func TestImageClient_performImagePull(t *testing.T) {
 
 // TestImageClient_RemoveImageByID verifies that an image is removed with its
 // untagged parents, which are logged at debug level, that removal is skipped for
-// an image an active container uses or when containers cannot be listed, and
-// that a missing image or a canceled context is reported.
+// an image a container uses or when containers cannot be listed, and that a
+// missing image or a canceled context is reported. A container the daemon is
+// removing doesn't count as using the image.
 func TestImageClient_RemoveImageByID(t *testing.T) {
 	t.Parallel()
 
@@ -663,13 +664,13 @@ func TestImageClient_RemoveImageByID(t *testing.T) {
 		})
 	})
 
-	t.Run("image is used by an active container", func(t *testing.T) {
+	t.Run("image is used by a container", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("should skip removal and return ErrImageInUse for each active state", func(t *testing.T) {
+		t.Run("should skip removal and return ErrImageInUse for each state", func(t *testing.T) {
 			t.Parallel()
 
-			for _, state := range []string{"running", "restarting", "paused", "created"} {
+			for _, state := range []string{"running", "restarting", "paused", "created", "exited"} {
 				t.Run(state, func(t *testing.T) {
 					t.Parallel()
 
@@ -683,6 +684,28 @@ func TestImageClient_RemoveImageByID(t *testing.T) {
 					c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
 
 					require.ErrorIs(t, c.RemoveImageByID(t.Context(), container.ImageID(imageA), "test-image"), ErrImageInUse)
+				})
+			}
+		})
+
+		t.Run("should remove the image when the daemon is removing the container", func(t *testing.T) {
+			t.Parallel()
+
+			for _, state := range []string{"removing", "dead"} {
+				t.Run(state, func(t *testing.T) {
+					t.Parallel()
+
+					imageA := containerfixture.RandomID()
+
+					api := newImageAPI(t)
+					api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).Return(dockerClient.ContainerListResult{
+						Items: []dockerContainer.Summary{{ImageID: imageA, State: dockerContainer.ContainerState(state)}},
+					}, nil).Once()
+					api.EXPECT().ImageRemove(mock.Anything, imageA, removeOptions).Return(dockerClient.ImageRemoveResult{}, nil).Once()
+
+					c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
+
+					require.NoError(t, c.RemoveImageByID(t.Context(), container.ImageID(imageA), "test-image"))
 				})
 			}
 		})
