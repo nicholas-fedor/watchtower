@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Count finished one-shot services as updated by @nicholas-fedor in [#4515](https://github.com/nicholas-fedor/watchtower/pull/4515)
 - Build Git URLs with BuildKit by @nicholas-fedor in [#4508](https://github.com/nicholas-fedor/watchtower/pull/4508)
 - Remove old Compose images and keep those still in use by @nicholas-fedor in [#4501](https://github.com/nicholas-fedor/watchtower/pull/4501)
 - Keep the container's image name on Git rebuilds by @nicholas-fedor in [#4499](https://github.com/nicholas-fedor/watchtower/pull/4499)
