@@ -88,14 +88,29 @@ func (s *Session) applyCompose(
 	}
 
 	applied, err := s.runComposeApply(log, ctx, batch, services, params, progress, failed)
-	if err != nil {
-		return err
+	if err == nil {
+		s.recordComposeResults(log, services, applied, params, progress, failed)
 	}
 
-	s.recordComposeResults(log, services, applied, params, progress, failed)
-
+	// A no-restart update leaves the containers and their labels alone.
 	if !params.NoRestart {
-		s.acceptComposeApply(batch, failed)
+		for _, member := range batch.members {
+			if _, ok := failed[member.container.ID()]; !ok {
+				s.client.AcceptApply(member.container)
+			}
+		}
+
+		// Accepting a member clears its whole service. A failed member has to
+		// be rejected after that.
+		for _, member := range batch.members {
+			if _, ok := failed[member.container.ID()]; ok {
+				s.client.RejectApply(member.container, member.result)
+			}
+		}
+	}
+
+	if err != nil {
+		return err
 	}
 
 	if params.NoRestart {
@@ -329,8 +344,6 @@ func (s *Session) runComposeApply(
 				s.applied[id] = struct{}{}
 			}
 			s.mu.Unlock()
-
-			s.rejectComposeApply(batch)
 		}
 
 		failComposeBatchWithRuntime(log, batch, params, failed, applyErr, !params.NoRestart)
@@ -660,62 +673,6 @@ func (s *Session) recordComposeReplicas(
 	}
 }
 
-// acceptComposeApply clears the rejected stamp for members this apply confirmed.
-//
-// Members that were not confirmed keep their own rejection. Another project
-// in the same directory is not cleared.
-//
-// Parameters:
-//   - batch: Project whose apply returned success.
-//   - failed: Members whose result was not accepted.
-//
-// Returns:
-//   - none.
-func (s *Session) acceptComposeApply(batch *composeBatch, failed map[container.ContainerID]error) {
-	if s == nil || s.client == nil || batch == nil {
-		return
-	}
-
-	for _, member := range batch.members {
-		if _, ok := failed[member.container.ID()]; ok || member.result.Commit == "" {
-			continue
-		}
-
-		s.client.AcceptApply(git.ApplyStampKeyFrom(member.container), member.result.Commit)
-	}
-}
-
-// rejectComposeApply records that a failed apply must not accept its new stamp.
-//
-// Compose writes the commit into container labels before up, and those labels
-// cannot be removed after create. The next check substitutes the previous
-// baseline while that stamp remains rejected.
-//
-// Parameters:
-//   - batch: Project whose apply failed after containers may have been replaced.
-//
-// Returns:
-//   - none.
-func (s *Session) rejectComposeApply(batch *composeBatch) {
-	if s == nil || s.client == nil || batch == nil {
-		return
-	}
-
-	for _, member := range batch.members {
-		if member.result.Commit == "" {
-			continue
-		}
-
-		previousCommit, previousTag := provenance.Baseline(member.container)
-		s.client.RejectApply(
-			git.ApplyStampKeyFrom(member.container),
-			member.result.Commit,
-			previousCommit,
-			previousTag,
-		)
-	}
-}
-
 // composeApplyError annotates a Compose failure with the operation that failed.
 //
 // Parameters:
@@ -897,8 +854,7 @@ func containerLabels(c *container.Container) map[string]string {
 //   - map[string]string: Labels merged into the compose service.
 func composeServiceLabels(c *container.Container, params updateParams.Params, result git.CheckResult) map[string]string {
 	// The commit is written at create time because container labels cannot be
-	// changed afterward. A failed apply rejects this stamp so the next check
-	// retries from the previous baseline.
+	// changed afterward.
 	out := map[string]string{
 		labels.GitLastCommit: result.Commit,
 	}
