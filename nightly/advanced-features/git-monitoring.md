@@ -541,10 +541,16 @@ A Git URL build finishes before Watchtower replaces the running container. If th
 A Compose apply can fail after Docker Compose has already recreated some services. Watchtower then:
 
 - Recreates each container that joins the network of a recreated service, or has a legacy link to it, so it uses the new container.
-- Ignores the `com.centurylinklabs.watchtower.git-last-commit` label Compose wrote onto the recreated containers. A later session then retries the apply from the previous commit.
+- Treats the recreated containers as out of date, although their `com.centurylinklabs.watchtower.git-last-commit` label already holds the new commit. Every later session applies the project again until an apply succeeds.
 - Goes on with the other projects and containers.
 
-Watchtower keeps the ignored commit in memory for the life of the process. After a restart, a self-update or a separate [Run Once](../../configuration/scheduling/#run-once) run, it may read the commit from the label and skip the retry.
+Each retry recreates the project's out-of-date containers, even when only one of them fails. It also runs the one-shot services they depend on again, so a job such as a database migration has to be safe to repeat.
+
+A stopped service is part of the retry only when the [Include Stopped Containers](../../configuration/container-selection/#include-stopped-containers) configuration option or its own include-stopped label covers it. One that keeps restarting needs the [Include Restarting Containers](../../configuration/container-selection/#include-restarting-containers) configuration option. Otherwise, an apply of the remaining services can succeed and end the retries while that service stays down.
+
+With a [Cooldown Delay](../../configuration/image-cooldown/#cooldown-delay), a recreated container joins the retry once its new image is old enough.
+
+Watchtower remembers the failure for the life of the process. After a restart, a self-update or a separate [Run Once](../../configuration/scheduling/#run-once) run, it may read the commit from the label and skip the retry.
 
 ## Build Context
 
@@ -1367,7 +1373,7 @@ A later session in the same process rebuilds only if the remote advances past th
 2. Wait for the next update session.
 3. Watchtower compares the remote tip to the known running revision.
 4. If the tip has advanced, Watchtower rebuilds using the configured build context and writes a stamp on the replacement.
-5. If a Git URL build fails, the running container is left untouched. If a Compose apply fails, Docker Compose may have partially recreated services. Watchtower does not accept that commit stamp for the rest of this process, so a later session retries from the previous baseline. A restart, self-update, or separate [Run Once](../../configuration/scheduling/#run-once) invocation has no memory of that rejection and may read the new container stamp instead.
+5. If the build or the Compose apply fails, a later session tries again. [Failed Builds](#failed-builds) describes what happens to the containers until then.
 
 ### Interaction with Other Update Options
 
