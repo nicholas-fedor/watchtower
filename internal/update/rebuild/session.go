@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/rs/zerolog"
 
@@ -63,6 +64,9 @@ type Session struct {
 	// including one whose result matched no instance and one a failed apply
 	// replaced before it failed.
 	applied map[container.ContainerID]struct{}
+	// started holds the start time of each container that ran after a Compose
+	// apply, including one that failed. The time is zero when it is not known.
+	started map[container.ContainerID]time.Time
 	// reserved holds the image names that containers outside Git monitoring
 	// are about to update to.
 	reserved map[string]struct{}
@@ -90,6 +94,7 @@ func NewSession(client *git.Client, apply Applier) *Session {
 		results:  make(map[container.ContainerID]git.CheckResult),
 		built:    make(map[container.ContainerID]container.ImageID),
 		applied:  make(map[container.ContainerID]struct{}),
+		started:  make(map[container.ContainerID]time.Time),
 		reserved: make(map[string]struct{}),
 	}
 }
@@ -245,7 +250,8 @@ func (s *Session) PrepareRebuilds(
 	return nil
 }
 
-// ExcludeApplied drops containers already recreated by Compose apply.
+// ExcludeApplied drops the listed containers that a Compose apply replaced or
+// started again, since their inspect data is out of date.
 //
 // Parameters:
 //   - containers: Full candidate list.
@@ -260,14 +266,10 @@ func (s *Session) ExcludeApplied(containers []*container.Container) []*container
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if len(s.applied) == 0 {
-		return containers
-	}
-
 	kept := make([]*container.Container, 0, len(containers))
 
 	for _, c := range containers {
-		if _, ok := s.applied[c.ID()]; ok {
+		if s.changedLocked(c) {
 			continue
 		}
 
@@ -277,20 +279,20 @@ func (s *Session) ExcludeApplied(containers []*container.Container) []*container
 	return kept
 }
 
-// IncludeApplied adds the listed containers that a Compose apply replaced to
-// the restart plan, unless the plan already holds them.
+// IncludeApplied adds the listed containers that a Compose apply replaced or
+// started again to the restart plan, unless the plan already holds them.
 //
-// A failed or unmatched apply leaves the container it replaced out of the
-// plan, while the containers that need it still have to be rebound to its
-// replacement. [Session.ExcludeApplied] drops it again once they're rebound.
+// The plan can lack such a container, while the containers that need it still
+// have to be rebound to its replacement or its new network namespace.
+// [Session.ExcludeApplied] drops it again once they're rebound.
 //
 // Parameters:
 //   - plan: Containers to restart, in restart order.
 //   - all: Containers the session listed.
 //
 // Returns:
-//   - []*container.Container: The plan, followed by the replaced containers
-//     it lacked.
+//   - []*container.Container: The plan, followed by the replaced and started
+//     containers it lacked.
 func (s *Session) IncludeApplied(plan, all []*container.Container) []*container.Container {
 	if s == nil {
 		return plan
@@ -299,18 +301,13 @@ func (s *Session) IncludeApplied(plan, all []*container.Container) []*container.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if len(s.applied) == 0 {
-		return plan
-	}
-
 	inPlan := make(map[container.ContainerID]struct{}, len(plan))
 	for _, c := range plan {
 		inPlan[c.ID()] = struct{}{}
 	}
 
 	for _, c := range all {
-		_, applied := s.applied[c.ID()]
-		if _, planned := inPlan[c.ID()]; applied && !planned {
+		if _, planned := inPlan[c.ID()]; !planned && s.changedLocked(c) {
 			plan = append(plan, c)
 		}
 	}
@@ -417,6 +414,28 @@ func (s *Session) ComposeContainerIDs() []container.ContainerID {
 	defer s.mu.Unlock()
 
 	return slices.Clone(s.created)
+}
+
+// changedLocked reports whether a Compose apply replaced a listed container,
+// started it again or restarted it. The caller must hold s.mu.
+//
+// Parameters:
+//   - c: Container as the session listed it before the applies.
+//
+// Returns:
+//   - bool: True when the container's inspect data is out of date.
+func (s *Session) changedLocked(c *container.Container) bool {
+	if _, replaced := s.applied[c.ID()]; replaced {
+		return true
+	}
+
+	// The container gets new namespaces with each start, even if it ran when
+	// the session listed it. An unknown start time counts as a new start,
+	// because the containers that need this one may have lost their network.
+	started, ran := s.started[c.ID()]
+	listedStart, _ := c.StartedAt()
+
+	return ran && (started.IsZero() || !started.Equal(listedStart))
 }
 
 // store records the Git check result of a container.

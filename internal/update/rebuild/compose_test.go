@@ -1347,6 +1347,76 @@ func TestSession_applyCompose(t *testing.T) {
 	})
 }
 
+// TestSession_recordComposeResults verifies what a session records for the
+// replicas of a service when Compose replaced one of them and kept the others.
+// The stale replica that Compose kept counts as updated although the apply
+// changed its name, while the fresh one stays as the scan found it.
+func TestSession_recordComposeResults(t *testing.T) {
+	t.Parallel()
+
+	log := newTestLogger(t)
+	replaced := gitAssociatedContainer("api-1", "web-1", "webstack-api:latest", nil)
+	renamed := gitAssociatedContainer("api-2", "0123456789ab_web-2", "webstack-api:latest", nil)
+	fresh := gitAssociatedContainer("api-3", "web-3", "webstack-api:latest", nil)
+
+	replaced.SetStale(true)
+	renamed.SetStale(true)
+
+	params := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+	progress := &state.Progress{}
+	progress.AddScanned(log, replaced, "git:abc", params)
+	progress.AddScanned(log, renamed, "git:abc", params)
+	progress.AddScanned(log, fresh, fresh.ImageID(), params)
+
+	result := git.CheckResult{Stale: true, Commit: "abc"}
+	services := composeServices{
+		names:   []string{"api"},
+		members: map[string][]composeMember{"api": {{container: replaced, result: result}, {container: renamed, result: result}}},
+	}
+
+	sess := NewSession(gitTestClient(t), mockRebuild.NewMockApplier(t))
+	failed := map[container.ContainerID]error{}
+	sess.recordComposeResults(log, services, []composeApply.Container{
+		{Service: "api", Name: "/web-1", ID: "new-1", ImageID: "sha256:api"},
+		{Service: "api", Name: "/web-2", ID: renamed.ID(), ImageID: renamed.ImageID()},
+		{Service: "api", Name: "/web-3", ID: fresh.ID(), ImageID: "sha256:api"},
+	}, params, progress, failed)
+
+	assert.Empty(t, failed)
+	assert.Equal(t, map[container.ContainerID]struct{}{replaced.ID(): {}}, sess.applied)
+
+	report := progress.Report(log)
+	require.Len(t, report.Updated(), 2)
+	assert.Equal(t, replaced.ID(), report.Updated()[0].ID())
+	assert.Equal(t, renamed.ID(), report.Updated()[1].ID())
+	require.Len(t, report.Fresh(), 1)
+	assert.Equal(t, fresh.ImageID(), report.Fresh()[0].LatestImageID())
+}
+
+// TestSession_recordComposeResults_removedReplacement verifies that a leftover
+// replacement which the apply removed matches the container that got its final
+// name. The session would otherwise report the successful apply as failed.
+func TestSession_recordComposeResults_removedReplacement(t *testing.T) {
+	t.Parallel()
+
+	log := newTestLogger(t)
+	old := gitAssociatedContainer("0123456789abcdef", "web-1", "webstack-api:latest", nil)
+	leftover := gitAssociatedContainer("leftover", "0123456789ab_web-1", "webstack-api:latest", nil)
+	result := git.CheckResult{Stale: true, Commit: "abc"}
+	services := composeServices{
+		names:   []string{"api"},
+		members: map[string][]composeMember{"api": {{container: old, result: result}, {container: leftover, result: result}}},
+	}
+
+	sess := NewSession(gitTestClient(t), mockRebuild.NewMockApplier(t))
+	failed := map[container.ContainerID]error{}
+	sess.recordComposeResults(log, services, []composeApply.Container{{Service: "api", Name: "/web-1", ID: "new"}},
+		updateParams.Params{Git: gitConfig.Defaults{Enable: true}}, &state.Progress{}, failed)
+
+	assert.Empty(t, failed)
+	assert.Equal(t, map[container.ContainerID]struct{}{old.ID(): {}, leftover.ID(): {}}, sess.applied)
+}
+
 // TestSession_recordCompose pins what recording an applied Compose container
 // leaves for the rest of the session: the report fields for the container, the
 // session's applied and built records, and the source container's labels,
@@ -1365,6 +1435,7 @@ func TestSession_recordCompose(t *testing.T) {
 		applied   bool
 		built     container.ImageID
 		updated   bool
+		stale     bool
 	}
 
 	labeled := func() *container.Container {
@@ -1408,6 +1479,19 @@ func TestSession_recordCompose(t *testing.T) {
 				applied:   true,
 				built:     "sha256:api",
 				updated:   true,
+				stale:     true,
+			},
+		},
+		{
+			name:   "label association, kept",
+			source: labeled,
+			item:   composeApply.Container{Service: "api", ID: "api", ImageID: labeled().ImageID()},
+			want: want{
+				gitRepo:   "https://git.example.com/org/app.git",
+				gitRef:    "main",
+				changelog: "https://git.example.com/gitea/org/app/releases/tag/v1.2.3",
+				latestID:  labeled().ImageID(),
+				updated:   true,
 			},
 		},
 		{
@@ -1421,6 +1505,7 @@ func TestSession_recordCompose(t *testing.T) {
 				changelog: "https://git.example.com/gitea/org/app/releases/tag/v1.2.3",
 				latestID:  "git:" + commit,
 				built:     "git:" + commit,
+				stale:     true,
 			},
 		},
 		{
@@ -1436,6 +1521,7 @@ func TestSession_recordCompose(t *testing.T) {
 				applied:   true,
 				built:     "sha256:api",
 				updated:   true,
+				stale:     true,
 			},
 		},
 		{
@@ -1449,6 +1535,7 @@ func TestSession_recordCompose(t *testing.T) {
 				changelog: "https://github.com/org/app/releases/tag/v1.2.3",
 				latestID:  "sha256:api",
 				built:     "sha256:api",
+				stale:     true,
 			},
 		},
 	}
@@ -1494,6 +1581,7 @@ func TestSession_recordCompose(t *testing.T) {
 				applied:   applied,
 				built:     sess.built[c.ID()],
 				updated:   len(report.Updated()) == 1,
+				stale:     c.IsStale(),
 			})
 		})
 	}

@@ -1,8 +1,10 @@
 package apply
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"os"
@@ -10,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/docker/compose/v5/pkg/api"
 	"github.com/stretchr/testify/assert"
@@ -506,7 +510,14 @@ func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 	listFailed := errors.New("daemon unavailable")
 	finished := dockerContainer.State{Status: dockerContainer.StateExited}
 	failed := dockerContainer.State{Status: dockerContainer.StateExited, ExitCode: 3}
-	running := []Container{{Service: "app", Name: "project-app-1", ID: "new-app", ImageID: "sha256:new"}}
+	started := time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
+
+	// reported returns the container that Apply reports with a start time.
+	reported := func(startedAt time.Time) []Container {
+		return []Container{{
+			Service: "app", Name: "project-app-1", ID: "new-app", ImageID: "sha256:new", StartedAt: startedAt, Running: true,
+		}}
+	}
 
 	// liveAndBounded matches a context that has a deadline and has not ended.
 	liveAndBounded := mock.MatchedBy(func(ctx context.Context) bool {
@@ -523,16 +534,19 @@ func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 		want    []Container
 		// state is the container's state after a successful compose up.
 		state dockerContainer.State
+		// inspectErr is the error of the inspection for the start time.
+		inspectErr error
 		// canceled ends the context passed to Apply during compose up.
 		canceled bool
 	}{
-		{name: "compose up fails", upErr: upFailed, wantErr: upFailed, want: running},
-		{name: "compose up fails after the context ends", upErr: upFailed, wantErr: upFailed, want: running, canceled: true},
-		{name: "compose up succeeds after the context ends", want: running, canceled: true},
+		{name: "compose up fails", upErr: upFailed, wantErr: upFailed, want: reported(started)},
+		{name: "compose up fails after the context ends", upErr: upFailed, wantErr: upFailed, want: reported(started), canceled: true},
+		{name: "compose up succeeds after the context ends", want: reported(started), canceled: true},
 		{name: "compose up and the listing fail", upErr: upFailed, wantErr: upFailed, listErr: listFailed},
 		{name: "compose up succeeds and the listing fails", state: finished, listErr: listFailed},
-		{name: "one-shot service finishes", state: finished, want: running},
-		{name: "one-shot service fails", state: failed, wantErr: errContainerExited, want: running},
+		{name: "compose up fails and the inspection too", upErr: upFailed, wantErr: upFailed, inspectErr: listFailed, want: reported(time.Time{})},
+		{name: "one-shot service finishes", state: finished, want: reported(started)},
+		{name: "one-shot service fails", state: failed, wantErr: errContainerExited, want: reported(started)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -544,6 +558,7 @@ func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 			defer cancel()
 
 			service := mockCompose.NewMockCompose(t)
+			service.EXPECT().Ps(mock.Anything, "project", mock.Anything).Return(nil, nil).Once()
 			service.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).
 				RunAndReturn(func(context.Context, *composeTypes.Project, api.UpOptions) error {
 					if tt.canceled {
@@ -553,19 +568,23 @@ func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 					return tt.upErr
 				}).Once()
 			service.EXPECT().Ps(liveAndBounded, "project", mock.Anything).
-				Return([]api.ContainerSummary{{Service: "app", Name: "project-app-1", ID: "new-app"}}, tt.listErr).Once()
+				Return([]api.ContainerSummary{{Service: "app", Name: "project-app-1", ID: "new-app", State: dockerContainer.StateRunning}}, tt.listErr).Once()
 			service.EXPECT().Images(liveAndBounded, "project", mock.Anything).
 				Return(map[string]api.ImageSummary{"project-app-1": {ID: "sha256:new"}}, nil).Maybe()
 
+			// The state and the start time come from inspections of the same
+			// container. The wait inspects it only after a successful compose up.
+			tt.state.StartedAt = started.Format(time.RFC3339Nano)
+
 			engine := mockContainer.NewMockAPIClient(t)
+			engine.EXPECT().ContainerInspect(mock.Anything, "new-app", mock.Anything).
+				Return(dockerClient.ContainerInspectResult{Container: dockerContainer.InspectResponse{State: &tt.state}}, tt.inspectErr).Maybe()
 
 			if tt.upErr == nil {
 				// The wait lists the containers on the context passed to
 				// Apply, which has no deadline here.
 				service.EXPECT().Ps(mock.Anything, "project", mock.Anything).
 					Return([]api.ContainerSummary{{Service: "app", ID: "new-app"}}, nil).Once()
-				engine.EXPECT().ContainerInspect(mock.Anything, "new-app", mock.Anything).
-					Return(dockerClient.ContainerInspectResult{Container: dockerContainer.InspectResponse{State: &tt.state}}, nil).Maybe()
 			}
 
 			client := &Client{service: service, engine: engine}
@@ -648,6 +667,419 @@ func TestClientApplyKeepsTheContextError(t *testing.T) {
 	}
 }
 
+// TestClientApplyRepairsRecreations verifies what an apply does with a
+// replacement that an interrupted compose up left under its temporary name. The
+// apply ends before compose up when it can't list or repair the containers.
+func TestClientApplyRepairsRecreations(t *testing.T) {
+	t.Parallel()
+
+	const leftover = "0123456789ab_project-app-1"
+
+	stopped := errors.New("stop the apply after compose up")
+	unavailable := errors.New("daemon unavailable")
+
+	tests := []struct {
+		name string
+		// project is the project's name, project by default.
+		project string
+		// config is an extra line of the service in the Compose file, if any.
+		config string
+		// containers are the service's containers before the apply.
+		containers []api.ContainerSummary
+		listErr    error
+		// removes and renames are the IDs of the containers that the apply
+		// removes and renames.
+		removes string
+		renames string
+		// engineErr is the error of the removal or the rename.
+		engineErr error
+	}{
+		{
+			name: "old container still exists",
+			containers: []api.ContainerSummary{
+				{ID: "new", Name: leftover, State: dockerContainer.StateCreated},
+				{ID: "old", Name: "project-app-1", State: dockerContainer.StateRunning},
+			},
+			removes: "new",
+		},
+		{
+			name: "old container still exists under another name",
+			containers: []api.ContainerSummary{
+				{ID: "new", Name: leftover, State: dockerContainer.StateCreated},
+				{ID: "0123456789abcdef", Name: "app", State: dockerContainer.StateRunning},
+			},
+			removes: "new",
+		},
+		{
+			name:       "old container is gone",
+			containers: []api.ContainerSummary{{ID: "new", Name: leftover, State: dockerContainer.StateCreated}},
+			renames:    "new",
+		},
+		{
+			name: "running container with such a name",
+			containers: []api.ContainerSummary{
+				{ID: "other", Name: leftover, State: dockerContainer.StateRunning},
+				{ID: "old", Name: "project-app-1", State: dockerContainer.StateRunning},
+			},
+		},
+		{
+			name:       "configured name that looks temporary",
+			config:     "container_name: " + leftover,
+			containers: []api.ContainerSummary{{ID: "app", Name: leftover, Service: "app", State: dockerContainer.StateRunning}},
+		},
+		{
+			name:       "project name that looks temporary",
+			project:    "0123456789ab_project",
+			containers: []api.ContainerSummary{{ID: "app", Name: leftover, Service: "app", State: dockerContainer.StateRunning}},
+		},
+		{
+			name:       "similar name",
+			containers: []api.ContainerSummary{{ID: "app", Name: "x" + leftover, State: dockerContainer.StateCreated}},
+		},
+		{
+			name:    "listing fails",
+			listErr: unavailable,
+		},
+		{
+			name: "removal fails",
+			containers: []api.ContainerSummary{
+				{ID: "new", Name: leftover, State: dockerContainer.StateCreated},
+				{ID: "old", Name: "project-app-1", State: dockerContainer.StateRunning},
+			},
+			removes:   "new",
+			engineErr: unavailable,
+		},
+		{
+			name:       "rename fails",
+			containers: []api.ContainerSummary{{ID: "new", Name: leftover, State: dockerContainer.StateCreated}},
+			renames:    "new",
+			engineErr:  unavailable,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), fmt.Appendf(nil,
+				"services:\n  app:\n    build: .\n    %s\n    depends_on: [db]\n  db:\n    image: db\n",
+				tt.config), 0o600))
+
+			// The listing includes the dependency, since compose up also starts it.
+			project := cmp.Or(tt.project, "project")
+			service := mockCompose.NewMockCompose(t)
+			service.EXPECT().Ps(mock.Anything, project, mock.MatchedBy(func(options api.PsOptions) bool {
+				return options.All && slices.Equal(options.Services, []string{"app", "db"})
+			})).Return(tt.containers, tt.listErr).Once()
+
+			// Any other call to Docker fails the test. A forced removal would
+			// also remove a container that has started in the meantime.
+			engine := mockContainer.NewMockAPIClient(t)
+			if tt.removes != "" {
+				engine.EXPECT().ContainerRemove(mock.Anything, tt.removes, dockerClient.ContainerRemoveOptions{}).
+					Return(dockerClient.ContainerRemoveResult{}, tt.engineErr).Once()
+			}
+
+			if tt.renames != "" {
+				engine.EXPECT().ContainerRename(mock.Anything, tt.renames, dockerClient.ContainerRenameOptions{NewName: "project-app-1"}).
+					Return(dockerClient.ContainerRenameResult{}, tt.engineErr).Once()
+			}
+
+			wantErr := cmp.Or(tt.listErr, tt.engineErr, stopped)
+			if errors.Is(wantErr, stopped) {
+				service.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).Return(stopped).Once()
+				service.EXPECT().Ps(mock.Anything, project, mock.Anything).Return(nil, unavailable).Once()
+			}
+
+			client := &Client{service: service, engine: engine}
+			_, err := client.Apply(t.Context(), Request{
+				Ref:      composeProject.ProjectRef{Dir: dir, Name: project},
+				Services: []string{"app"},
+			})
+			require.ErrorIs(t, err, wantErr)
+		})
+	}
+}
+
+// TestClientApplyRejoinsNamespaces verifies which services an apply restarts
+// after compose up. A container that started before the one whose network it
+// joins has lost that network. Comparing the start times also finds a container
+// that an earlier apply failed to restart.
+func TestClientApplyRejoinsNamespaces(t *testing.T) {
+	t.Parallel()
+
+	const joined = "services:\n  app:\n    build: .\n    network_mode: service:vpn\n  vpn:\n    image: vpn\n"
+
+	// service is one listed container, whose ID is the name of its service.
+	type service struct {
+		name string
+		// joins sets the container's namespaces.
+		joins dockerContainer.HostConfig
+		// started is the second the container started in. Zero means that it
+		// doesn't run.
+		started int
+		// oneOff marks a container of docker compose run.
+		oneOff bool
+	}
+
+	joinsVPN := dockerContainer.HostConfig{NetworkMode: "container:vpn"}
+
+	// ended stops the apply at the first call after the restart.
+	ended := errors.New("stop the apply after the restart")
+	failed := errors.New("another service failed to start")
+	unavailable := errors.New("daemon unavailable")
+
+	tests := []struct {
+		name string
+		// config is the Compose file.
+		config string
+		// services lists the containers after compose up. Nil means that the
+		// apply doesn't list them, since no service joins another one's
+		// namespaces.
+		services []service
+		upErr    error
+		listErr  error
+		// inspectErr is the error of inspecting the vpn container.
+		inspectErr error
+		restartErr error
+		// canceled ends the context passed to Apply during compose up.
+		canceled bool
+		want     []string
+	}{
+		{
+			name:     "joined container started later",
+			config:   joined,
+			services: []service{{name: "app", joins: joinsVPN, started: 1}, {name: "vpn", started: 2}},
+			want:     []string{"app"},
+		},
+		{
+			name:     "joined container started later in a failed compose up",
+			config:   joined,
+			services: []service{{name: "app", joins: joinsVPN, started: 1}, {name: "vpn", started: 2}},
+			upErr:    failed,
+			want:     []string{"app"},
+		},
+		{
+			name:     "joined container started later in a canceled compose up",
+			config:   joined,
+			services: []service{{name: "app", joins: joinsVPN, started: 1}, {name: "vpn", started: 2}},
+			canceled: true,
+			want:     []string{"app"},
+		},
+		{
+			name:   "IPC namespace",
+			config: "services:\n  app:\n    build: .\n    ipc: service:vpn\n  vpn:\n    image: vpn\n",
+			services: []service{
+				{name: "app", joins: dockerContainer.HostConfig{IpcMode: "container:vpn"}, started: 1},
+				{name: "vpn", started: 2},
+			},
+			want: []string{"app"},
+		},
+		{
+			name:   "PID namespace",
+			config: "services:\n  app:\n    build: .\n    pid: service:vpn\n  vpn:\n    image: vpn\n",
+			services: []service{
+				{name: "app", joins: dockerContainer.HostConfig{PidMode: "container:vpn"}, started: 1},
+				{name: "vpn", started: 2},
+			},
+			want: []string{"app"},
+		},
+		{
+			name: "chain that an earlier apply left halfway",
+			config: "services:\n  app:\n    build: .\n    network_mode: service:proxy\n    depends_on: [proxy]\n" +
+				"  proxy:\n    image: proxy\n    network_mode: service:vpn\n    depends_on: [vpn]\n  vpn:\n    image: vpn\n",
+			services: []service{
+				{name: "app", joins: dockerContainer.HostConfig{NetworkMode: "container:proxy"}, started: 1},
+				{name: "proxy", joins: joinsVPN, started: 2},
+				{name: "vpn", started: 3},
+			},
+			want: []string{"app", "proxy"},
+		},
+		{
+			name:       "restart fails",
+			config:     joined,
+			services:   []service{{name: "app", joins: joinsVPN, started: 1}, {name: "vpn", started: 2}},
+			restartErr: unavailable,
+			want:       []string{"app"},
+		},
+		{
+			name:     "listing fails",
+			config:   joined,
+			services: []service{},
+			listErr:  unavailable,
+		},
+		{
+			name:       "inspection fails",
+			config:     joined,
+			services:   []service{{name: "vpn", started: 2}},
+			inspectErr: unavailable,
+		},
+		{
+			name:     "joined container started first",
+			config:   joined,
+			services: []service{{name: "app", joins: joinsVPN, started: 2}, {name: "vpn", started: 1}},
+		},
+		{
+			name:     "joined container stopped",
+			config:   joined,
+			services: []service{{name: "app", joins: joinsVPN, started: 1}, {name: "vpn"}},
+		},
+		{
+			name:     "joined container removed",
+			config:   joined,
+			services: []service{{name: "app", joins: dockerContainer.HostConfig{NetworkMode: "container:old"}, started: 1}, {name: "vpn", started: 2}},
+		},
+		{
+			name:     "container of docker compose run",
+			config:   joined,
+			services: []service{{name: "app", joins: joinsVPN, started: 1, oneOff: true}, {name: "vpn", started: 2}},
+		},
+		{
+			name:   "separate namespaces",
+			config: "services:\n  app:\n    build: .\n    depends_on: [vpn]\n  vpn:\n    image: vpn\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(tt.config), 0o600))
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			live := mock.MatchedBy(func(ctx context.Context) bool { return ctx.Err() == nil })
+			engine := mockContainer.NewMockAPIClient(t)
+			compose := mockCompose.NewMockCompose(t)
+
+			compose.EXPECT().Ps(mock.Anything, "project", mock.Anything).Return(nil, nil).Once()
+			compose.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).
+				RunAndReturn(func(context.Context, *composeTypes.Project, api.UpOptions) error {
+					if tt.canceled {
+						cancel()
+					}
+
+					return tt.upErr
+				}).Once()
+
+			if tt.services != nil {
+				summaries := make([]api.ContainerSummary, 0, len(tt.services))
+
+				for _, service := range tt.services {
+					summary := api.ContainerSummary{ID: service.name, Service: service.name, State: dockerContainer.StateExited}
+					if service.oneOff {
+						summary.Labels = map[string]string{api.OneoffLabel: "True"}
+					}
+
+					if service.started > 0 {
+						summary.State = dockerContainer.StateRunning
+						inspected := inspectedRunning()
+						inspected.Container.HostConfig = &service.joins
+						inspected.Container.State.StartedAt = time.Unix(int64(service.started), 0).UTC().Format(time.RFC3339Nano)
+
+						engine.EXPECT().ContainerInspect(live, service.name, mock.Anything).Return(inspected, tt.inspectErr).Maybe()
+					}
+
+					summaries = append(summaries, summary)
+				}
+
+				compose.EXPECT().Ps(live, "project", mock.Anything).Return(summaries, tt.listErr).Once()
+			}
+
+			// Any other restart fails the test. Compose restarts the services in
+			// order only over depends_on entries with restart: true.
+			if tt.want != nil {
+				compose.EXPECT().Restart(live, "project", mock.Anything).
+					RunAndReturn(func(_ context.Context, _ string, options api.RestartOptions) error {
+						assert.Equal(t, tt.want, options.Services)
+
+						for name, service := range options.Project.Services {
+							for _, parent := range namespaceServices(&service) {
+								assert.True(t, service.DependsOn[parent].Restart, "%s after %s", name, parent)
+								assert.Equal(t, composeTypes.ServiceConditionStarted, service.DependsOn[parent].Condition)
+							}
+						}
+
+						return tt.restartErr
+					}).Once()
+			}
+
+			compose.EXPECT().Ps(mock.Anything, "project", mock.Anything).Return(nil, ended)
+
+			client := &Client{service: compose, engine: engine}
+			_, err := client.Apply(ctx, Request{
+				Ref:      composeProject.ProjectRef{Dir: dir, Name: "project"},
+				Services: []string{"app"},
+			})
+
+			// A stop ends the wait for ready containers without an error.
+			wantErr := cmp.Or(tt.upErr, tt.listErr, tt.inspectErr, tt.restartErr, ended)
+			if tt.canceled {
+				wantErr = nil
+			}
+
+			require.ErrorIs(t, err, wantErr)
+		})
+	}
+}
+
+// TestClientApplyBoundsRejoin verifies that an apply gives up a restart that
+// hangs 2 minutes after its context ended. The error includes the context's
+// error, which tells the session that its end cut the apply short.
+func TestClientApplyBoundsRejoin(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"),
+		[]byte("services:\n  app:\n    build: .\n    network_mode: service:vpn\n  vpn:\n    image: vpn\n"), 0o600))
+
+	synctest.Test(t, func(t *testing.T) {
+		began := time.Now()
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+
+		compose := mockCompose.NewMockCompose(t)
+		compose.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
+		compose.EXPECT().Ps(mock.Anything, "project", mock.Anything).Return([]api.ContainerSummary{
+			{ID: "app", Service: "app", State: dockerContainer.StateRunning},
+			{ID: "vpn", Service: "vpn", State: dockerContainer.StateRunning},
+		}, nil)
+		compose.EXPECT().Images(mock.Anything, "project", mock.Anything).Return(nil, nil).Once()
+		compose.EXPECT().Restart(mock.Anything, "project", mock.Anything).
+			RunAndReturn(func(ctx context.Context, _ string, _ api.RestartOptions) error {
+				<-ctx.Done()
+
+				return ctx.Err()
+			}).Once()
+
+		engine := mockContainer.NewMockAPIClient(t)
+
+		for i, name := range []string{"app", "vpn"} {
+			inspected := inspectedRunning()
+			inspected.Container.HostConfig = &dockerContainer.HostConfig{}
+			inspected.Container.State.StartedAt = time.Unix(int64(i+1), 0).UTC().Format(time.RFC3339Nano)
+
+			if name == "app" {
+				inspected.Container.HostConfig.NetworkMode = "container:vpn"
+			}
+
+			engine.EXPECT().ContainerInspect(mock.Anything, name, mock.Anything).Return(inspected, nil)
+		}
+
+		client := &Client{service: compose, engine: engine}
+		_, err := client.Apply(ctx, Request{
+			Ref:      composeProject.ProjectRef{Dir: dir, Name: "project"},
+			Services: []string{"app"},
+		})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, time.Hour+2*time.Minute, time.Since(began))
+	})
+}
+
 // TestClientApplyRejectsInvalidRequests verifies that Client.Apply rejects invalid requests before invoking Compose.
 func TestClientApplyRejectsInvalidRequests(t *testing.T) {
 	t.Parallel()
@@ -686,7 +1118,7 @@ func TestClientApplyStampsComposeIdentity(t *testing.T) {
 		})
 		assert.False(t, upOptions.Start.Wait, "Compose's wait fails for a finished one-shot service")
 		assert.Nil(t, upOptions.Start.Attach)
-		assert.Equal(t, api.RecreateForce, upOptions.Create.Recreate)
+		assert.Equal(t, api.RecreateDiverged, upOptions.Create.Recreate)
 		assertComposeIdentity(t, upProject, dir)
 
 		apiService, err := upProject.GetService("api")
@@ -825,7 +1257,7 @@ func applyUp(t *testing.T, req Request) (*composeTypes.Project, api.UpOptions, [
 			}
 
 			return summaries, nil
-		}).Twice()
+		}).Times(3)
 	service.EXPECT().Images(mock.Anything, req.Ref.Name, mock.Anything).
 		Return(map[string]api.ImageSummary{}, nil).Once()
 

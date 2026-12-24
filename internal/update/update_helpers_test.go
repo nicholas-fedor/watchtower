@@ -54,6 +54,11 @@ type composeService struct {
 	// networkMode is the network mode the service's container runs in, such
 	// as container:vpn. Empty means the default.
 	networkMode string
+	// started is when the service's container last started. Zero means that
+	// its start time is not known.
+	started time.Time
+	// stopped makes the service's container an exited one.
+	stopped bool
 }
 
 // The hand-written fake must satisfy the update client interface. Nothing else
@@ -688,7 +693,7 @@ func gitWatchedTestContainer(t *testing.T, extra map[string]string) (*container.
 	return app, git.New(newTestLogger(t), git.Options{Timeout: 5 * time.Second}), commit
 }
 
-// staleComposeServices returns one running Git-watched container per service
+// staleComposeServices returns one Git-watched container per service
 // of the Compose project webstack, whose remote tip is newer than their stamp,
 // after the session's staleness phase has checked and recorded them. The
 // session applies the project, whose directory is the repository itself,
@@ -717,7 +722,15 @@ func staleComposeServices(
 
 	members := make([]*container.Container, 0, len(services))
 	for _, service := range services {
+		containerState := dockerContainer.State{Running: true, Status: dockerContainer.StateRunning}
+		if service.stopped {
+			containerState = dockerContainer.State{Status: dockerContainer.StateExited, ExitCode: 1}
+		}
+
+		containerState.StartedAt = service.started.Format(time.RFC3339Nano)
+
 		members = append(members, modelfixture.Container(
+			containerfixture.WithContainerState(containerState),
 			containerfixture.WithName("/"+service.name),
 			containerfixture.WithID(service.name+"-id"),
 			containerfixture.WithNetworkMode(service.networkMode),

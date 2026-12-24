@@ -30,6 +30,8 @@ import (
 	dockerConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
 	gitConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/git"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 	mockUpdate "github.com/nicholas-fedor/watchtower/internal/update/mocks"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 	mockRebuild "github.com/nicholas-fedor/watchtower/internal/update/rebuild/mocks"
@@ -881,6 +883,33 @@ func TestSession_ExcludeApplied(t *testing.T) {
 		got := sess.ExcludeApplied([]*container.Container{applied, kept})
 		require.Len(t, got, 1)
 		assert.Equal(t, kept.ID(), got[0].ID())
+	})
+
+	t.Run("drops the containers that started after the listing", func(t *testing.T) {
+		t.Parallel()
+
+		listedStart := time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
+
+		listed := func(id string, startedAt time.Time) *container.Container {
+			return modelfixture.Container(containerfixture.WithID(id), containerfixture.WithContainerState(dockerContainer.State{
+				Running: true, Status: dockerContainer.StateRunning, StartedAt: startedAt.Format(time.RFC3339Nano),
+			}))
+		}
+
+		kept := listed("kept", listedStart)
+		unreported := listed("unreported", listedStart)
+		restarted := listed("restarted", listedStart)
+		unknown := listed("unknown", listedStart)
+		neverStarted := listed("never-started", time.Time{})
+
+		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
+		sess.started[kept.ID()] = listedStart.In(time.FixedZone("UTC-7", -7*60*60))
+		sess.started[restarted.ID()] = listedStart.Add(time.Nanosecond)
+		sess.started[unknown.ID()] = time.Time{}
+		sess.started[neverStarted.ID()] = time.Time{}
+
+		got := sess.ExcludeApplied([]*container.Container{kept, unreported, restarted, unknown, neverStarted})
+		assert.Equal(t, []*container.Container{kept, unreported}, got)
 	})
 }
 

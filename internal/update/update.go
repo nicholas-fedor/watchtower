@@ -1489,34 +1489,45 @@ func planRestarts(
 		notRebound,
 	)
 
-	// Compose already recreated the containers it applied. Do not recreate
-	// them again from their inspect data.
+	// Compose already recreated or started the containers it applied. Do not
+	// recreate them from the inspect data of the listing.
 	allContainersToRestart = gitSession.ExcludeApplied(allContainersToRestart)
 
 	// Compose names a joined container by its ID when it creates a container,
 	// so a container it created above that joins a container Watchtower
 	// recreates keeps the ID that the replacement makes stale. The listing
-	// came before the rebuilds, so these containers are inspected now and
-	// rebound. A container that joins an applied container is left alone
-	// because Compose created it against that container's replacement, which
-	// is not on the list.
-	var composeCreated []*container.Container
+	// came before the rebuilds, so these containers and the ones Compose
+	// started again are inspected now and rebound. A container that joins an
+	// applied container is left alone because Compose created it against that
+	// container's replacement, which is not on the list.
+	var composeCreated, uninspected []*container.Container
 
 	if ids := gitSession.ComposeContainerIDs(); len(ids) > 0 && len(allContainersToRestart) > 0 {
-		composeCreated = inspectUnlisted(log, ctx, client, config, ids, allContainers)
+		var failed map[container.ContainerID]struct{}
+
+		composeCreated, failed = inspectUnlisted(log, ctx, client, config, ids, gitSession.ExcludeApplied(allContainers))
 		if len(composeCreated) > 0 {
 			allContainersToRestart = implicitrestart.Rebind(log, graph, allContainersToRestart, composeCreated, config, heldIDs)
 		}
+
+		uninspected = slices.DeleteFunc(gitSession.IncludeApplied(nil, allContainers), func(c *container.Container) bool {
+			_, found := failed[c.ID()]
+
+			return !found
+		})
 	}
 
 	// The containers Compose created did not exist when the holds were
 	// decided. The session checks the plan again for a running dependent that
 	// Watchtower doesn't recreate. That check leaves out the containers Compose
-	// replaced, since they no longer run whatever their listing says.
+	// replaced, since they no longer run whatever their listing says. A
+	// container that Compose started again but that could not be inspected
+	// isn't rebound, so it holds the containers it needs.
 	allContainersToRestart, heldLate := implicitrestart.ExcludeHeld(
 		graph,
 		allContainersToRestart,
 		slices.Concat(gitSession.ExcludeApplied(listed), composeCreated),
+		uninspected,
 	)
 	held = append(held, heldLate...)
 
@@ -1577,6 +1588,8 @@ func sortFailed(log *zerolog.Logger, msg string, err error) error {
 //
 // Returns:
 //   - []*container.Container: The inspected containers, in the order of ids.
+//   - map[container.ContainerID]struct{}: The IDs whose inspection failed,
+//     without those of removed containers.
 func inspectUnlisted(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -1584,13 +1597,15 @@ func inspectUnlisted(
 	config updateParams.Params,
 	ids []container.ContainerID,
 	listed []*container.Container,
-) []*container.Container {
+) ([]*container.Container, map[container.ContainerID]struct{}) {
 	held := make(map[container.ContainerID]bool, len(listed)+len(ids))
 	for _, c := range listed {
 		held[c.ID()] = true
 	}
 
 	var inspected []*container.Container
+
+	failed := make(map[container.ContainerID]struct{})
 
 	for _, containerID := range ids {
 		if held[containerID] {
@@ -1611,6 +1626,8 @@ func inspectUnlisted(
 			// The container was removed since Compose created it, so there is
 			// no network to rebind.
 		default:
+			failed[containerID] = struct{}{}
+
 			log.Warn().
 				Err(err).
 				Str("container_id", containerID.ShortID()).
@@ -1618,7 +1635,7 @@ func inspectUnlisted(
 		}
 	}
 
-	return inspected
+	return inspected, failed
 }
 
 // monitoredContainers returns the containers of allContainers that the filter

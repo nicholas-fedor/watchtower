@@ -176,6 +176,8 @@ func Rebind(
 //   - plan: Containers to restart, in restart order.
 //   - candidates: Containers that may join one in the plan, including the
 //     plan's own.
+//   - started: Containers that run although their inspect data may not say so,
+//     because they started after the session listed them.
 //
 // Returns:
 //   - []*container.Container: The plan without the held containers, in
@@ -184,7 +186,7 @@ func Rebind(
 //     that holds it.
 func ExcludeHeld(
 	graph *sorter.DependencyGraph,
-	plan, candidates []*container.Container,
+	plan, candidates, started []*container.Container,
 ) ([]*container.Container, []Held) {
 	inPlan := make(map[container.ContainerID]bool, len(plan))
 	for _, c := range plan {
@@ -197,6 +199,12 @@ func ExcludeHeld(
 
 	for _, c := range candidates {
 		if !inPlan[c.ID()] && c.NeedsOthersRunning() && (c.IsRunning() || c.IsRestarting()) {
+			queue = append(queue, c)
+		}
+	}
+
+	for _, c := range started {
+		if !inPlan[c.ID()] {
 			queue = append(queue, c)
 		}
 	}
@@ -291,7 +299,7 @@ func Hold(
 
 		plan := Reconcile(log, graph, allContainers, containers, params, noRestart)
 		plan = Rebind(log, graph, plan, candidates, params, stay)
-		kept, found := ExcludeHeld(graph, plan, candidates)
+		kept, found := ExcludeHeld(graph, plan, candidates, nil)
 		held = append(held, found...)
 
 		// Every container that left the plan is held. Only those that were not

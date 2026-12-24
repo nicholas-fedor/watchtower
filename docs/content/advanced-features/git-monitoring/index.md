@@ -547,7 +547,7 @@ A Compose apply can fail after Docker Compose has already recreated some service
 - Treats the recreated containers as out of date, although their `com.centurylinklabs.watchtower.git-last-commit` label already holds the new commit. Every later session applies the project again until an apply succeeds.
 - Goes on with the other projects and containers.
 
-Each retry recreates the project's out-of-date containers, even when only one of them fails. It also runs the one-shot services they depend on again, so a job such as a database migration has to be safe to repeat.
+A retry keeps the containers that an earlier apply already created for the same commit, so the services that work stay up. It starts the stopped ones again. That includes finished one-shot services, so a job such as a database migration has to be safe to repeat. When a stopped service comes back, the running services that join its network through `network_mode: service:` restart so that they get their connection back. A container that runs but fails its health check stays as it is. It has to recover on its own, or you restart it.
 
 A stopped service is part of the retry only when the [Include Stopped Containers](../../configuration/container-selection/#include-stopped-containers) configuration option or its own include-stopped label covers it. One that keeps restarting needs the [Include Restarting Containers](../../configuration/container-selection/#include-restarting-containers) configuration option. Otherwise, an apply of the remaining services can succeed and end the retries while that service stays down.
 

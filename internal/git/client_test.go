@@ -592,7 +592,7 @@ func TestCheckContainer_RejectedApplyRedeploy(t *testing.T) {
 }
 
 // TestClient_Accept checks which failed applies each way to accept a container
-// clears. An apply recreates every container of the service, and a Git URL build
+// clears. An apply brings up all containers of the service, and a Git URL build
 // replaces one container.
 func TestClient_Accept(t *testing.T) {
 	t.Parallel()
