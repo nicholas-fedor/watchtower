@@ -177,8 +177,8 @@ func Rebind(
 //   - candidates: Containers that may join one in the plan, including the
 //     plan's own.
 //   - started: Containers that count as running whatever their inspect data
-//     says, because they or their replacements started after the session
-//     listed them.
+//     says. While one of them has no host config, the containers it needs aren't
+//     known and the plan keeps the rebinding containers alone.
 //
 // Returns:
 //   - []*container.Container: The plan without the held containers, in
@@ -219,6 +219,9 @@ func ExcludeHeld(
 		left := i >= outside
 		holds := !left || out.IsRunning() || out.IsRestarting()
 
+		info := out.ContainerInfo()
+		unknown := !left && (info == nil || info.HostConfig == nil)
+
 		for _, c := range plan {
 			if !inPlan[c.ID()] {
 				continue
@@ -226,6 +229,7 @@ func ExcludeHeld(
 
 			switch {
 			case holds && out.NeedsRunning(c),
+				unknown && !c.IsRebinding(),
 				left && graph.DependsOn(out, c):
 				if !c.IsRebinding() {
 					held = append(held, Held{Container: c, Dependent: out})
@@ -284,6 +288,49 @@ func KeepRunning(
 			if _, kept := keep[c.ID()]; !kept && queue[i].NeedsRunning(c) {
 				keep[c.ID()] = struct{}{}
 				queue = append(queue, c)
+			}
+		}
+	}
+
+	return keep
+}
+
+// KeepNamespaces returns the containers that must not be rebound to a container
+// that started again, because a running one uses their IPC or PID namespace.
+//
+// Watchtower doesn't rebind the user of such a namespace, so the user would lose
+// it. The result leaves out a container that needs a recreated one, directly or
+// through others, because Docker couldn't start it again without the rebind.
+//
+// Parameters:
+//   - recreated: Containers that Watchtower or Compose recreates.
+//   - candidates: Containers that may be rebound or use a namespace.
+//
+// Returns:
+//   - map[container.ContainerID]struct{}: The IDs of the containers.
+func KeepNamespaces(recreated, candidates []*container.Container) map[container.ContainerID]struct{} {
+	needRebind := make(map[container.ContainerID]struct{})
+
+	queue := slices.Clone(recreated)
+	for i := 0; i < len(queue); i++ {
+		for _, c := range candidates {
+			if _, seen := needRebind[c.ID()]; !seen && c.NeedsRunning(queue[i]) {
+				needRebind[c.ID()] = struct{}{}
+				queue = append(queue, c)
+			}
+		}
+	}
+
+	keep := make(map[container.ContainerID]struct{})
+
+	for _, user := range candidates {
+		if !user.IsRunning() {
+			continue
+		}
+
+		for _, c := range candidates {
+			if _, needed := needRebind[c.ID()]; !needed && user.JoinsIPCOrPIDOf(c) {
+				keep[c.ID()] = struct{}{}
 			}
 		}
 	}

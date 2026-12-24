@@ -693,6 +693,26 @@ func gitWatchedTestContainer(t *testing.T, extra map[string]string) (*container.
 	return app, git.New(newTestLogger(t), git.Options{Timeout: 5 * time.Second}), commit
 }
 
+// startedTestContainer returns a running container with a start time and no
+// labels.
+//
+// Parameters:
+//   - name: Name of the container. The ID has the suffix -id after it.
+//   - started: When the container last started.
+//   - updates: Changes to the container, applied last.
+//
+// Returns:
+//   - *container.Container: The container.
+func startedTestContainer(name string, started time.Time, updates ...containerfixture.Update) *container.Container {
+	return modelfixture.Container(append([]containerfixture.Update{
+		containerfixture.WithName("/" + name),
+		containerfixture.WithID(name + "-id"),
+		containerfixture.WithContainerState(dockerContainer.State{
+			Running: true, Status: dockerContainer.StateRunning, StartedAt: started.Format(time.RFC3339Nano),
+		}),
+	}, updates...)...)
+}
+
 // staleComposeServices returns one Git-watched container per service
 // of the Compose project webstack, whose remote tip is newer than their stamp,
 // after the session's staleness phase has checked and recorded them. The

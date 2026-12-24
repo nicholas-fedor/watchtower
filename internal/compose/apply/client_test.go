@@ -501,7 +501,8 @@ services:
 //
 // Compose may have replaced containers before the apply failed or a stop ended
 // it. The listing runs even when the context passed to Apply has ended. A
-// failed listing leaves the containers out and does not change the result.
+// failed listing leaves the containers out and does not change the result. A
+// failed inspection leaves out only what the inspection would have added.
 func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 	t.Parallel()
 
@@ -511,12 +512,10 @@ func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 	failed := dockerContainer.State{Status: dockerContainer.StateExited, ExitCode: 3}
 	started := time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
 
-	// reported returns the container that Apply reports with a start time.
-	reported := func(startedAt time.Time) []Container {
-		return []Container{{
-			Service: "app", Name: "project-app-1", ID: "new-app", ImageID: "sha256:new", StartedAt: startedAt, Running: true,
-		}}
-	}
+	// reported is the container that Apply reports, without its inspection.
+	reported := []Container{{
+		Service: "app", Name: "project-app-1", ID: "new-app", ImageID: "sha256:new", Running: true,
+	}}
 
 	// liveAndBounded matches a context that has a deadline and has not ended.
 	liveAndBounded := mock.MatchedBy(func(ctx context.Context) bool {
@@ -533,19 +532,19 @@ func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 		want    []Container
 		// state is the container's state after a successful compose up.
 		state dockerContainer.State
-		// inspectErr is the error of the inspection for the start time.
+		// inspectErr is the error of every inspection.
 		inspectErr error
 		// canceled ends the context passed to Apply during compose up.
 		canceled bool
 	}{
-		{name: "compose up fails", upErr: upFailed, wantErr: upFailed, want: reported(started)},
-		{name: "compose up fails after the context ends", upErr: upFailed, wantErr: upFailed, want: reported(started), canceled: true},
-		{name: "compose up succeeds after the context ends", want: reported(started), canceled: true},
+		{name: "compose up fails", upErr: upFailed, wantErr: upFailed, want: reported},
+		{name: "compose up fails after the context ends", upErr: upFailed, wantErr: upFailed, want: reported, canceled: true},
+		{name: "compose up succeeds after the context ends", want: reported, canceled: true},
 		{name: "compose up and the listing fail", upErr: upFailed, wantErr: upFailed, listErr: listFailed},
 		{name: "compose up succeeds and the listing fails", state: finished, listErr: listFailed},
-		{name: "compose up fails and the inspection too", upErr: upFailed, wantErr: upFailed, inspectErr: listFailed, want: reported(time.Time{})},
-		{name: "one-shot service finishes", state: finished, want: reported(started)},
-		{name: "one-shot service fails", state: failed, wantErr: errContainerExited, want: reported(started)},
+		{name: "compose up fails and the inspection too", upErr: upFailed, wantErr: upFailed, inspectErr: listFailed, want: reported},
+		{name: "one-shot service finishes", state: finished, want: reported},
+		{name: "one-shot service fails", state: failed, wantErr: errContainerExited, want: reported},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -593,6 +592,18 @@ func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 			})
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.Equal(t, tt.canceled && tt.upErr != nil, errors.Is(err, context.Canceled))
+
+			for i := range containers {
+				if tt.inspectErr == nil {
+					require.NotNil(t, containers[i].Inspected)
+
+					startedAt, _ := containers[i].Inspected.StartedAt()
+					assert.Equal(t, started, startedAt)
+
+					containers[i].Inspected = nil
+				}
+			}
+
 			assert.Equal(t, tt.want, containers)
 		})
 	}
@@ -829,7 +840,9 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 // TestClientApplyRejoinsNamespaces verifies which services an apply restarts
 // after compose up. A container that started before the one whose network it
 // joins has lost that network. Comparing the start times also finds a container
-// that an earlier apply failed to restart.
+// that an earlier apply failed to restart. The apply leaves such a container
+// alone while a running container that Compose wouldn't restart with it uses its
+// IPC or PID namespace.
 func TestClientApplyRejoinsNamespaces(t *testing.T) {
 	t.Parallel()
 
@@ -848,6 +861,13 @@ func TestClientApplyRejoinsNamespaces(t *testing.T) {
 	}
 
 	joinsVPN := dockerContainer.HostConfig{NetworkMode: "container:vpn"}
+
+	// listed returns a container that the session listed.
+	listed := func(id string, running bool, joins dockerContainer.HostConfig) []*container.Container {
+		return []*container.Container{container.NewContainer(nil, &dockerContainer.InspectResponse{
+			ID: id, Name: "/" + id, State: &dockerContainer.State{Running: running}, HostConfig: &joins,
+		}, nil)}
+	}
 
 	// ended stops the apply at the first call after the restart.
 	ended := errors.New("stop the apply after the restart")
@@ -873,7 +893,9 @@ func TestClientApplyRejoinsNamespaces(t *testing.T) {
 		canceled bool
 		// keep names the service whose container must keep running, if any.
 		keep container.ContainerID
-		want []string
+		// listed holds the containers that the session listed.
+		listed []*container.Container
+		want   []string
 	}{
 		{
 			name:     "joined container started later",
@@ -964,6 +986,91 @@ func TestClientApplyRejoinsNamespaces(t *testing.T) {
 			want:     []string{"app"},
 		},
 		{
+			name:     "container outside the project uses the IPC namespace",
+			config:   joined,
+			services: []service{{name: "app", joins: joinsVPN, started: 1}, {name: "vpn", started: 2}},
+			listed:   listed("reader", true, dockerContainer.HostConfig{IpcMode: "container:app"}),
+		},
+		{
+			name:     "container outside the project names it to use the PID namespace",
+			config:   joined,
+			services: []service{{name: "app", joins: joinsVPN, started: 1}, {name: "vpn", started: 2}},
+			listed:   listed("debugger", true, dockerContainer.HostConfig{PidMode: "container:project-app-1"}),
+		},
+		{
+			name:   "service that Compose restarts too and a container outside the project use the IPC namespace",
+			config: joined + "  worker:\n    build: .\n    ipc: service:app\n",
+			services: []service{
+				{name: "app", joins: joinsVPN, started: 1},
+				{name: "vpn", started: 2},
+				{name: "worker", joins: dockerContainer.HostConfig{IpcMode: "container:app"}, started: 3},
+			},
+			applies: []string{"app", "worker"},
+			listed:  listed("reader", true, dockerContainer.HostConfig{IpcMode: "container:app"}),
+		},
+		{
+			name:     "stopped container outside the project uses the IPC namespace",
+			config:   joined,
+			services: []service{{name: "app", joins: joinsVPN, started: 1}, {name: "vpn", started: 2}},
+			listed:   listed("reader", false, dockerContainer.HostConfig{IpcMode: "container:app"}),
+			want:     []string{"app"},
+		},
+		{
+			// The session rebinds this container after the apply.
+			name:     "container outside the project uses the network",
+			config:   joined,
+			services: []service{{name: "app", joins: joinsVPN, started: 1}, {name: "vpn", started: 2}},
+			listed:   listed("proxy", true, dockerContainer.HostConfig{NetworkMode: "container:app"}),
+			want:     []string{"app"},
+		},
+		{
+			name:   "container outside the project uses the PID namespace of a service that a restart includes",
+			config: joined + "  worker:\n    build: .\n    pid: service:app\n",
+			services: []service{
+				{name: "app", joins: joinsVPN, started: 1},
+				{name: "vpn", started: 2},
+				{name: "worker", joins: dockerContainer.HostConfig{PidMode: "container:app"}, started: 3},
+			},
+			applies: []string{"app", "worker"},
+			listed:  listed("debugger", true, dockerContainer.HostConfig{PidMode: "container:worker"}),
+		},
+		{
+			name:   "service that Compose restarts too uses the IPC namespace",
+			config: joined + "  worker:\n    build: .\n    ipc: service:app\n",
+			services: []service{
+				{name: "app", joins: joinsVPN, started: 1},
+				{name: "vpn", started: 2},
+				{name: "worker", joins: dockerContainer.HostConfig{IpcMode: "container:app"}, started: 3},
+			},
+			applies: []string{"app", "worker"},
+			listed:  listed("worker", true, dockerContainer.HostConfig{IpcMode: "container:app"}),
+			want:    []string{"app"},
+		},
+		{
+			// Compose adds a dependency for ipc: service:app but not for
+			// ipc: container:app.
+			name:   "service that Compose doesn't restart uses the IPC namespace",
+			config: joined + "  worker:\n    build: .\n    ipc: container:app\n",
+			services: []service{
+				{name: "app", joins: joinsVPN, started: 1},
+				{name: "vpn", started: 2},
+				{name: "worker", joins: dockerContainer.HostConfig{IpcMode: "container:app"}, started: 3},
+			},
+			applies: []string{"app", "worker"},
+			listed:  listed("worker", true, dockerContainer.HostConfig{IpcMode: "container:app"}),
+		},
+		{
+			name:   "container of docker compose run uses the IPC namespace",
+			config: joined + "  worker:\n    build: .\n    ipc: service:app\n",
+			services: []service{
+				{name: "app", joins: joinsVPN, started: 1},
+				{name: "vpn", started: 2},
+				{name: "worker", joins: dockerContainer.HostConfig{IpcMode: "container:app"}, started: 3, oneOff: true},
+			},
+			applies: []string{"app", "worker"},
+			listed:  listed("worker", true, dockerContainer.HostConfig{IpcMode: "container:app"}),
+		},
+		{
 			name:       "restart fails",
 			config:     joined,
 			services:   []service{{name: "app", joins: joinsVPN, started: 1}, {name: "vpn", started: 2}},
@@ -1024,7 +1131,12 @@ func TestClientApplyRejoinsNamespaces(t *testing.T) {
 
 			before := make([]api.ContainerSummary, 0, len(tt.services))
 			for _, service := range tt.services {
-				before = append(before, api.ContainerSummary{ID: service.name, Service: service.name})
+				summary := api.ContainerSummary{ID: service.name, Name: "project-" + service.name + "-1", Service: service.name}
+				if service.oneOff {
+					summary.Labels = map[string]string{api.OneoffLabel: "True"}
+				}
+
+				before = append(before, summary)
 			}
 
 			compose.EXPECT().Ps(mock.Anything, "project", mock.Anything).Return(before, nil).Once()
@@ -1091,6 +1203,7 @@ func TestClientApplyRejoinsNamespaces(t *testing.T) {
 				Ref:         composeProject.ProjectRef{Dir: dir, Name: "project"},
 				Services:    applies,
 				KeepRunning: map[container.ContainerID]struct{}{tt.keep: {}},
+				Listed:      tt.listed,
 			})
 
 			// A stop ends the wait for ready containers without an error.

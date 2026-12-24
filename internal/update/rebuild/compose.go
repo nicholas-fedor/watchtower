@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/rs/zerolog"
 
@@ -291,7 +292,7 @@ func (s *Session) runComposeApply(
 	failed map[container.ContainerID]error,
 ) ([]composeApply.Container, error) {
 	s.mu.Lock()
-	keepRunning := s.keepRunning
+	keepRunning, listed := s.keepRunning, s.listed
 	s.mu.Unlock()
 
 	applyCtx, cancelApply := context.WithTimeout(log.WithContext(ctx), rebuildTimeout)
@@ -300,6 +301,7 @@ func (s *Session) runComposeApply(
 		Services:    services.names,
 		Labels:      services.labels,
 		KeepRunning: keepRunning,
+		Listed:      listed,
 		BuildOnly:   params.NoRestart,
 	})
 
@@ -316,7 +318,12 @@ func (s *Session) runComposeApply(
 			}
 
 			if item.Running {
-				s.started[item.ID] = item.StartedAt
+				var started time.Time
+				if item.Inspected != nil {
+					started, _ = item.Inspected.StartedAt()
+				}
+
+				s.started[item.ID] = started
 			}
 		}
 		s.mu.Unlock()

@@ -62,6 +62,29 @@ func (c *Container) NetworkContainer() string {
 	return NormalizeContainerName(info.HostConfig.NetworkMode.ConnectedContainer())
 }
 
+// IPCAndPIDContainers returns the names or IDs of the containers that this
+// container shares an IPC or PID namespace with because it joined theirs.
+//
+// Returns:
+//   - []string: The names or IDs without a leading slash, first the one for the
+//     IPC namespace. A container that provides both is listed twice.
+func (c *Container) IPCAndPIDContainers() []string {
+	info := c.ContainerInfo()
+	if info == nil || info.HostConfig == nil {
+		return nil
+	}
+
+	var joined []string
+
+	for _, name := range []string{info.HostConfig.IpcMode.Container(), info.HostConfig.PidMode.Container()} {
+		if name != "" {
+			joined = append(joined, NormalizeContainerName(name))
+		}
+	}
+
+	return joined
+}
+
 // Networks returns the networks the container joins, keyed by network name.
 //
 // A container in another container's network namespace has none of its own,
@@ -130,6 +153,19 @@ func (c *Container) JoinsNetworkOf(other *Container) bool {
 	networkContainer := c.NetworkContainer()
 
 	return networkContainer != "" && other.isNamed(networkContainer)
+}
+
+// JoinsIPCOrPIDOf reports whether the container joins the IPC or PID namespace
+// of the other container.
+//
+// Parameters:
+//   - other: The container whose namespaces this one may join.
+//
+// Returns:
+//   - bool: True when the IPC or PID mode has the name or ID of the other
+//     container.
+func (c *Container) JoinsIPCOrPIDOf(other *Container) bool {
+	return slices.ContainsFunc(c.IPCAndPIDContainers(), other.isNamed)
 }
 
 // NeedsRunning reports whether the container can't start without the other

@@ -138,6 +138,9 @@ var (
 	// errDependentNotRecreated indicates a container is held for a dependent
 	// that is not recreated.
 	errDependentNotRecreated = errors.New("a container that depends on it is not recreated")
+	// errDependentUninspected indicates a container is held for one that may
+	// depend on it, because Docker couldn't inspect that one.
+	errDependentUninspected = errors.New("a container that may depend on it could not be inspected")
 	// errOldSelfDetected indicates the current container is an old
 	// Watchtower container that should not be running.
 	errOldSelfDetected = errors.New("current container is an old Watchtower container")
@@ -1318,7 +1321,8 @@ func skipFailedUpdateCheck(
 //   - restarts: The containers to restart, in restart order. Nil when a
 //     dependency sort or the listing of network dependents fails.
 //   - applied: The containers that a Compose apply replaced or started again,
-//     including dependents outside the session's listing.
+//     including dependents outside the session's listing. One that started
+//     again before this session counts while a container is still cut off.
 //   - err: Non-nil when a dependency sort or the listing of network
 //     dependents fails, or when the end of ctx cuts a Git rebuild or the
 //     image checks short.
@@ -1385,12 +1389,12 @@ func planRestarts(
 
 	// The Git rebuilds can recreate containers through Compose, so the
 	// containers outside the session's listing that may need rebinding are
-	// listed first. A failed
-	// listing then leaves every container as it was. The rebuilds only take
-	// containers out of the plan, so an empty plan stays empty.
+	// listed first. A failed listing then leaves every container as it was.
+	// The rebuilds never add a container to the plan. An empty plan can skip the
+	// listing, except when an earlier session left containers to rebind.
 	var unlistedDependents []*container.Container
 
-	if len(allContainersToRestart) > 0 {
+	if len(allContainersToRestart) > 0 || len(gitSession.IncludeApplied(nil, allContainers, config)) > 0 {
 		unlistedDependents, err = client.ListDependents(ctx, allContainers)
 		if err != nil {
 			return nil, nil, err //nolint:wrapcheck // The client's error already names the failed listing.
@@ -1432,7 +1436,7 @@ func planRestarts(
 	}
 
 	// A Compose apply can also restart containers that are not in the plan.
-	gitSession.KeepRunning(implicitrestart.KeepRunning(listed, config, heldIDs))
+	gitSession.KeepRunning(implicitrestart.KeepRunning(listed, config, heldIDs), listed)
 
 	// The plan is still completed when the session's end cuts a rebuild short,
 	// because a Compose apply may already have replaced containers.
@@ -1448,7 +1452,7 @@ func planRestarts(
 	)
 	progress.UpdateFailed(log, gitFailed)
 
-	applied = gitSession.IncludeApplied(nil, listed)
+	applied = gitSession.IncludeApplied(nil, listed, config)
 
 	// The checks' pulls and the rebuilds are the session's last writes to
 	// image tags, so the image under each tag is now the one its container
@@ -1489,11 +1493,17 @@ func planRestarts(
 	// earlier. A container the dependency phase skipped is still rebound, since
 	// it keeps the image it runs and would otherwise stay bound to the removed
 	// container. A no-restart build and a held container keep running as they
-	// are.
+	// are. If another container uses the IPC or PID namespace of one, that one
+	// is rebound only when a container it needs is recreated.
 	planned := allContainersToRestart
+	maps.Copy(notRebound, implicitrestart.KeepNamespaces(
+		slices.Concat(planned, gitSession.Replaced(listed)),
+		listed,
+	))
+
 	allContainersToRestart = implicitrestart.Rebind(log,
 		graph,
-		gitSession.IncludeApplied(planned, listed),
+		gitSession.IncludeApplied(planned, listed, config),
 		listed,
 		config,
 		notRebound,
@@ -1525,7 +1535,7 @@ func planRestarts(
 		candidates = slices.Concat(candidates, composeCreated)
 		allContainersToRestart = implicitrestart.Rebind(log, graph, allContainersToRestart, candidates, config, notRebound)
 
-		uninspected = gitSession.ListedFor(failed, listed)
+		uninspected = gitSession.RunningCompose(failed, listed)
 	}
 
 	// The containers Compose created did not exist when the holds were
@@ -1533,8 +1543,7 @@ func planRestarts(
 	// Watchtower doesn't recreate. That check leaves out the containers Compose
 	// replaced, since they no longer run whatever their listing says. A
 	// container that Compose created or started but that could not be inspected
-	// isn't rebound, so it holds the containers it needs. For a replacement,
-	// these are the ones that the container it replaced needed.
+	// isn't rebound, so it holds the containers it needs.
 	allContainersToRestart, heldLate := implicitrestart.ExcludeHeld(
 		graph,
 		allContainersToRestart,
@@ -1545,12 +1554,20 @@ func planRestarts(
 
 	skips := make(map[container.ContainerID]error, len(held))
 
-	for _, h := range held {
-		skips[h.Container.ID()] = fmt.Errorf("%w: %s", errDependentNotRecreated, h.Dependent.Name())
+	for _, hold := range held {
+		// The log already has a warning that Docker couldn't inspect the
+		// dependent. A line for each waiting container would repeat it.
+		if slices.Contains(uninspected, hold.Dependent) && !hold.Dependent.NeedsRunning(hold.Container) {
+			skips[hold.Container.ID()] = fmt.Errorf("%w: %s", errDependentUninspected, hold.Dependent.Name())
 
-		log.WithLevel(scanProblems.Level("dependent not recreated", string(h.Container.ID()), string(h.Dependent.ID()))).
-			Str("container", h.Container.Name()).
-			Str("dependent", h.Dependent.Name()).
+			continue
+		}
+
+		skips[hold.Container.ID()] = fmt.Errorf("%w: %s", errDependentNotRecreated, hold.Dependent.Name())
+
+		log.WithLevel(scanProblems.Level("dependent not recreated", string(hold.Container.ID()), string(hold.Dependent.ID()))).
+			Str("container", hold.Container.Name()).
+			Str("dependent", hold.Dependent.Name()).
 			Msg(logging.DependentNotRecreated)
 	}
 

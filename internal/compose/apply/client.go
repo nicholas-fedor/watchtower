@@ -49,6 +49,10 @@ type Request struct {
 	// KeepRunning holds the IDs of the containers that the apply must not
 	// restart.
 	KeepRunning map[container.ContainerID]struct{}
+	// Listed holds the host's containers as they were before the apply. A
+	// container keeps running while a listed one that Compose wouldn't restart
+	// with it uses its IPC or PID namespace.
+	Listed []*container.Container
 	// Ref is the resolved project directory and optional compose files.
 	Ref composeProject.ProjectRef
 	// Services are Compose service names to build or recreate.
@@ -59,9 +63,10 @@ type Request struct {
 
 // Container is a running Compose service instance after apply.
 type Container struct {
-	// StartedAt is when the container last started. It is zero when the time is
-	// not known, and after a build-only apply.
-	StartedAt time.Time
+	// Inspected is the container as Docker described it after the apply. It is
+	// nil for a container that didn't run or that Docker couldn't inspect, and
+	// after a build-only apply.
+	Inspected *container.Container
 	// Service is the Compose service the container belongs to.
 	Service string
 	// Name is the container name from compose ps, used to match replicas.
@@ -249,7 +254,7 @@ func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 	}
 
 	// Compose up can start a container before it fails on another one.
-	rejoinErr := rejoinNamespaces(ctx, svc, engine, project, keptServices(before, req.KeepRunning))
+	rejoinErr := rejoinNamespaces(ctx, svc, engine, project, before, req)
 	if rejoinErr != nil {
 		err = errors.Join(err, withContextError(ctx, rejoinErr))
 	}
@@ -504,14 +509,17 @@ func repairRecreations(
 // restarts.
 //
 // The restarts go on for up to 2 minutes after ctx ends. A detached service
-// stays as it is when its restart would also restart a service in kept.
+// stays as it is when its restart would also restart a container that must keep
+// running.
 //
 // Parameters:
 //   - ctx: Cancellation and timeout.
 //   - svc: Compose service.
 //   - engine: Docker API client that inspects the containers.
 //   - project: The applied services and their dependencies.
-//   - kept: Names of the services that must not restart.
+//   - before: The containers of the project's services before compose up.
+//   - req: The apply request, which holds the containers to keep running and the
+//     listed containers.
 //
 // Returns:
 //   - error: Non-nil when Docker cannot list or inspect the containers, or when
@@ -521,7 +529,8 @@ func rejoinNamespaces(
 	svc api.Compose,
 	engine dockerClient.APIClient,
 	project *composeTypes.Project,
-	kept []string,
+	before []api.ContainerSummary,
+	req Request,
 ) error {
 	var involved []string
 
@@ -566,6 +575,7 @@ func rejoinNamespaces(
 
 	// Restarting a service also restarts those that depend on it with
 	// restart: true. If one of them must not restart, neither may the service.
+	kept := keptServices(project, before, req)
 	for i := 0; i < len(kept); i++ {
 		for parent, dependency := range project.Services[kept[i]].DependsOn {
 			if dependency.Restart && !slices.Contains(kept, parent) {
@@ -600,19 +610,41 @@ func rejoinNamespaces(
 	return nil
 }
 
-// keptServices returns the services that have a container in keepRunning.
+// keptServices returns the services with a container that must not restart.
 //
 // Parameters:
+//   - project: The project, whose depends_on entries have restart: true where
+//     Compose restarts the dependent too.
 //   - summaries: The containers of the project's services.
-//   - keepRunning: IDs of the containers that must not restart.
+//   - req: The apply request, which holds the containers to keep running and the
+//     listed containers.
 //
 // Returns:
 //   - []string: Service names, one for each such container.
-func keptServices(summaries []api.ContainerSummary, keepRunning map[container.ContainerID]struct{}) []string {
+func keptServices(project *composeTypes.Project, summaries []api.ContainerSummary, req Request) []string {
+	// restartsWith reports whether Compose restarts a container together with
+	// a service. It leaves the containers of docker compose run alone.
+	restartsWith := func(c *container.Container, service string) bool {
+		return slices.ContainsFunc(summaries, func(summary api.ContainerSummary) bool {
+			return summary.ID == string(c.ID()) && summary.Labels[api.OneoffLabel] != "True" &&
+				project.Services[summary.Service].DependsOn[service].Restart
+		})
+	}
+
 	var names []string
 
 	for _, summary := range summaries {
-		if _, keep := keepRunning[container.ContainerID(summary.ID)]; keep {
+		_, keep := req.KeepRunning[container.ContainerID(summary.ID)]
+
+		// A restart gives the container new IPC and PID namespaces. Watchtower
+		// doesn't reconnect the containers that use the old ones, and the end
+		// of a PID namespace kills every process in it.
+		if keep || slices.ContainsFunc(req.Listed, func(c *container.Container) bool {
+			joined := c.IPCAndPIDContainers()
+
+			return c.IsRunning() && (slices.Contains(joined, summary.ID) || slices.Contains(joined, summary.Name)) &&
+				!restartsWith(c, summary.Service)
+		}) {
 			names = append(names, summary.Service)
 		}
 	}
@@ -669,18 +701,9 @@ func detachedServices(
 	var detached []string
 
 	for containerID, c := range running {
-		hostConfig := c.ContainerInfo().HostConfig
-		if hostConfig == nil {
-			continue
-		}
-
 		started, _ := c.StartedAt()
 
-		for _, joinedID := range []string{
-			hostConfig.NetworkMode.ConnectedContainer(),
-			hostConfig.IpcMode.Container(),
-			hostConfig.PidMode.Container(),
-		} {
+		for _, joinedID := range append(c.IPCAndPIDContainers(), c.NetworkContainer()) {
 			joined, runs := running[joinedID]
 			if !runs {
 				continue
@@ -866,7 +889,7 @@ func listApplied(
 
 	for _, summary := range summaries {
 		applied := Container{
-			StartedAt: time.Time{},
+			Inspected: nil,
 			Service:   summary.Service,
 			Name:      summary.Name,
 			ID:        container.ContainerID(summary.ID),
@@ -877,9 +900,9 @@ func listApplied(
 		if applied.Running {
 			c, err := inspectContainer(ctx, engine, summary.ID)
 			if err != nil {
-				zerolog.Ctx(ctx).Debug().Err(err).Msg("Failed to read the start time of a Compose container")
+				zerolog.Ctx(ctx).Debug().Err(err).Msg("Failed to inspect a Compose container after compose up")
 			} else {
-				applied.StartedAt, _ = c.StartedAt()
+				applied.Inspected = c
 			}
 		}
 
@@ -943,7 +966,7 @@ func listBuilt(
 
 	for _, summary := range summaries {
 		out = append(out, Container{
-			StartedAt: time.Time{},
+			Inspected: nil,
 			Service:   summary.Service,
 			Name:      summary.Name,
 			ID:        container.ContainerID(summary.ID),
