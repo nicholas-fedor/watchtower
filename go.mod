@@ -16,7 +16,7 @@ require (
 	github.com/docker/compose/v5 v5.8.1
 	github.com/docker/go-connections v0.8.2
 	github.com/go-git/go-git/v5 v5.19.5
-	github.com/gofiber/contrib/v3/swaggo v1.0.21
+	github.com/gofiber/contrib/v3/swaggo v1.0.22
 	github.com/gofiber/contrib/v3/zerolog v1.1.16
 	github.com/gofiber/fiber/v3 v3.8.0
 	github.com/mattn/go-isatty v0.0.24
