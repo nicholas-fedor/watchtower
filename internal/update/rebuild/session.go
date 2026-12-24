@@ -32,9 +32,10 @@ type Applier interface {
 	//   - req: Project, services, labels, and build-only flag.
 	//
 	// Returns:
-	//   - []composeApply.Container: Service instances after apply. After a
-	//     failed compose up, the instances compose ps still reports. Nil when
-	//     the listing fails.
+	//   - []composeApply.Container: Instances of the services and their
+	//     dependencies after apply. After a failed compose up, the instances
+	//     compose ps still reports. A build-only apply leaves the dependencies
+	//     out. Nil when the listing fails.
 	//   - error: Non-nil when load, compose up, or a build-only apply fails, or
 	//     when a started container fails or is missing. A cancellation that
 	//     ends the wait for ready containers is not an error.
@@ -67,6 +68,9 @@ type Session struct {
 	// started holds the start time of each container that ran after a Compose
 	// apply, including one that failed. The time is zero when it is not known.
 	started map[container.ContainerID]time.Time
+	// keepRunning holds the IDs of the containers that no Compose apply may
+	// restart.
+	keepRunning map[container.ContainerID]struct{}
 	// reserved holds the image names that containers outside Git monitoring
 	// are about to update to.
 	reserved map[string]struct{}
@@ -250,8 +254,25 @@ func (s *Session) PrepareRebuilds(
 	return nil
 }
 
-// ExcludeApplied drops the listed containers that a Compose apply replaced or
-// started again, since their inspect data is out of date.
+// KeepRunning sets the containers that the session's Compose applies must not
+// restart. The caller sets them before [Session.PrepareRebuilds].
+//
+// Parameters:
+//   - containerIDs: IDs of the containers.
+func (s *Session) KeepRunning(containerIDs map[container.ContainerID]struct{}) {
+	if s == nil {
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.keepRunning = containerIDs
+}
+
+// ExcludeApplied drops the listed containers whose inspect data is out of date
+// after a Compose apply. These are the ones it replaced and the stopped ones it
+// started.
 //
 // Parameters:
 //   - containers: Full candidate list.
@@ -269,7 +290,12 @@ func (s *Session) ExcludeApplied(containers []*container.Container) []*container
 	kept := make([]*container.Container, 0, len(containers))
 
 	for _, c := range containers {
-		if s.changedLocked(c) {
+		// A container that ran before is recreated the same way after a
+		// restart, so its inspect data still serves.
+		_, replaced := s.applied[c.ID()]
+		_, runs := s.started[c.ID()]
+
+		if replaced || (runs && !c.IsRunning()) {
 			continue
 		}
 
@@ -283,8 +309,8 @@ func (s *Session) ExcludeApplied(containers []*container.Container) []*container
 // started again to the restart plan, unless the plan already holds them.
 //
 // The plan can lack such a container, while the containers that need it still
-// have to be rebound to its replacement or its new network namespace.
-// [Session.ExcludeApplied] drops it again once they're rebound.
+// have to be rebound to its replacement or its new network namespace. Once
+// they're rebound, the caller drops it again.
 //
 // Parameters:
 //   - plan: Containers to restart, in restart order.
@@ -307,7 +333,18 @@ func (s *Session) IncludeApplied(plan, all []*container.Container) []*container.
 	}
 
 	for _, c := range all {
-		if _, planned := inPlan[c.ID()]; !planned && s.changedLocked(c) {
+		if _, planned := inPlan[c.ID()]; planned {
+			continue
+		}
+
+		// The container gets new namespaces with each start, even if it ran when
+		// the session listed it. An unknown start time counts as a new start,
+		// because the containers that need this one may have lost their network.
+		_, replaced := s.applied[c.ID()]
+		started, runs := s.started[c.ID()]
+		listedStart, _ := c.StartedAt()
+
+		if replaced || (runs && (started.IsZero() || !started.Equal(listedStart))) {
 			plan = append(plan, c)
 		}
 	}
@@ -414,28 +451,6 @@ func (s *Session) ComposeContainerIDs() []container.ContainerID {
 	defer s.mu.Unlock()
 
 	return slices.Clone(s.created)
-}
-
-// changedLocked reports whether a Compose apply replaced a listed container,
-// started it again or restarted it. The caller must hold s.mu.
-//
-// Parameters:
-//   - c: Container as the session listed it before the applies.
-//
-// Returns:
-//   - bool: True when the container's inspect data is out of date.
-func (s *Session) changedLocked(c *container.Container) bool {
-	if _, replaced := s.applied[c.ID()]; replaced {
-		return true
-	}
-
-	// The container gets new namespaces with each start, even if it ran when
-	// the session listed it. An unknown start time counts as a new start,
-	// because the containers that need this one may have lost their network.
-	started, ran := s.started[c.ID()]
-	listedStart, _ := c.StartedAt()
-
-	return ran && (started.IsZero() || !started.Equal(listedStart))
 }
 
 // store records the Git check result of a container.

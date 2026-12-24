@@ -348,11 +348,10 @@ services:
 		Ref:      composeProject.ProjectRef{Dir: dir, Name: "project"},
 		Services: []string{"app"},
 	})
-	assert.Equal(t, []Container{{
-		Service: "app",
-		Name:    "project-app-1",
-		ID:      container.ContainerID("app-id"),
-	}}, containers)
+	assert.Equal(t, []Container{
+		{Service: "app", Name: "project-app-1", ID: "app-id"},
+		{Service: "db", Name: "project-db-1", ID: "db-id"},
+	}, containers, "the result includes the dependency, which the apply can start")
 
 	assert.ElementsMatch(t, []string{"app", "db"}, upProject.ServiceNames())
 	assert.NotContains(t, upProject.ServiceNames(), "cache")
@@ -675,6 +674,9 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 
 	const leftover = "0123456789ab_project-app-1"
 
+	// recreated labels a container as Compose does when it recreates one.
+	recreated := map[string]string{api.ContainerReplaceLabel: "app-1"}
+
 	stopped := errors.New("stop the apply after compose up")
 	unavailable := errors.New("daemon unavailable")
 
@@ -697,7 +699,7 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 		{
 			name: "old container still exists",
 			containers: []api.ContainerSummary{
-				{ID: "new", Name: leftover, State: dockerContainer.StateCreated},
+				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
 				{ID: "old", Name: "project-app-1", State: dockerContainer.StateRunning},
 			},
 			removes: "new",
@@ -705,36 +707,53 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 		{
 			name: "old container still exists under another name",
 			containers: []api.ContainerSummary{
-				{ID: "new", Name: leftover, State: dockerContainer.StateCreated},
+				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
 				{ID: "0123456789abcdef", Name: "app", State: dockerContainer.StateRunning},
 			},
 			removes: "new",
 		},
 		{
 			name:       "old container is gone",
-			containers: []api.ContainerSummary{{ID: "new", Name: leftover, State: dockerContainer.StateCreated}},
+			containers: []api.ContainerSummary{{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated}},
 			renames:    "new",
 		},
 		{
 			name: "running container with such a name",
 			containers: []api.ContainerSummary{
-				{ID: "other", Name: leftover, State: dockerContainer.StateRunning},
+				{ID: "other", Name: leftover, State: dockerContainer.StateRunning, Labels: recreated},
 				{ID: "old", Name: "project-app-1", State: dockerContainer.StateRunning},
 			},
 		},
 		{
-			name:       "configured name that looks temporary",
-			config:     "container_name: " + leftover,
-			containers: []api.ContainerSummary{{ID: "app", Name: leftover, Service: "app", State: dockerContainer.StateRunning}},
+			name:   "old container with a configured name is gone",
+			config: "container_name: project-app-1",
+			containers: []api.ContainerSummary{{
+				ID: "new", Name: leftover, State: dockerContainer.StateCreated,
+				Labels: map[string]string{api.ContainerReplaceLabel: "project-app-1"},
+			}},
+			renames: "new",
+		},
+		{
+			name:       "container that Compose never recreated",
+			containers: []api.ContainerSummary{{ID: "app", Name: leftover, State: dockerContainer.StateRunning}},
+		},
+		{
+			// The commit changed the name that the service configures.
+			name:   "configured name that looks temporary",
+			config: "container_name: app",
+			containers: []api.ContainerSummary{{
+				ID: "app", Name: leftover, State: dockerContainer.StateRunning,
+				Labels: map[string]string{api.ContainerReplaceLabel: leftover},
+			}},
 		},
 		{
 			name:       "project name that looks temporary",
 			project:    "0123456789ab_project",
-			containers: []api.ContainerSummary{{ID: "app", Name: leftover, Service: "app", State: dockerContainer.StateRunning}},
+			containers: []api.ContainerSummary{{ID: "app", Name: leftover, State: dockerContainer.StateRunning, Labels: recreated}},
 		},
 		{
 			name:       "similar name",
-			containers: []api.ContainerSummary{{ID: "app", Name: "x" + leftover, State: dockerContainer.StateCreated}},
+			containers: []api.ContainerSummary{{ID: "app", Name: "x" + leftover, State: dockerContainer.StateCreated, Labels: recreated}},
 		},
 		{
 			name:    "listing fails",
@@ -743,7 +762,7 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 		{
 			name: "removal fails",
 			containers: []api.ContainerSummary{
-				{ID: "new", Name: leftover, State: dockerContainer.StateCreated},
+				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
 				{ID: "old", Name: "project-app-1", State: dockerContainer.StateRunning},
 			},
 			removes:   "new",
@@ -751,7 +770,7 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 		},
 		{
 			name:       "rename fails",
-			containers: []api.ContainerSummary{{ID: "new", Name: leftover, State: dockerContainer.StateCreated}},
+			containers: []api.ContainerSummary{{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated}},
 			renames:    "new",
 			engineErr:  unavailable,
 		},
@@ -834,6 +853,8 @@ func TestClientApplyRejoinsNamespaces(t *testing.T) {
 		name string
 		// config is the Compose file.
 		config string
+		// applies names the services to apply, app by default.
+		applies []string
 		// services lists the containers after compose up. Nil means that the
 		// apply doesn't list them, since no service joins another one's
 		// namespaces.
@@ -845,7 +866,9 @@ func TestClientApplyRejoinsNamespaces(t *testing.T) {
 		restartErr error
 		// canceled ends the context passed to Apply during compose up.
 		canceled bool
-		want     []string
+		// keep names the service whose container must keep running, if any.
+		keep container.ContainerID
+		want []string
 	}{
 		{
 			name:     "joined container started later",
@@ -895,6 +918,45 @@ func TestClientApplyRejoinsNamespaces(t *testing.T) {
 				{name: "vpn", started: 3},
 			},
 			want: []string{"app", "proxy"},
+		},
+		{
+			name:     "detached container must keep running",
+			config:   joined,
+			services: []service{{name: "app", joins: joinsVPN, started: 1}, {name: "vpn", started: 2}},
+			keep:     "app",
+		},
+		{
+			name:     "joined container must keep running",
+			config:   joined,
+			services: []service{{name: "app", joins: joinsVPN, started: 1}, {name: "vpn", started: 2}},
+			keep:     "vpn",
+			want:     []string{"app"},
+		},
+		{
+			// The restart of proxy would restart app and then worker.
+			name: "service that a restart includes must keep running",
+			config: "services:\n  worker:\n    build: .\n    depends_on:\n      app: {condition: service_started, restart: true}\n" +
+				"  app:\n    image: app\n    ipc: service:proxy\n  proxy:\n    image: proxy\n    network_mode: service:vpn\n" +
+				"  other:\n    image: other\n    network_mode: service:vpn\n    depends_on: [vpn]\n  vpn:\n    image: vpn\n",
+			applies: []string{"worker", "other"},
+			services: []service{
+				{name: "worker", started: 4},
+				{name: "app", joins: dockerContainer.HostConfig{IpcMode: "container:proxy"}, started: 3},
+				{name: "proxy", joins: joinsVPN, started: 1},
+				{name: "other", joins: joinsVPN, started: 1},
+				{name: "vpn", started: 2},
+			},
+			keep: "worker",
+			want: []string{"other"},
+		},
+		{
+			name: "dependent without a restart of its own must keep running",
+			config: "services:\n  worker:\n    build: .\n    depends_on: [app]\n" +
+				"  app:\n    image: app\n    network_mode: service:vpn\n  vpn:\n    image: vpn\n",
+			applies:  []string{"worker"},
+			services: []service{{name: "worker", started: 3}, {name: "app", joins: joinsVPN, started: 1}, {name: "vpn", started: 2}},
+			keep:     "worker",
+			want:     []string{"app"},
 		},
 		{
 			name:       "restart fails",
@@ -955,7 +1017,12 @@ func TestClientApplyRejoinsNamespaces(t *testing.T) {
 			engine := mockContainer.NewMockAPIClient(t)
 			compose := mockCompose.NewMockCompose(t)
 
-			compose.EXPECT().Ps(mock.Anything, "project", mock.Anything).Return(nil, nil).Once()
+			before := make([]api.ContainerSummary, 0, len(tt.services))
+			for _, service := range tt.services {
+				before = append(before, api.ContainerSummary{ID: service.name, Service: service.name})
+			}
+
+			compose.EXPECT().Ps(mock.Anything, "project", mock.Anything).Return(before, nil).Once()
 			compose.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).
 				RunAndReturn(func(context.Context, *composeTypes.Project, api.UpOptions) error {
 					if tt.canceled {
@@ -1009,10 +1076,16 @@ func TestClientApplyRejoinsNamespaces(t *testing.T) {
 
 			compose.EXPECT().Ps(mock.Anything, "project", mock.Anything).Return(nil, ended)
 
+			applies := tt.applies
+			if applies == nil {
+				applies = []string{"app"}
+			}
+
 			client := &Client{service: compose, engine: engine}
 			_, err := client.Apply(ctx, Request{
-				Ref:      composeProject.ProjectRef{Dir: dir, Name: "project"},
-				Services: []string{"app"},
+				Ref:         composeProject.ProjectRef{Dir: dir, Name: "project"},
+				Services:    applies,
+				KeepRunning: map[container.ContainerID]struct{}{tt.keep: {}},
 			})
 
 			// A stop ends the wait for ready containers without an error.

@@ -1427,6 +1427,9 @@ func planRestarts(
 		}
 	}
 
+	// A Compose apply can also restart containers that are not in the plan.
+	gitSession.KeepRunning(implicitrestart.KeepRunning(listed, config, heldIDs))
+
 	// The plan is still completed when the session's end cuts a rebuild short,
 	// because a Compose apply may already have replaced containers.
 	gitFailed := make(map[container.ContainerID]error)
@@ -1483,15 +1486,19 @@ func planRestarts(
 	// are.
 	allContainersToRestart = implicitrestart.Rebind(log,
 		graph,
-		gitSession.IncludeApplied(allContainersToRestart, allContainers),
+		gitSession.IncludeApplied(allContainersToRestart, listed),
 		listed,
 		config,
 		notRebound,
 	)
 
 	// Compose already recreated or started the containers it applied. Do not
-	// recreate them from the inspect data of the listing.
-	allContainersToRestart = gitSession.ExcludeApplied(allContainersToRestart)
+	// recreate them from the inspect data of the listing. One that it only
+	// restarted stays in the plan when it needs an update or a rebind itself.
+	allContainersToRestart = slices.DeleteFunc(
+		gitSession.ExcludeApplied(allContainersToRestart),
+		func(c *container.Container) bool { return !c.ToRestart() },
+	)
 
 	// Compose names a joined container by its ID when it creates a container,
 	// so a container it created above that joins a container Watchtower
@@ -1505,12 +1512,12 @@ func planRestarts(
 	if ids := gitSession.ComposeContainerIDs(); len(ids) > 0 && len(allContainersToRestart) > 0 {
 		var failed map[container.ContainerID]struct{}
 
-		composeCreated, failed = inspectUnlisted(log, ctx, client, config, ids, gitSession.ExcludeApplied(allContainers))
+		composeCreated, failed = inspectUnlisted(log, ctx, client, config, ids, gitSession.ExcludeApplied(listed))
 		if len(composeCreated) > 0 {
 			allContainersToRestart = implicitrestart.Rebind(log, graph, allContainersToRestart, composeCreated, config, heldIDs)
 		}
 
-		uninspected = slices.DeleteFunc(gitSession.IncludeApplied(nil, allContainers), func(c *container.Container) bool {
+		uninspected = slices.DeleteFunc(gitSession.IncludeApplied(nil, listed), func(c *container.Container) bool {
 			_, found := failed[c.ID()]
 
 			return !found

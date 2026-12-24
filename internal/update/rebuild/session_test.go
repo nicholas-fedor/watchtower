@@ -885,36 +885,30 @@ func TestSession_ExcludeApplied(t *testing.T) {
 		assert.Equal(t, kept.ID(), got[0].ID())
 	})
 
-	t.Run("drops the containers that started after the listing", func(t *testing.T) {
+	t.Run("drops the stopped containers that Compose started", func(t *testing.T) {
 		t.Parallel()
 
-		listedStart := time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
-
-		listed := func(id string, startedAt time.Time) *container.Container {
+		listed := func(id string, status dockerContainer.ContainerState) *container.Container {
 			return modelfixture.Container(containerfixture.WithID(id), containerfixture.WithContainerState(dockerContainer.State{
-				Running: true, Status: dockerContainer.StateRunning, StartedAt: startedAt.Format(time.RFC3339Nano),
+				Running: status == dockerContainer.StateRunning, Status: status,
 			}))
 		}
 
-		kept := listed("kept", listedStart)
-		unreported := listed("unreported", listedStart)
-		restarted := listed("restarted", listedStart)
-		unknown := listed("unknown", listedStart)
-		neverStarted := listed("never-started", time.Time{})
+		restarted := listed("restarted", dockerContainer.StateRunning)
+		started := listed("started", dockerContainer.StateExited)
+		stopped := listed("stopped", dockerContainer.StateExited)
 
 		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
-		sess.started[kept.ID()] = listedStart.In(time.FixedZone("UTC-7", -7*60*60))
-		sess.started[restarted.ID()] = listedStart.Add(time.Nanosecond)
-		sess.started[unknown.ID()] = time.Time{}
-		sess.started[neverStarted.ID()] = time.Time{}
+		sess.started[restarted.ID()] = time.Now()
+		sess.started[started.ID()] = time.Now()
 
-		got := sess.ExcludeApplied([]*container.Container{kept, unreported, restarted, unknown, neverStarted})
-		assert.Equal(t, []*container.Container{kept, unreported}, got)
+		got := sess.ExcludeApplied([]*container.Container{restarted, started, stopped})
+		assert.Equal(t, []*container.Container{restarted, stopped}, got)
 	})
 }
 
 // TestSession_IncludeApplied verifies that IncludeApplied appends each
-// container a Compose apply replaced that the plan lacks, once each.
+// container a Compose apply replaced or started that the plan lacks, once each.
 func TestSession_IncludeApplied(t *testing.T) {
 	t.Parallel()
 
@@ -947,6 +941,33 @@ func TestSession_IncludeApplied(t *testing.T) {
 			[]*container.Container{planned, appliedPlanned, appliedOut, other},
 		)
 		assert.Equal(t, []*container.Container{planned, appliedPlanned, appliedOut}, got)
+	})
+
+	t.Run("adds the containers that started after the listing", func(t *testing.T) {
+		t.Parallel()
+
+		listedStart := time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
+
+		listed := func(id string, startedAt time.Time) *container.Container {
+			return modelfixture.Container(containerfixture.WithID(id), containerfixture.WithContainerState(dockerContainer.State{
+				Running: true, Status: dockerContainer.StateRunning, StartedAt: startedAt.Format(time.RFC3339Nano),
+			}))
+		}
+
+		kept := listed("kept", listedStart)
+		unreported := listed("unreported", listedStart)
+		restarted := listed("restarted", listedStart)
+		unknown := listed("unknown", listedStart)
+		neverStarted := listed("never-started", time.Time{})
+
+		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
+		sess.started[kept.ID()] = listedStart.In(time.FixedZone("UTC-7", -7*60*60))
+		sess.started[restarted.ID()] = listedStart.Add(time.Nanosecond)
+		sess.started[unknown.ID()] = time.Time{}
+		sess.started[neverStarted.ID()] = time.Time{}
+
+		got := sess.IncludeApplied(nil, []*container.Container{kept, unreported, restarted, unknown, neverStarted})
+		assert.Equal(t, []*container.Container{restarted, unknown, neverStarted}, got)
 	})
 }
 

@@ -290,12 +290,17 @@ func (s *Session) runComposeApply(
 	progress *state.Progress,
 	failed map[container.ContainerID]error,
 ) ([]composeApply.Container, error) {
+	s.mu.Lock()
+	keepRunning := s.keepRunning
+	s.mu.Unlock()
+
 	applyCtx, cancelApply := context.WithTimeout(log.WithContext(ctx), rebuildTimeout)
 	applied, err := s.apply.Apply(applyCtx, composeApply.Request{
-		Ref:       batch.ref,
-		Services:  services.names,
-		Labels:    services.labels,
-		BuildOnly: params.NoRestart,
+		Ref:         batch.ref,
+		Services:    services.names,
+		Labels:      services.labels,
+		KeepRunning: keepRunning,
+		BuildOnly:   params.NoRestart,
 	})
 
 	cancelApply()
@@ -324,9 +329,11 @@ func (s *Session) runComposeApply(
 		// once it has its container's name. Compose renames a replacement from
 		// its temporary name before compose up starts any container, so one
 		// that still has that name never ran and nothing can join it.
+		// The result also contains the services' dependencies, which the apply
+		// doesn't update.
 		reported := make(map[string]container.ContainerID, len(applied))
 		for _, item := range applied {
-			if item.Name != "" {
+			if item.Name != "" && slices.Contains(services.names, item.Service) {
 				reported[strings.TrimPrefix(item.Name, "/")] = item.ID
 			}
 		}

@@ -790,6 +790,7 @@ func TestSession_applyCompose(t *testing.T) {
 			Return([]composeApply.Container{
 				{Service: "api", Name: "/api", ID: "new-api", ImageID: "sha256:api"},
 				{Service: "api", Name: "/fresh", ID: "new-fresh", ImageID: "sha256:api"},
+				{Service: "db", Name: "/db", ID: "db", ImageID: "sha256:db"},
 			}, context.Canceled).
 			Once()
 
@@ -810,6 +811,7 @@ func TestSession_applyCompose(t *testing.T) {
 			labels.ComposeDir:                 dir,
 			composeLabels.ComposeServiceLabel: "api",
 		})
+		dependency := gitAssociatedContainer("db", "/db", "db:latest", nil)
 
 		c.SetStale(true)
 		sess.store(c.ID(), git.CheckResult{Stale: true, Commit: "abc"})
@@ -820,6 +822,7 @@ func TestSession_applyCompose(t *testing.T) {
 		progress := &state.Progress{}
 		progress.AddScanned(&log, c, container.ImageID("git:new"), params)
 		progress.AddScanned(&log, fresh, fresh.ImageID(), params)
+		progress.AddScanned(&log, dependency, dependency.ImageID(), params)
 		sess.PrepareRebuilds(&log, t.Context(), docker, []*container.Container{c}, params, progress, failed)
 		progress.UpdateFailed(&log, failed)
 
@@ -828,6 +831,7 @@ func TestSession_applyCompose(t *testing.T) {
 		require.ErrorIs(t, failed[c.ID()], context.Canceled)
 		assert.Contains(t, failed[c.ID()].Error(), "partially recreated services")
 		require.ErrorIs(t, failed[fresh.ID()], context.Canceled)
+		assert.NotContains(t, failed, dependency.ID(), "the apply doesn't update a dependency")
 		assert.False(t, c.IsStale())
 		// Compose reported both tracked containers under new IDs, which means
 		// it replaced them before the apply failed, including the one outside

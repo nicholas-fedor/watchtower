@@ -1117,3 +1117,77 @@ func TestHold(t *testing.T) {
 		assert.False(t, app.IsRebinding(), "the hold clears the rebinding marks it sets")
 	})
 }
+
+// TestKeepRunning verifies which containers must not restart because of a
+// running container that can't be rebound to them.
+func TestKeepRunning(t *testing.T) {
+	t.Parallel()
+
+	jobRun := containerfixture.WithLabels(map[string]string{labels.JobID: "backup"})
+	watchtower := containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"})
+	stopped := containerfixture.WithContainerState(dockerContainer.State{Status: "exited"})
+	restarting := containerfixture.WithContainerState(dockerContainer.State{Status: "restarting", Restarting: true})
+
+	tests := []struct {
+		name string
+		// dependent is the container that joins the network of proxy, which
+		// joins the network of vpn.
+		dependent *container.Container
+		params    updateParams.Params
+		excluded  map[container.ContainerID]struct{}
+		want      map[container.ContainerID]struct{}
+	}{
+		{
+			name:      "running job run",
+			dependent: namedContainer("job", "container:proxy", jobRun),
+			want:      map[container.ContainerID]struct{}{"proxy-id": {}, "vpn-id": {}},
+		},
+		{
+			name:      "restarting job run",
+			dependent: namedContainer("job", "container:proxy", jobRun, restarting),
+			want:      map[container.ContainerID]struct{}{"proxy-id": {}, "vpn-id": {}},
+		},
+		{
+			name:      "finished job run",
+			dependent: namedContainer("job", "container:proxy", jobRun, stopped),
+			want:      map[container.ContainerID]struct{}{},
+		},
+		{
+			name:      "excluded container",
+			dependent: namedContainer("held", "container:proxy"),
+			excluded:  map[container.ContainerID]struct{}{"held-id": {}},
+			want:      map[container.ContainerID]struct{}{"proxy-id": {}, "vpn-id": {}},
+		},
+		{
+			name:      "Watchtower container that the session doesn't replace",
+			dependent: namedContainer("watchtower", "container:proxy", watchtower),
+			want:      map[container.ContainerID]struct{}{"proxy-id": {}, "vpn-id": {}},
+		},
+		{
+			name:      "Watchtower container that the self-update replaces",
+			dependent: namedContainer("watchtower", "container:proxy", watchtower),
+			params:    updateParams.Params{CurrentContainerID: "watchtower-id"},
+			want:      map[container.ContainerID]struct{}{},
+		},
+		{
+			name:      "container that can be rebound",
+			dependent: namedContainer("app", "container:proxy"),
+			want:      map[container.ContainerID]struct{}{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			candidates := []*container.Container{
+				namedContainer("vpn", "bridge"),
+				namedContainer("proxy", "container:vpn"),
+				namedContainer("other", "container:vpn"),
+				tt.dependent,
+			}
+
+			assert.Equal(t, tt.want, KeepRunning(candidates, tt.params, tt.excluded))
+		})
+	}
+}
