@@ -738,6 +738,11 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 			containers: []api.ContainerSummary{{ID: "app", Name: leftover, State: dockerContainer.StateRunning}},
 		},
 		{
+			name:       "container that Compose never recreated, with a name that ends after the project",
+			config:     "container_name: 0123456789ab_project-",
+			containers: []api.ContainerSummary{{ID: "app", Name: "0123456789ab_project-", State: dockerContainer.StateRunning}},
+		},
+		{
 			// The commit changed the name that the service configures.
 			name:   "configured name that looks temporary",
 			config: "container_name: app",

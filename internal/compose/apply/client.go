@@ -457,10 +457,10 @@ func repairRecreations(
 		oldID, name := match[1], match[2]
 
 		// A project name or a configured container name can also look like a
-		// temporary one. Compose labels a replacement with the name configured
-		// for it, or with its default name without the project.
+		// temporary one. Compose labels only a replacement, with the name
+		// configured for it or its default name without the project.
 		replaces := summary.Labels[api.ContainerReplaceLabel]
-		if name != replaces && name != project.Name+api.Separator+replaces {
+		if replaces == "" || (name != replaces && name != project.Name+api.Separator+replaces) {
 			continue
 		}
 

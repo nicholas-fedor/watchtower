@@ -1484,38 +1484,40 @@ func planRestarts(
 	// it keeps the image it runs and would otherwise stay bound to the removed
 	// container. A no-restart build and a held container keep running as they
 	// are.
+	planned := allContainersToRestart
 	allContainersToRestart = implicitrestart.Rebind(log,
 		graph,
-		gitSession.IncludeApplied(allContainersToRestart, listed),
+		gitSession.IncludeApplied(planned, listed),
 		listed,
 		config,
 		notRebound,
 	)
 
 	// Compose already recreated or started the containers it applied. Do not
-	// recreate them from the inspect data of the listing. One that it only
-	// restarted stays in the plan when it needs an update or a rebind itself.
+	// recreate them from the inspect data of the listing. A running one that it
+	// only restarted stays if it was in the plan before the rebind.
 	allContainersToRestart = slices.DeleteFunc(
 		gitSession.ExcludeApplied(allContainersToRestart),
-		func(c *container.Container) bool { return !c.ToRestart() },
+		func(c *container.Container) bool { return !c.IsRebinding() && !slices.Contains(planned, c) },
 	)
 
 	// Compose names a joined container by its ID when it creates a container,
 	// so a container it created above that joins a container Watchtower
 	// recreates keeps the ID that the replacement makes stale. The listing
-	// came before the rebuilds, so these containers and the ones Compose
-	// started again are inspected now and rebound. A container that joins an
-	// applied container is left alone because Compose created it against that
-	// container's replacement, which is not on the list.
-	var composeCreated, uninspected []*container.Container
+	// came before the rebuilds, so these containers and the stopped ones that
+	// Compose started are inspected now and rebound. The rebind above took the
+	// running ones that it restarted as part of the plan, so they are rebound
+	// here too. A container that joins an applied container is left alone
+	// because Compose created it against that container's replacement, which is
+	// not on the list.
+	var uninspected []*container.Container
+
+	candidates := gitSession.ExcludeApplied(listed)
 
 	if ids := gitSession.ComposeContainerIDs(); len(ids) > 0 && len(allContainersToRestart) > 0 {
-		var failed map[container.ContainerID]struct{}
-
-		composeCreated, failed = inspectUnlisted(log, ctx, client, config, ids, gitSession.ExcludeApplied(listed))
-		if len(composeCreated) > 0 {
-			allContainersToRestart = implicitrestart.Rebind(log, graph, allContainersToRestart, composeCreated, config, heldIDs)
-		}
+		composeCreated, failed := inspectUnlisted(log, ctx, client, config, ids, candidates)
+		candidates = slices.Concat(candidates, composeCreated)
+		allContainersToRestart = implicitrestart.Rebind(log, graph, allContainersToRestart, candidates, config, notRebound)
 
 		uninspected = slices.DeleteFunc(gitSession.IncludeApplied(nil, listed), func(c *container.Container) bool {
 			_, found := failed[c.ID()]
@@ -1533,7 +1535,7 @@ func planRestarts(
 	allContainersToRestart, heldLate := implicitrestart.ExcludeHeld(
 		graph,
 		allContainersToRestart,
-		slices.Concat(gitSession.ExcludeApplied(listed), composeCreated),
+		candidates,
 		uninspected,
 	)
 	held = append(held, heldLate...)

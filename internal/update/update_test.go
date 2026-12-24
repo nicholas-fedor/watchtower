@@ -1345,6 +1345,93 @@ func TestPlanRestarts_rebindsToRestartedDependency(t *testing.T) {
 	}
 }
 
+// TestPlanRestarts_restartedByCompose verifies when the session recreates a
+// container that a Compose apply restarted. The relay container is rebound
+// when it joins the network of the vpn container, which has an update. A
+// container linked to the relay container then follows it. A monitor-only
+// container that only depends on the vpn container stays as it is.
+func TestPlanRestarts_restartedByCompose(t *testing.T) {
+	t.Parallel()
+
+	monitorOnly := map[string]string{labels.MonitorOnly: "true", labels.DependsOn: "vpn"}
+
+	tests := []struct {
+		name  string
+		relay *container.Container
+		// monitored is true when the session monitors the relay container.
+		monitored bool
+		want      []string
+	}{
+		{
+			name:  "joins the network of the updated container",
+			relay: vpnNetworkTestContainer("relay", "relay-id", nil),
+			want:  []string{"vpn", "relay", "app"},
+		},
+		{
+			name:      "joins the network of the updated container, monitor-only",
+			relay:     vpnNetworkTestContainer("relay", "relay-id", monitorOnly),
+			monitored: true,
+			want:      []string{"vpn", "relay", "app"},
+		},
+		{
+			name:      "depends on the updated container, monitor-only",
+			relay:     skipTestContainer("relay-id", "relay", monitorOnly),
+			monitored: true,
+			want:      []string{"vpn", "app"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			applier := mockRebuild.NewMockApplier(t)
+			applier.EXPECT().Apply(mock.Anything, mock.Anything).
+				Return([]composeApply.Container{
+					{Service: "web", Name: "/web", ID: "web-id"},
+					{Service: "relay", Name: "/relay", ID: "relay-id", StartedAt: time.Now().Add(time.Hour), Running: true},
+				}, nil).Once()
+
+			config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+			progress := &state.Progress{}
+			members, session := staleComposeServices(t, config, progress, applier, composeService{name: "web"})
+
+			vpn := skipTestContainer("vpn-id", "vpn", nil)
+			vpn.SetStale(true)
+
+			app := modelfixture.Container(
+				containerfixture.WithName("/app"),
+				containerfixture.WithID("app-id"),
+				containerfixture.WithLinks([]string{"/relay:/app/relay"}),
+			)
+
+			monitored := append([]*container.Container{vpn}, members...)
+			unmonitored := []*container.Container{app}
+
+			if tt.monitored {
+				monitored = append(monitored, tt.relay)
+			} else {
+				unmonitored = append(unmonitored, tt.relay)
+			}
+
+			log := newTestLogger(t)
+			graph, err := sorter.NewDependencyGraph(log, monitored, unmonitored, false)
+			require.NoError(t, err)
+
+			restarts, err := planRestarts(log, t.Context(), newMockClient(t), config, nil, session, progress,
+				graph, slices.Concat(monitored, unmonitored), monitored, nil)
+			require.NoError(t, err)
+
+			names := make([]string, 0, len(restarts))
+			for _, c := range restarts {
+				names = append(names, c.Name())
+			}
+
+			assert.Equal(t, tt.want, names)
+		})
+	}
+}
+
 // TestPlanRestarts_keepsComposeServicesRunning verifies which containers a
 // Compose apply must not restart. The job run uses the network of relay and
 // can't be rebound. That holds relay and with it the stale api container that
