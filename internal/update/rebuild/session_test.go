@@ -1172,6 +1172,39 @@ func TestSession_ComposeContainerIDs(t *testing.T) {
 	})
 }
 
+// TestSession_ListedFor checks which listed containers match the containers
+// that Compose reported. A reported container counts when it runs and its ID is
+// among the requested ones. A container that Compose kept matches by ID, even
+// when the listing has its temporary name. A replacement matches by name.
+func TestSession_ListedFor(t *testing.T) {
+	t.Parallel()
+
+	sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
+	sess.created = []composeApply.Container{
+		{Service: "api", Name: "/api", ID: "api-id", Running: true},
+		{Service: "web", Name: "/web", ID: "new-web-id", Running: true},
+		{Service: "job", Name: "/job", ID: "new-job-id"},
+		{Service: "db", Name: "/db", ID: "new-db-id", Running: true},
+	}
+
+	kept := gitAssociatedContainer("api-id", "/0123456789ab_api", "api:latest", nil)
+	replaced := gitAssociatedContainer("web-id", "/web", "web:latest", nil)
+	listed := []*container.Container{
+		replaced,
+		gitAssociatedContainer("job-id", "/job", "job:latest", nil),
+		gitAssociatedContainer("db-id", "/db", "db:latest", nil),
+		gitAssociatedContainer("other-id", "/other", "other:latest", nil),
+		kept,
+	}
+
+	containerIDs := map[container.ContainerID]struct{}{"api-id": {}, "new-web-id": {}, "new-job-id": {}}
+	assert.Equal(t, []*container.Container{replaced, kept}, sess.ListedFor(containerIDs, listed))
+	assert.Empty(t, sess.ListedFor(nil, listed))
+
+	var none *Session
+	assert.Empty(t, none.ListedFor(containerIDs, listed))
+}
+
 // TestSession_reuseUnrestartedBuild covers repeated sessions with the
 // no-restart configuration option. The running container keeps its old stamp,
 // so every session's check is stale for the same commit. Only the first

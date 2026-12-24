@@ -312,7 +312,7 @@ func (s *Session) runComposeApply(
 		s.mu.Lock()
 		for _, item := range applied {
 			if item.ID != "" {
-				s.created = append(s.created, item.ID)
+				s.created = append(s.created, item)
 			}
 
 			if item.Running {

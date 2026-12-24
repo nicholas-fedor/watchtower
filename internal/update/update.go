@@ -302,7 +302,7 @@ func update(
 		return progress.Report(log), cleanupImageInfos, err
 	}
 
-	allContainersToRestart, planErr := planRestarts(
+	allContainersToRestart, applied, planErr := planRestarts(
 		log,
 		ctx,
 		client,
@@ -325,7 +325,7 @@ func update(
 		log,
 		ctx,
 		allContainersToRestart,
-		gitSession.IncludeApplied(nil, allContainers),
+		applied,
 		client,
 		config,
 		&cleanupImageInfos,
@@ -338,7 +338,7 @@ func update(
 	// when an earlier session replaced it and the recovery removed it.
 	cleanupImageInfos = cleanup.RemovableImages(
 		cleanupImageInfos,
-		slices.Concat(replacedEarlier, gitSession.IncludeApplied(allContainersToRestart, allContainers)),
+		slices.Concat(replacedEarlier, allContainersToRestart, applied),
 		config.Policy,
 	)
 
@@ -1315,11 +1315,15 @@ func skipFailedUpdateCheck(
 //     self-dependents and cycle members.
 //
 // Returns:
-//   - []*container.Container: The containers to restart, in restart order.
-//     Nil when a dependency sort or the listing of network dependents fails.
-//   - error: Non-nil when a dependency sort or the listing of network
+//   - restarts: The containers to restart, in restart order. Nil when a
+//     dependency sort or the listing of network dependents fails.
+//   - applied: The containers that a Compose apply replaced or started again,
+//     including dependents outside the session's listing.
+//   - err: Non-nil when a dependency sort or the listing of network
 //     dependents fails, or when the end of ctx cuts a Git rebuild or the
 //     image checks short.
+//
+//nolint:nonamedreturns // Same-type returns need names.
 func planRestarts(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -1331,7 +1335,7 @@ func planRestarts(
 	graph *sorter.DependencyGraph,
 	allContainers, filteredContainers []*container.Container,
 	skipped map[container.ContainerID]struct{},
-) ([]*container.Container, error) {
+) (restarts, applied []*container.Container, err error) {
 	// Sort containers by dependencies to ensure correct update and restart order.
 	// Skipped containers are placed after the others. Cycle members cannot be
 	// ordered at all.
@@ -1349,9 +1353,9 @@ func planRestarts(
 		}
 	}
 
-	err := graph.Sort(log, sortable)
+	err = graph.Sort(log, sortable)
 	if err != nil {
-		return nil, sortFailed(log, "Failed to sort containers by dependencies", err)
+		return nil, nil, sortFailed(log, "Failed to sort containers by dependencies", err)
 	}
 
 	// Write the order back, with the skipped containers last.
@@ -1371,7 +1375,7 @@ func planRestarts(
 	// Sort containers to restart by dependencies to ensure correct update and restart order.
 	err = graph.Sort(log, allContainersToRestart)
 	if err != nil {
-		return nil, sortFailed(log, "Failed to sort all containers to restart by dependencies", err)
+		return nil, nil, sortFailed(log, "Failed to sort all containers to restart by dependencies", err)
 	}
 
 	// Log the number of containers prepared for restart.
@@ -1389,7 +1393,7 @@ func planRestarts(
 	if len(allContainersToRestart) > 0 {
 		unlistedDependents, err = client.ListDependents(ctx, allContainers)
 		if err != nil {
-			return nil, err //nolint:wrapcheck // The client's error already names the failed listing.
+			return nil, nil, err //nolint:wrapcheck // The client's error already names the failed listing.
 		}
 	}
 
@@ -1423,7 +1427,7 @@ func planRestarts(
 
 		err = graph.Sort(log, allContainersToRestart)
 		if err != nil {
-			return nil, sortFailed(log, "Failed to sort all containers to restart by dependencies", err)
+			return nil, nil, sortFailed(log, "Failed to sort all containers to restart by dependencies", err)
 		}
 	}
 
@@ -1443,6 +1447,8 @@ func planRestarts(
 		gitFailed,
 	)
 	progress.UpdateFailed(log, gitFailed)
+
+	applied = gitSession.IncludeApplied(nil, listed)
 
 	// The checks' pulls and the rebuilds are the session's last writes to
 	// image tags, so the image under each tag is now the one its container
@@ -1474,7 +1480,7 @@ func planRestarts(
 
 	err = graph.Sort(log, allContainersToRestart)
 	if err != nil {
-		return nil, sortFailed(log, "Failed to sort all containers to restart by dependencies", err)
+		return nil, applied, sortFailed(log, "Failed to sort all containers to restart by dependencies", err)
 	}
 
 	// The containers that need a container Compose applied are rebound too,
@@ -1519,19 +1525,16 @@ func planRestarts(
 		candidates = slices.Concat(candidates, composeCreated)
 		allContainersToRestart = implicitrestart.Rebind(log, graph, allContainersToRestart, candidates, config, notRebound)
 
-		uninspected = slices.DeleteFunc(gitSession.IncludeApplied(nil, listed), func(c *container.Container) bool {
-			_, found := failed[c.ID()]
-
-			return !found
-		})
+		uninspected = gitSession.ListedFor(failed, listed)
 	}
 
 	// The containers Compose created did not exist when the holds were
 	// decided. The session checks the plan again for a running dependent that
 	// Watchtower doesn't recreate. That check leaves out the containers Compose
 	// replaced, since they no longer run whatever their listing says. A
-	// container that Compose started again but that could not be inspected
-	// isn't rebound, so it holds the containers it needs.
+	// container that Compose created or started but that could not be inspected
+	// isn't rebound, so it holds the containers it needs. For a replacement,
+	// these are the ones that the container it replaced needed.
 	allContainersToRestart, heldLate := implicitrestart.ExcludeHeld(
 		graph,
 		allContainersToRestart,
@@ -1554,10 +1557,10 @@ func planRestarts(
 	progress.UpdateSkipped(log, skips)
 
 	if rebuildErr != nil {
-		return allContainersToRestart, rebuildErr //nolint:wrapcheck // The error already says the Git rebuilds ended early.
+		return allContainersToRestart, applied, rebuildErr //nolint:wrapcheck // The error already says the Git rebuilds ended early.
 	}
 
-	return allContainersToRestart, recheckErr
+	return allContainersToRestart, applied, recheckErr
 }
 
 // sortFailed logs a failure to order the containers by dependency and returns

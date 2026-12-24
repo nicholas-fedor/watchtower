@@ -74,9 +74,9 @@ type Session struct {
 	// reserved holds the image names that containers outside Git monitoring
 	// are about to update to.
 	reserved map[string]struct{}
-	// created holds the IDs of the containers Compose reported after the
-	// session's applies that recreate containers.
-	created []container.ContainerID
+	// created holds the containers Compose reported after the session's
+	// applies that recreate containers.
+	created []composeApply.Container
 	// mu guards the session's maps and the list of created containers, since
 	// the session's Git checks run in parallel.
 	mu sync.Mutex
@@ -450,7 +450,51 @@ func (s *Session) ComposeContainerIDs() []container.ContainerID {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return slices.Clone(s.created)
+	var ids []container.ContainerID
+	for _, item := range s.created {
+		ids = append(ids, item.ID)
+	}
+
+	return ids
+}
+
+// ListedFor returns the listed containers that match running containers
+// Compose reported.
+//
+// A container that Compose kept matches itself. A replacement matches the
+// container it replaced, which has the same name.
+//
+// Parameters:
+//   - containerIDs: IDs of the reported containers to match.
+//   - listed: Containers the session listed.
+//
+// Returns:
+//   - []*container.Container: The matching containers, in the order of listed.
+func (s *Session) ListedFor(
+	containerIDs map[container.ContainerID]struct{},
+	listed []*container.Container,
+) []*container.Container {
+	if s == nil {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var matching []*container.Container
+
+	for _, c := range listed {
+		if slices.ContainsFunc(s.created, func(item composeApply.Container) bool {
+			_, wanted := containerIDs[item.ID]
+
+			return wanted && item.Running &&
+				(item.ID == c.ID() || container.NormalizeContainerName(item.Name) == c.Name())
+		}) {
+			matching = append(matching, c)
+		}
+	}
+
+	return matching
 }
 
 // store records the Git check result of a container.

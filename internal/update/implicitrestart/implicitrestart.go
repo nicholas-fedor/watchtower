@@ -176,8 +176,9 @@ func Rebind(
 //   - plan: Containers to restart, in restart order.
 //   - candidates: Containers that may join one in the plan, including the
 //     plan's own.
-//   - started: Containers that run although their inspect data may not say so,
-//     because they started after the session listed them.
+//   - started: Containers that count as running whatever their inspect data
+//     says, because they or their replacements started after the session
+//     listed them.
 //
 // Returns:
 //   - []*container.Container: The plan without the held containers, in

@@ -72,7 +72,7 @@ func planTestRestarts(
 	graph, err := sorter.NewDependencyGraph(log, filtered, nil, config.UseComposeDependsOn)
 	require.NoError(t, err)
 
-	restarts, err := planRestarts(log, t.Context(), newMockClient(t), config, nil, session, progress,
+	restarts, _, err := planRestarts(log, t.Context(), newMockClient(t), config, nil, session, progress,
 		graph, filtered, filtered, skipped)
 	require.NoError(t, err)
 
@@ -735,7 +735,7 @@ func TestPlanRestarts(t *testing.T) {
 		graph, err := sorter.NewDependencyGraph(log, monitored, nil, false)
 		require.NoError(t, err)
 
-		restarts, err := planRestarts(log, t.Context(), newMockClient(t), updateParams.Params{}, nil,
+		restarts, _, err := planRestarts(log, t.Context(), newMockClient(t), updateParams.Params{}, nil,
 			rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), &state.Progress{}, graph, monitored, monitored, nil)
 
 		require.ErrorIs(t, err, errSortDependenciesFailed)
@@ -778,7 +778,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		client.EXPECT().ListDependents(mock.Anything, all).
 			Return([]*container.Container{stopped}, nil).Once()
 
-		restarts, err := planRestarts(log, t.Context(), client, updateParams.Params{}, nil,
+		restarts, _, err := planRestarts(log, t.Context(), client, updateParams.Params{}, nil,
 			rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), &state.Progress{}, graph, all, monitored, nil)
 		require.NoError(t, err)
 
@@ -810,7 +810,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		// The session passes a cycle member in skipped. It keeps the image
 		// it runs, so it is still rebound rather than left on a removed
 		// namespace.
-		restarts, err := planRestarts(log, t.Context(), client, updateParams.Params{}, nil,
+		restarts, _, err := planRestarts(log, t.Context(), client, updateParams.Params{}, nil,
 			rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), &state.Progress{}, graph, monitored, monitored,
 			map[container.ContainerID]struct{}{cyclic.ID(): {}})
 		require.NoError(t, err)
@@ -830,7 +830,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		require.NoError(t, err)
 
 		// The strict mock fails on a call to ListDependents.
-		restarts, err := planRestarts(log, t.Context(), mockUpdate.NewMockClient(t), updateParams.Params{}, nil,
+		restarts, _, err := planRestarts(log, t.Context(), mockUpdate.NewMockClient(t), updateParams.Params{}, nil,
 			rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), &state.Progress{}, graph, monitored, monitored, nil)
 		require.NoError(t, err)
 		assert.Empty(t, restarts)
@@ -852,7 +852,7 @@ func TestPlanRestarts_rebinds(t *testing.T) {
 		client := mockUpdate.NewMockClient(t)
 		client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, listErr).Once()
 
-		_, err = planRestarts(log, t.Context(), client, updateParams.Params{}, nil,
+		_, _, err = planRestarts(log, t.Context(), client, updateParams.Params{}, nil,
 			rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), &state.Progress{}, graph, monitored, monitored, nil)
 		require.ErrorIs(t, err, listErr)
 	})
@@ -918,7 +918,7 @@ func TestPlanRestarts_protectsRunningDependents(t *testing.T) {
 				client.EXPECT().VerifyUpdateImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 					Return(nil).Maybe()
 
-				restarts, err := planRestarts(log, t.Context(), client, config, nil,
+				restarts, _, err := planRestarts(log, t.Context(), client, config, nil,
 					rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), progress,
 					graph, all, monitored, nil)
 				require.NoError(t, err)
@@ -983,7 +983,7 @@ func TestPlanRestarts_keepsHeldContainers(t *testing.T) {
 			client.EXPECT().VerifyUpdateImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 				Return(nil).Maybe()
 
-			restarts, err := planRestarts(log, t.Context(), client, config, nil,
+			restarts, _, err := planRestarts(log, t.Context(), client, config, nil,
 				rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), progress,
 				graph, all, monitored, nil)
 			require.NoError(t, err)
@@ -1019,7 +1019,7 @@ func TestPlanRestarts_holdsComposeServices(t *testing.T) {
 	client := mockUpdate.NewMockClient(t)
 	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
 
-	restarts, err := planRestarts(log, t.Context(), client, config, nil, session, progress,
+	restarts, _, err := planRestarts(log, t.Context(), client, config, nil, session, progress,
 		graph, all, members, nil)
 	require.NoError(t, err)
 
@@ -1065,7 +1065,7 @@ func TestPlanRestarts_checksImagesAfterRebuilds(t *testing.T) {
 	graph, err := sorter.NewDependencyGraph(log, monitored, nil, false)
 	require.NoError(t, err)
 
-	restarts, err := planRestarts(log, t.Context(), client, config, nil, session, progress,
+	restarts, _, err := planRestarts(log, t.Context(), client, config, nil, session, progress,
 		graph, monitored, monitored, nil)
 	require.NoError(t, err)
 
@@ -1132,7 +1132,7 @@ func TestPlanRestarts_rebindsComposeCreated(t *testing.T) {
 		graph, err := sorter.NewDependencyGraph(log, monitored, nil, false)
 		require.NoError(t, err)
 
-		restarts, err := planRestarts(log, t.Context(), client, config, nil, session, progress,
+		restarts, _, err := planRestarts(log, t.Context(), client, config, nil, session, progress,
 			graph, monitored, monitored, nil)
 		require.NoError(t, err)
 
@@ -1214,7 +1214,8 @@ func TestPlanRestarts_rebindsComposeKept(t *testing.T) {
 // would leave the replacement stopped if it used the scan's state. When the
 // inspection fails, the container stays as it is and the container whose
 // network it joins isn't recreated. The session doesn't inspect a container
-// that also ran at the scan.
+// that also ran at the scan. The planner returns the container as applied in
+// every case.
 func TestPlanRestarts_rebindsComposeStarted(t *testing.T) {
 	t.Parallel()
 
@@ -1281,9 +1282,10 @@ func TestPlanRestarts_rebindsComposeStarted(t *testing.T) {
 			graph, err := sorter.NewDependencyGraph(log, monitored, nil, false)
 			require.NoError(t, err)
 
-			restarts, err := planRestarts(log, t.Context(), client, config, nil, session, progress,
+			restarts, applied, err := planRestarts(log, t.Context(), client, config, nil, session, progress,
 				graph, monitored, monitored, nil)
 			require.NoError(t, err)
+			assert.Equal(t, []*container.Container{app}, applied)
 
 			if tt.inspectErr != nil {
 				assert.Empty(t, restarts)
@@ -1295,6 +1297,66 @@ func TestPlanRestarts_rebindsComposeStarted(t *testing.T) {
 			assert.Same(t, vpn, restarts[0])
 			assert.Same(t, want, restarts[1])
 			assert.True(t, want.RestartsForAnother())
+		})
+	}
+}
+
+// TestPlanRestarts_holdsForUninspectedReplacement verifies that a running
+// replacement that Compose created and that can't be inspected keeps the vpn
+// container in place when the container it replaced joined the network of vpn.
+// The replacement would otherwise stay on the network of a removed container.
+func TestPlanRestarts_holdsForUninspectedReplacement(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// networkMode is the network mode of the replaced container.
+		networkMode string
+		running     bool
+		wantHeld    bool
+	}{
+		{name: "running replacement", networkMode: "container:vpn", running: true, wantHeld: true},
+		{name: "replacement that doesn't run", networkMode: "container:vpn"},
+		{name: "running replacement with its own network", running: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			applier := mockRebuild.NewMockApplier(t)
+			applier.EXPECT().Apply(mock.Anything, mock.Anything).
+				Return([]composeApply.Container{
+					{Service: "app", Name: "/app", ID: "new-app-id", StartedAt: time.Now(), Running: tt.running},
+				}, nil).Once()
+
+			config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+			progress := &state.Progress{}
+			members, session := staleComposeServices(t, config, progress, applier,
+				composeService{name: "app", networkMode: tt.networkMode})
+
+			vpn := skipTestContainer("vpn-id", "vpn", nil)
+			vpn.SetStale(true)
+
+			client := newMockClient(t)
+			client.EXPECT().GetContainer(mock.Anything, container.ContainerID("new-app-id")).
+				Return(nil, errors.New("daemon unavailable")).Once()
+
+			monitored := append([]*container.Container{vpn}, members...)
+
+			log := newTestLogger(t)
+			graph, err := sorter.NewDependencyGraph(log, monitored, nil, false)
+			require.NoError(t, err)
+
+			restarts, _, err := planRestarts(log, t.Context(), client, config, nil, session, progress,
+				graph, monitored, monitored, nil)
+			require.NoError(t, err)
+
+			if tt.wantHeld {
+				assert.Empty(t, restarts)
+			} else {
+				assert.Equal(t, []*container.Container{vpn}, restarts)
+			}
 		})
 	}
 }
@@ -1330,7 +1392,7 @@ func TestPlanRestarts_rebindsToRestartedDependency(t *testing.T) {
 			graph, err := sorter.NewDependencyGraph(log, monitored, []*container.Container{app}, false)
 			require.NoError(t, err)
 
-			restarts, err := planRestarts(log, t.Context(), newMockClient(t), config, nil, session, progress,
+			restarts, _, err := planRestarts(log, t.Context(), newMockClient(t), config, nil, session, progress,
 				graph, append(slices.Clone(monitored), app), monitored, nil)
 			require.NoError(t, err)
 
@@ -1418,7 +1480,7 @@ func TestPlanRestarts_restartedByCompose(t *testing.T) {
 			graph, err := sorter.NewDependencyGraph(log, monitored, unmonitored, false)
 			require.NoError(t, err)
 
-			restarts, err := planRestarts(log, t.Context(), newMockClient(t), config, nil, session, progress,
+			restarts, _, err := planRestarts(log, t.Context(), newMockClient(t), config, nil, session, progress,
 				graph, slices.Concat(monitored, unmonitored), monitored, nil)
 			require.NoError(t, err)
 
@@ -1472,7 +1534,7 @@ func TestPlanRestarts_keepsComposeServicesRunning(t *testing.T) {
 	graph, err := sorter.NewDependencyGraph(log, monitored, []*container.Container{job}, false)
 	require.NoError(t, err)
 
-	restarts, err := planRestarts(log, t.Context(), newMockClient(t), config, nil, session, progress,
+	restarts, _, err := planRestarts(log, t.Context(), newMockClient(t), config, nil, session, progress,
 		graph, append(slices.Clone(monitored), job), monitored, nil)
 	require.NoError(t, err)
 
@@ -1609,7 +1671,7 @@ func TestPlanRestarts_rebindsToComposeReplacements(t *testing.T) {
 			graph, err := sorter.NewDependencyGraph(log, members, nil, false)
 			require.NoError(t, err)
 
-			restarts, err := planRestarts(log, t.Context(), client, config, nil, session, progress,
+			restarts, _, err := planRestarts(log, t.Context(), client, config, nil, session, progress,
 				graph, append(slices.Clone(members), app), members, nil)
 			require.NoError(t, err)
 
@@ -1687,7 +1749,7 @@ func TestPlanRestarts_canceledAfterComposeApply(t *testing.T) {
 	graph, err := sorter.NewDependencyGraph(log, monitored, nil, false)
 	require.NoError(t, err)
 
-	restarts, err := planRestarts(log, ctx, client, config, nil, session, progress,
+	restarts, _, err := planRestarts(log, ctx, client, config, nil, session, progress,
 		graph, append(slices.Clone(monitored), joiner), monitored, nil)
 
 	require.ErrorIs(t, err, context.Canceled)
@@ -1728,7 +1790,7 @@ func TestPlanRestarts_canceledDuringComposeApply(t *testing.T) {
 	graph, err := sorter.NewDependencyGraph(log, members, nil, false)
 	require.NoError(t, err)
 
-	restarts, err := planRestarts(log, ctx, client, config, nil, session, progress,
+	restarts, _, err := planRestarts(log, ctx, client, config, nil, session, progress,
 		graph, append(slices.Clone(members), app), members, nil)
 
 	require.ErrorIs(t, err, context.Canceled)
