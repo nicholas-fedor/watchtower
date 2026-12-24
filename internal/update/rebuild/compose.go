@@ -95,10 +95,16 @@ func (s *Session) applyCompose(
 	// A no-restart update leaves the containers and their labels alone.
 	if !params.NoRestart {
 		for _, member := range batch.members {
+			if _, ok := failed[member.container.ID()]; !ok {
+				s.client.AcceptApply(member.container)
+			}
+		}
+
+		// Accepting a member clears its whole service. A failed member has to
+		// be rejected after that.
+		for _, member := range batch.members {
 			if _, ok := failed[member.container.ID()]; ok {
 				s.client.RejectApply(member.container, member.result)
-			} else {
-				s.client.AcceptApply(member.container)
 			}
 		}
 	}

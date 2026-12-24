@@ -180,6 +180,96 @@ func TestSession_applyCompose_Retry(t *testing.T) {
 	}
 }
 
+// TestSession_applyCompose_RetryReplicas checks a replica after a successful
+// apply of its service, which recreates every replica. The retries end for a
+// replica outside the update and go on for one that Compose doesn't report.
+func TestSession_applyCompose_RetryReplicas(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// listed holds the numbers of the replicas that the session updates.
+		listed []string
+		// reported holds the numbers of the replicas that Compose reports.
+		reported []string
+		// wantStale is true when the next check still retries the second replica.
+		wantStale bool
+	}{
+		{name: "outside the update", listed: []string{"1"}, reported: []string{"1", "2"}, wantStale: false},
+		{name: "not reported", listed: []string{"2", "1"}, reported: []string{"1"}, wantStale: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			repo, commit := initGitRepo(t)
+			dir := writeComposeProjectDir(t)
+			params := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+
+			// replica returns the container with a number, labeled with the
+			// commit that a failed apply wrote.
+			replica := func(number string) *container.Container {
+				return gitAssociatedContainer("api-"+number, "/webstack-api-"+number, "webstack-api:latest", map[string]string{
+					labels.GitRepo:                       repo,
+					labels.GitLastCommit:                 commit,
+					labels.ComposeDir:                    dir,
+					composeLabels.ComposeProjectLabel:    "webstack",
+					composeLabels.ComposeServiceLabel:    "api",
+					composeLabels.ComposeContainerNumber: number,
+				})
+			}
+
+			applied := make([]composeApply.Container, 0, len(tt.reported))
+			for _, number := range tt.reported {
+				applied = append(applied, composeApply.Container{
+					Service: "api",
+					Name:    "webstack-api-" + number,
+					ID:      container.ContainerID("new-" + number),
+				})
+			}
+
+			applier := mockRebuild.NewMockApplier(t)
+			applier.EXPECT().Apply(mock.Anything, mock.Anything).Return(applied, nil).Once()
+
+			sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
+			sess.apply = applier
+			sess.checkout = func(context.Context, string, string, project.CheckoutOptions) error {
+				return nil
+			}
+
+			for _, number := range []string{"1", "2"} {
+				sess.client.RejectApply(replica(number), git.CheckResult{Commit: commit})
+			}
+
+			containers := make([]*container.Container, 0, len(tt.listed))
+
+			for _, number := range tt.listed {
+				c := replica(number)
+
+				stale, _, err := sess.Check(t.Context(), c, params)
+				require.NoError(t, err)
+				require.True(t, stale)
+
+				c.SetStale(stale)
+				containers = append(containers, c)
+			}
+
+			err := sess.PrepareRebuilds(newTestLogger(t), t.Context(), mockRebuild.NewMockImageBuilder(t), containers, params, nil,
+				map[container.ContainerID]error{})
+			require.NoError(t, err)
+
+			stale, _, err := sess.Check(t.Context(), replica("1"), params)
+			require.NoError(t, err)
+			assert.False(t, stale)
+
+			stale, _, err = sess.Check(t.Context(), replica("2"), params)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantStale, stale)
+		})
+	}
+}
+
 // TestSession_applyCompose verifies how stale Compose projects are checked out
 // and applied, and the order they are applied in. It also checks how their
 // results and failures are recorded.

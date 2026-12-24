@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -321,37 +322,235 @@ func TestCheckContainer_RejectedApplyPolicy(t *testing.T) {
 	}
 }
 
-// TestClient_AcceptApply checks that accepting one container clears only that
-// container's failed applies.
-func TestClient_AcceptApply(t *testing.T) {
+// TestCheckContainer_RejectedApplyWithdrawn checks which release a retry under
+// a patch policy goes back to once the remote has withdrawn the failed one.
+func TestCheckContainer_RejectedApplyWithdrawn(t *testing.T) {
+	t.Parallel()
+
+	const (
+		running = "aaa1111111"
+		failed  = "bbb2222222"
+		other   = "ccc3333333"
+	)
+
+	tests := []struct {
+		name string
+		// commit and tag are the container's labels before the apply.
+		commit string
+		tag    string
+		// tags are the remote's tags without the failed release.
+		tags       map[string]string
+		wantCommit string
+		wantTag    string
+		wantErr    error
+	}{
+		{
+			name:       "release tag points to another commit",
+			commit:     running,
+			tag:        "v1.2.3",
+			tags:       map[string]string{"v1.2.3": other},
+			wantCommit: running,
+			wantTag:    "v1.2.3",
+		},
+		{
+			name:       "release tag is gone",
+			commit:     running,
+			tag:        "v1.2.3",
+			tags:       map[string]string{"v1.2.2": other},
+			wantCommit: running,
+			wantTag:    "v1.2.3",
+		},
+		{
+			name:       "commit has a higher release tag too",
+			commit:     running,
+			tag:        "v1.2.3",
+			tags:       map[string]string{"v1.2.3": running, "v2.0.0": running},
+			wantCommit: running,
+			wantTag:    "v1.2.3",
+		},
+		{
+			name:       "short commit",
+			commit:     running[:7],
+			tag:        "v1.2.3",
+			tags:       map[string]string{"v1.2.3": running},
+			wantCommit: running,
+			wantTag:    "v1.2.3",
+		},
+		{
+			name:       "revision label without a commit",
+			commit:     "dev",
+			tag:        "v1.2.3",
+			tags:       map[string]string{"v1.2.3": running},
+			wantCommit: running,
+			wantTag:    "v1.2.3",
+		},
+		{
+			name:       "tag without the v prefix",
+			commit:     "",
+			tag:        "1.2.3",
+			tags:       map[string]string{"v1.2.3": running},
+			wantCommit: running,
+			wantTag:    "v1.2.3",
+		},
+		{
+			name:       "remote tag without the v prefix",
+			commit:     "",
+			tag:        "v1.2.3",
+			tags:       map[string]string{"1.2.3": running},
+			wantCommit: running,
+			wantTag:    "1.2.3",
+		},
+		{
+			name:    "release tag is gone and the commit is unknown",
+			commit:  "",
+			tag:     "v1.2.3",
+			tags:    map[string]string{"v1.2.2": other},
+			wantErr: errRefNotFound,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// member returns the container labeled with a commit and a tag.
+			member := func(commit, tag string) *container.Container {
+				c := composeContainer("web", "api", "1", commit)
+				c.SetLabel(labels.GitSemverPolicy, semver.PolicyPatch)
+				c.SetLabel(labels.GitLastTag, tag)
+
+				return c
+			}
+
+			var withdrawn []RemoteRef
+			for name, hash := range tt.tags {
+				withdrawn = append(withdrawn, RemoteRef{Name: "refs/tags/" + name, Hash: hash})
+			}
+
+			lister := &mutableLister{refs: append(slices.Clone(withdrawn), RemoteRef{Name: "refs/tags/v1.2.4", Hash: failed})}
+			client := testClient(t, nil)
+			client.lister = lister
+
+			before := member(tt.commit, tt.tag)
+
+			result, err := CheckContainer(t.Context(), client, before, gitConfig.Defaults{})
+			require.NoError(t, err)
+			require.Equal(t, failed, result.Commit)
+
+			client.RejectApply(before, result)
+
+			lister.refs = withdrawn
+
+			got, err := CheckContainer(t.Context(), client, member(failed, "v1.2.4"), gitConfig.Defaults{})
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, tt.wantErr == nil, got.Stale)
+			assert.Equal(t, tt.wantCommit, got.Commit)
+			assert.Equal(t, tt.wantTag, got.Tag)
+		})
+	}
+}
+
+// TestCheckContainer_RejectedApplySource checks a container in the place of one
+// from a failed apply. Without a commit label, it is stale only when it watches
+// the same repository, ref, and policy. The failed commit itself can change what
+// the container watches, so a container labeled with that commit is stale.
+func TestCheckContainer_RejectedApplySource(t *testing.T) {
+	t.Parallel()
+
+	const failed = "bbb2222222"
+
+	tests := []struct {
+		name string
+		// label and value replace a label of the container.
+		label string
+		value string
+		// commit is the container's commit label.
+		commit string
+		want   bool
+	}{
+		{name: "same source", label: labels.GitRef, value: "main", commit: "", want: true},
+		{name: "another repository", label: labels.GitRepo, value: "https://example.com/org/other.git", commit: "", want: false},
+		{name: "another ref", label: labels.GitRef, value: "release", commit: "", want: false},
+		{name: "another policy", label: labels.GitSemverPolicy, value: semver.PolicyPatch, commit: "", want: false},
+		{name: "another ref, failed commit", label: labels.GitRef, value: "release", commit: failed, want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := testClient(t, []RemoteRef{
+				{Name: "refs/heads/main", Hash: failed},
+				{Name: "refs/heads/release", Hash: failed},
+				{Name: "refs/tags/v1.0.0", Hash: failed},
+			})
+
+			before := composeContainer("web", "api", "1", "aaa1111111")
+
+			result, err := CheckContainer(t.Context(), client, before, gitConfig.Defaults{})
+			require.NoError(t, err)
+			require.True(t, result.Stale)
+
+			client.RejectApply(before, result)
+
+			c := composeContainer("web", "api", "1", tt.commit)
+			c.SetLabel(tt.label, tt.value)
+
+			got, err := CheckContainer(t.Context(), client, c, gitConfig.Defaults{})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got.Stale)
+		})
+	}
+}
+
+// TestClient_Accept checks which failed applies each way to accept a container
+// clears. An apply recreates every container of the service, and a Git URL build
+// replaces one container.
+func TestClient_Accept(t *testing.T) {
 	t.Parallel()
 
 	const commit = "bbb2222222"
 
-	client := testClient(t, []RemoteRef{{Name: "refs/heads/main", Hash: commit}})
-	accepted := composeContainer("web", "api", "1", commit)
-	others := map[string]*container.Container{
-		"another number":  composeContainer("web", "api", "2", commit),
-		"another service": composeContainer("web", "worker", "1", commit),
-		"another project": composeContainer("other", "api", "1", commit),
+	tests := []struct {
+		name   string
+		accept func(client *Client, target *container.Container)
+		// wantReplica is true when the check still finds another container of the
+		// service stale.
+		wantReplica bool
+	}{
+		{name: "apply", accept: (*Client).AcceptApply, wantReplica: false},
+		{name: "build", accept: (*Client).AcceptBuild, wantReplica: true},
 	}
 
-	client.RejectApply(accepted, CheckResult{Commit: commit})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	for _, other := range others {
-		client.RejectApply(other, CheckResult{Commit: commit})
-	}
+			client := testClient(t, []RemoteRef{{Name: "refs/heads/main", Hash: commit}})
+			accepted := composeContainer("web", "api", "1", commit)
+			replica := composeContainer("web", "api", "2", commit)
+			service := composeContainer("web", "worker", "1", commit)
+			project := composeContainer("other", "api", "1", commit)
 
-	client.AcceptApply(accepted)
+			for _, c := range []*container.Container{accepted, replica, service, project} {
+				client.RejectApply(c, CheckResult{Commit: commit})
+			}
 
-	got, err := CheckContainer(t.Context(), client, accepted, gitConfig.Defaults{})
-	require.NoError(t, err)
-	assert.False(t, got.Stale)
+			tt.accept(client, accepted)
 
-	for name, other := range others {
-		got, err = CheckContainer(t.Context(), client, other, gitConfig.Defaults{})
-		require.NoError(t, err)
-		assert.True(t, got.Stale, name)
+			// stale reports whether the check finds a container stale.
+			stale := func(c *container.Container) bool {
+				got, err := CheckContainer(t.Context(), client, c, gitConfig.Defaults{})
+				require.NoError(t, err)
+
+				return got.Stale
+			}
+
+			assert.False(t, stale(accepted))
+			assert.Equal(t, tt.wantReplica, stale(replica))
+			assert.True(t, stale(service), "another service")
+			assert.True(t, stale(project), "another project")
+		})
 	}
 }
 
@@ -371,12 +570,14 @@ func TestClient_RejectApply_Ignored(t *testing.T) {
 	client.RejectApply(composeContainer("", "api", "1", commit), result)
 	client.RejectApply(composeContainer("web", "", "1", commit), result)
 	client.AcceptApply(nil)
+	client.AcceptBuild(nil)
 	assert.Empty(t, client.rejected)
 
 	var nilClient *Client
 
 	nilClient.RejectApply(composeContainer("web", "api", "1", commit), result)
 	nilClient.AcceptApply(composeContainer("web", "api", "1", commit))
+	nilClient.AcceptBuild(composeContainer("web", "api", "1", commit))
 }
 
 // composeContainer returns a Compose container that watches the main branch.
@@ -615,6 +816,7 @@ func TestCheck_TagPolicyIgnoresNonSemver(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.False(t, none.Stale)
+	assert.Empty(t, none.Commit)
 }
 
 // TestNew_nilLog verifies that New builds a usable client without a logger.

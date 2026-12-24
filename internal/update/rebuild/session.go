@@ -343,7 +343,7 @@ func (s *Session) AcceptReplaced(containers []*container.Container, progress *st
 
 		status := progress.StatusOf(c.ID())
 		if status != nil && status.NewContainerID() != "" {
-			s.client.AcceptApply(c)
+			s.client.AcceptBuild(c)
 		}
 	}
 }

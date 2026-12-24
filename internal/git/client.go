@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -42,8 +43,8 @@ type CheckRequest struct {
 	LastCommit string
 	LastTag    string
 	// Rejected is true for a container from a failed Compose apply. A tag
-	// policy without a newer release then returns the release of LastCommit and
-	// LastTag.
+	// policy without a newer release then returns LastCommit, or the commit of
+	// LastTag when LastCommit isn't a commit.
 	Rejected bool
 }
 
@@ -60,7 +61,10 @@ type CheckResult struct {
 	// lastTag is the tag that [CheckContainer] compared the remote against, or
 	// empty when there was none.
 	lastTag string
-	Stale   bool
+	// source identifies the repository, ref, and policy that [CheckContainer]
+	// checked.
+	source string
+	Stale  bool
 }
 
 // Client inspects remotes and clones repositories for Git-sourced updates.
@@ -112,6 +116,9 @@ type rejectedApply struct {
 	previousCommit string
 	// previousTag is the container's tag from before the first of them.
 	previousTag string
+	// source identifies the repository, ref, and policy of the previous commit
+	// and tag.
+	source string
 	// commits are the commits that failed to apply.
 	commits []string
 }
@@ -274,7 +281,9 @@ func CheckContainer(
 		return CheckResult{}, err //nolint:wrapcheck // Validate's error already names the invalid label.
 	}
 
-	lastCommit, lastTag, rejected := client.baseline(c)
+	source := seenKey(assoc.Repo, assoc.Ref, assoc.Policy)
+
+	lastCommit, lastTag, rejected := client.baseline(c, source)
 	if lastCommit == "" && lastTag == "" {
 		lastCommit, lastTag = client.recall(assoc.Repo, assoc.Ref, assoc.Policy)
 	}
@@ -292,11 +301,11 @@ func CheckContainer(
 		return result, err
 	}
 
-	result.lastCommit, result.lastTag = lastCommit, lastTag
+	result.lastCommit, result.lastTag, result.source = lastCommit, lastTag, source
 
 	// The container comes from a failed apply, so it has to be replaced even
 	// when the remote is back at the revision from before that apply.
-	if rejected && result.Commit != "" {
+	if rejected {
 		result.Stale = true
 	}
 
@@ -358,6 +367,7 @@ func (c *Client) RejectApply(target *container.Container, result CheckResult) {
 		rejected = rejectedApply{
 			previousCommit: result.lastCommit,
 			previousTag:    result.lastTag,
+			source:         result.source,
 			commits:        nil,
 		}
 	}
@@ -375,11 +385,32 @@ func (c *Client) RejectApply(target *container.Container, result CheckResult) {
 	c.rejected[key] = rejected
 }
 
-// AcceptApply forgets the failed Compose applies of a container.
+// AcceptApply forgets the failed Compose applies of a container's service.
+//
+// Compose recreates every container of a service that it applies, including
+// one that the session doesn't update.
 //
 // Parameters:
-//   - target: A container that a later apply or build has updated.
+//   - target: A container of a service that a later apply has recreated.
 func (c *Client) AcceptApply(target *container.Container) {
+	key, ok := composeContainerKeyOf(target)
+	if c == nil || !ok {
+		return
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	maps.DeleteFunc(c.rejected, func(rejected composeContainerKey, _ rejectedApply) bool {
+		return rejected.project == key.project && rejected.service == key.service
+	})
+}
+
+// AcceptBuild forgets the failed Compose applies of one container.
+//
+// Parameters:
+//   - target: A container that Watchtower has replaced with a Git URL build.
+func (c *Client) AcceptBuild(target *container.Container) {
 	key, ok := composeContainerKeyOf(target)
 	if c == nil || !ok {
 		return
@@ -567,28 +598,22 @@ func (c *Client) checkTagPolicy(ctx context.Context, req CheckRequest) (CheckRes
 	}
 
 	selected, ok := semver.SelectTag(lastTag, names, req.Policy)
+	if !ok && req.Rejected {
+		return priorRelease(byName, lastTag, req.LastCommit)
+	}
+
 	if !ok {
-		if !inferred && !req.Rejected {
-			return CheckResult{Stale: false}, nil
+		if inferred {
+			return CheckResult{
+				Stale:  false,
+				Commit: byName[lastTag],
+				Tag:    lastTag,
+				Kind:   kindTag,
+				Ref:    lastTag,
+			}, nil
 		}
 
-		// An image version can lack the v of the remote's tag name. The commit
-		// then identifies the release.
-		if byName[lastTag] == "" {
-			lastTag = tagForCommit(byName, req.LastCommit)
-		}
-
-		if lastTag == "" {
-			return CheckResult{Stale: false}, nil
-		}
-
-		return CheckResult{
-			Stale:  false,
-			Commit: byName[lastTag],
-			Tag:    lastTag,
-			Kind:   kindTag,
-			Ref:    lastTag,
-		}, nil
+		return CheckResult{Stale: false}, nil
 	}
 
 	hash := byName[selected]
@@ -725,10 +750,12 @@ func apiAttemptContext(ctx context.Context) (context.Context, context.CancelFunc
 // baseline returns the revision to compare a container against.
 //
 // After a failed Compose apply, it returns the revision from before the first
-// failure for a container that has the failed commit or no known revision.
+// failure for a container that has the failed commit. It does the same for a
+// container without a known revision that still watches the same source.
 //
 // Parameters:
 //   - target: Container to look up.
+//   - source: The repository, ref, and policy that the container watches.
 //
 // Returns:
 //   - commit: The commit, or empty when it is unknown.
@@ -736,7 +763,7 @@ func apiAttemptContext(ctx context.Context) (context.Context, context.CancelFunc
 //   - rejected: True when the container is labeled with the commit of a failed apply.
 //
 //nolint:nonamedreturns // Same-type returns need names.
-func (c *Client) baseline(target *container.Container) (commit, tag string, rejected bool) {
+func (c *Client) baseline(target *container.Container, source string) (commit, tag string, rejected bool) {
 	commit, tag = provenance.Baseline(target)
 
 	key, ok := composeContainerKeyOf(target)
@@ -747,13 +774,11 @@ func (c *Client) baseline(target *container.Container) (commit, tag string, reje
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	failed, ok := c.rejected[key]
-	if !ok {
-		return commit, tag, false
-	}
-
+	failed := c.rejected[key]
 	rejected = failed.contains(commit)
-	if rejected || (commit == "" && tag == "") {
+	unknown := commit == "" && tag == "" && failed.source == source
+
+	if rejected || unknown {
 		return failed.previousCommit, failed.previousTag, rejected
 	}
 
@@ -842,6 +867,46 @@ func composeContainerKeyOf(target *container.Container) (composeContainerKey, bo
 	key := composeContainerKey{project: project, service: service, number: number}
 
 	return key, project != "" && service != ""
+}
+
+// priorRelease returns the release that a container ran before its failed
+// Compose apply.
+//
+// The commit decides, since the remote can move or delete the tag. The tag's
+// current commit is used when the container's own commit is unknown.
+//
+// Parameters:
+//   - byName: Tag name to commit hash.
+//   - tag: The container's tag from before the failure, or empty.
+//   - commit: The container's revision from before the failure, or empty.
+//
+// Returns:
+//   - CheckResult: The commit and its tag. The kind and the ref are empty,
+//     since the tag may refer to another commit.
+//   - error: Non-nil when the commit is unknown and the remote lacks the tag.
+func priorRelease(byName map[string]string, tag, commit string) (CheckResult, error) {
+	// An image version often lacks the v of the remote's tag name.
+	if _, ok := byName[tag]; !ok {
+		for name := range byName {
+			if strings.TrimPrefix(name, "v") == strings.TrimPrefix(tag, "v") {
+				tag = name
+			}
+		}
+	}
+
+	// A short commit gets the full hash of its tag. An image's revision label
+	// can hold text that isn't a commit.
+	if hash := byName[tagForCommit(byName, commit)]; hash != "" {
+		commit = hash
+	} else if !isHexSHA(commit) {
+		commit = byName[tag]
+	}
+
+	if commit == "" {
+		return CheckResult{}, fmt.Errorf("release from before the failed compose apply: %w: %s", errRefNotFound, tag)
+	}
+
+	return CheckResult{Commit: commit, Tag: tag}, nil
 }
 
 // tagForCommit returns the highest release tag whose hash matches commit.
