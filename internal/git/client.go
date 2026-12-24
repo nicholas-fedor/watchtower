@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +16,6 @@ import (
 
 	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container"
-	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container/provenance"
 	"github.com/nicholas-fedor/watchtower/internal/git/semver"
 	gitConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/git"
@@ -41,6 +41,10 @@ type CheckRequest struct {
 	Host       string
 	LastCommit string
 	LastTag    string
+	// Rejected is true for a container from a failed Compose apply. A tag
+	// policy without a newer release then returns the release of LastCommit and
+	// LastTag.
+	Rejected bool
 }
 
 // CheckResult is the outcome of a remote Git check.
@@ -49,8 +53,14 @@ type CheckResult struct {
 	Tag    string
 	Kind   string
 	// Ref is the branch or tag name used to clone (empty when unknown).
-	Ref   string
-	Stale bool
+	Ref string
+	// lastCommit is the commit that [CheckContainer] compared the remote
+	// against, or empty when it was unknown.
+	lastCommit string
+	// lastTag is the tag that [CheckContainer] compared the remote against, or
+	// empty when there was none.
+	lastTag string
+	Stale   bool
 }
 
 // Client inspects remotes and clones repositories for Git-sourced updates.
@@ -64,9 +74,9 @@ type Client struct {
 	// seen holds, per repository, ref, and policy, the remote tip last
 	// observed without a rebuild.
 	seen map[string]seenStamp
-	// rejected holds, per Compose member, the commit a failed apply wrote and
-	// the baseline to check against instead.
-	rejected map[string]rejectedApply
+	// rejected holds, per Compose container, the commits that failed applies
+	// wrote and the revision from before them.
+	rejected map[composeContainerKey]rejectedApply
 	// unrestarted holds, per container, the commit and image of a build the
 	// no-restart configuration option left unused.
 	unrestarted map[container.ContainerID]unrestartedBuild
@@ -82,13 +92,28 @@ type seenStamp struct {
 	tag    string
 }
 
-// rejectedApply is a commit written onto Compose containers before apply failed.
+// composeContainerKey identifies a Compose container across recreations.
 //
-// previousCommit and previousTag are the baseline to compare on the next check.
+// The project directory and the config files are not part of it, because the
+// user and Watchtower can run Compose from different paths.
+type composeContainerKey struct {
+	// project is the Compose project name.
+	project string
+	// service is the Compose service name.
+	service string
+	// number is the container's number within the service.
+	number string
+}
+
+// rejectedApply holds the failed Compose applies of one container since the
+// last revision that was accepted.
 type rejectedApply struct {
-	commit         string
+	// previousCommit is the container's commit from before the first of them.
 	previousCommit string
-	previousTag    string
+	// previousTag is the container's tag from before the first of them.
+	previousTag string
+	// commits are the commits that failed to apply.
+	commits []string
 }
 
 // unrestartedBuild is an image built for a container that was not recreated.
@@ -98,11 +123,6 @@ type unrestartedBuild struct {
 	// image is the image the build produced.
 	image container.ImageID
 }
-
-// unacceptedRevision is a baseline that cannot match a real Git object.
-//
-// It forces a retry when a failed apply had no previous stamp to restore.
-const unacceptedRevision = "unaccepted"
 
 // RefLister lists remote refs for staleness checks.
 type RefLister interface {
@@ -254,12 +274,7 @@ func CheckContainer(
 		return CheckResult{}, err //nolint:wrapcheck // Validate's error already names the invalid label.
 	}
 
-	lastCommit, lastTag := provenance.Baseline(c)
-	if commit, tag, rejected := client.unacceptedBaseline(ApplyStampKeyFrom(c), lastCommit); rejected {
-		lastCommit = commit
-		lastTag = tag
-	}
-
+	lastCommit, lastTag, rejected := client.baseline(c)
 	if lastCommit == "" && lastTag == "" {
 		lastCommit, lastTag = client.recall(assoc.Repo, assoc.Ref, assoc.Policy)
 	}
@@ -271,9 +286,18 @@ func CheckContainer(
 		Host:       assoc.Host,
 		LastCommit: lastCommit,
 		LastTag:    lastTag,
+		Rejected:   rejected,
 	})
 	if err != nil {
 		return result, err
+	}
+
+	result.lastCommit, result.lastTag = lastCommit, lastTag
+
+	// The container comes from a failed apply, so it has to be replaced even
+	// when the remote is back at the revision from before that apply.
+	if rejected && result.Commit != "" {
+		result.Stale = true
 	}
 
 	// Record an observed tip only when this session did not rebuild. A stale
@@ -306,126 +330,65 @@ func (c *Client) WithTimeout(ctx context.Context) (context.Context, context.Canc
 	return context.WithTimeout(ctx, timeout)
 }
 
-// ApplyStampKey identifies one Compose member whose commit stamp may be rejected.
+// RejectApply records a failed Compose apply of a container.
 //
-// Project, Dir, and ConfigFiles are the project identity. Service and Number
-// identify the container within that project. CheckContainer rebuilds the same
-// key from labels, so accepting one member does not clear another.
-type ApplyStampKey struct {
-	Project     string
-	Dir         string
-	ConfigFiles string
-	Service     string
-	Number      string
-}
-
-// ApplyStampKeyFrom reads the Compose identity and member from container labels.
+// Compose writes the commit into the labels of each container it creates, even
+// when the apply then fails. [CheckContainer] reports a container with such a
+// commit as stale until [Client.AcceptApply] is called for it. A container
+// without a Compose project and service is ignored.
 //
 // Parameters:
-//   - c: Container whose labels are read.
-//
-// Returns:
-//   - ApplyStampKey: Project name, directory, config files, service, and replica number.
-func ApplyStampKeyFrom(c *container.Container) ApplyStampKey {
-	if c == nil {
-		return ApplyStampKey{}
-	}
-
-	dir, _ := c.GetLabel(labels.ComposeDir)
-
-	dir = strings.TrimSpace(dir)
-	if dir == "" {
-		return ApplyStampKey{}
-	}
-
-	projectName, _ := c.GetLabel(composeLabels.ComposeProjectLabel)
-	files, _ := c.GetLabel(composeLabels.ComposeConfigFilesLabel)
-	service, _ := c.GetLabel(composeLabels.ComposeServiceLabel)
-	number, _ := c.GetLabel(composeLabels.ComposeContainerNumber)
-
-	service = strings.TrimSpace(service)
-	if service == "" {
-		service = strings.TrimPrefix(strings.TrimSpace(c.Name()), "/")
-	}
-
-	return ApplyStampKey{
-		Project:     strings.TrimSpace(projectName),
-		Dir:         dir,
-		ConfigFiles: strings.TrimSpace(files),
-		Service:     service,
-		Number:      strings.TrimSpace(number),
-	}
-}
-
-// memberKey is the map key for one member. Fields are separated so values cannot collide.
-//
-// Returns:
-//   - string: Stable key, or empty when the member cannot be identified.
-func (k ApplyStampKey) memberKey() string {
-	if k.Dir == "" || k.Service == "" {
-		return ""
-	}
-
-	return strings.Join([]string{k.Project, k.Dir, k.ConfigFiles, k.Service, k.Number}, "\x00")
-}
-
-// RejectApply records that commit must not be treated as this member's running baseline.
-//
-// Compose writes the commit into container labels before up. A failed apply
-// cannot remove that label. The next check of this member uses its own previous
-// baseline. Another project or service in the same directory is left unchanged.
-//
-// Parameters:
-//   - key: Compose project and member identity.
-//   - commit: Commit written by the failed apply.
-//   - previousCommit: This member's baseline from before the apply.
-//   - previousTag: This member's tag baseline from before the apply.
-//
-// Returns:
-//   - none.
-func (c *Client) RejectApply(key ApplyStampKey, commit, previousCommit, previousTag string) {
-	memberKey := key.memberKey()
-	if c == nil || memberKey == "" || commit == "" {
+//   - target: The container as it was before the apply.
+//   - result: The container's result from [CheckContainer]. Its commit failed to apply.
+func (c *Client) RejectApply(target *container.Container, result CheckResult) {
+	key, ok := composeContainerKeyOf(target)
+	if c == nil || !ok || result.Commit == "" {
 		return
 	}
 
+	runningCommit, _ := provenance.Baseline(target)
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
+	// A container from a failed apply has no accepted revision of its own. The
+	// record keeps the one from before the first failure.
+	rejected := c.rejected[key]
+	if !rejected.contains(runningCommit) {
+		rejected = rejectedApply{
+			previousCommit: result.lastCommit,
+			previousTag:    result.lastTag,
+			commits:        nil,
+		}
+	}
+
+	// The container keeps its old label when an apply fails before recreating
+	// it. The earlier commits remain in the record for that case.
+	if !rejected.contains(result.Commit) {
+		rejected.commits = append(rejected.commits, result.Commit)
+	}
 
 	if c.rejected == nil {
-		c.rejected = make(map[string]rejectedApply)
+		c.rejected = make(map[composeContainerKey]rejectedApply)
 	}
 
-	c.rejected[memberKey] = rejectedApply{
-		commit:         strings.ToLower(strings.TrimSpace(commit)),
-		previousCommit: previousCommit,
-		previousTag:    previousTag,
-	}
+	c.rejected[key] = rejected
 }
 
-// AcceptApply clears one member's rejected stamp after a later apply is accepted.
+// AcceptApply forgets the failed Compose applies of a container.
 //
 // Parameters:
-//   - key: Compose project and member identity.
-//   - commit: Commit that may now be treated as this member's running baseline.
-//
-// Returns:
-//   - none.
-func (c *Client) AcceptApply(key ApplyStampKey, commit string) {
-	memberKey := key.memberKey()
-	if c == nil || memberKey == "" || commit == "" {
+//   - target: A container that a later apply or build has updated.
+func (c *Client) AcceptApply(target *container.Container) {
+	key, ok := composeContainerKeyOf(target)
+	if c == nil || !ok {
 		return
 	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	rejected, ok := c.rejected[memberKey]
-	if !ok || !sameRevision(commit, rejected.commit) {
-		return
-	}
-
-	delete(c.rejected, memberKey)
+	delete(c.rejected, key)
 }
 
 // RecordUnrestartedBuild records an image built for a container that the
@@ -605,17 +568,27 @@ func (c *Client) checkTagPolicy(ctx context.Context, req CheckRequest) (CheckRes
 
 	selected, ok := semver.SelectTag(lastTag, names, req.Policy)
 	if !ok {
-		if inferred {
-			return CheckResult{
-				Stale:  false,
-				Commit: byName[lastTag],
-				Tag:    lastTag,
-				Kind:   kindTag,
-				Ref:    lastTag,
-			}, nil
+		if !inferred && !req.Rejected {
+			return CheckResult{Stale: false}, nil
 		}
 
-		return CheckResult{Stale: false}, nil
+		// An image version can lack the v of the remote's tag name. The commit
+		// then identifies the release.
+		if byName[lastTag] == "" {
+			lastTag = tagForCommit(byName, req.LastCommit)
+		}
+
+		if lastTag == "" {
+			return CheckResult{Stale: false}, nil
+		}
+
+		return CheckResult{
+			Stale:  false,
+			Commit: byName[lastTag],
+			Tag:    lastTag,
+			Kind:   kindTag,
+			Ref:    lastTag,
+		}, nil
 	}
 
 	hash := byName[selected]
@@ -749,35 +722,42 @@ func apiAttemptContext(ctx context.Context) (context.Context, context.CancelFunc
 	return context.WithTimeout(ctx, time.Until(deadline)/apiAttemptParts)
 }
 
-// unacceptedBaseline returns the baseline to use when labelCommit was not accepted.
+// baseline returns the revision to compare a container against.
+//
+// After a failed Compose apply, it returns the revision from before the first
+// failure for a container that has the failed commit or no known revision.
 //
 // Parameters:
-//   - key: Compose project and member identity from the running container.
-//   - labelCommit: Stamp or image revision currently visible on the container.
+//   - target: Container to look up.
 //
 // Returns:
-//   - string: This member's previous commit, or a sentinel when none exists.
-//   - string: This member's previous tag.
-//   - bool: True when labelCommit matches this member's rejected apply.
-func (c *Client) unacceptedBaseline(key ApplyStampKey, labelCommit string) (string, string, bool) {
-	memberKey := key.memberKey()
-	if c == nil || memberKey == "" || labelCommit == "" {
-		return "", "", false
+//   - commit: The commit, or empty when it is unknown.
+//   - tag: The tag, or empty when there is none.
+//   - rejected: True when the container is labeled with the commit of a failed apply.
+//
+//nolint:nonamedreturns // Same-type returns need names.
+func (c *Client) baseline(target *container.Container) (commit, tag string, rejected bool) {
+	commit, tag = provenance.Baseline(target)
+
+	key, ok := composeContainerKeyOf(target)
+	if c == nil || !ok {
+		return commit, tag, false
 	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	rejected, ok := c.rejected[memberKey]
-	if !ok || !sameRevision(labelCommit, rejected.commit) {
-		return "", "", false
+	failed, ok := c.rejected[key]
+	if !ok {
+		return commit, tag, false
 	}
 
-	if rejected.previousCommit == "" && rejected.previousTag == "" {
-		return unacceptedRevision, "", true
+	rejected = failed.contains(commit)
+	if rejected || (commit == "" && tag == "") {
+		return failed.previousCommit, failed.previousTag, rejected
 	}
 
-	return rejected.previousCommit, rejected.previousTag, true
+	return commit, tag, false
 }
 
 // recall returns a remote tip observed earlier in this process.
@@ -827,6 +807,41 @@ func (c *Client) remember(repo, ref, policy, commit, tag string) {
 	}
 
 	c.seen[seenKey(repo, ref, policy)] = seenStamp{commit: commit, tag: tag}
+}
+
+// contains reports whether a commit is among those that failed to apply.
+//
+// Parameters:
+//   - commit: Commit to look for.
+//
+// Returns:
+//   - bool: True when the commit failed to apply, false otherwise.
+func (r rejectedApply) contains(commit string) bool {
+	return slices.ContainsFunc(r.commits, func(rejected string) bool {
+		return sameRevision(commit, rejected)
+	})
+}
+
+// composeContainerKeyOf reads a container's Compose identity from its labels.
+//
+// Parameters:
+//   - target: Container to identify.
+//
+// Returns:
+//   - composeContainerKey: The container's project, service, and number.
+//   - bool: True when the container has a project and a service.
+func composeContainerKeyOf(target *container.Container) (composeContainerKey, bool) {
+	if target == nil {
+		return composeContainerKey{}, false
+	}
+
+	project, _ := target.GetLabel(composeLabels.ComposeProjectLabel)
+	service, _ := target.GetLabel(composeLabels.ComposeServiceLabel)
+	number, _ := target.GetLabel(composeLabels.ComposeContainerNumber)
+
+	key := composeContainerKey{project: project, service: service, number: number}
+
+	return key, project != "" && service != ""
 }
 
 // tagForCommit returns the highest release tag whose hash matches commit.

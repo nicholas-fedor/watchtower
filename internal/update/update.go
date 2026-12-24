@@ -332,6 +332,8 @@ func update(
 		progress,
 	)
 
+	gitSession.AcceptReplaced(allContainersToRestart, progress)
+
 	// A replaced container without image cleanup keeps the image it ran, also
 	// when an earlier session replaced it and the recovery removed it.
 	cleanupImageInfos = cleanup.RemovableImages(

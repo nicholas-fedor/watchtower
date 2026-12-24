@@ -318,6 +318,36 @@ func (s *Session) IncludeApplied(plan, all []*container.Container) []*container.
 	return plan
 }
 
+// AcceptReplaced ends the Compose retries of the containers that the session
+// built from a Git URL and replaced.
+//
+// A container from a failed Compose apply gets a Git URL build when nothing
+// opts its Compose project in. A failed replacement leaves that container in
+// place, so only a replaced one ends its retries.
+//
+// Parameters:
+//   - containers: The containers that went through the restart phase.
+//   - progress: Session progress, which holds the ID of each replacement.
+func (s *Session) AcceptReplaced(containers []*container.Container, progress *state.Progress) {
+	if s == nil {
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, c := range containers {
+		if _, built := s.built[c.ID()]; !built {
+			continue
+		}
+
+		status := progress.StatusOf(c.ID())
+		if status != nil && status.NewContainerID() != "" {
+			s.client.AcceptApply(c)
+		}
+	}
+}
+
 // NoRestartBuiltIDs returns a snapshot of container IDs built during a no-restart update.
 //
 // Parameters:

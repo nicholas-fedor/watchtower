@@ -921,6 +921,67 @@ func TestSession_IncludeApplied(t *testing.T) {
 	})
 }
 
+// TestSession_AcceptReplaced checks that the retries of a failed Compose apply
+// end once the session built the container from a Git URL and replaced it.
+func TestSession_AcceptReplaced(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// built is true when the session built the container from a Git URL.
+		built bool
+		// newID is the ID of the container's replacement, or empty without one.
+		newID container.ContainerID
+		// wantStale is true when the next check still retries the container.
+		wantStale bool
+	}{
+		{name: "built and replaced", built: true, newID: "new", wantStale: false},
+		{name: "built, failed replacement", built: true, newID: "", wantStale: true},
+		{name: "replaced for a dependency", built: false, newID: "new", wantStale: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			repo, commit := initGitRepo(t)
+			log := newTestLogger(t)
+			params := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+			sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
+
+			c := gitAssociatedContainer("api", "/api", "webstack-api:latest", map[string]string{
+				labels.GitRepo:                    repo,
+				labels.GitLastCommit:              commit,
+				composeLabels.ComposeProjectLabel: "webstack",
+				composeLabels.ComposeServiceLabel: "api",
+			})
+			sess.client.RejectApply(c, git.CheckResult{Commit: commit})
+
+			progress := &state.Progress{}
+			progress.AddScanned(log, c, c.ImageID(), params)
+			progress.SetNewContainerID(log, c.ID(), tt.newID)
+
+			if tt.built {
+				sess.built[c.ID()] = "sha256:built"
+			}
+
+			sess.AcceptReplaced([]*container.Container{c}, progress)
+
+			stale, _, err := sess.Check(t.Context(), c, params)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantStale, stale)
+		})
+	}
+
+	t.Run("nil session", func(t *testing.T) {
+		t.Parallel()
+
+		var sess *Session
+
+		assert.NotPanics(t, func() { sess.AcceptReplaced(nil, nil) })
+	})
+}
+
 // TestSession_NoRestartBuiltIDs verifies the snapshot of containers built
 // during a no-restart update.
 func TestSession_NoRestartBuiltIDs(t *testing.T) {

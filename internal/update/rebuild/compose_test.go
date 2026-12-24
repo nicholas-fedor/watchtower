@@ -10,10 +10,14 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+
+	goGit "github.com/go-git/go-git/v5"
 
 	composeApply "github.com/nicholas-fedor/watchtower/internal/compose/apply"
 	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
@@ -44,6 +48,136 @@ func writeComposeProjectDir(t *testing.T) string {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  api:\n    build: .\n  worker:\n    build: ./worker\n"), 0o600))
 
 	return dir
+}
+
+// initGitRepo creates a Git repository with one commit on its main branch in a
+// temporary directory, so a check can list its refs without a network.
+//
+// Parameters:
+//   - t: Test the directory belongs to.
+//
+// Returns:
+//   - dir: The repository directory.
+//   - commit: The commit's hash.
+//
+//nolint:nonamedreturns // Same-type returns need names.
+func initGitRepo(t *testing.T) (dir, commit string) {
+	t.Helper()
+
+	dir = t.TempDir()
+
+	repo, err := goGit.PlainInitWithOptions(dir, &goGit.PlainInitOptions{DefaultBranch: plumbing.Main})
+	require.NoError(t, err)
+
+	worktree, err := repo.Worktree()
+	require.NoError(t, err)
+
+	hash, err := worktree.Commit("init", &goGit.CommitOptions{
+		AllowEmptyCommits: true,
+		Author:            &object.Signature{Name: "test", Email: "test@example.com", When: time.Now()},
+	})
+	require.NoError(t, err)
+
+	return dir, hash.String()
+}
+
+// TestSession_applyCompose_Retry checks that every session applies a commit
+// again until an apply succeeds, for both ways to opt a project in. The
+// container comes from the user's own docker compose up. Its path labels differ
+// from the ones Watchtower's apply writes.
+func TestSession_applyCompose_Retry(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// composeDir is true when the compose-dir label opts the project in,
+		// and false for the Compose Project configuration option.
+		composeDir bool
+	}{
+		{name: "compose-dir label", composeDir: true},
+		{name: "Compose Project configuration option", composeDir: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			repo, commit := initGitRepo(t)
+			dir := writeComposeProjectDir(t)
+			hostDir := t.TempDir()
+			client := gitTestClient(t)
+			params := updateParams.Params{
+				Git:             gitConfig.Defaults{Enable: true},
+				ComposeProjects: map[string]string{"webstack": dir},
+			}
+
+			current := map[string]string{
+				labels.GitRepo:                        repo,
+				labels.GitLastCommit:                  "0123456789abcdef0123456789abcdef01234567",
+				composeLabels.ComposeProjectLabel:     "webstack",
+				composeLabels.ComposeServiceLabel:     "api",
+				composeLabels.ComposeContainerNumber:  "1",
+				composeLabels.ComposeWorkingDirLabel:  hostDir,
+				composeLabels.ComposeConfigFilesLabel: filepath.Join(hostDir, "compose.yaml"),
+			}
+			if tt.composeDir {
+				current[labels.ComposeDir] = dir
+				params.ComposeProjects = nil
+			}
+
+			recreated := []composeApply.Container{{Service: "api", Name: "/api", ID: "new", ImageID: "sha256:api"}}
+
+			// runSession checks the container and applies the project of a stale
+			// one. The apply recreates the container and returns applied and
+			// applyErr. The result reports whether the container was stale.
+			runSession := func(applied []composeApply.Container, applyErr error) bool {
+				applier := mockRebuild.NewMockApplier(t)
+				applier.EXPECT().
+					Apply(mock.Anything, mock.Anything).
+					RunAndReturn(func(_ context.Context, req composeApply.Request) ([]composeApply.Container, error) {
+						maps.Copy(current, req.Labels["api"])
+						current[composeLabels.ComposeWorkingDirLabel] = dir
+						current[composeLabels.ComposeConfigFilesLabel] = filepath.Join(dir, "compose.yaml")
+
+						return applied, applyErr
+					}).
+					Maybe()
+
+				sess := NewSession(client, composeApply.NewClient(dockerConfig.Docker{}))
+				sess.apply = applier
+				sess.checkout = func(context.Context, string, string, project.CheckoutOptions) error {
+					return nil
+				}
+
+				c := gitAssociatedContainer("api", "/api", "webstack-api:latest", maps.Clone(current))
+
+				stale, _, err := sess.Check(t.Context(), c, params)
+				require.NoError(t, err)
+
+				c.SetStale(stale)
+
+				err = sess.PrepareRebuilds(
+					newTestLogger(t),
+					t.Context(),
+					mockRebuild.NewMockImageBuilder(t),
+					[]*container.Container{c},
+					params,
+					nil,
+					map[container.ContainerID]error{},
+				)
+				require.NoError(t, err)
+				require.Equal(t, commit, current[labels.GitLastCommit], "the apply writes the commit")
+
+				return stale
+			}
+
+			assert.True(t, runSession(nil, nil), "the remote has advanced")
+			assert.True(t, runSession(recreated, assert.AnError), "the first apply did not report the container")
+			assert.True(t, runSession(recreated, assert.AnError), "the second apply failed")
+			assert.True(t, runSession(recreated, nil), "the third apply failed")
+			assert.False(t, runSession(recreated, nil), "the fourth apply succeeded")
+		})
+	}
 }
 
 // TestSession_applyCompose verifies how stale Compose projects are checked out

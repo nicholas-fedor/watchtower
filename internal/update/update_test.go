@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -18,6 +19,7 @@ import (
 	dockerContainer "github.com/moby/moby/api/types/container"
 
 	composeApply "github.com/nicholas-fedor/watchtower/internal/compose/apply"
+	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	containerImage "github.com/nicholas-fedor/watchtower/internal/container/image"
@@ -414,6 +416,91 @@ func TestUpdate_UnfinishedSelfUpdate(t *testing.T) {
 		require.ErrorIs(t, err, context.Canceled)
 		assert.True(t, stoppedBy(ctx, err), "the session ends as a stopped one")
 	})
+}
+
+// TestUpdate_FailedComposeApplyOutsideCompose checks a container that a failed
+// Compose apply created and that a session rebuilds from its Git URL at the
+// same commit. The next session rebuilds it again until a replacement succeeds.
+func TestUpdate_FailedComposeApplyOutsideCompose(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// createErr is the error of creating the replacement.
+		createErr error
+		// wantStale is true when the next check still finds the container stale.
+		wantStale bool
+	}{
+		{name: "failed replacement", createErr: errors.New("no space left on device"), wantStale: true},
+		{name: "replaced", createErr: nil, wantStale: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			const newID = container.ContainerID("new-id")
+
+			defaults := gitConfig.Defaults{Enable: true}
+			before, gitClient, commit := gitWatchedTestContainer(t, map[string]string{
+				composeLabels.ComposeProjectLabel: "webstack",
+				composeLabels.ComposeServiceLabel: "app",
+			})
+
+			result, err := git.CheckContainer(t.Context(), gitClient, before, defaults)
+			require.NoError(t, err)
+
+			gitClient.RejectApply(before, result)
+
+			// labeled returns the container with the label of the failed commit.
+			labeled := func() *container.Container {
+				containerLabels := maps.Clone(before.ContainerInfo().Config.Labels)
+				containerLabels[labels.GitLastCommit] = commit
+
+				return skipTestContainer("app-id", "app", containerLabels)
+			}
+
+			app := labeled()
+
+			client := mockUpdate.NewMockClient(t)
+			client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{app}, nil).Once()
+			client.EXPECT().ListContainersNamed(mock.Anything, mock.Anything).Return(nil, nil).Once()
+			client.EXPECT().ListAllContainersWithLabel(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+			client.EXPECT().ListLabeledContainers(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+			client.EXPECT().SnapshotCopyFiles(mock.Anything, mock.Anything).Return(nil).Maybe()
+			client.EXPECT().DiscardCopyFiles(mock.Anything).Maybe()
+
+			// The check reads a local repository, which a build rejects.
+			// The label changes to a hosted one between the two.
+			client.EXPECT().ListDependents(mock.Anything, mock.Anything).
+				RunAndReturn(func(context.Context, []*container.Container) ([]*container.Container, error) {
+					app.SetLabel(labels.GitRepo, "https://git.example.com/app.git")
+
+					return nil, nil
+				}).Once()
+			client.EXPECT().BuildRemoteImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+				Return(container.ImageID("sha256:built"), nil).Once()
+
+			if tt.createErr != nil {
+				client.EXPECT().CreateContainer(mock.Anything, app, mock.Anything).Return("", tt.createErr).Once()
+				// The container stays in place and has to be running.
+				client.EXPECT().StartContainerByID(mock.Anything, app.ID()).Return(nil).Once()
+			} else {
+				client.EXPECT().CreateContainer(mock.Anything, app, mock.Anything).Return(newID, nil).Once()
+				client.EXPECT().StopContainer(mock.Anything, app, mock.Anything).Return(nil).Once()
+				client.EXPECT().RenameContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil).Times(2)
+				client.EXPECT().StartContainerByID(mock.Anything, newID).Return(nil).Once()
+				client.EXPECT().RemoveContainer(mock.Anything, app).Return(nil).Once()
+			}
+
+			_, _, err = update(newTestLogger(t), t.Context(), client, updateParams.Params{Git: defaults}, ratelimit.New(), gitClient)
+			require.NoError(t, err)
+
+			got, err := git.CheckContainer(t.Context(), gitClient, labeled(), defaults)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantStale, got.Stale)
+		})
+	}
 }
 
 // TestCurrentOldInstance verifies that the current container is returned
