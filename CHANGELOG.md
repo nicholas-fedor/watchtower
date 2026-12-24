@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/jedib0t/go-pretty/v6 to v6.10.0 by @renovate[bot] in [#4513](https://github.com/nicholas-fedor/watchtower/pull/4513)
+- Update module github.com/cenkalti/backoff/v7 to v7.1.1 by @renovate[bot] in [#4512](https://github.com/nicholas-fedor/watchtower/pull/4512)
 - Update github.com/sigstore/protobuf-specs digest to fd8255b by @renovate[bot] in [#4510](https://github.com/nicholas-fedor/watchtower/pull/4510)
 - Update codecov/codecov-action action to v7.2.0 by @renovate[bot] in [#4505](https://github.com/nicholas-fedor/watchtower/pull/4505)
 - Update module github.com/prometheus/common to v0.75.0 by @renovate[bot] in [#4504](https://github.com/nicholas-fedor/watchtower/pull/4504)
