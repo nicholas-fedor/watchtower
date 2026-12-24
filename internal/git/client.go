@@ -18,6 +18,7 @@ import (
 	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/provenance"
+	"github.com/nicholas-fedor/watchtower/internal/container/redact"
 	"github.com/nicholas-fedor/watchtower/internal/git/semver"
 	gitConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/git"
 )
@@ -59,12 +60,13 @@ type CheckResult struct {
 	// against, or empty when it was unknown.
 	lastCommit string
 	// lastTag is the tag that [CheckContainer] compared the remote against, or
-	// empty when there was none.
+	// empty when there was none. It can come from the remote's tags.
 	lastTag string
-	// source identifies the repository, ref, and policy that [CheckContainer]
-	// checked.
-	source string
-	Stale  bool
+	// repo is the checked repository without its credentials.
+	repo  string
+	Stale bool
+	// rejected is true for a container that a failed Compose apply created.
+	rejected bool
 }
 
 // Client inspects remotes and clones repositories for Git-sourced updates.
@@ -112,13 +114,14 @@ type composeContainerKey struct {
 // rejectedApply holds the failed Compose applies of one container since the
 // last revision that was accepted.
 type rejectedApply struct {
+	// containerID is the ID of the container before the latest of them.
+	containerID container.ContainerID
 	// previousCommit is the container's commit from before the first of them.
 	previousCommit string
 	// previousTag is the container's tag from before the first of them.
 	previousTag string
-	// source identifies the repository, ref, and policy of the previous commit
-	// and tag.
-	source string
+	// repo is the container's repository without its credentials.
+	repo string
 	// commits are the commits that failed to apply.
 	commits []string
 }
@@ -281,9 +284,9 @@ func CheckContainer(
 		return CheckResult{}, err //nolint:wrapcheck // Validate's error already names the invalid label.
 	}
 
-	source := seenKey(assoc.Repo, assoc.Ref, assoc.Policy)
+	repo := redact.GitURL(assoc.Repo)
 
-	lastCommit, lastTag, rejected := client.baseline(c, source)
+	lastCommit, lastTag, rejected := client.baseline(c, repo)
 	if lastCommit == "" && lastTag == "" {
 		lastCommit, lastTag = client.recall(assoc.Repo, assoc.Ref, assoc.Policy)
 	}
@@ -301,7 +304,10 @@ func CheckContainer(
 		return result, err
 	}
 
-	result.lastCommit, result.lastTag, result.source = lastCommit, lastTag, source
+	result.lastCommit = lastCommit
+	result.lastTag = cmpOr(result.lastTag, lastTag)
+	result.repo = repo
+	result.rejected = rejected
 
 	// The container comes from a failed apply, so it has to be replaced even
 	// when the remote is back at the revision from before that apply.
@@ -355,25 +361,25 @@ func (c *Client) RejectApply(target *container.Container, result CheckResult) {
 		return
 	}
 
-	runningCommit, _ := provenance.Baseline(target)
-
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	// A container from a failed apply has no accepted revision of its own. The
-	// record keeps the one from before the first failure.
-	rejected := c.rejected[key]
-	if !rejected.contains(runningCommit) {
-		rejected = rejectedApply{
-			previousCommit: result.lastCommit,
-			previousTag:    result.lastTag,
-			source:         result.source,
-			commits:        nil,
-		}
+	// The check of a container from a failed apply compares against the revision
+	// from before the first failure, so the record keeps that revision.
+	rejected := rejectedApply{
+		containerID:    target.ID(),
+		previousCommit: result.lastCommit,
+		previousTag:    result.lastTag,
+		repo:           result.repo,
+		commits:        nil,
 	}
 
 	// The container keeps its old label when an apply fails before recreating
 	// it. The earlier commits remain in the record for that case.
+	if result.rejected {
+		rejected.commits = c.rejected[key].commits
+	}
+
 	if !rejected.contains(result.Commit) {
 		rejected.commits = append(rejected.commits, result.Commit)
 	}
@@ -631,11 +637,12 @@ func (c *Client) checkTagPolicy(ctx context.Context, req CheckRequest) (CheckRes
 	}
 
 	return CheckResult{
-		Stale:  true,
-		Commit: hash,
-		Tag:    selected,
-		Kind:   kindTag,
-		Ref:    selected,
+		Stale:   true,
+		Commit:  hash,
+		Tag:     selected,
+		Kind:    kindTag,
+		Ref:     selected,
+		lastTag: lastTag,
 	}, nil
 }
 
@@ -749,21 +756,21 @@ func apiAttemptContext(ctx context.Context) (context.Context, context.CancelFunc
 
 // baseline returns the revision to compare a container against.
 //
-// After a failed Compose apply, it returns the revision from before the first
-// failure for a container that has the failed commit. It does the same for a
-// container without a known revision that still watches the same source.
+// For a container that a failed Compose apply created, it returns the revision
+// from before the first failure. It does the same for a container without a
+// known revision that a failed apply left in place.
 //
 // Parameters:
 //   - target: Container to look up.
-//   - source: The repository, ref, and policy that the container watches.
+//   - repo: The container's repository without its credentials.
 //
 // Returns:
 //   - commit: The commit, or empty when it is unknown.
 //   - tag: The tag, or empty when there is none.
-//   - rejected: True when the container is labeled with the commit of a failed apply.
+//   - rejected: True when a failed Compose apply created the container.
 //
 //nolint:nonamedreturns // Same-type returns need names.
-func (c *Client) baseline(target *container.Container, source string) (commit, tag string, rejected bool) {
+func (c *Client) baseline(target *container.Container, repo string) (commit, tag string, rejected bool) {
 	commit, tag = provenance.Baseline(target)
 
 	key, ok := composeContainerKeyOf(target)
@@ -775,10 +782,16 @@ func (c *Client) baseline(target *container.Container, source string) (commit, t
 	defer c.mu.Unlock()
 
 	failed := c.rejected[key]
-	rejected = failed.contains(commit)
-	unknown := commit == "" && tag == "" && failed.source == source
 
-	if rejected || unknown {
+	// The commit label and the repository show that a failed apply created the
+	// container. One that the user deployed at the same commit has no commit label
+	// or watches a fork. The ref and the policy aren't compared, because the failed
+	// commit's Compose file can change both.
+	stamp, _ := provenance.LastStamp(target)
+	rejected = failed.repo == repo && failed.contains(stamp)
+	leftInPlace := commit == "" && tag == "" && failed.containerID == target.ID()
+
+	if rejected || leftInPlace {
 		return failed.previousCommit, failed.previousTag, rejected
 	}
 
@@ -1000,12 +1013,6 @@ func sameRevision(observed, remote string) bool {
 		return false
 	}
 
-	const minRevisionPrefix = 7
-
-	if len(observed) < minRevisionPrefix || len(remote) < minRevisionPrefix {
-		return false
-	}
-
 	if len(observed) < len(remote) {
 		return strings.HasPrefix(remote, observed)
 	}
@@ -1013,19 +1020,22 @@ func sameRevision(observed, remote string) bool {
 	return strings.HasPrefix(observed, remote)
 }
 
-// isHexSHA reports whether s is a non-empty hexadecimal string.
+// isHexSHA reports whether revision is a hexadecimal string of at least 7
+// characters.
 //
 // Parameters:
-//   - s: Candidate SHA or prefix.
+//   - revision: Candidate SHA or prefix.
 //
 // Returns:
-//   - bool: True when s is only hexadecimal digits.
-func isHexSHA(s string) bool {
-	if s == "" {
+//   - bool: True when the revision can identify a commit, false otherwise.
+func isHexSHA(revision string) bool {
+	const minRevisionPrefix = 7
+
+	if len(revision) < minRevisionPrefix {
 		return false
 	}
 
-	for _, r := range s {
+	for _, r := range revision {
 		if !unicode.Is(unicode.ASCII_Hex_Digit, r) {
 			return false
 		}

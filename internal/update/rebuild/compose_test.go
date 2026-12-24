@@ -239,7 +239,10 @@ func TestSession_applyCompose_RetryReplicas(t *testing.T) {
 			}
 
 			for _, number := range []string{"1", "2"} {
-				sess.client.RejectApply(replica(number), git.CheckResult{Commit: commit})
+				result, err := git.CheckContainer(t.Context(), sess.client, replica(number), params.Git)
+				require.NoError(t, err)
+
+				sess.client.RejectApply(replica(number), result)
 			}
 
 			containers := make([]*container.Container, 0, len(tt.listed))

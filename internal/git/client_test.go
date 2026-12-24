@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -339,7 +340,9 @@ func TestCheckContainer_RejectedApplyWithdrawn(t *testing.T) {
 		commit string
 		tag    string
 		// tags are the remote's tags without the failed release.
-		tags       map[string]string
+		tags map[string]string
+		// gone are the tags that the remote withdraws with the failed release.
+		gone       map[string]string
 		wantCommit string
 		wantTag    string
 		wantErr    error
@@ -401,6 +404,22 @@ func TestCheckContainer_RejectedApplyWithdrawn(t *testing.T) {
 			wantTag:    "1.2.3",
 		},
 		{
+			name:       "release tag was never a label and is gone",
+			commit:     running,
+			tag:        "",
+			tags:       map[string]string{"v2.0.0": other},
+			gone:       map[string]string{"v1.2.3": running},
+			wantCommit: running,
+			wantTag:    "v1.2.3",
+		},
+		{
+			name:    "release tag is gone and the revision label is too short for a commit",
+			commit:  "bad",
+			tag:     "v1.2.3",
+			tags:    map[string]string{"v1.2.2": other},
+			wantErr: errRefNotFound,
+		},
+		{
 			name:    "release tag is gone and the commit is unknown",
 			commit:  "",
 			tag:     "v1.2.3",
@@ -427,7 +446,12 @@ func TestCheckContainer_RejectedApplyWithdrawn(t *testing.T) {
 				withdrawn = append(withdrawn, RemoteRef{Name: "refs/tags/" + name, Hash: hash})
 			}
 
-			lister := &mutableLister{refs: append(slices.Clone(withdrawn), RemoteRef{Name: "refs/tags/v1.2.4", Hash: failed})}
+			refs := append(slices.Clone(withdrawn), RemoteRef{Name: "refs/tags/v1.2.4", Hash: failed})
+			for name, hash := range tt.gone {
+				refs = append(refs, RemoteRef{Name: "refs/tags/" + name, Hash: hash})
+			}
+
+			lister := &mutableLister{refs: refs}
 			client := testClient(t, nil)
 			client.lister = lister
 
@@ -450,29 +474,89 @@ func TestCheckContainer_RejectedApplyWithdrawn(t *testing.T) {
 	}
 }
 
-// TestCheckContainer_RejectedApplySource checks a container in the place of one
-// from a failed apply. Without a commit label, it is stale only when it watches
-// the same repository, ref, and policy. The failed commit itself can change what
-// the container watches, so a container labeled with that commit is stale.
-func TestCheckContainer_RejectedApplySource(t *testing.T) {
+// TestCheckContainer_RejectedApplyUntagged checks that a retry goes on with the
+// failed release when the container's earlier commit has no release tag.
+func TestCheckContainer_RejectedApplyUntagged(t *testing.T) {
+	t.Parallel()
+
+	const failed = "bbb2222222"
+
+	client := testClient(t, []RemoteRef{{Name: "refs/tags/v1.2.4", Hash: failed}})
+
+	before := composeContainer("web", "api", "1", "aaa1111111")
+	before.SetLabel(labels.GitSemverPolicy, semver.PolicyPatch)
+
+	result, err := CheckContainer(t.Context(), client, before, gitConfig.Defaults{})
+	require.NoError(t, err)
+
+	client.RejectApply(before, result)
+
+	after := composeContainer("web", "api", "1", failed)
+	after.SetLabel(labels.GitSemverPolicy, semver.PolicyPatch)
+	after.SetLabel(labels.GitLastTag, "v1.2.4")
+
+	got, err := CheckContainer(t.Context(), client, after, gitConfig.Defaults{})
+	require.NoError(t, err)
+	assert.True(t, got.Stale)
+	assert.Equal(t, failed, got.Commit)
+}
+
+// TestCheckContainer_RejectedApplyRedeploy checks a container that took the
+// place of the one from before a failed apply. It is stale when the failed apply
+// created it. A container that the user deployed is up to date at the same
+// commit.
+func TestCheckContainer_RejectedApplyRedeploy(t *testing.T) {
 	t.Parallel()
 
 	const failed = "bbb2222222"
 
 	tests := []struct {
 		name string
-		// label and value replace a label of the container.
-		label string
-		value string
-		// commit is the container's commit label.
-		commit string
-		want   bool
+		// repo is the repository from before the apply.
+		repo string
+		// labels replace labels of the container from before the apply.
+		labels map[string]string
+		// imageCommit is the commit in the image's revision label.
+		imageCommit string
+		want        bool
 	}{
-		{name: "same source", label: labels.GitRef, value: "main", commit: "", want: true},
-		{name: "another repository", label: labels.GitRepo, value: "https://example.com/org/other.git", commit: "", want: false},
-		{name: "another ref", label: labels.GitRef, value: "release", commit: "", want: false},
-		{name: "another policy", label: labels.GitSemverPolicy, value: semver.PolicyPatch, commit: "", want: false},
-		{name: "another ref, failed commit", label: labels.GitRef, value: "release", commit: failed, want: true},
+		{
+			name:   "failed apply",
+			repo:   "https://example.com/org/app.git",
+			labels: map[string]string{labels.GitLastCommit: failed},
+			want:   true,
+		},
+		{
+			name:   "failed apply that changed the ref",
+			repo:   "https://example.com/org/app.git",
+			labels: map[string]string{labels.GitLastCommit: failed, labels.GitRef: "release"},
+			want:   true,
+		},
+		{
+			name:   "failed apply of a repository with credentials",
+			repo:   "https://user:token@example.com/org/app.git",
+			labels: map[string]string{labels.GitLastCommit: failed, labels.GitRepo: "https://example.com/org/app.git"},
+			want:   true,
+		},
+		{
+			name:   "user, no revision",
+			repo:   "https://example.com/org/app.git",
+			labels: map[string]string{labels.GitLastCommit: ""},
+			want:   false,
+		},
+		{
+			name:        "user, image with the failed commit",
+			repo:        "https://example.com/org/app.git",
+			labels:      map[string]string{labels.GitLastCommit: ""},
+			imageCommit: failed,
+			want:        false,
+		},
+		{
+			name:   "user, fork with the failed commit",
+			repo:   "https://example.com/org/app.git",
+			labels: map[string]string{labels.GitLastCommit: failed, labels.GitRepo: "https://example.com/fork/app.git"},
+			want:   false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -482,10 +566,10 @@ func TestCheckContainer_RejectedApplySource(t *testing.T) {
 			client := testClient(t, []RemoteRef{
 				{Name: "refs/heads/main", Hash: failed},
 				{Name: "refs/heads/release", Hash: failed},
-				{Name: "refs/tags/v1.0.0", Hash: failed},
 			})
 
 			before := composeContainer("web", "api", "1", "aaa1111111")
+			before.SetLabel(labels.GitRepo, tt.repo)
 
 			result, err := CheckContainer(t.Context(), client, before, gitConfig.Defaults{})
 			require.NoError(t, err)
@@ -493,10 +577,14 @@ func TestCheckContainer_RejectedApplySource(t *testing.T) {
 
 			client.RejectApply(before, result)
 
-			c := composeContainer("web", "api", "1", tt.commit)
-			c.SetLabel(tt.label, tt.value)
+			after := labeledImageContainer(maps.Clone(before.ContainerInfo().Config.Labels), "app:latest", ociImageLabels(tt.imageCommit, ""))
+			after.ContainerInfo().ID = "new"
 
-			got, err := CheckContainer(t.Context(), client, c, gitConfig.Defaults{})
+			for name, value := range tt.labels {
+				after.SetLabel(name, value)
+			}
+
+			got, err := CheckContainer(t.Context(), client, after, gitConfig.Defaults{})
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got.Stale)
 		})
@@ -533,7 +621,10 @@ func TestClient_Accept(t *testing.T) {
 			project := composeContainer("other", "api", "1", commit)
 
 			for _, c := range []*container.Container{accepted, replica, service, project} {
-				client.RejectApply(c, CheckResult{Commit: commit})
+				result, err := CheckContainer(t.Context(), client, c, gitConfig.Defaults{})
+				require.NoError(t, err)
+
+				client.RejectApply(c, result)
 			}
 
 			tt.accept(client, accepted)
@@ -666,7 +757,7 @@ func TestSameRevision(t *testing.T) {
 		{name: "short prefix", observed: "abc123d", remote: "abc123def4567890", wantEqual: true},
 		{name: "full contains short", observed: "abc123def4567890", remote: "abc123d", wantEqual: true},
 		{name: "different", observed: "abc123def456", remote: "fff123def456", wantEqual: false},
-		{name: "too short", observed: "abc", remote: "abcdef0", wantEqual: false},
+		{name: "too short", observed: "abc123", remote: "abc123def456", wantEqual: false},
 		{name: "empty", observed: "", remote: "abc123def456", wantEqual: false},
 		{name: "non hex", observed: "not-a-sha", remote: "not-a-sha", wantEqual: true},
 	}

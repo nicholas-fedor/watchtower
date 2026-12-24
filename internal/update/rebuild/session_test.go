@@ -955,7 +955,11 @@ func TestSession_AcceptReplaced(t *testing.T) {
 				composeLabels.ComposeProjectLabel: "webstack",
 				composeLabels.ComposeServiceLabel: "api",
 			})
-			sess.client.RejectApply(c, git.CheckResult{Commit: commit})
+
+			result, err := git.CheckContainer(t.Context(), sess.client, c, params.Git)
+			require.NoError(t, err)
+
+			sess.client.RejectApply(c, result)
 
 			progress := &state.Progress{}
 			progress.AddScanned(log, c, c.ImageID(), params)
