@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	composeTypes "github.com/compose-spec/compose-go/v2/types"
+	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerClient "github.com/moby/moby/client"
 
 	mockCompose "github.com/nicholas-fedor/watchtower/internal/compose/apply/mocks"
@@ -495,15 +496,16 @@ services:
 // TestClientApplyReportsContainersAfterUp verifies that Apply returns the
 // service containers that run after compose up, whichever way it ended.
 //
-// Compose may have replaced containers before it failed or before a stop ended
-// its wait for their health checks. The listing runs even when the context
-// passed to Apply has ended. A failed listing leaves the containers out and
-// does not change the result of compose up.
+// Compose may have replaced containers before the apply failed or a stop ended
+// it. The listing runs even when the context passed to Apply has ended. A
+// failed listing leaves the containers out and does not change the result.
 func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 	t.Parallel()
 
 	upFailed := errors.New("port is already allocated")
 	listFailed := errors.New("daemon unavailable")
+	finished := dockerContainer.State{Status: dockerContainer.StateExited}
+	failed := dockerContainer.State{Status: dockerContainer.StateExited, ExitCode: 3}
 	running := []Container{{Service: "app", Name: "project-app-1", ID: "new-app", ImageID: "sha256:new"}}
 
 	// liveAndBounded matches a context that has a deadline and has not ended.
@@ -517,15 +519,20 @@ func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 		name    string
 		upErr   error
 		listErr error
+		wantErr error
 		want    []Container
+		// state is the container's state after a successful compose up.
+		state dockerContainer.State
 		// canceled ends the context passed to Apply during compose up.
 		canceled bool
 	}{
-		{name: "compose up fails", upErr: upFailed, want: running},
-		{name: "compose up fails after the context ends", upErr: upFailed, want: running, canceled: true},
+		{name: "compose up fails", upErr: upFailed, wantErr: upFailed, want: running},
+		{name: "compose up fails after the context ends", upErr: upFailed, wantErr: upFailed, want: running, canceled: true},
 		{name: "compose up succeeds after the context ends", want: running, canceled: true},
-		{name: "compose up and the listing fail", upErr: upFailed, listErr: listFailed},
-		{name: "compose up succeeds and the listing fails", listErr: listFailed},
+		{name: "compose up and the listing fail", upErr: upFailed, wantErr: upFailed, listErr: listFailed},
+		{name: "compose up succeeds and the listing fails", state: finished, listErr: listFailed},
+		{name: "one-shot service finishes", state: finished, want: running},
+		{name: "one-shot service fails", state: failed, wantErr: errContainerExited, want: running},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -550,12 +557,23 @@ func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 			service.EXPECT().Images(liveAndBounded, "project", mock.Anything).
 				Return(map[string]api.ImageSummary{"project-app-1": {ID: "sha256:new"}}, nil).Maybe()
 
-			client := &Client{service: service}
+			engine := mockContainer.NewMockAPIClient(t)
+
+			if tt.upErr == nil {
+				// The wait lists the containers on the context passed to
+				// Apply, which has no deadline here.
+				service.EXPECT().Ps(mock.Anything, "project", mock.Anything).
+					Return([]api.ContainerSummary{{Service: "app", ID: "new-app"}}, nil).Once()
+				engine.EXPECT().ContainerInspect(mock.Anything, "new-app", mock.Anything).
+					Return(dockerClient.ContainerInspectResult{Container: dockerContainer.InspectResponse{State: &tt.state}}, nil).Maybe()
+			}
+
+			client := &Client{service: service, engine: engine}
 			containers, err := client.Apply(ctx, Request{
 				Ref:      composeProject.ProjectRef{Dir: dir, Name: "project"},
 				Services: []string{"app"},
 			})
-			require.ErrorIs(t, err, tt.upErr)
+			require.ErrorIs(t, err, tt.wantErr)
 			assert.Equal(t, tt.canceled && tt.upErr != nil, errors.Is(err, context.Canceled))
 			assert.Equal(t, tt.want, containers)
 		})
@@ -666,7 +684,7 @@ func TestClientApplyStampsComposeIdentity(t *testing.T) {
 				"api": {"com.centurylinklabs.watchtower.git-last-commit": "abc"},
 			},
 		})
-		assert.True(t, upOptions.Start.Wait)
+		assert.False(t, upOptions.Start.Wait, "Compose's wait fails for a finished one-shot service")
 		assert.Nil(t, upOptions.Start.Attach)
 		assert.Equal(t, api.RecreateForce, upOptions.Create.Recreate)
 		assertComposeIdentity(t, upProject, dir)
@@ -769,7 +787,8 @@ func TestStampComposeIdentity(t *testing.T) {
 // what compose up received.
 //
 // Compose ps reports one container for the first requested service, with a name
-// and ID derived from its project and service. Compose images reports none.
+// and ID derived from its project and service. The container is running, and
+// compose images reports none.
 //
 // Parameters:
 //   - t: Test that owns the mock and receives the failures.
@@ -802,11 +821,15 @@ func applyUp(t *testing.T, req Request) (*composeTypes.Project, api.UpOptions, [
 			Service: serviceName,
 			Name:    req.Ref.Name + "-" + serviceName + "-1",
 			ID:      serviceName + "-id",
-		}}, nil).Once()
+		}}, nil).Twice()
 	service.EXPECT().Images(mock.Anything, req.Ref.Name, mock.Anything).
 		Return(map[string]api.ImageSummary{}, nil).Once()
 
-	client := &Client{service: service}
+	engine := mockContainer.NewMockAPIClient(t)
+	engine.EXPECT().ContainerInspect(mock.Anything, serviceName+"-id", mock.Anything).
+		Return(inspectedRunning(), nil).Once()
+
+	client := &Client{service: service, engine: engine}
 	containers, err := client.Apply(t.Context(), req)
 	require.NoError(t, err)
 	require.NotNil(t, upProject)

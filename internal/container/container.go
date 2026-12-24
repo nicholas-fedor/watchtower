@@ -874,3 +874,38 @@ func StoppedStates() []dockerContainer.ContainerState {
 func IsRemovalState(state dockerContainer.ContainerState) bool {
 	return state == dockerContainer.StateRemoving || state == dockerContainer.StateDead
 }
+
+// HealthStatus returns a container's health status, with the same meaning on
+// Docker and Podman.
+//
+// Parameters:
+//   - info: The container's inspect data.
+//
+// Returns:
+//   - dockerContainer.HealthStatus: The reported status. It is NoHealthcheck
+//     for a container without an active health check and Starting while the
+//     check has no result yet.
+func HealthStatus(info *dockerContainer.InspectResponse) dockerContainer.HealthStatus {
+	if info.State == nil || info.State.Health == nil {
+		return dockerContainer.NoHealthcheck
+	}
+
+	var test []string
+	if info.Config != nil && info.Config.Healthcheck != nil {
+		test = info.Config.Healthcheck.Test
+	}
+
+	// Podman reports an empty status for a check that is turned off and for one
+	// that has not run yet. Podman 4 also reports it for a container without a
+	// health check. The configured test tells these cases apart.
+	switch {
+	case slices.Equal(test, []string{"NONE"}):
+		return dockerContainer.NoHealthcheck
+	case info.State.Health.Status != "":
+		return info.State.Health.Status
+	case len(test) == 0:
+		return dockerContainer.NoHealthcheck
+	default:
+		return dockerContainer.Starting
+	}
+}

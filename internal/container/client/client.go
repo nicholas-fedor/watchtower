@@ -1641,55 +1641,29 @@ func (c *Client) WaitForContainerHealthy(
 				return fmt.Errorf("failed to inspect container %s: %w", containerID, err)
 			}
 
-			// Check if health check is configured
-			if inspect.Container.State == nil || inspect.Container.State.Health == nil {
-				clog.Debug().Msg("No health check configured for container, proceeding")
-
-				return nil
-			}
-
-			// Podman reports a health object for a disabled health check, and
-			// its status stays empty because the check never runs. Docker
-			// reports no health object for one.
-			if healthCheckDisabled(inspect.Container.Config) {
-				clog.Debug().Msg("Health check disabled for container, proceeding")
-
-				return nil
-			}
-
-			status := inspect.Container.State.Health.Status
+			status := container.HealthStatus(&inspect.Container)
 			clog.Debug().
 				Str("health_status", string(status)).
 				Msg("Checked container health status")
 
-			if status == "healthy" {
+			switch status {
+			case dockerContainer.NoHealthcheck:
+				clog.Debug().Msg("Container has no active health check, proceeding")
+
+				return nil
+			case dockerContainer.Healthy:
 				clog.Debug().Msg("Container is now healthy")
 
 				return nil
-			}
-
-			if status == "unhealthy" {
+			case dockerContainer.Unhealthy:
 				clog.Warn().Msg("Container health check failed")
 
 				return fmt.Errorf("%w: %s", errHealthCheckFailed, containerID)
+			case dockerContainer.Starting:
+				// Continue polling
 			}
-
-			// Continue polling for "starting" or other statuses
 		}
 	}
-}
-
-// healthCheckDisabled reports whether a container's health check is turned off,
-// which Docker and Podman record as a test of only "NONE".
-//
-// Parameters:
-//   - config: Container configuration from an inspect.
-//
-// Returns:
-//   - bool: True when the health check test is ["NONE"].
-func healthCheckDisabled(config *dockerContainer.Config) bool {
-	return config != nil && config.Healthcheck != nil &&
-		len(config.Healthcheck.Test) == 1 && config.Healthcheck.Test[0] == "NONE"
 }
 
 // logger returns the client's process logger, or a discarded nop if unset.

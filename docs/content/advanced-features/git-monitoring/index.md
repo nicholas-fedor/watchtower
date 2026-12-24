@@ -732,6 +732,12 @@ Watchtower does not register or compare them, so a scheduled job keeps the defin
 An apply also works when the engine's jobs extension is off.
 To register a changed job, follow Compose's steps for [changing a registered job](https://docs.docker.com/compose/how-tos/jobs/#change-a-registered-job).
 
+The apply succeeds once the applied services and the services they depend on are running.
+A service with a health check also has to be healthy.
+A one-shot service, such as a database migration, counts as successful when it exits with code 0.
+Any other exit code or a failed health check fails the apply (see [Failed Builds](#failed-builds)).
+Watchtower doesn't wait for a running service to finish unless an applied service depends on it with the [`service_completed_successfully`](https://docs.docker.com/reference/compose-file/services/#depends_on) condition.
+
 Fetch uses the same [Git Auth Token](../../configuration/git-monitoring/#git-auth-token), [Git Password](../../configuration/git-monitoring/#git-password), [Git SSH Key Path](../../configuration/git-monitoring/#git-ssh-key-path), [Git CA Bundle](../../configuration/git-monitoring/#git-ca-bundle), and [Git Insecure Skip TLS](../../configuration/git-monitoring/#git-insecure-skip-tls) configuration options as monitoring.
 If fetch fails but the monitored commit is already in the local object store, checkout continues.
 

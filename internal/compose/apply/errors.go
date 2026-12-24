@@ -12,4 +12,8 @@ var (
 	errEmptyProjectName = errors.New("compose project name is empty")
 	// errExportEnvFailed indicates a Docker environment variable could not be set or unset.
 	errExportEnvFailed = errors.New("failed to update environment variable")
+	// errContainerExited indicates a started container exited with a code other than 0.
+	errContainerExited = errors.New("container exited with an error")
+	// errContainerUnhealthy indicates the health check of a started container failed.
+	errContainerUnhealthy = errors.New("container is unhealthy")
 )
