@@ -63,10 +63,11 @@ type CheckResult struct {
 	// empty when there was none. It can come from the remote's tags.
 	lastTag string
 	// repo is the checked repository without its credentials.
-	repo  string
-	Stale bool
-	// rejected is true for a container that a failed Compose apply created.
-	rejected bool
+	repo string
+	// failedCommits are the commits that failed to apply before the check. The
+	// list is empty unless a failed Compose apply created the container.
+	failedCommits []string
+	Stale         bool
 }
 
 // Client inspects remotes and clones repositories for Git-sourced updates.
@@ -286,7 +287,9 @@ func CheckContainer(
 
 	repo := redact.GitURL(assoc.Repo)
 
-	lastCommit, lastTag, rejected := client.baseline(c, repo)
+	lastCommit, lastTag, failedCommits := client.baseline(c, repo)
+	rejected := len(failedCommits) > 0
+
 	if lastCommit == "" && lastTag == "" {
 		lastCommit, lastTag = client.recall(assoc.Repo, assoc.Ref, assoc.Policy)
 	}
@@ -307,7 +310,7 @@ func CheckContainer(
 	result.lastCommit = lastCommit
 	result.lastTag = cmpOr(result.lastTag, lastTag)
 	result.repo = repo
-	result.rejected = rejected
+	result.failedCommits = failedCommits
 
 	// The container comes from a failed apply, so it has to be replaced even
 	// when the remote is back at the revision from before that apply.
@@ -371,13 +374,9 @@ func (c *Client) RejectApply(target *container.Container, result CheckResult) {
 		previousCommit: result.lastCommit,
 		previousTag:    result.lastTag,
 		repo:           result.repo,
-		commits:        nil,
-	}
-
-	// The container keeps its old label when an apply fails before recreating
-	// it. The earlier commits remain in the record for that case.
-	if result.rejected {
-		rejected.commits = c.rejected[key].commits
+		// The container keeps its old label when an apply fails before
+		// recreating it. The earlier commits remain in the record for that case.
+		commits: slices.Clone(result.failedCommits),
 	}
 
 	if !rejected.contains(result.Commit) {
@@ -767,15 +766,16 @@ func apiAttemptContext(ctx context.Context) (context.Context, context.CancelFunc
 // Returns:
 //   - commit: The commit, or empty when it is unknown.
 //   - tag: The tag, or empty when there is none.
-//   - rejected: True when a failed Compose apply created the container.
+//   - failedCommits: The commits that failed to apply, or nil when no failed
+//     Compose apply created the container.
 //
 //nolint:nonamedreturns // Same-type returns need names.
-func (c *Client) baseline(target *container.Container, repo string) (commit, tag string, rejected bool) {
+func (c *Client) baseline(target *container.Container, repo string) (commit, tag string, failedCommits []string) {
 	commit, tag = provenance.Baseline(target)
 
 	key, ok := composeContainerKeyOf(target)
 	if c == nil || !ok {
-		return commit, tag, false
+		return commit, tag, nil
 	}
 
 	c.mu.Lock()
@@ -788,14 +788,16 @@ func (c *Client) baseline(target *container.Container, repo string) (commit, tag
 	// or watches a fork. The ref and the policy aren't compared, because the failed
 	// commit's Compose file can change both.
 	stamp, _ := provenance.LastStamp(target)
-	rejected = failed.repo == repo && failed.contains(stamp)
-	leftInPlace := commit == "" && tag == "" && failed.containerID == target.ID()
-
-	if rejected || leftInPlace {
-		return failed.previousCommit, failed.previousTag, rejected
+	if failed.repo == repo && failed.contains(stamp) {
+		return failed.previousCommit, failed.previousTag, failed.commits
 	}
 
-	return commit, tag, false
+	// The failed apply left this container in place.
+	if commit == "" && tag == "" && failed.containerID == target.ID() {
+		return failed.previousCommit, failed.previousTag, nil
+	}
+
+	return commit, tag, nil
 }
 
 // recall returns a remote tip observed earlier in this process.

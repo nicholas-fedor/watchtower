@@ -645,6 +645,48 @@ func TestClient_Accept(t *testing.T) {
 	}
 }
 
+// TestClient_RejectApply_OmittedReplica checks a replica that Compose leaves out
+// of an apply that recreates another container of its service. The replica stays
+// at a commit that failed earlier. It is still stale when the branch goes back
+// to that commit.
+func TestClient_RejectApply_OmittedReplica(t *testing.T) {
+	t.Parallel()
+
+	const (
+		accepted = "aaa1111111"
+		failed   = "bbb2222222"
+		newer    = "ccc3333333"
+	)
+
+	lister := &mutableLister{refs: nil}
+	client := testClient(t, nil)
+	client.lister = lister
+
+	// check returns the check result of the replica while the branch is at the
+	// remote commit.
+	check := func(replica *container.Container, remote string) CheckResult {
+		lister.refs = []RemoteRef{{Name: "refs/heads/main", Hash: remote}}
+
+		result, err := CheckContainer(t.Context(), client, replica, gitConfig.Defaults{})
+		require.NoError(t, err)
+
+		return result
+	}
+
+	before := composeContainer("web", "api", "2", accepted)
+	client.RejectApply(before, check(before, failed))
+
+	omitted := composeContainer("web", "api", "2", failed)
+	result := check(omitted, newer)
+
+	client.AcceptApply(composeContainer("web", "api", "1", failed))
+	client.RejectApply(omitted, result)
+
+	got := check(omitted, failed)
+	assert.True(t, got.Stale)
+	assert.Equal(t, accepted, got.lastCommit)
+}
+
 // TestClient_RejectApply_Ignored checks calls that don't record a failed apply.
 // A container without a Compose project or service can't be matched after a
 // recreation.
