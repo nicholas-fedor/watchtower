@@ -285,8 +285,8 @@ github.com/go-viper/mapstructure/v2 v2.6.0 h1:UMNJPL8AWYJALWOsrdHf90VZIHi0WB1ICF
 github.com/go-viper/mapstructure/v2 v2.6.0/go.mod h1:oJDH3BJKyqBA2TXFhDsKDGDTlndYOZ6rGS0BRZIxGhM=
 github.com/godbus/dbus/v5 v5.1.0 h1:4KLkAxT3aOY8Li4FRJe/KvhoNFFxo0m6fNuFUO8QJUk=
 github.com/godbus/dbus/v5 v5.1.0/go.mod h1:xhWf0FNVPg57R7Z0UbKHbJfkEywrmjJnf7w5xrFpKfA=
-github.com/gofiber/contrib/v3/swaggo v1.0.21 h1:bTbGxAvOhsPs1wGKkuF0XjbqWNIW0Ux8FqWCMtZHD7Y=
-github.com/gofiber/contrib/v3/swaggo v1.0.21/go.mod h1:RU+aHvoznWJ0cy/gAhgt28whxeTo+867MPWC25BtD4c=
+github.com/gofiber/contrib/v3/swaggo v1.0.22 h1:u4vpVzWyiDaAf79bWA/lM7y4HDoF2gbTpQOSW4Ymxb4=
+github.com/gofiber/contrib/v3/swaggo v1.0.22/go.mod h1:WIBZ22CfK9IldkEr5FQjntoyKqaukTVbT67iIirEfAk=
 github.com/gofiber/contrib/v3/zerolog v1.1.16 h1:gwlK8Gp5zbnPaXAfqvjOsiY6F/n7mdUiEP5xuIWZzhs=
 github.com/gofiber/contrib/v3/zerolog v1.1.16/go.mod h1:KuFeR4wssApU5K3wifc72C7wbVAr9faQNvmaksw6TKc=
 github.com/gofiber/fiber/v3 v3.8.0 h1:yzYnmhu7/aOzVTjFuVwd5F7zx8Wgbp5oI7iPEIRMq+M=
