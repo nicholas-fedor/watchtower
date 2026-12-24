@@ -32,7 +32,8 @@ type Client struct {
 	service api.Compose
 	// engine is the Docker API client the Compose service uses.
 	//
-	// It inspects the images a build-only apply tags.
+	// It inspects the images a build-only apply tags and the containers compose
+	// up starts.
 	engine dockerClient.APIClient
 	// docker holds the settings the Compose service connects with.
 	docker dockerConfig.Docker
@@ -121,10 +122,10 @@ func ExportConnection(settings dockerConfig.Docker) error {
 // Returns:
 //   - []Container: Service instances after apply. After a failed compose up,
 //     the instances compose ps still reports. Nil when the listing fails.
-//   - error: Non-nil when load, compose up, or a build-only apply fails. It
-//     wraps ctx's error when ctx had ended by then. It can be nil when a
-//     cancellation of ctx ends the wait for healthy containers, since Compose
-//     has started them all by then.
+//   - error: Non-nil when load, compose up, or a build-only apply fails, or
+//     when a started container fails or is missing. It wraps ctx's error when
+//     ctx had ended by then. A cancellation that ends the wait for ready
+//     containers is not an error.
 func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 	if req.Ref.Dir == "" {
 		return nil, composeProject.ErrEmptyProjectDir
@@ -186,17 +187,20 @@ func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 			RecreateDependencies: api.RecreateNever,
 			Inherit:              true,
 		},
-		Start: api.StartOptions{
-			Wait: true,
-		},
 	})
 	if err != nil {
 		err = fmt.Errorf("compose up: %w", withContextError(ctx, err))
+	} else {
+		err = awaitReady(ctx, svc, engine, project)
+		// Compose has started every container by now, so a stop during the wait
+		// does not make the apply a failure.
+		if errors.Is(err, context.Canceled) {
+			err = nil
+		}
 	}
 
-	// Compose can replace containers before it fails, or before a stop ends its
-	// wait for healthy containers without an error. The listing runs on a
-	// context of its own because ctx may have ended.
+	// Compose can replace containers before the apply fails or a stop ends it.
+	// The listing runs on a context of its own because ctx may have ended.
 	listCtx, cancelList := context.WithTimeout(context.WithoutCancel(ctx), upListTimeout)
 	defer cancelList()
 

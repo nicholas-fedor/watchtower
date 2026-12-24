@@ -2078,6 +2078,42 @@ func TestIsRemovalState(t *testing.T) {
 	}
 }
 
+// TestHealthStatus verifies that a health check that is turned off counts as
+// none and that one without a result yet counts as starting.
+func TestHealthStatus(t *testing.T) {
+	t.Parallel()
+
+	reported := func(status dockerContainer.HealthStatus) *dockerContainer.State {
+		return &dockerContainer.State{Health: &dockerContainer.Health{Status: status}}
+	}
+	withTest := func(test ...string) *dockerContainer.Config {
+		return &dockerContainer.Config{Healthcheck: &dockerContainer.HealthConfig{Test: test}}
+	}
+
+	for _, tt := range []struct {
+		name   string
+		state  *dockerContainer.State
+		config *dockerContainer.Config
+		want   dockerContainer.HealthStatus
+	}{
+		{name: "no state", want: dockerContainer.NoHealthcheck},
+		{name: "no health check", state: &dockerContainer.State{}, want: dockerContainer.NoHealthcheck},
+		{name: "turned off on Docker", state: &dockerContainer.State{}, config: withTest("NONE"), want: dockerContainer.NoHealthcheck},
+		{name: "turned off on Podman", state: reported(""), config: withTest("NONE"), want: dockerContainer.NoHealthcheck},
+		{name: "no health check on Podman 4", state: reported(""), config: &dockerContainer.Config{}, want: dockerContainer.NoHealthcheck},
+		{name: "no result yet", state: reported(""), config: withTest("CMD", "/healthcheck"), want: dockerContainer.Starting},
+		{name: "starting", state: reported(dockerContainer.Starting), config: withTest("CMD", "/healthcheck"), want: dockerContainer.Starting},
+		{name: "healthy", state: reported(dockerContainer.Healthy), config: withTest("CMD", "/healthcheck"), want: dockerContainer.Healthy},
+		{name: "unhealthy without a config", state: reported(dockerContainer.Unhealthy), want: dockerContainer.Unhealthy},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, HealthStatus(&dockerContainer.InspectResponse{State: tt.state, Config: tt.config}))
+		})
+	}
+}
+
 // TestContainer_IsBeingRemoved verifies that IsBeingRemoved holds for a
 // container the daemon is removing or failed to remove, and not in any other
 // state or without state data.
