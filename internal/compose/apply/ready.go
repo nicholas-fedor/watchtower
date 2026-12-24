@@ -33,8 +33,8 @@ const readyPollInterval = 500 * time.Millisecond
 //   - project: Project that compose up started, with its dependencies.
 //
 // Returns:
-//   - error: Non-nil when a container fails, when the containers cannot be
-//     read, or when ctx ends first.
+//   - error: Non-nil when a container fails or is missing, when Docker cannot
+//     list or inspect the containers, or when ctx ends first.
 func awaitReady(
 	ctx context.Context,
 	svc api.Compose,
@@ -47,12 +47,22 @@ func awaitReady(
 	}
 
 	containerIDs := make([]string, 0, len(summaries))
+	listed := make(map[string]struct{}, len(project.Services))
 
 	for _, summary := range summaries {
 		// Compose up does not start the containers of docker compose run, so
 		// one that failed says nothing about the apply.
 		if summary.Labels[api.OneoffLabel] != "True" {
 			containerIDs = append(containerIDs, summary.ID)
+			listed[summary.Service] = struct{}{}
+		}
+	}
+
+	for _, name := range project.ServiceNames() {
+		// A provider service and one with a scale of 0 run without a container.
+		service := project.Services[name]
+		if _, ok := listed[name]; !ok && service.Provider == nil && service.GetScale() > 0 {
+			return fmt.Errorf("%w: %s", errContainerMissing, name)
 		}
 	}
 
@@ -98,8 +108,8 @@ func awaitReady(
 //
 // Returns:
 //   - bool: True when the container is ready, false when it may still become ready.
-//   - error: Non-nil when the container exited with another code, is
-//     unhealthy, or cannot be inspected.
+//   - error: Non-nil when the container exited with another code or is
+//     unhealthy, or when Docker cannot inspect it.
 func containerReady(ctx context.Context, engine dockerClient.APIClient, containerID string) (bool, error) {
 	// One inspect returns the state, exit code, and health of the same moment.
 	// Compose ps combines two requests, between which the container can exit.
@@ -121,7 +131,8 @@ func containerReady(ctx context.Context, engine dockerClient.APIClient, containe
 	}
 
 	// Docker reports a container with a health check as unhealthy between its
-	// restarts, so one that keeps crashing fails here while it is not running.
+	// restarts, so one that keeps crashing fails here. The wait goes on for one
+	// without a health check, which may crash until its database answers.
 	switch container.HealthStatus(&inspected.Container) {
 	case dockerContainer.NoHealthcheck, dockerContainer.Healthy:
 		return state.Status == dockerContainer.StateRunning, nil

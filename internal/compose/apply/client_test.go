@@ -786,13 +786,12 @@ func TestStampComposeIdentity(t *testing.T) {
 // applyUp runs Client.Apply for req against a mocked compose up and returns
 // what compose up received.
 //
-// Compose ps reports one container for the first requested service, with a name
-// and ID derived from its project and service. The container is running, and
-// compose images reports none.
+// Compose ps reports one running container for each service it lists, with a
+// name and ID derived from the project and service. Compose images reports none.
 //
 // Parameters:
 //   - t: Test that owns the mock and receives the failures.
-//   - req: Apply request. Its first service is the one compose ps reports.
+//   - req: Apply request.
 //
 // Returns:
 //   - *composeTypes.Project: Project passed to compose up.
@@ -806,8 +805,6 @@ func applyUp(t *testing.T, req Request) (*composeTypes.Project, api.UpOptions, [
 		upOptions api.UpOptions
 	)
 
-	serviceName := req.Services[0]
-
 	service := mockCompose.NewMockCompose(t)
 	service.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).
 		RunAndReturn(func(_ context.Context, project *composeTypes.Project, options api.UpOptions) error {
@@ -817,17 +814,24 @@ func applyUp(t *testing.T, req Request) (*composeTypes.Project, api.UpOptions, [
 			return nil
 		}).Once()
 	service.EXPECT().Ps(mock.Anything, req.Ref.Name, mock.Anything).
-		Return([]api.ContainerSummary{{
-			Service: serviceName,
-			Name:    req.Ref.Name + "-" + serviceName + "-1",
-			ID:      serviceName + "-id",
-		}}, nil).Twice()
+		RunAndReturn(func(_ context.Context, projectName string, options api.PsOptions) ([]api.ContainerSummary, error) {
+			summaries := make([]api.ContainerSummary, 0, len(options.Services))
+			for _, name := range options.Services {
+				summaries = append(summaries, api.ContainerSummary{
+					Service: name,
+					Name:    projectName + "-" + name + "-1",
+					ID:      name + "-id",
+				})
+			}
+
+			return summaries, nil
+		}).Twice()
 	service.EXPECT().Images(mock.Anything, req.Ref.Name, mock.Anything).
 		Return(map[string]api.ImageSummary{}, nil).Once()
 
 	engine := mockContainer.NewMockAPIClient(t)
-	engine.EXPECT().ContainerInspect(mock.Anything, serviceName+"-id", mock.Anything).
-		Return(inspectedRunning(), nil).Once()
+	engine.EXPECT().ContainerInspect(mock.Anything, mock.Anything, mock.Anything).
+		Return(inspectedRunning(), nil)
 
 	client := &Client{service: service, engine: engine}
 	containers, err := client.Apply(t.Context(), req)

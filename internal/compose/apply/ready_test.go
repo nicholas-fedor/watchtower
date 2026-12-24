@@ -185,10 +185,10 @@ func TestAwaitReady(t *testing.T) {
 	}
 }
 
-// TestAwaitReadyChecksEveryInstance verifies that the wait covers every
-// instance of every service in the project but skips a container that docker
-// compose run created.
-func TestAwaitReadyChecksEveryInstance(t *testing.T) {
+// TestAwaitReadyChecksReplicasAndDependencies verifies that the wait inspects
+// both replicas of a service and the container of its dependency. It skips a
+// container that docker compose run created.
+func TestAwaitReadyChecksReplicasAndDependencies(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
@@ -216,6 +216,48 @@ func TestAwaitReadyChecksEveryInstance(t *testing.T) {
 
 		require.NoError(t, awaitReady(t.Context(), service, engine, project))
 	})
+}
+
+// TestAwaitReadyRequiresContainers verifies that the wait fails for a service
+// without a container, unless Compose creates none for it.
+func TestAwaitReadyRequiresContainers(t *testing.T) {
+	t.Parallel()
+
+	oneOff := []api.ContainerSummary{{Service: "db", ID: "db-run", Labels: map[string]string{api.OneoffLabel: "True"}}}
+
+	for _, tt := range []struct {
+		name      string
+		service   composeTypes.ServiceConfig
+		summaries []api.ContainerSummary
+		wantErr   string
+	}{
+		{name: "no container", wantErr: "service has no container: db"},
+		{name: "container of docker compose run", summaries: oneOff, wantErr: "service has no container: db"},
+		{name: "scale of 0", service: composeTypes.ServiceConfig{Scale: new(0)}},
+		{name: "provider", service: composeTypes.ServiceConfig{Provider: &composeTypes.ServiceProviderConfig{Type: "model"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				service := mockCompose.NewMockCompose(t)
+				service.EXPECT().Ps(mock.Anything, "project", mock.Anything).Return(tt.summaries, nil).Once()
+
+				err := awaitReady(t.Context(), service, mockContainer.NewMockAPIClient(t), &composeTypes.Project{
+					Name:     "project",
+					Services: composeTypes.Services{"db": tt.service},
+				})
+				if tt.wantErr == "" {
+					require.NoError(t, err)
+
+					return
+				}
+
+				require.ErrorIs(t, err, errContainerMissing)
+				require.EqualError(t, err, tt.wantErr)
+			})
+		})
+	}
 }
 
 // TestAwaitReadyReportsReadFailures verifies that the wait fails when Docker
@@ -258,7 +300,7 @@ func TestAwaitReadyReportsReadFailures(t *testing.T) {
 // health check.
 //
 // Returns:
-//   - dockerClient.ContainerInspectResult: Inspect result with only the state set.
+//   - dockerClient.ContainerInspectResult: Inspect result with the state set.
 func inspectedRunning() dockerClient.ContainerInspectResult {
 	return dockerClient.ContainerInspectResult{Container: dockerContainer.InspectResponse{
 		State: &dockerContainer.State{Status: dockerContainer.StateRunning},

@@ -123,9 +123,9 @@ func ExportConnection(settings dockerConfig.Docker) error {
 //   - []Container: Service instances after apply. After a failed compose up,
 //     the instances compose ps still reports. Nil when the listing fails.
 //   - error: Non-nil when load, compose up, or a build-only apply fails, or
-//     when a started container fails. It wraps ctx's error when ctx had ended
-//     by then. A cancellation that ends the wait for ready containers is not
-//     an error.
+//     when a started container fails or is missing. It wraps ctx's error when
+//     ctx had ended by then. A cancellation that ends the wait for ready
+//     containers is not an error.
 func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 	if req.Ref.Dir == "" {
 		return nil, composeProject.ErrEmptyProjectDir

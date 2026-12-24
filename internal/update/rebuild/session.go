@@ -35,8 +35,8 @@ type Applier interface {
 	//     failed compose up, the instances compose ps still reports. Nil when
 	//     the listing fails.
 	//   - error: Non-nil when load, compose up, or a build-only apply fails, or
-	//     when a started container fails. A cancellation that ends the wait for
-	//     ready containers is not an error.
+	//     when a started container fails or is missing. A cancellation that
+	//     ends the wait for ready containers is not an error.
 	Apply(ctx context.Context, req composeApply.Request) ([]composeApply.Container, error)
 }
 
