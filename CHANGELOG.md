@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Apply the new image's stop signal on update by @nicholas-fedor in [#4497](https://github.com/nicholas-fedor/watchtower/pull/4497)
 - Recover from an interrupted ephemeral self-update by @nicholas-fedor in [#4493](https://github.com/nicholas-fedor/watchtower/pull/4493)
 
+### Documentation
+
+- Remove repeated and unnecessary text by @nicholas-fedor in [#4533](https://github.com/nicholas-fedor/watchtower/pull/4533)
+
 ### Chores
 
 - Update module github.com/go-openapi/errors to v0.23.0 by @renovate[bot] in [#4531](https://github.com/nicholas-fedor/watchtower/pull/4531)
