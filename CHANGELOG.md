@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/cenkalti/backoff/v7 to v7.1.3 by @renovate[bot] in [#4536](https://github.com/nicholas-fedor/watchtower/pull/4536)
 - Update module github.com/go-openapi/errors to v0.23.0 by @renovate[bot] in [#4531](https://github.com/nicholas-fedor/watchtower/pull/4531)
 - Update module github.com/gofiber/contrib/v3/zerolog to v1.1.17 by @renovate[bot] in [#4520](https://github.com/nicholas-fedor/watchtower/pull/4520)
 - Update module github.com/gofiber/contrib/v3/swaggo to v1.0.22 by @renovate[bot] in [#4519](https://github.com/nicholas-fedor/watchtower/pull/4519)
