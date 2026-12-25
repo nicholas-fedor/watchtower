@@ -575,6 +575,43 @@ func TestStopContainersInReversedOrder_networkGroupStopFails(t *testing.T) {
 	assert.ErrorContains(t, failed[gateway.ID()], "vpn")
 }
 
+// TestStopContainersInReversedOrder_networkGroupHookFails verifies the errors
+// after the pre-update hook of vpn fails, which also keeps gateway in place
+// because vpn joins its network. The error of vpn has the hook's output. The
+// error of gateway names vpn and the exit code but not the output. The strict
+// mock fails on any stop.
+func TestStopContainersInReversedOrder_networkGroupHookFails(t *testing.T) {
+	t.Parallel()
+
+	running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
+	gateway := modelfixture.Container(containerfixture.WithName("/gateway"), containerfixture.WithID("gateway-id"), running)
+	gateway.SetStale(true)
+
+	vpn := modelfixture.Container(
+		containerfixture.WithName("/vpn"),
+		containerfixture.WithID("vpn-id"),
+		containerfixture.WithNetworkMode("container:gateway"),
+		containerfixture.WithLabels(map[string]string{labels.LifecyclePreUpdate: "/backup.sh"}),
+		running,
+	)
+	vpn.SetStale(true)
+
+	hookErr := &container.CommandError{Output: "token=s3cret", ExitCode: 1}
+
+	client := mockRestart.NewMockClient(t)
+	client.EXPECT().ExecuteCommand(mock.Anything, vpn, "/backup.sh", mock.Anything, mock.Anything).Return(true, hookErr).Once()
+	client.EXPECT().StartContainerByID(mock.Anything, vpn.ID()).Return(nil).Once()
+
+	failed, stepped := stopContainersInReversedOrder(newTestLogger(t), t.Context(),
+		[]*container.Container{gateway, vpn}, nil, client, updateParams.Params{LifecycleHooks: true})
+
+	assert.Empty(t, stepped)
+	require.EqualError(t, failed[vpn.ID()],
+		"pre-update command failed: command execution failed with exit code 1: token=s3cret")
+	require.EqualError(t, failed[gateway.ID()],
+		"could not stop a container that needs it: vpn: pre-update command failed: command execution failed with exit code 1")
+}
+
 // TestStopContainersInReversedOrder_networkGroupPausedContainer verifies how
 // Watchtower handles a paused container that joins the network namespace of
 // `vpn` and fails to stop, which keeps `vpn` in place and drops its

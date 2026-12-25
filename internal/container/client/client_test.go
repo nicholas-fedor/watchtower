@@ -1069,9 +1069,10 @@ func TestClient(t *testing.T) {
 				t.Parallel()
 
 				_, err := run(t, execCase{containerID: "ex-cont-id", execID: "failure-exec-id", cmd: "failure-cmd", exitCode: 1})
-				require.ErrorIs(t, err, errCommandFailed)
-				require.NotErrorIs(t, err, errInspectExecFailed)
-				assert.True(t, strings.HasPrefix(err.Error(), "command execution failed with exit code 1"), err.Error())
+
+				var commandErr *container.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				assert.Equal(t, 1, commandErr.ExitCode)
 			})
 		})
 

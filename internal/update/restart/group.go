@@ -538,8 +538,9 @@ func heldBy(
 	stepped map[container.ContainerID]*containerReplacement,
 ) {
 	// The member's error is kept as text, so a skip of the member cannot
-	// make the container's failure read as a skip.
-	failed[group[0].ID()] = fmt.Errorf("%w: %s: %s", errRebindNotStopped, member.Name(), err.Error())
+	// make the container's failure read as a skip. Hook output can't be removed
+	// from text later, so it is left out here and stays in the member's own error.
+	failed[group[0].ID()] = fmt.Errorf("%w: %s: %s", errRebindNotStopped, member.Name(), container.MessageWithoutOutput(err))
 
 	if member.IsRebinding() {
 		failed[member.ID()] = skipped(fmt.Errorf("%w: %w", errGroupKept, err))

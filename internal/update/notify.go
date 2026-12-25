@@ -920,6 +920,10 @@ func newScanMetric(report *state.Report) *metrics.Metric {
 	metric.Containers = make([]metrics.ContainerOutcome, 0, len(changed))
 
 	for _, status := range changed {
+		// The HTTP API returns the error to its clients, so it leaves out the
+		// output of a failed lifecycle hook, which can contain secrets.
+		reason := state.ErrorWithoutOutput(status)
+
 		// The history keeps this text for up to 500 scans, while errors and
 		// image annotations can have any length. Each is shortened and then
 		// copied, since a short part of a long original keeps all of it in
@@ -930,7 +934,7 @@ func newScanMetric(report *state.Report) *metrics.Metric {
 			ImageID:             string(status.CurrentImageID()),
 			LatestImageID:       string(status.LatestImageID()),
 			State:               status.State(),
-			Error:               strings.Clone(logging.BoundedLine(status.Error())),
+			Error:               strings.Clone(logging.BoundedLine(reason)),
 			CurrentImageVersion: strings.Clone(logging.BoundedLine(status.CurrentImageVersion())),
 			LatestImageVersion:  strings.Clone(logging.BoundedLine(status.LatestImageVersion())),
 		})
