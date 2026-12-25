@@ -449,7 +449,7 @@ The report has one list for each container status, and each list is present even
 | List        | Containers                                                              |
 |:------------|:------------------------------------------------------------------------|
 | `scanned`   | Every container that was not skipped                                    |
-| `updated`   | Recreated on a newer image                                              |
+| `updated`   | Brought to a newer image or Git commit                                  |
 | `restarted` | Restarted because a container they depend on was updated                |
 | `failed`    | Their update failed                                                     |
 | `skipped`   | Skipped, with the reason in `error`                                     |
