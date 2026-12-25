@@ -1,15 +1,13 @@
 # Copy Files
-## Overview
+A container that Watchtower recreates keeps its bind mounts and named volumes but loses the files in its writable layer. The `com.centurylinklabs.watchtower.copy-file` label names files that Watchtower copies to the replacement container.
 
-When Watchtower recreates a container, it rebuilds that container from Docker API data. Bind mounts and volumes therefore carry over automatically.
-Files that live only in the container's writable layer do not carry over.
+You need the label for [Docker Compose configs](https://docs.docker.com/reference/compose-file/configs/) that use `content:` or `environment:`, since Compose writes them into the container after creating it. This applies even when the config's target is inside a volume. A config that uses `file:` is a bind mount and carries over without the label.
 
-[Docker Compose configs](https://docs.docker.com/reference/compose-file/configs/) that use `content:` or `environment:` are written into that writable layer after the container is created, and the Engine does not record those paths on inspect.
-Watchtower therefore cannot discover them on its own.
+Watchtower reads the files before it stops the container, so the copies can miss what the container writes during its shutdown. Keep such data in a named volume or a bind mount, and don't label it.
 
-The [`com.centurylinklabs.watchtower.copy-file`](../../getting-started/container-selection/#container-labels) label names the paths explicitly. Every named file is copied onto the replacement container.
+The label has no effect in a [local path context](../git-monitoring/#local-path-context), where Docker Compose recreates the containers and keeps their anonymous volumes.
 
-## Setting the Label
+## Setting the label
 
 The value is a comma-separated list of absolute paths inside the container.
 
@@ -55,137 +53,55 @@ LABEL com.centurylinklabs.watchtower.copy-file="/etc/app/config.yml"
 
 {{< /tabs >}}
 
-### Several Files at Once
+## Path rules
 
-Separate the paths with commas:
+Watchtower copies a file when its path is absolute and contains no `..`. It creates missing parent directories with mode `0755`.
 
-```yaml
-labels:
-    - "com.centurylinklabs.watchtower.copy-file=/etc/app/config.yml,/etc/app/extra.conf"
-```
+### Paths under a mount
 
-## When the Label Is Required
+When the path is inside a writable mount, Watchtower reads the file from the mount and writes it back on every update. This has two consequences:
 
-### Compose Config Sources
+- Watchtower overwrites a change that another process makes to the file during the update.
+- The file stays in the mount when the update fails, where the old container sees it too.
 
-| Compose source | How Compose applies it | Watchtower |
-| --- | --- | --- |
-| [`file:`](https://docs.docker.com/reference/compose-file/configs/#example-1) | Bind-mount of the host file | Preserved automatically. The label is not needed. |
-| [`content:` or `environment:`](https://docs.docker.com/reference/compose-file/configs/) | Copied in after create | Lost on recreate, unless the label names the in-container path. |
+Don't label a file in a mount that another process writes to.
 
-{{< callout type="info" >}}
-**Swarm configs are a separate feature**
-Swarm [Docker configs](https://docs.docker.com/engine/swarm/configs/) are an Engine feature for swarm services. This label covers standalone containers, including Compose on a non-swarm Engine.
+### Skipped files
 
-{{< /callout >}}
+Watchtower logs these paths and continues with the update:
 
-### Targets Inside a Mount Point
+- The path is itself a mount destination, which carries over on its own.
+- The path is under a read-only mount.
+- The file doesn't exist.
+- The container has a read-only root filesystem, even when the path is under a writable volume.
 
-A config whose target sits inside a mount point needs the label as well.
-This includes a path under a volume that the image declares with `VOLUME`.
-Compose writes that file into the mount on every create, and Watchtower now does the same.
+### Failed updates
 
-## Path Rules
+In these cases, Watchtower doesn't update the container and leaves it running:
 
-Every labeled path ends in one of three outcomes: copied, skipped, or the update stops.
+- The path isn't absolute or contains `..`.
+- The path is a directory or a symlink.
+- The file is over 1 MiB.
+- The labeled files that Watchtower has read but not yet written into a replacement add up to more than 16 MiB.
 
-### Copied
+When Docker can't write a file into the replacement container, Watchtower [discards the replacement](../../configuration/update-behavior/#failed-replacements) and keeps or restores the old container. It can't restore a container with the `AutoRemove` option that has already stopped.
 
-| Condition | Result |
-| --- | --- |
-| Absolute path with no `..` | Copied onto the replacement container. |
-| Parent directory missing from the new image | Watchtower creates it with mode `0755` and writes the file into it. |
-| File owner and permissions | The copy keeps the file's numeric UID, GID, and permission bits. See [File Ownership](#file-ownership). |
-| Container with a writable root filesystem | Watchtower copies the file, even when the path sits inside a mount. |
+## Anonymous volumes
 
-### Paths Under a Mount
+Each update gives a container new, empty anonymous volumes. Watchtower writes the labeled files back into them but nothing else from the old volumes. The [`remove-volumes`](../../configuration/update-behavior/#remove-anonymous-volumes) configuration option deletes the old volumes after the update.
 
-When a writable mount sits above the labeled path, Watchtower reads the file out of that mount and writes it back into it on every update, so a change made to the mount after the read is overwritten by the older content.
-Watchtower reads labeled files while the old container is still running and writes them afterwards, so the two moments are never the same instant.
+A container that Watchtower recreates because of another container [keeps its anonymous volumes](../../configuration/update-behavior/#remove-anonymous-volumes), unless it has the Docker `AutoRemove` option. Before an update, move the data that you need from the anonymous volumes of such a container to a named volume.
 
-The write lands in the mount rather than in the container's own filesystem, and removing the container does not undo it.
-If the update fails after Watchtower writes the file, the mount keeps that content. The old container then sees that content too, while it keeps running or after Watchtower restores it. Watchtower can't restore a container that Docker deleted when it stopped.
-Use a [named volume](https://docs.docker.com/engine/storage/volumes/) or a bind mount that you control if another process also writes to the same path, and avoid labeling a file that must never be rewritten.
+## File ownership
 
-### Skipped
-
-A skipped path is logged and does not block the update.
-
-| Condition | Why |
-| --- | --- |
-| The path is itself a mount destination | That mount already provides the file, and it survives recreation. |
-| The path is under a read-only mount | The Engine would refuse the write, and that mount provides the file regardless. |
-| The path does not exist | There is nothing to copy. |
-| The container has a read-only root filesystem | Watchtower extracts at the container root, where the Engine refuses any write. This applies even to a path under a writable volume. |
-
-### Update Stops
-
-Watchtower copies labeled files in two phases and a failure in either one stops that container's update.
-
-**Before the container is stopped.** Watchtower reads every labeled file out of the running container. A failure here leaves the container running and untouched.
-
-| Condition | Why |
-| --- | --- |
-| The path is not absolute or contains `..` | The label value is invalid. |
-| The path is a directory | A directory cannot be copied as a file. |
-| The path is a symlink | Symlinks are rejected rather than followed. |
-| The file is larger than 1 MiB | The file exceeds the per-file cap. |
-| The archive is unsafe | The archive contains traversal entries, extra members, or special file types. |
-
-**When Watchtower creates the replacement.** Watchtower writes the files into the replacement container. It creates the replacement before the old container stops, unless the replacement waits for another container's replacement (see [Replacements](../../configuration/update-behavior/#replacements)). A failure here discards the replacement, and the old container keeps running or starts again, so Watchtower doesn't update it that cycle. A running container with the Docker `AutoRemove` option is the exception when its replacement waits for another container's replacement. Docker deletes it when it stops, before Watchtower writes the files, so Watchtower can't start it again.
-
-| Condition | Why |
-| --- | --- |
-| The copy into the new container fails | The Engine refused the write, or the connection failed. |
-| The daemon remaps user namespaces, the container sets no user, and the file is not owned by root | The Engine cannot map the file's owner into the new container. See [File Ownership](#file-ownership). |
-
-### Size Limits
-
-Each file is capped at **1 MiB**.
-Watchtower holds at most **16 MiB** of copy-file data in memory at once, across every container in a single update.
-
-## Volumes
-
-### Named Volumes
-
-A [named volume](https://docs.docker.com/engine/storage/volumes/) is preserved on recreation, so its contents survive an update on their own.
-
-### Anonymous Volumes
-
-Docker gives each container a fresh anonymous volume for every `VOLUME` an image declares. Watchtower therefore creates a new empty one on each update.
-Only the files named by the copy-file label are written back into it. Everything else under that path is discarded.
-
-A container that Watchtower recreates without an update keeps its anonymous volumes instead, such as a dependent of an updated container (see [Linked Containers](../linked-containers/)).
-One that runs with the Docker `AutoRemove` option does not, since Docker removes those volumes when the container stops.
-
-The [`--remove-volumes`](../../configuration/update-behavior/#remove-anonymous-volumes) flag deletes the previous anonymous volume after an update, which also removes the labeled files it held.
-
-## How It Works
-
-### Archive Endpoints
-
-Watchtower uses two Docker Engine archive endpoints: [`GET /containers/{id}/archive`](https://docs.docker.com/reference/api/engine/latest/#tag/Container/operation/ContainerArchive) and [`PUT /containers/{id}/archive`](https://docs.docker.com/reference/api/engine/latest/#tag/Container/operation/PutContainerArchive).
-The first endpoint snapshots labeled files before the old container is removed. The second endpoint writes them into the new container before it starts.
-
-### Missing Parent Directories
-
-That is the same mechanism [Docker Compose](https://docs.docker.com/reference/compose-file/configs/) uses to inject `content:` and `environment:` configs.
-Both extract the archive at the container root and name the single member with the full in-container path, so the Engine creates any parent directory the new image does not contain.
-
-### File Ownership
-
-Watchtower writes each file with the numeric UID and GID it had in the old container, and with the same permission bits except setuid, setgid, and sticky.
-The container's `user:` setting and the image's `USER` do not change the owner.
-If a new image switches to a different user, the file keeps its previous owner and mode, which can leave it unreadable to that user.
+Each file keeps its numeric owner and its permissions, apart from the setuid, setgid, and sticky bits. The user that the container or the new image sets doesn't change the owner, so a new image that runs as another user may not be able to read the file.
 
 {{< callout type="info" >}}
 **Daemons with user namespace remapping**
-A daemon started with [`--userns-remap`](https://docs.docker.com/engine/security/userns-remap/) reports file owners as host IDs when it reads a file, and rejects those IDs when it writes the file back.
-On these daemons Watchtower asks the Engine to give each copied file to the container's configured user and group instead of the original owner.
-Mapping that user into the container requires Docker Engine [29.7.0](https://docs.docker.com/engine/release-notes/29/#2970) or later.
-Earlier Engines assign the overflow owner `65534:65534` instead.
-A user given by name must exist in the new image.
-A container with no user set receives files as root, so only files owned by root can be copied, and any other owner stops that container's update.
+
+On a daemon with [`userns-remap`](https://docs.docker.com/engine/security/userns-remap/), Watchtower gives each copied file to the container's configured user and group. A user given by name must exist in the new image. For a container without a configured user, the update fails unless the files belong to root.
+
+This needs Docker Engine [29.7.0](https://docs.docker.com/engine/release-notes/29/#2970) or later. Earlier versions give the files to `65534:65534`.
 
 {{< /callout >}}
 

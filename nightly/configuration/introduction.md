@@ -1,27 +1,5 @@
 # Introduction
-## Deprecation Notice
-
-{{< callout type="warning" >}}
-**Watchtower v2 Legacy Notification Deprecation**
-
-**Watchtower has a number of legacy notification configuration options that will be removed with the release of Watchtower v2:**
-
-- [Email Notifications](../../notifications/deprecations/email/)
-- [Gotify Notifications](../../notifications/deprecations/gotify/)
-- [Microsoft Teams Notifications](../../notifications/deprecations/teams/)
-- [Slack Notifications](../../notifications/deprecations/slack/)
-
-Migration to the [`NOTIFICATION URL`](../notifications/#notification-url) with the appropriate Shoutrrr URL scheme is strongly recommended.
-
-Use Watchtower's CLI [`migration tool`](../../notifications/deprecations/migration-tool/) to help convert legacy email configurations to Shoutrrr URLs or use the [Shoutrrr Playground](https://shoutrrr.nickfedor.com/latest/playground/) to help convert configurations for other services to Shoutrrr URLs.
-
-{{< /callout >}}
-
-## Overview
-
-By default, Watchtower monitors all containers running on the Docker daemon it connects to (typically the local daemon, configurable via the `--host` flag).
-
-To limit monitoring to specific containers, provide their names as arguments when starting Watchtower.
+Each page of this section lists options by topic. You can set most options as a command-line argument or as an environment variable of the Watchtower container, and the argument takes precedence:
 
 {{< tabs >}}
 
@@ -29,10 +7,12 @@ To limit monitoring to specific containers, provide their names as arguments whe
 ```yaml
 services:
     watchtower:
-        command: nginx redis
-        image: nickfedor/watchtower:latest
+        image: nickfedor/watchtower
+        environment:
+            - WATCHTOWER_CLEANUP=true
         volumes:
             - /var/run/docker.sock:/var/run/docker.sock
+        restart: unless-stopped
 ```
 
 {{< /tab >}}
@@ -44,74 +24,26 @@ docker run -d \
     -v /var/run/docker.sock:/var/run/docker.sock \
     --restart unless-stopped \
     nickfedor/watchtower \
-    nginx redis
+    --cleanup
 ```
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
-- In the above example, Watchtower monitors only the `nginx` and `redis` containers, ignoring others.
+Without any options, Watchtower monitors every running container of the Docker daemon it connects to. See [Container Selection](../../getting-started/container-selection/) for how to leave some of them out.
 
-To run a single update attempt and exit, use the [`run-once`](../scheduling/#run-once) configuration option.
+## Startup errors
 
-{{< tabs >}}
+Watchtower exits at startup when it finds an error, such as an invalid option. In a container, it first sets its restart policy to `no`, so the container doesn't restart in a loop. When it can't reach the Docker daemon or find its own container, it can't change the policy, and the container may keep restarting.
 
-{{< tab name="Docker Compose" >}}
-```yaml
-services:
-    watchtower:
-        command: nginx redis
-        environment:
-            WATCHTOWER_RUN_ONCE: true
-        image: nickfedor/watchtower:latest
-        volumes:
-            - /var/run/docker.sock:/var/run/docker.sock
-```
+Check the log for the error and fix the configuration. Then recreate the container, such as with `docker compose up -d --force-recreate watchtower`. If you start the old container again instead, it keeps its old options and the `no` restart policy.
 
-{{< /tab >}}
-
-{{< tab name="Docker CLI" >}}
-```bash
-docker run --rm \
-    -v /var/run/docker.sock:/var/run/docker.sock \
-    nickfedor/watchtower \
-    --run-once \
-    nginx redis
-```
-
-{{< /tab >}}
-
-{{< /tabs >}}
-
-- This command triggers an update attempt for "nginx" and "redis" containers, displays debug output, and removes the Watchtower container upon completion.
-
-By default, Watchtower decides that an image is stale by comparing registry digests.
-[Git monitoring](../git-monitoring/) is an optional alternate staleness signal: associate a container with a hosted repository, and Watchtower rebuilds from a Git URL context or a local Compose project directory when that ref changes.
-See [Advanced Features → Git Monitoring](../../advanced-features/git-monitoring/).
-
-{{< callout type="info" >}}
-Regex patterns are supported. See [Regex Pattern Matching](../../getting-started/container-selection/#regex-pattern-matching) for details.
-
-{{< /callout >}}
-
-{{< callout type="info" >}}
-**Startup errors**
-
-When a configuration option or flag is invalid, Watchtower exits at startup.
-
-- In a container, Watchtower first sets its restart policy to `no`, so the container does not restart in a loop.
-- Start the container again once the configuration is fixed.
-- A `--host` flag after an invalid flag is not read. Watchtower then connects through `DOCKER_HOST` or the default socket.
-- If Watchtower cannot change its restart policy, it logs an error.
-
-{{< /callout >}}
-
-## General Options
+## General options
 
 ### Help
 
-Displays documentation for supported flags.
+Shows the supported arguments.
 
 ```text
             Argument: --help
@@ -120,9 +52,9 @@ Environment Variable: N/A
              Default: N/A
 ```
 
-### Health Check
+### Health check
 
-Returns a success exit code for Docker `HEALTHCHECK`, verifying another process is running in the container.
+Checks whether Watchtower runs in the container. The image's `HEALTHCHECK` instruction uses this argument, so don't start Watchtower with it.
 
 ```text
             Argument: --health-check
@@ -131,15 +63,9 @@ Environment Variable: None
              Default: N/A
 ```
 
-{{< callout type="info" >}}
-Intended solely for Docker `HEALTHCHECK`.
-Do not use on the main command line.
+#### Health check with Podman
 
-{{< /callout >}}
-
-#### Health Check with Podman
-
-Podman ignores the `HEALTHCHECK` instruction in the Watchtower image. The image is published in the OCI format, and Podman only reads health checks from images in the Docker format ([containers/podman#18904](https://github.com/containers/podman/issues/18904)). To enable the health check under Podman, define it in your container configuration, as shown below.
+Podman ignores the image's health check, since it doesn't read health checks from images in the OCI format ([containers/podman#18904](https://github.com/containers/podman/issues/18904)). Define it in your container configuration instead:
 
 {{< tabs >}}
 
@@ -183,8 +109,7 @@ Volume=/run/podman/podman.sock:/var/run/docker.sock
 {{< /tabs >}}
 
 {{< callout type="info" >}}
-- Use the exec form shown above. Because the image does not include a shell, a shell-form health check, such as `--health-cmd "/watchtower --health-check"` or a `CMD-SHELL` test, always reports the container as unhealthy.
-- Docker Compose requires `CMD` as the first entry of the `test` list. Without it, Compose fails with the error `healthcheck.test must start either by "CMD", "CMD-SHELL" or "NONE"`.
+- Use the exec form of the example. The image has no shell, so a shell-form health check always reports the container as unhealthy.
 - For rootless Podman, mount the socket from `$XDG_RUNTIME_DIR/podman/podman.sock` instead of `/run/podman/podman.sock`.
 
 {{< /callout >}}

@@ -1,33 +1,16 @@
 # Container Details
-## Overview
+The `/v1/containers/details` endpoint lists the monitored containers with their state and settings.
+To turn it on, include `containers` in the [`http-api-endpoints`](../../../configuration/http-api/#http-api-endpoints) configuration option.
 
-The `/v1/containers/details` endpoint returns detailed information about each watched container, including running state, image identity, and configuration flags.
-
-Include `containers` in [`http-api-endpoints`](../../../configuration/http-api/#http-api-endpoints) to enable this endpoint (container details are enabled alongside the containers list).
-
-## Parameters
-
-### Container Name
-
-The `name` parameter filters results to a specific container by exact name.
+The `name` and `image` parameters filter the results as they do for [Containers](../containers/#parameters):
 
 ```bash
 curl -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/containers/details?name=nginx"
 ```
 
-Replace *`API_TOKEN`* with your HTTP API token.
+Replace *`API_TOKEN`* with your [HTTP API token](../../configuration/authentication/).
 
-### Image Name
-
-The `image` parameter filters results to containers running a specific image.
-
-```bash
-curl -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/containers/details?image=nginx:latest"
-```
-
-## Response Format
-
-The `/v1/containers/details` endpoint returns a JSON array of container details:
+## Response format
 
 ```json
 {
@@ -52,23 +35,13 @@ The `/v1/containers/details` endpoint returns a JSON array of container details:
 }
 ```
 
-- `name`: Container name
-- `image`: Image reference with tag
-- `image_id`: Local image config ID (sha256:...)
-- `digest`: Registry manifest digest (sha256:...) for the repository in `image`, or the first digest when none matches it. Empty for locally-built images.
-- `running`: Whether the container is currently running
-- `watchtower`: Whether this is the Watchtower container itself
-- `monitor_only`: Whether the container is in monitor-only mode
-- `no_pull`: Whether image pulling is disabled for this container
-- `enabled`: Whether the container is enabled for watching
-- `stale`: Whether the container's image is outdated
+The `name`, `image`, `image_id`, and `digest` fields work as in [Containers](../containers/#response-format). The other fields are:
+
+- `running`: Whether the container is running
+- `watchtower`: Whether the container is a Watchtower
+- `monitor_only`: Whether the container is monitor-only
+- `no_pull`: Whether Watchtower skips image pulls for the container
+- `enabled`: Whether Watchtower monitors the container, based on its enable label. It's also `true` for a monitor-only container
+- `stale`: Whether the container has a newer image
 - `scope`: Monitoring scope of the container
-
-## HTTP Status Codes
-
-| Status Code | Description                                    |
-|:-----------:|:-----------------------------------------------|
-|     200     | Container details retrieved successfully       |
-|     401     | Invalid or missing authentication token        |
-|     500     | Internal server error during request processing|
 

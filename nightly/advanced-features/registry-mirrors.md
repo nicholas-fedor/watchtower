@@ -1,90 +1,11 @@
 # Registry Mirrors
-Registry mirrors provide alternative locations for pulling Docker images, useful when access to the default registry is slow, unreliable, or restricted by network policy.
-Watchtower uses these mirrors when checking whether containers need updates, ensuring it can detect new images even when the primary registry is unreachable.
+When the Docker daemon has [registry mirrors](https://docs.docker.com/docker-hub/image-library/mirror/), Watchtower uses them for its update checks. Watchtower itself has no option for mirrors.
 
-## Overview
+The daemon's `registry-mirrors` setting applies to Docker Hub images. Watchtower checks images of other registries, such as `ghcr.io`, on their own host.
 
-When the Docker daemon is configured with registry mirrors, Watchtower automatically detects and uses them during its update checks.
-This means:
+## Configuration
 
-- **Digest comparisons** — For Docker Hub images, Watchtower fetches manifests from mirrors before falling back to the canonical registry, so it can detect updates even when Docker Hub is inaccessible.
-- **Docker Hub only** — Daemon `registry-mirrors` apply to Docker Hub (`docker.io`, `index.docker.io`, and bare image names). GHCR, `lscr.io`, and other registries are checked on their canonical host.
-
-{{< callout type="info" >}}
-Mirror support in Watchtower covers **digest comparison only** — determining whether a newer image exists.
-The actual image pull is handled by the Docker daemon, which already uses configured mirrors natively.
-
-{{< /callout >}}
-
-## Configuring Registry Mirrors
-
-Registry mirrors are configured in the Docker daemon, not in Watchtower itself.
-
-### Configuration File
-
-- **Linux**: `/etc/docker/daemon.json`
-- **Windows**: `C:\ProgramData\docker\config\daemon.json`
-- **Rootless mode**: `~/.config/docker/daemon.json`
-
-After making changes, restart the daemon:
-
-```bash {filename="Linux with systemd"}
-sudo systemctl restart docker
-```
-
-### Configuration Format
-
-Docker's `registry-mirrors` setting is a Docker Hub mirror list.
-Add Hub mirrors under the `registry-mirrors` key:
-
-```json {filename="/etc/docker/daemon.json"}
-{
-    "registry-mirrors": [
-        "https://mirror.example.com"
-    ]
-}
-```
-
-When multiple mirrors are listed, they are tried in order until one succeeds.
-
-### Command-Line Configuration
-
-Mirrors can also be set via the `dockerd` command line:
-
-```bash
-dockerd --registry-mirror https://mirror.example.com
-```
-
-## How Watchtower Uses Mirrors
-
-When checking if a Docker Hub image has been updated, Watchtower resolves the mirror to use in this order:
-
-1. **Configured mirrors** — The daemon mirror list is tried first.
-2. **Canonical registry** — If all mirrors fail without a rate-limit (429) response, Watchtower falls back to `index.docker.io`. A 429 stops the check instead of trying Docker Hub.
-
-The first mirror to successfully respond with the image manifest wins.
-This means a fast, nearby mirror is preferred over Docker Hub.
-
-Images on other registries, such as `ghcr.io` and `lscr.io`, skip the mirror list and use their own host.
-
-## Configuration Examples
-
-### Single Global Mirror
-
-A single mirror used for Docker Hub:
-
-```json {filename="/etc/docker/daemon.json"}
-{
-    "registry-mirrors": [
-        "https://docker-mirror.example.com"
-    ]
-}
-```
-
-### Multiple Mirrors with Redundancy
-
-Mirrors are tried in the order listed.
-If the first is unreachable, the next is used:
+Add the mirrors to the daemon's configuration file and restart Docker:
 
 ```json {filename="/etc/docker/daemon.json"}
 {
@@ -95,63 +16,13 @@ If the first is unreachable, the next is used:
 }
 ```
 
-### Corporate Proxy Environment
-
-When using internal mirrors that may use self-signed certificates:
-
-```json {filename="/etc/docker/daemon.json"}
-{
-    "registry-mirrors": [
-        "https://harbor.example.com"
-    ],
-    "insecure-registries": [
-        "harbor.example.com"
-    ]
-}
-```
+Watchtower tries the mirrors in this order and falls back to Docker Hub when none of them works. When a mirror still returns a rate limit (HTTP status 429) after the [retries](../image-cooldown/#throttled-requests), the check ends instead.
 
 ## Troubleshooting
 
-### Mirrors Not Being Used
+With [debug logging](../../configuration/logging-and-output/#debug), Watchtower logs `Resolved registry mirror configuration` with the mirrors it found. When a mirror doesn't work, check the following:
 
-1. **Verify daemon configuration** — Confirm that `/etc/docker/daemon.json` contains valid JSON and the Docker daemon has been restarted since the last change.
-2. **Enable debug logging** — Run Watchtower with debug logging to see mirror resolution in action:
-
-    ```bash
-    docker run -d --name watchtower \
-      -e WATCHTOWER_DEBUG=true \
-      -v /var/run/docker.sock:/var/run/docker.sock \
-      nickfedor/watchtower
-    ```
-
-    Look for log output containing `Resolved registry mirror configuration`.
-    A non-Hub image logs `Skipping Docker Hub registry mirrors for non-Hub image` and is not a misconfiguration.
-3. **Check network access** — Ensure the host can reach the mirror URLs (e.g., `curl -I https://mirror.example.com/v2/`).
-4. **Verify mirror content** — Confirm the mirror is operational and has the required images.
-
-### Authentication Issues
-
-If a mirror requires authentication, configure credentials in the Docker daemon (e.g., `docker login`).
-Watchtower uses the same credentials for mirrors as for the canonical registry.
-
-### SSL/TLS Errors
-
-For mirrors using self-signed or internal CA certificates, add them to the `insecure-registries` list:
-
-```json
-{
-  "insecure-registries": ["internal-mirror.example.com"]
-}
-```
-
-{{< callout type="warning" >}}
-Insecure registries accept HTTPS with untrusted certificates.
-Only use this for internal mirrors under your control.
-
-{{< /callout >}}
-
-## Related Features
-
-- [Private Registries](../../advanced-features/private-registries/) — Authenticating with private image registries
-- [Secure Connections](../../advanced-features/secure-connections/) — TLS and certificate configuration
+- The host can connect to the mirror. Test it with `curl -I https://mirror.example.com/v2/`.
+- The mirror accepts the credentials that Watchtower has for Docker Hub, since Watchtower uses them for mirrors as well.
+- For a mirror with a self-signed certificate, the daemon lists the mirror under `insecure-registries` and Watchtower's [`registry-tls-skip`](../../configuration/registry-and-authentication/#skip-registry-tls-verification) configuration option is on. Don't do this on a network you don't trust.
 

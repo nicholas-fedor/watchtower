@@ -1,33 +1,19 @@
 # Containers
-## Overview
-
-The `/v1/containers` endpoint lists monitored containers along with their current image ID.
-
-Include `containers` in [`http-api-endpoints`](../../../configuration/http-api/#http-api-endpoints) to enable this read-only endpoint.
+The `/v1/containers` endpoint lists the monitored containers with their current image.
+To turn it on, include `containers` in the [`http-api-endpoints`](../../../configuration/http-api/#http-api-endpoints) configuration option.
 
 ## Parameters
 
-### Container Name
-
-The `name` parameter filters results to a specific container by exact name.
+- `name` selects the container with this exact name.
+- `image` selects the containers with this exact image, such as `nginx:latest`.
 
 ```bash
 curl -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/containers?name=nginx"
 ```
 
-Replace *`API_TOKEN`* with your HTTP API token.
+Replace *`API_TOKEN`* with your [HTTP API token](../../configuration/authentication/).
 
-### Image Name
-
-The `image` parameter filters results to containers running a specific image.
-
-```bash
-curl -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/containers?image=nginx:latest"
-```
-
-## Response Format
-
-The `/v1/containers` endpoint returns a JSON array of watched containers:
+## Response format
 
 ```json
 {
@@ -47,14 +33,6 @@ The `/v1/containers` endpoint returns a JSON array of watched containers:
 
 - `name`: Container name
 - `image`: Image reference with tag
-- `image_id`: Local image config ID
-- `digest`: Registry manifest digest the image was pulled from
-  - Taken from the image's `RepoDigests` and comparable to a registry's `Docker-Content-Digest`
-  - For an image with digests from several repositories, the one for the container's image repository, or the first digest when none matches it
-  - Empty for locally built images with no registry reference
-
-{{< callout type="info" >}}
-Combine endpoints in one allowlist (for example `containers,update,metrics`) via [`http-api-endpoints`](../../../configuration/http-api/#http-api-endpoints).
-
-{{< /callout >}}
+- `image_id`: Local image ID
+- `digest`: Registry digest that Docker stores with the local image. If Docker has none for the image's own repository, it comes from another one. Empty when Docker has no digest at all, as for most images built locally
 

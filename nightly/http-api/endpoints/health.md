@@ -1,13 +1,9 @@
 # Health
-## Overview
+Watchtower has three endpoints for health probes. To turn them on, include `health` in the [`http-api-endpoints`](../../../configuration/http-api/#http-api-endpoints) configuration option. They answer in plain text and don't need a token.
 
-Watchtower provides three health probe endpoints. Include `health` in [`http-api-endpoints`](../../../configuration/http-api/#http-api-endpoints) to enable them.
-
-## Endpoints
-
-| **Name**  | **Method** | **Endpoint** | **Auth** |                          **Description**                          |
-|:---------:|:----------:|:------------:|:--------:|:-----------------------------------------------------------------:|
-| Liveness  |   `GET`    |   `/livez`   |    No    |            Returns `200 OK` when the server is running            |
-| Readiness |   `GET`    |  `/readyz`   |    No    | Returns `200 OK` when Docker client is connected, `503` otherwise |
-|  Startup  |   `GET`    | `/startupz`  |    No    |           Returns `200 OK` once the server has started            |
+| Endpoint | Status code 200 means |
+|----------|-----------------------|
+| `GET /livez` | The server is running |
+| `GET /startupz` | The server has started |
+| `GET /readyz` | Watchtower has a connection to Docker. Returns 503 otherwise |
 

@@ -1,7 +1,5 @@
 # Remote Hosts
-By default, Watchtower is set-up to monitor the local Docker daemon (the same daemon running the Watchtower container itself).
-However, it is possible to configure Watchtower to monitor a remote Docker endpoint.
-When starting the Watchtower container you can specify a remote Docker endpoint with either the `--host` flag or the `DOCKER_HOST` environment variable:
+By default, Watchtower monitors the Docker daemon that it runs on. With the [`host`](../../configuration/docker-connection/#docker-host) configuration option, it monitors a remote daemon instead and doesn't need the local Docker socket.
 
 ```bash
 docker run -d \
@@ -9,16 +7,11 @@ docker run -d \
   nickfedor/watchtower --host "tcp://192.0.2.10:2375"
 ```
 
-or
-
-```bash
-docker run -d \
-  --name watchtower \
-  -e DOCKER_HOST="tcp://192.0.2.10:2375" \
-  nickfedor/watchtower
-```
-
 Replace `192.0.2.10` with the address of your remote Docker host.
 
-Note in both of the examples above that it is unnecessary to mount the _/var/run/docker.sock_ into the Watchtower container.
+{{< callout type="warning" >}}
+Port 2375 has no encryption and gives anyone who can connect to it full control of the host.
+Use [TLS](../secure-connections/) outside a trusted network.
+
+{{< /callout >}}
 

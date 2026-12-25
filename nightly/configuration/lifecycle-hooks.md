@@ -1,8 +1,7 @@
 # Lifecycle Hooks
-## Enable Lifecycle Hooks
+## Enable lifecycle hooks
 
-Enables lifecycle hook execution.
-Lifecycle hooks are disabled by default.
+Runs the [lifecycle hooks](../../advanced-features/lifecycle-hooks/) that container labels define.
 
 ```text
             Argument: --enable-lifecycle-hooks
@@ -13,7 +12,7 @@ Environment Variable: WATCHTOWER_LIFECYCLE_HOOKS
 
 ## Lifecycle UID
 
-Sets the default user ID to run lifecycle hooks as when no container-specific UID is specified.
+Sets the user ID that lifecycle hooks run as.
 
 ```text
             Argument: --lifecycle-uid
@@ -22,21 +21,9 @@ Environment Variable: WATCHTOWER_LIFECYCLE_UID
              Default: None
 ```
 
-{{< callout type="info" >}}
-The value must be from 0 to 2147483647, the highest ID the container runtime accepts.
-Watchtower exits at startup if it is outside that range.
-A value of 0 keeps the UID of the container's configured user.
-When the configured user leaves out the group, Docker picks the group of the UID the hook runs as.
-
-Container-specific labels (`com.centurylinklabs.watchtower.lifecycle.uid`) take precedence over this global setting.
-
-See [Lifecycle Hooks](../../advanced-features/lifecycle-hooks/).
-
-{{< /callout >}}
-
 ## Lifecycle GID
 
-Sets the default group ID to run lifecycle hooks as when no container-specific GID is specified.
+Sets the group ID that lifecycle hooks run as.
 
 ```text
             Argument: --lifecycle-gid
@@ -46,14 +33,11 @@ Environment Variable: WATCHTOWER_LIFECYCLE_GID
 ```
 
 {{< callout type="info" >}}
-The value must be from 0 to 2147483647, the highest ID the container runtime accepts.
-Watchtower exits at startup if it is outside that range.
-A value of 0 keeps the group the container's configured user names.
-Without one, Docker picks the group of the user the hook runs as.
+Both options take a value from 0 to 2147483647. Watchtower exits at startup when a value is outside that range.
+A value of 0 has the same effect as leaving the option unset.
 
-Container-specific labels (`com.centurylinklabs.watchtower.lifecycle.gid`) take precedence over this global setting.
-
-See [Lifecycle Hooks](../../advanced-features/lifecycle-hooks/).
+The `com.centurylinklabs.watchtower.lifecycle.uid` and `com.centurylinklabs.watchtower.lifecycle.gid` labels override the options for one container.
+See [Custom user execution](../../advanced-features/lifecycle-hooks/#custom-user-execution).
 
 {{< /callout >}}
 

@@ -1,7 +1,8 @@
 # Docker Connection
-## Docker Host
+## Docker host
 
-Specifies the Docker daemon socket to connect to, supporting remote hosts via TCP (e.g., `tcp://hostname:port`).
+Sets the Docker daemon to connect to, such as `tcp://hostname:port` for a [remote host](../../advanced-features/remote-hosts/).
+Each Watchtower instance connects to one daemon.
 
 ```text
             Argument: --host, -H
@@ -10,7 +11,7 @@ Environment Variable: DOCKER_HOST
              Default: unix:///var/run/docker.sock
 ```
 
-## Docker API Version
+## Docker API version
 
 Sets the Docker API version for client-daemon communication.
 
@@ -21,19 +22,13 @@ Environment Variable: DOCKER_API_VERSION
              Default: Autonegotiated
 ```
 
-{{< callout type="info" >}}
-Falls back to autonegotiation on failure.
+Watchtower falls back to autonegotiation when the version doesn't work.
+Docker's [API version matrix](https://docs.docker.com/reference/api/engine/#api-version-matrix) lists the version of each Docker release.
 
-{{< /callout >}}
+## Enable Docker TLS verification
 
-{{< callout type="warning" >}}
-Refer to Docker's [API version matrix](https://docs.docker.com/reference/api/engine/#api-version-matrix) for compatibility.
-
-{{< /callout >}}
-
-## Enable Docker TLS Verification
-
-Enables TLS verification for Docker socket connections.
+Connects to a remote Docker daemon over TLS and verifies its certificate.
+See [Securely Connecting Watchtower to Docker](../../advanced-features/secure-connections/).
 
 ```text
             Argument: --tlsverify
@@ -42,9 +37,13 @@ Environment Variable: DOCKER_TLS_VERIFY
              Default: false
 ```
 
-## TLS Certificates Path
+- The [Docker host](#docker-host) must start with `tcp://` or `https://`, which mean the same here.
+- A remote host also needs the [certificates path](#tls-certificates-path). Without it, Watchtower stops at startup.
+- The value is a boolean, so `0` or `false` turns verification off. The Docker CLI differs and verifies when the variable has any value.
 
-Path to TLS certificates for remote Docker connections.
+## TLS certificates path
+
+Sets the directory inside the Watchtower container with the client's `ca.pem`, `cert.pem`, and `key.pem` files.
 
 ```text
             Argument: --cert-path
@@ -53,7 +52,7 @@ Environment Variable: DOCKER_CERT_PATH
              Default: None
 ```
 
-## Disable Memory Swappiness
+## Disable memory swappiness
 
 Sets memory swappiness to `nil` for Podman compatibility with crun and cgroupv2, overriding Podman's default of `0`.
 
@@ -64,10 +63,10 @@ Environment Variable: WATCHTOWER_DISABLE_MEMORY_SWAPPINESS
              Default: false
 ```
 
-## CPU Copy Mode
+## CPU copy mode
 
-Controls how CPU settings are copied when recreating containers, addressing Podman compatibility issues with CPU limits.
-Podman handles NanoCPUs differently than Docker, which can cause container recreation failures.
+Controls which CPU settings Watchtower copies when it recreates a container.
+Podman can refuse a container with the `NanoCPUs` setting that Docker accepts.
 
 ```text
             Argument: --cpu-copy-mode
@@ -77,65 +76,26 @@ Environment Variable: WATCHTOWER_CPU_COPY_MODE
              Default: auto
 ```
 
-{{< callout type="info" >}}
-- **auto**: Automatically detects if running on Podman and filters NanoCPUs for compatibility. On Docker, copies all CPU settings.
-- **full**: Copies all CPU settings unchanged (original behavior).
-- **none**: Strips all CPU limits to avoid compatibility issues.
+- `auto`: copies all CPU settings, but leaves out `NanoCPUs` when Watchtower detects Podman.
+- `full`: copies all CPU settings.
+- `none`: removes all CPU limits.
 
-{{< /callout >}}
+## Recreating containers on Podman
 
-Use `auto` in mixed Docker/Podman environments.
-Use `full` if running only on Docker and want to preserve all CPU limits.
-Use `none` if CPU limits are causing issues and you prefer no limits on recreated containers.
+Watchtower talks to Podman through its Docker-compatible API. It recreates a container from what that API reports, so settings that the API leaves out are missing afterward.
 
-### Usage Examples
-
-Run Watchtower with automatic CPU compatibility:
-
-```bash
-docker run -d \
-    --name watchtower \
-    -v /var/run/docker.sock:/var/run/docker.sock \
-    nickfedor/watchtower \
-    --cpu-copy-mode auto
-```
-
-Force full CPU copying (Docker-only environments):
-
-```bash
-docker run -d \
-    --name watchtower \
-    -v /var/run/docker.sock:/var/run/docker.sock \
-    nickfedor/watchtower \
-    --cpu-copy-mode full
-```
-
-Strip all CPU limits:
-
-```bash
-docker run -d \
-    --name watchtower \
-    -v /var/run/docker.sock:/var/run/docker.sock \
-    nickfedor/watchtower \
-    --cpu-copy-mode none
-```
-
-## Recreating Containers on Podman
-
-Watchtower talks to Podman through its Docker-compatible API. It recreates a container from what that API reports, so a setting the API does not carry is lost on recreation.
-
-| Setting | Why it is lost | After recreation |
+| Setting | Reason | After recreation |
 | --------- | ---------------- | ------------------ |
-| Timezone (`--tz`) | It exists only in Podman's own API | The image's timezone |
-| Umask (`--umask`) | It exists only in Podman's own API | The OCI runtime's default umask, normally `0022` |
+| Timezone (`--tz`) | The Docker-compatible API leaves it out | The image's timezone |
+| Umask (`--umask`) | The Docker-compatible API leaves it out | The OCI runtime's default umask, such as `0022` |
 | A `k8s-file` log driver and its options, such as `max-size` | The API reports the driver as `json-file` and leaves out its options | `json-file` without those options, so the log size limit falls back to `log_size_max` in `containers.conf` (unlimited by default) |
-| Podman metadata, such as `CreateCommand` and the systemd notify mode | It is not part of the Docker API | Not set |
+| Podman metadata, such as `CreateCommand` and the systemd notify mode | The Docker API doesn't have it | Not set |
 | A stop signal of `SIGTERM` set with `--stop-signal`, when the image sets none | Podman reports the same signal for a container without one | The new image's stop signal, if it has one |
-| A static IP address set with `--ip` or `--ip6`, or with `ipv4_address` or `ipv6_address` in Compose | Podman does not report it | A new address from the network, except that Podman 5.8 keeps the IPv4 address |
+| An IP address set with `--ip` or `--ip6`, or with `ipv4_address` or `ipv6_address` in Compose | Podman doesn't report it | A new address from the network, except that Podman 5.8 keeps the IPv4 address |
 
 To work around these losses:
 
-- Set the timezone through the `TZ` environment variable, which Watchtower keeps on recreation and which takes effect when the image or application reads it.
-- Let other containers reach the container by its name, which Podman resolves for containers on the same bridge network unless the network was created with `--disable-dns`. Clients outside that network can use a published port.
-- Manage the container with a Podman Quadlet that sets `AutoUpdate=registry` and the `com.centurylinklabs.watchtower.enable=false` label, so that `podman auto-update` updates it instead of Watchtower. Podman recreates the container from the unit, which keeps every setting above.
+- Set the timezone through the `TZ` environment variable, which Watchtower keeps on recreation and which takes effect when the image or app reads it.
+- Let other containers connect to the container by its name. Podman resolves the name for containers on the same bridge network, unless you created the network with `--disable-dns`. Clients outside that network can use a published port.
+- Manage the container with a Podman Quadlet that sets `AutoUpdate=registry` and the `com.centurylinklabs.watchtower.enable=false` label, so that `podman auto-update` updates it instead of Watchtower. Podman recreates the container from the unit, which keeps every setting in the table.
 
