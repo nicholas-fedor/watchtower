@@ -1397,28 +1397,33 @@ func TestSession_recordComposeResults(t *testing.T) {
 	assert.Equal(t, fresh.ImageID(), report.Fresh()[0].LatestImageID())
 }
 
-// TestSession_recordComposeResults_removedReplacement verifies that a leftover
-// replacement which the apply removed matches the container that got its final
-// name. The session would otherwise report the successful apply as failed.
-func TestSession_recordComposeResults_removedReplacement(t *testing.T) {
+// TestSession_recordComposeResults_temporaryName verifies that a replacement
+// listed under its temporary name matches the container that Compose recreated
+// under the final name. The session would otherwise report the successful apply
+// as failed when the service has several replicas.
+func TestSession_recordComposeResults_temporaryName(t *testing.T) {
 	t.Parallel()
 
 	log := newTestLogger(t)
-	old := gitAssociatedContainer("0123456789abcdef", "web-1", "webstack-api:latest", nil)
-	leftover := gitAssociatedContainer("leftover", "0123456789ab_web-1", "webstack-api:latest", nil)
+	replacement := gitAssociatedContainer("api-1", "0123456789ab_web-1", "webstack-api:latest", map[string]string{
+		composeLabels.ComposeReplaceLabel: "web-1",
+	})
+	replica := gitAssociatedContainer("api-2", "web-2", "webstack-api:latest", nil)
 	result := git.CheckResult{Stale: true, Commit: "abc"}
 	services := composeServices{
 		names:   []string{"api"},
-		members: map[string][]composeMember{"api": {{container: old, result: result}, {container: leftover, result: result}}},
+		members: map[string][]composeMember{"api": {{container: replacement, result: result}, {container: replica, result: result}}},
 	}
 
 	sess := NewSession(gitTestClient(t), mockRebuild.NewMockApplier(t))
 	failed := map[container.ContainerID]error{}
-	sess.recordComposeResults(log, services, []composeApply.Container{{Service: "api", Name: "/web-1", ID: "new"}},
-		updateParams.Params{Git: gitConfig.Defaults{Enable: true}}, &state.Progress{}, failed)
+	sess.recordComposeResults(log, services, []composeApply.Container{
+		{Service: "api", Name: "/web-1", ID: "new-1"},
+		{Service: "api", Name: "/web-2", ID: "new-2"},
+	}, updateParams.Params{Git: gitConfig.Defaults{Enable: true}}, &state.Progress{}, failed)
 
 	assert.Empty(t, failed)
-	assert.Equal(t, map[container.ContainerID]struct{}{old.ID(): {}, leftover.ID(): {}}, sess.applied)
+	assert.Equal(t, map[container.ContainerID]struct{}{replacement.ID(): {}, replica.ID(): {}}, sess.applied)
 }
 
 // TestSession_recordCompose pins what recording an applied Compose container

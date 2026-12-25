@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +23,7 @@ import (
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerClient "github.com/moby/moby/client"
 
+	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	composeProject "github.com/nicholas-fedor/watchtower/internal/compose/project"
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	dockerConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
@@ -94,11 +94,6 @@ const (
 	rejoinTimeout = 2 * time.Minute
 )
 
-// temporaryName matches the name that Compose gives a replacement until the old
-// container is removed, such as 0123456789ab_web-app-1. It captures the short ID
-// of the old container and the name that the replacement gets afterward.
-var temporaryName = regexp.MustCompile(`^([0-9a-f]{12})_(.+)$`)
-
 // NewClient returns an applier that talks to the Docker daemon on first Apply.
 //
 // Parameters:
@@ -108,24 +103,6 @@ var temporaryName = regexp.MustCompile(`^([0-9a-f]{12})_(.+)$`)
 //   - *Client: Lazy Compose service.
 func NewClient(docker dockerConfig.Docker) *Client {
 	return &Client{docker: docker}
-}
-
-// FinalName returns the name that Compose gives a container once it has replaced
-// the old one.
-//
-// Parameters:
-//   - name: Container name without a leading slash.
-//
-// Returns:
-//   - string: The final name for a replacement's temporary name. Any other name
-//     is returned as it is.
-func FinalName(name string) string {
-	match := temporaryName.FindStringSubmatch(name)
-	if match == nil {
-		return name
-	}
-
-	return match[2]
 }
 
 // ExportConnection sets the DOCKER_* connection variables to the Docker connection settings.
@@ -226,7 +203,7 @@ func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 		return nil, err
 	}
 
-	err = repairRecreations(ctx, engine, project, before)
+	err = repairRecreations(ctx, engine, before)
 	if err != nil {
 		return nil, err
 	}
@@ -439,45 +416,31 @@ func stampComposeIdentity(project *composeTypes.Project) (*composeTypes.Project,
 // Parameters:
 //   - ctx: Cancellation and timeout.
 //   - engine: Docker API client that removes and renames the replacements.
-//   - project: The applied services and their dependencies, which compose up
-//     also starts.
-//   - summaries: The containers of the project's services before compose up.
+//   - summaries: The containers before compose up of the applied services and
+//     of the dependencies that it also starts.
 //
 // Returns:
 //   - error: Non-nil when removing or renaming a container fails.
 func repairRecreations(
 	ctx context.Context,
 	engine dockerClient.APIClient,
-	project *composeTypes.Project,
 	summaries []api.ContainerSummary,
 ) error {
 	// Compose up doesn't repair such a replacement. It would keep the temporary
 	// name, or stop the old container and fail because its name is taken.
 	for _, summary := range summaries {
-		match := temporaryName.FindStringSubmatch(summary.Name)
-		if match == nil {
+		replacement, ok := composeLabels.ParseReplacement(summary.Name, summary.Labels)
+		if !ok {
 			continue
 		}
 
-		oldID, name := match[1], match[2]
-
-		// A project name or a configured container name can also look like a
-		// temporary one. Compose labels only a replacement, with the name
-		// configured for it or its default name without the project.
-		replaces := summary.Labels[api.ContainerReplaceLabel]
-		if replaces == "" || (name != replaces && name != project.Name+api.Separator+replaces) {
-			continue
-		}
-
-		// The commit can change the configured name. The old container then has
-		// another name than its replacement gets, but its ID still matches.
 		oldExists := slices.ContainsFunc(summaries, func(other api.ContainerSummary) bool {
-			return other.Name == name || strings.HasPrefix(other.ID, oldID)
+			return replacement.Replaces(other.ID, other.Name, other.Labels)
 		})
 
 		switch {
 		case !oldExists:
-			_, err := engine.ContainerRename(ctx, summary.ID, dockerClient.ContainerRenameOptions{NewName: name})
+			_, err := engine.ContainerRename(ctx, summary.ID, dockerClient.ContainerRenameOptions{NewName: replacement.FinalName})
 			if err != nil {
 				return fmt.Errorf("rename container %s: %w", summary.Name, withContextError(ctx, err))
 			}

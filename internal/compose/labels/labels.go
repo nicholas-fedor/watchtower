@@ -3,6 +3,7 @@ package labels
 import (
 	"encoding/json"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -11,6 +12,19 @@ import (
 
 	dockerImage "github.com/moby/moby/api/types/image"
 )
+
+// Replacement describes a container that Compose created to replace another
+// one and that still has its temporary name.
+type Replacement struct {
+	// FinalName is the name that the replacement gets once the old container
+	// is removed.
+	FinalName string
+	// oldID is the short ID of the old container.
+	oldID string
+	// replica identifies the service replica that both containers run. It is
+	// empty when the labels don't identify one.
+	replica string
+}
 
 // Docker Compose labels.
 const (
@@ -22,12 +36,29 @@ const (
 	ComposeServiceLabel = "com.docker.compose.service"
 	// ComposeContainerNumber specifies the container number of the container in Docker Compose.
 	ComposeContainerNumber = "com.docker.compose.container-number"
+	// ComposeOneOffLabel is "True" on a container of docker compose run.
+	ComposeOneOffLabel = "com.docker.compose.oneoff"
 	// ComposeImageLabel identifies the image Compose created the container from.
 	ComposeImageLabel = "com.docker.compose.image"
 	// ComposeWorkingDirLabel is the host working directory Compose recorded on the container.
 	ComposeWorkingDirLabel = "com.docker.compose.project.working_dir"
 	// ComposeConfigFilesLabel lists compose files Compose used, comma-separated.
 	ComposeConfigFilesLabel = "com.docker.compose.project.config_files"
+	// ComposeReplaceLabel marks a container that Compose created to replace another one. It holds the container name
+	// that the service configures, or the default name without the project. Compose before 2.39 stores the ID of the
+	// old container instead.
+	ComposeReplaceLabel = "com.docker.compose.replace"
+)
+
+// Patterns that recognize a replacement.
+var (
+	// temporaryName matches the name that Compose gives a replacement until the
+	// old container is removed, such as 0123456789ab_web-app-1. It captures the
+	// short ID of the old container and the name that the replacement gets
+	// afterward.
+	temporaryName = regexp.MustCompile(`^([0-9a-f]{12})_(.+)$`)
+	// fullContainerID matches a full container ID.
+	fullContainerID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // ParseDependsOnLabel parses the Docker Compose depends_on label value.
@@ -114,6 +145,85 @@ func GetServiceName(labels map[string]string) string {
 //   - string: Container replica number if present, empty string otherwise.
 func GetContainerNumber(labels map[string]string) string {
 	return labels[ComposeContainerNumber]
+}
+
+// ParseReplacement reads the temporary name that Compose gives a replacement
+// until the old container is removed.
+//
+// Parameters:
+//   - name: Container name without a leading slash.
+//   - labels: Map of container labels.
+//
+// Returns:
+//   - Replacement: The container's final name and which container it replaces.
+//   - bool: False when the container isn't a replacement or already has its
+//     final name.
+func ParseReplacement(name string, labels map[string]string) (Replacement, bool) {
+	match := temporaryName.FindStringSubmatch(name)
+	replaced := labels[ComposeReplaceLabel]
+
+	if match == nil || replaced == "" {
+		return Replacement{}, false
+	}
+
+	oldID, finalName := match[1], match[2]
+	project := GetProjectName(labels)
+
+	// A project name or a configured container name can also look like a
+	// temporary one, so the label has to confirm the old ID or the final name.
+	// Compose's compatibility mode separates the parts of a default name with _.
+	names := []string{replaced, project + "-" + replaced, project + "_" + replaced}
+	namesOldID := fullContainerID.MatchString(replaced) && strings.HasPrefix(replaced, oldID)
+
+	if !namesOldID && !slices.Contains(names, finalName) {
+		return Replacement{}, false
+	}
+
+	return Replacement{FinalName: finalName, oldID: oldID, replica: serviceReplica(labels)}, true
+}
+
+// Replaces reports whether a container is the one that the replacement takes
+// over from.
+//
+// Parameters:
+//   - id: Container ID.
+//   - name: Container name without a leading slash.
+//   - labels: Map of container labels.
+//
+// Returns:
+//   - bool: True for the old container, even if it has been recreated since.
+func (r Replacement) Replaces(id, name string, labels map[string]string) bool {
+	if name == r.FinalName || strings.HasPrefix(id, r.oldID) {
+		return true
+	}
+
+	// The name and the ID both differ when the service's configured name has
+	// changed and the old container has been recreated. Its labels still identify
+	// the same replica. Another unfinished replacement has those labels too, but
+	// it isn't the old container.
+	if _, unfinished := ParseReplacement(name, labels); unfinished {
+		return false
+	}
+
+	return r.replica != "" && serviceReplica(labels) == r.replica
+}
+
+// serviceReplica identifies the replica of a Compose service that a container
+// runs.
+//
+// Parameters:
+//   - labels: Map of container labels.
+//
+// Returns:
+//   - string: The project, service and container number. Empty when a label is
+//     missing or the container is a one-off container, which isn't a replica.
+func serviceReplica(labels map[string]string) string {
+	project, service, number := GetProjectName(labels), GetServiceName(labels), GetContainerNumber(labels)
+	if project == "" || service == "" || number == "" || labels[ComposeOneOffLabel] == "True" {
+		return ""
+	}
+
+	return project + "/" + service + "/" + number
 }
 
 // ImageLabelValue returns the com.docker.compose.image value that identifies

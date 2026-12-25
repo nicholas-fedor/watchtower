@@ -1,10 +1,13 @@
 package labels
 
 import (
+	"cmp"
+	"maps"
 	"testing"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	dockerImage "github.com/moby/moby/api/types/image"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -135,6 +138,110 @@ func TestComposeLabelGetters(t *testing.T) {
 					assert.Equal(t, tt.want, getter.get(tt.labels))
 				})
 			}
+		})
+	}
+}
+
+// TestParseReplacement verifies that only a replacement under the temporary
+// name that Compose gave it is recognized, with each value that Compose
+// versions store in the replace label.
+func TestParseReplacement(t *testing.T) {
+	t.Parallel()
+
+	const fullID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	tests := []struct {
+		name          string
+		containerName string
+		// replaces is the replace label. An empty one is the same as none.
+		replaces string
+		// project is the project label, web by default.
+		project string
+		// want is the final name, empty when the container isn't recognized.
+		want string
+	}{
+		{name: "default name", containerName: "0123456789ab_web-app-1", replaces: "app-1", want: "web-app-1"},
+		{name: "default name with underscores", containerName: "0123456789ab_web_app_1", replaces: "app_1", want: "web_app_1"},
+		{name: "configured name", containerName: "0123456789ab_shop", replaces: "shop", want: "shop"},
+		{name: "label with the old container's ID", containerName: "0123456789ab_web-app-1", replaces: fullID, want: "web-app-1"},
+		{name: "final name", containerName: "web-app-1", replaces: "app-1"},
+		{name: "no replace label", containerName: "0123456789ab_web-app-1"},
+		{name: "no replace label and a name that ends after the project", containerName: "0123456789ab_web-"},
+		{name: "label with another container's ID", containerName: "0123456789ab_web-app-1", replaces: "f" + fullID[1:]},
+		{name: "configured name that looks temporary", containerName: "0123456789ab_shop", replaces: "0123456789ab_shop"},
+		{name: "project name that looks temporary", containerName: "0123456789ab_web-app-1", replaces: "app-1", project: "0123456789ab_web"},
+		{
+			name:          "project name that looks temporary and a service with the same prefix",
+			containerName: "0123456789ab_web-0123456789ab-1", replaces: "0123456789ab-1", project: "0123456789ab_web",
+		},
+		{name: "longer prefix", containerName: "x0123456789ab_web-app-1", replaces: "app-1"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := ParseReplacement(tt.containerName, map[string]string{
+				ComposeProjectLabel: cmp.Or(tt.project, "web"),
+				ComposeReplaceLabel: tt.replaces,
+			})
+			assert.Equal(t, tt.want != "", ok)
+			assert.Equal(t, tt.want, got.FinalName)
+
+			if !ok {
+				return
+			}
+
+			assert.True(t, got.Replaces(fullID, "renamed", nil))
+			assert.True(t, got.Replaces("recreated", tt.want, nil))
+			assert.False(t, got.Replaces("replacement", tt.containerName, nil))
+		})
+	}
+}
+
+// TestReplacement_Replaces_sameReplica verifies that a container with neither
+// the old container's ID nor the final name counts as the old container only
+// when it runs the same replica and isn't an unfinished replacement or a one-off
+// container.
+func TestReplacement_Replaces_sameReplica(t *testing.T) {
+	t.Parallel()
+
+	replica := map[string]string{
+		ComposeProjectLabel:    "web",
+		ComposeServiceLabel:    "app",
+		ComposeContainerNumber: "1",
+		ComposeReplaceLabel:    "app-1",
+	}
+
+	replacement, ok := ParseReplacement("0123456789ab_web-app-1", replica)
+	require.True(t, ok)
+
+	tests := []struct {
+		name          string
+		containerName string
+		// label and value change one label of the replica, if set.
+		label string
+		value string
+		want  bool
+	}{
+		{name: "recreated under another name", containerName: "shop", want: true},
+		{name: "unfinished replacement", containerName: "ba9876543210_web-app-1"},
+		{name: "one-off container", containerName: "web-app-run-0123456789ab", label: ComposeOneOffLabel, value: "True"},
+		{name: "another replica", containerName: "web-app-2", label: ComposeContainerNumber, value: "2"},
+		{name: "another service", containerName: "web-db-1", label: ComposeServiceLabel, value: "db"},
+		{name: "another project", containerName: "api-app-1", label: ComposeProjectLabel, value: "api"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			labels := maps.Clone(replica)
+			if tt.label != "" {
+				labels[tt.label] = tt.value
+			}
+
+			assert.Equal(t, tt.want, replacement.Replaces("recreated", tt.containerName, labels))
 		})
 	}
 }

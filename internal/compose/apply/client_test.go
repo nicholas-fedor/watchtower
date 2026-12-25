@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"net/http"
 	"os"
@@ -685,18 +684,17 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 
 	const leftover = "0123456789ab_project-app-1"
 
+	replica := map[string]string{api.ProjectLabel: "project", api.ServiceLabel: "app", api.ContainerNumberLabel: "1"}
+
 	// recreated labels a container as Compose does when it recreates one.
-	recreated := map[string]string{api.ContainerReplaceLabel: "app-1"}
+	recreated := maps.Clone(replica)
+	recreated[api.ContainerReplaceLabel] = "app-1"
 
 	stopped := errors.New("stop the apply after compose up")
 	unavailable := errors.New("daemon unavailable")
 
 	tests := []struct {
 		name string
-		// project is the project's name, project by default.
-		project string
-		// config is an extra line of the service in the Compose file, if any.
-		config string
 		// containers are the service's containers before the apply.
 		containers []api.ContainerSummary
 		listErr    error
@@ -724,6 +722,14 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 			removes: "new",
 		},
 		{
+			name: "old container was recreated under another name",
+			containers: []api.ContainerSummary{
+				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
+				{ID: "old", Name: "app", State: dockerContainer.StateRunning, Labels: replica},
+			},
+			removes: "new",
+		},
+		{
 			name:       "old container is gone",
 			containers: []api.ContainerSummary{{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated}},
 			renames:    "new",
@@ -736,40 +742,8 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 			},
 		},
 		{
-			name:   "old container with a configured name is gone",
-			config: "container_name: project-app-1",
-			containers: []api.ContainerSummary{{
-				ID: "new", Name: leftover, State: dockerContainer.StateCreated,
-				Labels: map[string]string{api.ContainerReplaceLabel: "project-app-1"},
-			}},
-			renames: "new",
-		},
-		{
 			name:       "container that Compose never recreated",
-			containers: []api.ContainerSummary{{ID: "app", Name: leftover, State: dockerContainer.StateRunning}},
-		},
-		{
-			name:       "container that Compose never recreated, with a name that ends after the project",
-			config:     "container_name: 0123456789ab_project-",
-			containers: []api.ContainerSummary{{ID: "app", Name: "0123456789ab_project-", State: dockerContainer.StateRunning}},
-		},
-		{
-			// The commit changed the name that the service configures.
-			name:   "configured name that looks temporary",
-			config: "container_name: app",
-			containers: []api.ContainerSummary{{
-				ID: "app", Name: leftover, State: dockerContainer.StateRunning,
-				Labels: map[string]string{api.ContainerReplaceLabel: leftover},
-			}},
-		},
-		{
-			name:       "project name that looks temporary",
-			project:    "0123456789ab_project",
-			containers: []api.ContainerSummary{{ID: "app", Name: leftover, State: dockerContainer.StateRunning, Labels: recreated}},
-		},
-		{
-			name:       "similar name",
-			containers: []api.ContainerSummary{{ID: "app", Name: "x" + leftover, State: dockerContainer.StateCreated, Labels: recreated}},
+			containers: []api.ContainerSummary{{ID: "app", Name: leftover, State: dockerContainer.StateCreated}},
 		},
 		{
 			name:    "listing fails",
@@ -797,14 +771,12 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 			t.Parallel()
 
 			dir := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), fmt.Appendf(nil,
-				"services:\n  app:\n    build: .\n    %s\n    depends_on: [db]\n  db:\n    image: db\n",
-				tt.config), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"),
+				[]byte("services:\n  app:\n    build: .\n    depends_on: [db]\n  db:\n    image: db\n"), 0o600))
 
 			// The listing includes the dependency, since compose up also starts it.
-			project := cmp.Or(tt.project, "project")
 			service := mockCompose.NewMockCompose(t)
-			service.EXPECT().Ps(mock.Anything, project, mock.MatchedBy(func(options api.PsOptions) bool {
+			service.EXPECT().Ps(mock.Anything, "project", mock.MatchedBy(func(options api.PsOptions) bool {
 				return options.All && slices.Equal(options.Services, []string{"app", "db"})
 			})).Return(tt.containers, tt.listErr).Once()
 
@@ -824,12 +796,12 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 			wantErr := cmp.Or(tt.listErr, tt.engineErr, stopped)
 			if errors.Is(wantErr, stopped) {
 				service.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).Return(stopped).Once()
-				service.EXPECT().Ps(mock.Anything, project, mock.Anything).Return(nil, unavailable).Once()
+				service.EXPECT().Ps(mock.Anything, "project", mock.Anything).Return(nil, unavailable).Once()
 			}
 
 			client := &Client{service: service, engine: engine}
 			_, err := client.Apply(t.Context(), Request{
-				Ref:      composeProject.ProjectRef{Dir: dir, Name: project},
+				Ref:      composeProject.ProjectRef{Dir: dir, Name: "project"},
 				Services: []string{"app"},
 			})
 			require.ErrorIs(t, err, wantErr)

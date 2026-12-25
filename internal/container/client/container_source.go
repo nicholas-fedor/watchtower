@@ -18,6 +18,7 @@ import (
 	dockerImage "github.com/moby/moby/api/types/image"
 	dockerClient "github.com/moby/moby/client"
 
+	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
@@ -296,7 +297,10 @@ func listSourceContainers(log *zerolog.Logger,
 		return nil, err
 	}
 
-	hostContainers = includedContainers(hostContainers, opts)
+	hostContainers, err = includedContainers(ctx, api, hostContainers, opts)
+	if err != nil {
+		return nil, err
+	}
 
 	// The status filters leave out containers that still run their images,
 	// such as stopped ones. Without the list of every container, the refresh
@@ -353,9 +357,12 @@ func listImagesInUse(ctx context.Context, api dockerClient.APIClient) (map[strin
 // the inspected state decides. It drops the stopped containers that neither
 // the include-stopped configuration option nor their own label includes in
 // updates, and the restarting containers while the include-restarting option
-// is off.
+// is off. It also drops a replacement that an interrupted Compose recreation
+// left next to its old container.
 //
 // Parameters:
+//   - ctx: Context for cancellation and timeout control.
+//   - api: Docker API client.
 //   - listed: The inspected containers the list requests returned.
 //   - opts: Client options. The include-stopped and include-restarting
 //     options and label precedence apply.
@@ -363,14 +370,60 @@ func listImagesInUse(ctx context.Context, api dockerClient.APIClient) (map[strin
 // Returns:
 //   - []*container.Container: The running containers and the included
 //     stopped and restarting ones.
-func includedContainers(listed []*container.Container, opts ClientOptions) []*container.Container {
-	return slices.DeleteFunc(listed, func(c *container.Container) bool {
+//   - error: Non-nil if listing the host's containers to find a replacement's
+//     old container fails.
+func includedContainers(
+	ctx context.Context,
+	api dockerClient.APIClient,
+	listed []*container.Container,
+	opts ClientOptions,
+) ([]*container.Container, error) {
+	included := slices.DeleteFunc(listed, func(c *container.Container) bool {
 		if c.IsRestarting() {
 			return !opts.IncludeRestarting
 		}
 
 		return c.IsStopped() && !c.IsIncludedWhenStopped(opts.IncludeStopped, opts.LabelPrecedence)
 	})
+
+	unstarted := make(map[container.ContainerID]composeLabels.Replacement)
+
+	for _, c := range included {
+		if replacement, ok := c.ComposeReplacement(); ok && c.IsCreated() {
+			unstarted[c.ID()] = replacement
+		}
+	}
+
+	if len(unstarted) == 0 {
+		return included, nil
+	}
+
+	// The listing can lack the old container, such as a paused one or one that
+	// the caller's filter rejected.
+	host, err := api.ContainerList(ctx, dockerClient.ContainerListOptions{All: true})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errListContainersFailed, err)
+	}
+
+	// The replacement and its old container are the same replica of a service.
+	// They share a dependency identifier, which would fail the whole session.
+	return slices.DeleteFunc(included, func(c *container.Container) bool {
+		replacement, ok := unstarted[c.ID()]
+
+		return ok && slices.ContainsFunc(host.Items, func(other dockerContainer.Summary) bool {
+			// Compose can finish the replacement after its inspect. The host's
+			// list then has it under its final name.
+			if other.ID == string(c.ID()) {
+				return false
+			}
+
+			// The listing leaves out a container that Docker is removing or
+			// failed to remove, so such a container counts as gone here too.
+			return !container.IsRemovalState(other.State) && slices.ContainsFunc(other.Names, func(name string) bool {
+				return replacement.Replaces(other.ID, container.NormalizeContainerName(name), other.Labels)
+			})
+		})
+	}), nil
 }
 
 // listLabeledStopped lists the stopped containers that have the

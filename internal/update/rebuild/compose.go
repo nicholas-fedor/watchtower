@@ -801,8 +801,8 @@ func failComposeBatchWithRuntime(
 // A container that Compose kept matches by its ID, since the apply may have
 // changed its name from a temporary one. Any other container matches by its
 // name, or takes the only result when the service has one container. A
-// replacement that the apply removed under its temporary name matches the
-// container that got its final name.
+// replacement listed under its temporary name matches the container that has
+// its final name after the apply.
 //
 // Parameters:
 //   - c: Container being recorded.
@@ -829,8 +829,10 @@ func matchedComposeInstance(
 		return named, true
 	}
 
-	if named, ok := byName[composeApply.FinalName(name)]; ok {
-		return named, true
+	if replacement, ok := c.ComposeReplacement(); ok {
+		if named, ok := byName[replacement.FinalName]; ok {
+			return named, true
+		}
 	}
 
 	if len(members) == 1 && len(items) == 1 {

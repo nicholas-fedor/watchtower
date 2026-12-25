@@ -13,6 +13,7 @@ import (
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerImage "github.com/moby/moby/api/types/image"
 
+	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 )
 
@@ -602,6 +603,23 @@ func (c *Container) ReplacementOf() (name, shortID string, found bool) {
 	}
 
 	return match[1], match[2], true
+}
+
+// ComposeReplacement describes a container that Compose created to replace
+// another one and that still has its temporary name.
+//
+// Returns:
+//   - composeLabels.Replacement: The container's final name and which container
+//     it replaces.
+//   - bool: False when the container isn't a replacement or already has its
+//     final name.
+func (c *Container) ComposeReplacement() (composeLabels.Replacement, bool) {
+	info := c.ContainerInfo()
+	if info == nil || info.Config == nil {
+		return composeLabels.Replacement{}, false
+	}
+
+	return composeLabels.ParseReplacement(c.Name(), info.Config.Labels)
 }
 
 // ImageID returns the ID of the container's image.
