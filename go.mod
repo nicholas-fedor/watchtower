@@ -6,7 +6,7 @@ go 1.27.5
 retract [v1.7.2, v1.7.9]
 
 require (
-	github.com/cenkalti/backoff/v7 v7.1.1
+	github.com/cenkalti/backoff/v7 v7.1.3
 	github.com/compose-spec/compose-go/v2 v2.17.0
 	github.com/containerd/errdefs v1.0.0
 	github.com/containerd/platforms v1.0.0-rc.5
