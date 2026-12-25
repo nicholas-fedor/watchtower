@@ -13,7 +13,6 @@ import (
 	"github.com/rs/zerolog"
 
 	composeApply "github.com/nicholas-fedor/watchtower/internal/compose/apply"
-	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
@@ -165,7 +164,7 @@ func groupComposeServices(
 	for _, member := range batch.members {
 		c := member.container
 
-		name := composeLabels.GetServiceName(containerLabels(c))
+		name := c.ComposeService()
 		if name == "" {
 			failed[c.ID()] = errGitComposeService
 			c.SetStale(false)

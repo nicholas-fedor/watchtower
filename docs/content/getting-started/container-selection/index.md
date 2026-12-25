@@ -12,7 +12,7 @@ A container is monitored only if it passes every filter in the chain. The filter
 
 | #  | Filter                                                       | Description                                                                                                                                           |
 |----|--------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------|
-| 1  | Engine job run exclusion                                     | Containers that Docker Engine runs for a [Compose job](https://docs.docker.com/compose/how-tos/jobs/) carry the `com.docker.job.id` label and are always excluded, since the engine manages them. |
+| 1  | One-off container exclusion                                  | Containers that Docker Engine runs for a [Compose job](https://docs.docker.com/compose/how-tos/jobs/) or that [`docker compose run`](https://docs.docker.com/reference/cli/docker/compose/run/) creates are always excluded, since recreating one would start its command again. They have the `com.docker.job.id` label or the label `com.docker.compose.oneoff=True`. |
 | 2  | Old Watchtower container exclusion                           | Watchtower containers renamed with a `watchtower-old-` prefix during self-updates are always excluded.                                                |
 | 3  | [Disabled label check](#enabledisable-labels)                | Containers with the Docker label `com.centurylinklabs.watchtower.enable=false` are excluded.                                                          |
 | 4  | [Scope filter](#monitoring-scopes)                           | Only containers matching the configured scope are included (default: `"none"`).                                                                       |
@@ -28,6 +28,7 @@ A container is monitored only if it passes every filter in the chain. The filter
 
 - If an image name pattern is configured, then Watchtower will exclusively manage only the respective container(s).
 - If a container name is provided as an argument, then Watchtower will exclusively manage only the specified container(s).
+- To keep a long-running container up to date, start it with `docker compose up`. Watchtower doesn't update a container started with `docker compose run`, even when it's Watchtower itself.
 - A container these filters exclude is still recreated when it joins the network of a container Watchtower recreates or has a legacy link to it, with the exceptions listed in [Linked Containers](../../advanced-features/linked-containers/).
 
 {{< /callout >}}

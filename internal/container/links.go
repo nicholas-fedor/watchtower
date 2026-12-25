@@ -327,6 +327,9 @@ func filterSelfReferences(links []string, containerName string) ([]string, bool)
 //  4. container name (if name is available)
 //  5. container ID (fallback)
 //
+// A one-off container gets its own name, so that links to its service lead to
+// the service's containers.
+//
 // Parameters:
 //   - c: Container to get identifier for
 //
@@ -334,45 +337,29 @@ func filterSelfReferences(links []string, containerName string) ([]string, bool)
 //   - string: Container identifier formatted according to the prioritization
 //     order, always returns a non-empty string for valid containers
 func ResolveContainerIdentifier(c *Container) string {
-	info := c.ContainerInfo()
-	if info == nil {
+	serviceName := c.ComposeService()
+	if serviceName == "" {
 		return nameOrID(c)
 	}
 
-	cfg := info.Config
-	if cfg == nil {
-		return nameOrID(c)
-	}
-
-	labels := cfg.Labels
-	if len(labels) == 0 {
-		return nameOrID(c)
-	}
-
-	projectName := composeLabels.GetProjectName(labels)
-	serviceName := composeLabels.GetServiceName(labels)
-	containerNumber := composeLabels.GetContainerNumber(labels)
+	projectName := c.getLabelValueOrEmpty(composeLabels.ComposeProjectLabel)
+	containerNumber := c.getLabelValueOrEmpty(composeLabels.ComposeContainerNumber)
 
 	// Handle replica containers
-	if projectName != "" && serviceName != "" &&
-		strings.HasPrefix(c.Name(), projectName+"-"+serviceName+"-") {
+	if projectName != "" && strings.HasPrefix(c.Name(), projectName+"-"+serviceName+"-") {
 		return c.Name()
 	}
 
 	// Prioritize identifier formats based on available information
-	if projectName != "" && serviceName != "" && containerNumber != "" {
+	if projectName != "" && containerNumber != "" {
 		return projectName + "-" + serviceName + "-" + containerNumber
 	}
 
-	if projectName != "" && serviceName != "" {
+	if projectName != "" {
 		return projectName + "-" + serviceName
 	}
 
-	if serviceName != "" {
-		return serviceName
-	}
-
-	return nameOrID(c)
+	return serviceName
 }
 
 // nameOrID returns the container name if non-empty; otherwise, returns the container ID.

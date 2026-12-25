@@ -446,29 +446,32 @@ func repairRecreations(
 		oldExists := slices.ContainsFunc(existing, func(other api.ContainerSummary) bool {
 			return replacement.Replaces(other.ID, other.Name, other.Labels)
 		})
-		nameTaken := slices.ContainsFunc(existing, func(other api.ContainerSummary) bool {
-			return other.Name == replacement.FinalName
-		})
 
 		switch {
-		case !oldExists && !nameTaken:
+		case !oldExists:
 			err := finishRemovals(ctx, engine, replacement, summaries)
 			if err != nil {
 				return err
 			}
 
 			_, err = engine.ContainerRename(ctx, summary.ID, dockerClient.ContainerRenameOptions{NewName: replacement.FinalName})
+			// Another container has the final name. The replacement can be the last
+			// container of its service, and compose up starts it under the temporary
+			// name too.
+			if cerrdefs.IsConflict(err) {
+				continue
+			}
+
 			if err != nil {
 				return fmt.Errorf("rename container %s: %w", summary.Name, withContextError(ctx, err))
 			}
-		case oldExists && summary.State == dockerContainer.StateCreated:
+		case summary.State == dockerContainer.StateCreated:
 			_, err := engine.ContainerRemove(ctx, summary.ID, dockerClient.ContainerRemoveOptions{})
 			if err != nil {
 				return fmt.Errorf("remove container %s: %w", summary.Name, withContextError(ctx, err))
 			}
 		default:
-			// A replacement that ran isn't a leftover of compose up. One whose final
-			// name is taken can be the last container of its service.
+			// A replacement that ran isn't a leftover of compose up.
 			continue
 		}
 
@@ -641,11 +644,10 @@ func rejoinNamespaces(
 //   - []string: Service names, one for each such container.
 func keptServices(project *composeTypes.Project, summaries []api.ContainerSummary, req Request) []string {
 	// restartsWith reports whether Compose restarts a container together with
-	// a service. It leaves the containers of docker compose run alone.
+	// a service.
 	restartsWith := func(c *container.Container, service string) bool {
 		return slices.ContainsFunc(summaries, func(summary api.ContainerSummary) bool {
-			return summary.ID == string(c.ID()) && summary.Labels[api.OneoffLabel] != "True" &&
-				project.Services[summary.Service].DependsOn[service].Restart
+			return summary.ID == string(c.ID()) && project.Services[summary.Service].DependsOn[service].Restart
 		})
 	}
 
@@ -702,8 +704,7 @@ func detachedServices(
 	serviceOf := make(map[string]string, len(summaries))
 
 	for _, summary := range summaries {
-		// Compose doesn't restart the containers of docker compose run.
-		if summary.State != dockerContainer.StateRunning || summary.Labels[api.OneoffLabel] == "True" {
+		if summary.State != dockerContainer.StateRunning {
 			continue
 		}
 
@@ -996,7 +997,8 @@ func listBuilt(
 	return out, nil
 }
 
-// serviceContainers returns every container of the services, running or not.
+// serviceContainers returns the containers of the services, running or not,
+// without those of docker compose run.
 //
 // Parameters:
 //   - ctx: Cancellation and timeout.
@@ -1022,7 +1024,11 @@ func serviceContainers(
 		return nil, fmt.Errorf("compose ps: %w", withContextError(ctx, err))
 	}
 
-	return summaries, nil
+	// Compose lists its one-off containers here too, although compose up neither
+	// starts nor replaces them.
+	return slices.DeleteFunc(summaries, func(summary api.ContainerSummary) bool {
+		return composeLabels.IsOneOff(summary.Labels)
+	}), nil
 }
 
 // inspectContainer returns the current state of a container.

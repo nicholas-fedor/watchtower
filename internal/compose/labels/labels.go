@@ -148,6 +148,17 @@ func GetContainerNumber(labels map[string]string) string {
 	return labels[ComposeContainerNumber]
 }
 
+// IsOneOff reports whether docker compose run created the container.
+//
+// Parameters:
+//   - labels: Map of container labels.
+//
+// Returns:
+//   - bool: False for a container of docker compose up.
+func IsOneOff(labels map[string]string) bool {
+	return labels[ComposeOneOffLabel] == "True"
+}
+
 // ParseReplacement reads the temporary name that Compose gives a replacement
 // until the old container is removed.
 //
@@ -233,7 +244,7 @@ func (r Replacement) Replaces(id, name string, labels map[string]string) bool {
 //     is a one-off container, which isn't a replica.
 func defaultName(labels map[string]string, separator string) string {
 	parts := []string{GetProjectName(labels), GetServiceName(labels), GetContainerNumber(labels)}
-	if slices.Contains(parts, "") || labels[ComposeOneOffLabel] == "True" {
+	if slices.Contains(parts, "") || IsOneOff(labels) {
 		return ""
 	}
 

@@ -452,7 +452,7 @@ services:
 // reports the image each service's tag names after the build. The containers
 // keep running their old image, which compose images would report, so the
 // test fails on any call to it. A tag that cannot be inspected leaves its
-// service's image ID empty.
+// service's image ID empty. A container of docker compose run isn't reported.
 func TestClientApplyBuildOnlyReportsBuiltImages(t *testing.T) {
 	t.Parallel()
 
@@ -472,6 +472,7 @@ services:
 		Return([]api.ContainerSummary{
 			{Service: "app", Name: "project-app-1", ID: "app-1", Image: "sha256:old"},
 			{Service: "app", Name: "project-app-2", ID: "app-2", Image: "sha256:old"},
+			{Service: "app", Name: "migrate", ID: "one-off", Labels: map[string]string{api.OneoffLabel: "True"}},
 			{Service: "worker", Name: "project-worker-1", ID: "worker-1", Image: "sha256:old"},
 		}, nil).Once()
 
@@ -497,7 +498,8 @@ services:
 }
 
 // TestClientApplyReportsContainersAfterUp verifies that Apply returns the
-// service containers that run after compose up, whichever way it ended.
+// service containers that run after compose up, whichever way it ended. It
+// leaves out a container of docker compose run.
 //
 // Compose may have replaced containers before the apply failed or a stop ended
 // it. The listing runs even when the context passed to Apply has ended. A
@@ -566,7 +568,13 @@ func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 					return tt.upErr
 				}).Once()
 			service.EXPECT().Ps(liveAndBounded, "project", mock.Anything).
-				Return([]api.ContainerSummary{{Service: "app", Name: "project-app-1", ID: "new-app", State: dockerContainer.StateRunning}}, tt.listErr).Once()
+				Return([]api.ContainerSummary{
+					{Service: "app", Name: "project-app-1", ID: "new-app", State: dockerContainer.StateRunning},
+					{
+						Service: "app", Name: "migrate", ID: "one-off", State: dockerContainer.StateRunning,
+						Labels: map[string]string{api.OneoffLabel: "True"},
+					},
+				}, tt.listErr).Once()
 			service.EXPECT().Images(liveAndBounded, "project", mock.Anything).
 				Return(map[string]api.ImageSummary{"project-app-1": {ID: "sha256:new"}}, nil).Maybe()
 
@@ -680,8 +688,9 @@ func TestClientApplyKeepsTheContextError(t *testing.T) {
 // TestClientApplyRepairsRecreations verifies what an apply does with a
 // replacement that an interrupted compose up left under its temporary name. It
 // finishes the removal of an old container that Docker failed to remove before
-// it renames the replacement, and leaves unrelated containers alone. The apply
-// ends before compose up when it can't list or repair the containers.
+// it renames the replacement, and leaves unrelated containers alone. A
+// replacement whose final name is taken keeps its temporary name. The apply ends
+// before compose up when it can't list or repair the containers.
 func TestClientApplyRepairsRecreations(t *testing.T) {
 	t.Parallel()
 
@@ -695,6 +704,9 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 
 	otherService := maps.Clone(replica)
 	otherService[api.ServiceLabel] = "db"
+
+	oneOff := maps.Clone(replica)
+	oneOff[api.OneoffLabel] = "True"
 
 	stopped := errors.New("stop the apply after compose up")
 	unavailable := errors.New("daemon unavailable")
@@ -803,6 +815,17 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
 				{ID: "db", Name: "project-app-1", State: dockerContainer.StateRunning, Labels: otherService},
 			},
+			renames:   "new",
+			renameErr: cerrdefs.ErrConflict,
+		},
+		{
+			name: "container of docker compose run has the final name",
+			containers: []api.ContainerSummary{
+				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
+				{ID: "one-off", Name: "project-app-1", State: dockerContainer.StateRunning, Labels: oneOff},
+			},
+			renames:   "new",
+			renameErr: cerrdefs.ErrConflict,
 		},
 		{
 			name:       "configured name that looks temporary",
@@ -874,7 +897,7 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 			}
 
 			wantErr := cmp.Or(tt.listErr, tt.removeErr, tt.renameErr, stopped)
-			if cerrdefs.IsNotFound(wantErr) {
+			if cerrdefs.IsNotFound(wantErr) || cerrdefs.IsConflict(wantErr) {
 				wantErr = stopped
 			}
 

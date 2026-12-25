@@ -27,7 +27,7 @@ type Filter func(FilterableContainer) bool
 type FilterableContainer interface {
 	Name() string                          // Container name.
 	IsWatchtower() bool                    // Check if Watchtower instance.
-	IsJobRun() bool                        // Check if a run of a Docker Engine job.
+	IsOneOff() bool                        // Check if a job run or a container of docker compose run.
 	NameBeforeReplacement() (string, bool) // Own name, and whether it has its temporary name.
 	ReplacementOf() (string, string, bool) // Replaced container's name and short ID, and whether one exists.
 	Enabled() (bool, bool)                 // Enabled status and presence.
@@ -138,18 +138,18 @@ func excludeOldWatchtowerFilterChain(baseFilter Filter) Filter {
 	}
 }
 
-// excludeJobRunsFilterChain wraps a base filter so that it rejects the
-// containers Docker Engine runs for a job.
+// excludeOneOffsFilterChain wraps a base filter so that it rejects one-off
+// containers.
 //
 // Parameters:
 //   - baseFilter: Base filter to chain.
 //
 // Returns:
-//   - Filter: Filter function that excludes job runs and applies the base
-//     filter.
-func excludeJobRunsFilterChain(baseFilter Filter) Filter {
+//   - Filter: Filter function that excludes one-off containers and applies the
+//     base filter.
+func excludeOneOffsFilterChain(baseFilter Filter) Filter {
 	return func(c FilterableContainer) bool {
-		if c.IsJobRun() {
+		if c.IsOneOff() {
 			return false
 		}
 
@@ -1013,9 +1013,8 @@ func BuildFilter(log *zerolog.Logger,
 	// Exclude old Watchtower containers (predecessors from self-update).
 	filter = excludeOldWatchtowerFilterChain(filter)
 
-	// Exclude the containers Docker Engine runs for jobs. The engine owns
-	// their lifecycle, so no configuration option selects them.
-	filter = excludeJobRunsFilterChain(filter)
+	// Exclude one-off containers, which no configuration option selects.
+	filter = excludeOneOffsFilterChain(filter)
 
 	// Exclude a container an interrupted update left under its temporary
 	// name. Its update would create a replacement under the temporary name

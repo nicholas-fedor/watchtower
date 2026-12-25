@@ -81,12 +81,10 @@ func (c fuzzableContainer) IsWatchtower() bool {
 	return c.watchtower
 }
 
-// IsJobRun reports whether the fake carries Docker Engine's job label, as the
-// model decides it.
-func (c fuzzableContainer) IsJobRun() bool {
-	_, ok := c.GetLabel(labels.JobID)
-
-	return ok
+// IsOneOff reports that the fake is not a one-off container, since the fuzzed
+// filters don't check it.
+func (c fuzzableContainer) IsOneOff() bool {
+	return false
 }
 
 // NameBeforeReplacement returns the fake's name and false, since the fake has

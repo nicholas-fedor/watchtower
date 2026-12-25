@@ -1051,6 +1051,21 @@ func TestContainerModel(t *testing.T) {
 			assert.Equal(t, "myproject-web-1", result)
 		})
 
+		t.Run("returns container name for one-off containers", func(t *testing.T) {
+			t.Parallel()
+
+			container := MockContainer(
+				containerfixture.WithName("/migrate"),
+				containerfixture.WithLabels(map[string]string{
+					"com.docker.compose.service": "web",
+					"com.docker.compose.project": "myproject",
+					"com.docker.compose.oneoff":  "True",
+				}),
+			)
+			assert.Empty(t, container.ComposeService())
+			assert.Equal(t, "migrate", ResolveContainerIdentifier(container))
+		})
+
 		t.Run("replica container identifiers", func(t *testing.T) {
 			t.Parallel()
 
