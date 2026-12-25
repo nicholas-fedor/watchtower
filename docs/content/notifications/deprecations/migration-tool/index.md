@@ -27,7 +27,7 @@ Watchtower's `notify-upgrade` command converts legacy notification settings to a
         watchtower:
             image: nickfedor/watchtower:latest
             environment:
-                WATCHTOWER_NOTIFICATION_URL: 'gotify://gotify.example.com/TOKEN?skiptlsverify=Yes&title='
+                WATCHTOWER_NOTIFICATION_URL: 'gotify://gotify.example.com/TOKEN'
             volumes:
                 - /var/run/docker.sock:/var/run/docker.sock
     ```

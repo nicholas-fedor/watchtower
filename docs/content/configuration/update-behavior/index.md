@@ -11,7 +11,7 @@ Watchtower keeps the old container until its replacement has started:
 1. Watchtower creates the replacement while the old container still runs. When it uses the network, a link, or the volumes of another container in the same update, Watchtower first starts that container's replacement.
 2. Watchtower stops the old container and renames it.
 3. The replacement takes the container's name and starts. With the no-restart configuration option, it takes the name but doesn't start. The replacement of a stopped container doesn't start either, unless that container has an update of its own and [revive-stopped](../container-selection/#revive-stopped-containers) applies to it.
-4. Watchtower removes the old container once every replacement has taken over. With [rolling restarts](#rolling-restart), it first waits until the replacements pass their health checks.
+4. Watchtower removes the old container once every replacement has taken over. With [rolling restarts](#rolling-restart), it first waits for the health checks of the replacements.
 
 A replacement keeps the bind mounts and named volumes but loses the files in the old container's writable layer. After an update, its [anonymous volumes](#remove-anonymous-volumes) are new and empty too. A [`copy-file`](../../advanced-features/copy-files/) label carries over the files it names from both.
 
@@ -60,7 +60,7 @@ This option doesn't apply to Watchtower's own container, which always starts aga
 
 ## Rolling restart
 
-Updates containers one at a time. After a container with a health check, Watchtower waits until the check passes before it goes on.
+Updates containers one at a time. After a container with a health check, Watchtower waits up to 5 minutes for the check to pass before it goes on.
 
 ```text
             Argument: --rolling-restart
@@ -70,7 +70,7 @@ Environment Variable: WATCHTOWER_ROLLING_RESTART
 ```
 
 {{< callout type="info" >}}
-- When a container isn't healthy within 5 minutes, Watchtower logs a warning and continues with the next one.
+- When a container becomes unhealthy or the 5 minutes run out, Watchtower logs a warning and continues with the next one. The container keeps its new image.
 - Watchtower removes [old images](#cleanup-old-images) at the end of the session, which takes more disk space until then.
 
 {{< /callout >}}
@@ -145,7 +145,7 @@ Environment Variable: WATCHTOWER_REMOVE_VOLUMES
 
 {{< callout type="info" >}}
 - A container that Watchtower recreates without an update, such as a dependent of an updated container, keeps its anonymous volumes.
-- Docker removes the anonymous volumes of a container with the `AutoRemove` option when it stops, even without this option.
+- Docker removes the anonymous volumes of a container with the `AutoRemove` option whenever it stops, whether this option is on or off.
 
 {{< /callout >}}
 

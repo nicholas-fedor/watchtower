@@ -189,7 +189,7 @@ Environment Variable: WATCHTOWER_HTTP_API_METRICS
 
 ### HTTP API update
 
-Turns on the `update` endpoint.
+Turns on the `update` endpoint, which [stops the scheduled updates](../scheduling/#http-api-periodic-polls) by default.
 
 ```text
             Argument: --http-api-update

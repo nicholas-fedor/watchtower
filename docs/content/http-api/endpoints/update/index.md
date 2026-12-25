@@ -86,7 +86,7 @@ Updates run one at a time:
 
 The `containers` field names the updated, restarted, and failed containers with the fields of a [history entry](../history/#containers). A response without such containers leaves it out.
 
-Besides the [common status codes](../../overview/#error-responses), the endpoint returns 503 when the update takes longer than the [`http-api-update-timeout`](../../../configuration/http-api/#http-api-update-timeout) configuration option. When a shorter `timeout` parameter ends a running update, the endpoint returns 200 with `scan_failed` set to `true`.
+Besides the [common status codes](../../overview/#error-responses), the endpoint returns 503 when the update takes longer than the [`http-api-update-timeout`](../../../configuration/http-api/#http-api-update-timeout) configuration option. When a shorter `timeout` parameter ends a running update, Watchtower still finishes steps such as removing old images. The endpoint then returns 200 with `scan_failed` set to `true`, or 503 if those steps run past `http-api-update-timeout`.
 
 ## Events
 

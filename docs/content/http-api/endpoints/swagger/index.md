@@ -23,7 +23,7 @@ Swagger UI waits for a response to end, which an event stream never does. Use `c
 
 {{< /callout >}}
 
-Swagger UI also works behind a reverse proxy, since it sends requests to the address that served the page.
+Swagger UI also works behind a reverse proxy. The page requests `/swagger/doc.json` and API paths such as `/v1/update` from the root of the host that served it. A proxy that serves Watchtower under a path such as `/watchtower/` has to pass those on too.
 
 ## OpenAPI specification
 

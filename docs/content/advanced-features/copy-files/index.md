@@ -91,6 +91,8 @@ When Docker can't write a file into the replacement container, Watchtower [disca
 
 Each update gives a container new, empty anonymous volumes. Watchtower writes the labeled files back into them but nothing else from the old volumes. The [`remove-volumes`](../../configuration/update-behavior/#remove-anonymous-volumes) configuration option deletes the old volumes after the update.
 
+A container that Watchtower recreates because of another container [keeps its anonymous volumes](../../configuration/update-behavior/#remove-anonymous-volumes), unless it has the Docker `AutoRemove` option. Before an update, move the data that you need from the anonymous volumes of such a container to a named volume.
+
 ## File ownership
 
 Each file keeps its numeric owner and its permissions, apart from the setuid, setgid, and sticky bits. The user that the container or the new image sets doesn't change the owner, so a new image that runs as another user may not be able to read the file.

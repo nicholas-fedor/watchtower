@@ -182,7 +182,7 @@ The report has one list for each container status, and each list is present even
 
 | List        | Containers                                                              |
 |-------------|-------------------------------------------------------------------------|
-| `scanned`   | Every container that wasn't skipped                                     |
+| `scanned`   | Checked for a newer image or Git commit and not skipped                 |
 | `updated`   | Brought to a newer image or Git commit                                  |
 | `restarted` | Recreated after an update of a container they depend on                 |
 | `failed`    | Their update failed                                                     |
@@ -190,8 +190,9 @@ The report has one list for each container status, and each list is present even
 | `stale`     | A newer image that wasn't applied, such as on a monitor-only container  |
 | `fresh`     | Already on the newest image                                             |
 
-In a session's report, each container in `scanned` is also listed under its status.
-With the [`notification-split-by-container`](../general-settings/#split-by-container) configuration option, the `updated` and `restarted` lists contain the container that the notification is about and no other. The other lists cover the whole session.
+In a session's report, each container in `scanned` is also listed under its status. A container that Watchtower restarts without checking its image, such as one that follows another [schedule](../../advanced-features/container-schedules/#scheduled-runs), is in `restarted` but not in `scanned`.
+
+With the [`notification-split-by-container`](../general-settings/#split-by-container) configuration option, the `updated` and `restarted` lists can contain no container except the one that the notification is about. When that container has any other status, both lists are empty, so identify it by the `container` field in the `data` of the log entries. The other lists cover the whole session.
 
 Every container has these keys:
 
@@ -227,12 +228,12 @@ Report templates can use these fields on each container, even when Git monitorin
 | `.ImageURL`             | OCI `org.opencontainers.image.url`                                                                                                                               |
 | `.Documentation`        | OCI `org.opencontainers.image.documentation`                                                                                                                     |
 | `.CurrentImageVersion`  | OCI `org.opencontainers.image.version` of the running image                                                                                                      |
-| `.LatestImageVersion`   | OCI `org.opencontainers.image.version` of the newly pulled image. Empty when there is no newer image.                                                            |
+| `.LatestImageVersion`   | OCI `org.opencontainers.image.version` of the new image                                                                                                          |
 | `.CurrentImageRevision` | OCI `org.opencontainers.image.revision` of the running image                                                                                                     |
-| `.LatestImageRevision`  | OCI `org.opencontainers.image.revision` of the newly pulled image. Empty when there is no newer image.                                                           |
+| `.LatestImageRevision`  | OCI `org.opencontainers.image.revision` of the new image                                                                                                         |
 
-The `Current*` fields describe the running image and the `Latest*` fields the new one. After a rebuild from Git, `.LatestImageVersion` and `.LatestImageRevision` are empty, since Watchtower didn't pull an image.
-`.Changelog`, `.Source`, `.ImageURL`, and `.Documentation` come from the new image when there is one.
+When Watchtower updates a container without a rebuild from Git, it reads the annotations of the new image. In every other case, such as for a monitor-only container, the `Latest*` fields are empty.
+`.Source`, `.ImageURL`, and `.Documentation` come from the running image unless Watchtower read them from the new one. For `.Changelog`, see [Changelog resolution](#changelog-resolution).
 
 This template prints both versions and the changelog:
 

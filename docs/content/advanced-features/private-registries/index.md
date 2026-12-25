@@ -66,6 +66,8 @@ If `docker login` stored the credentials in a credential store of the host, such
 
 ### Creating the file manually
 
+Save this file outside your `.docker` directory, because `docker login` keeps its own `config.json` there:
+
 ```json {filename="config.json"}
 {
     "auths": {
@@ -82,14 +84,16 @@ Replace the following:
 - *`BASE64_CREDENTIALS`*: the output of this command, with your user name and password for the registry:
 
     ```bash
-    echo -n 'USERNAME:PASSWORD' | base64 -w0
+    printf '%s' 'USERNAME:PASSWORD' | base64 | tr -d '\n'
     ```
 
 For Google Cloud, the user name is `_json_key` and the password is the content of the service account's key file:
 
 ```bash
-echo -n "_json_key:$(cat gcloudauth.json)" | base64 -w0
+printf '%s' "_json_key:$(cat gcloudauth.json)" | base64 | tr -d '\n'
 ```
+
+Then mount the file at `/config.json` in the same way as [the host's file](#sharing-the-hosts-file), such as with `./config.json:/config.json`.
 
 ### Changing the file while Watchtower runs
 

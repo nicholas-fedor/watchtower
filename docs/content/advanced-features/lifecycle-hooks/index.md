@@ -15,6 +15,7 @@ An update session runs the hooks in this order:
 | **Post-update** | A container that Watchtower updated            | Right after the new container starts       |
 | **Post-check**  | Every monitored container                      | After all updates                          |
 
+- A session that checks some of the containers runs the check hooks in those containers alone. Such sessions come from [container schedules](../container-schedules/#scheduled-runs), [updates on container start](../update-on-container-start/), and update requests with an [`image` or `container` parameter](../../http-api/endpoints/update/#parameters).
 - A hook can't run in a container that isn't running. Watchtower still updates the container.
 - Check hooks don't run when a session ends before the first container check. This happens when Watchtower can't order the containers by their dependencies, as when two of them share a name.
 - A monitored container that Watchtower recreates because of a container it depends on runs its hooks as usual.
@@ -87,13 +88,13 @@ Hook output can come from a compromised app or a third-party image, so Watchtowe
 - It replaces the user information of URLs, such as the `dana:s3cret` in `https://dana:s3cret@git.example.com`, with `xxxxx`.
 - It never acts on the output. How the update goes on depends on the exit code.
 
-Output goes to the debug log. When a pre-update hook fails, its output also goes to the error log, to notifications, and to the failed container's error in reports.
-The HTTP API and its event stream don't include hook output.
+Output goes to the debug log. When a pre-update hook fails, its output also goes to the error log and to notifications. Reports show it in the error of the failed container, and so do the [update](../../http-api/endpoints/update/) and [history](../../http-api/endpoints/history/) endpoints of the HTTP API.
+The event stream of the HTTP API doesn't include hook output.
 
 {{< callout type="warning" >}}
 **Keep secrets out of hook output**
 
-When a pre-update hook fails, Watchtower can send its output to every notification service, including any credentials that commands such as `set -x`, `env`, and `curl -v` print. Apart from the user information of URLs, Watchtower doesn't recognize secrets. Query values such as `?token=…` stay as printed, and a fragment such as `token@host` can remain when the 2 KiB limit cuts a URL. Write verbose output to a file inside the container or to `/dev/null`, and print no more than a short reason when the command fails.
+When a pre-update hook fails, Watchtower can send its output to every notification service and every client of the HTTP API, including any credentials that commands such as `set -x`, `env`, and `curl -v` print. Apart from the user information of URLs, Watchtower doesn't recognize secrets. Query values such as `?token=…` stay as printed, and a fragment such as `token@host` can remain when the 2 KiB limit cuts a URL. Write verbose output to a file inside the container or to `/dev/null`, and print no more than a short reason when the command fails.
 
 {{< /callout >}}
 

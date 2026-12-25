@@ -84,7 +84,7 @@ Environment Variable: WATCHTOWER_PORCELAIN
              Default: None
 ```
 
-- `v1` prints one container per line with the `porcelain.v1.summary-no-log` template.
+- `v1` prints one container per line with the `porcelain.v1.summary-no-log` template. A session without any containers prints `no containers matched filter` instead.
 - `json` prints a JSON document with the `porcelain.json` template.
 
 A session that fails before it has a result doesn't print anything.

@@ -8,7 +8,7 @@ If Docker or the host stops during a self-update, Watchtower finishes or retries
 
 ## Port configuration limitation
 
-Watchtower skips self-updates when its container has a published port, since the old and the new container can't use the same port at once. Unless `run-once` is on, it then logs `Published port detected - self-updates disabled.` at startup.
+Without [ephemeral self-updates](../../advanced-features/ephemeral-self-updates/), Watchtower doesn't update itself when its container has a published port, since the old and the new container can't use the same port at once. It then logs `Published port detected - self-updates disabled.` at startup, unless `run-once` is on.
 
 To use the [HTTP API](../../http-api/overview/) with self-updates, do one of the following:
 

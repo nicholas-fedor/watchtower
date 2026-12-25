@@ -51,6 +51,8 @@ Environment Variable: WATCHTOWER_GIT_USERNAME
              Default: None
 ```
 
+Unlike the token and the password, the user name can't be the path of a file.
+
 ## Git password
 
 Sets the password for private repositories over HTTPS.
@@ -147,7 +149,7 @@ Environment Variable: WATCHTOWER_GIT_CONTEXT
 
 ## Git Compose stash
 
-Keeps [local files](../../advanced-features/git-monitoring/#local-files) in a Compose project directory, such as an `.env` file that's neither in Git nor listed in `.gitignore`. Watchtower saves them, checks out the new commit, and writes them back.
+Keeps [local files](../../advanced-features/git-monitoring/#local-files) in a Compose project directory, such as an `.env` file that's neither in Git nor listed in `.gitignore`. Watchtower saves them before it checks out the new commit and writes them back afterward.
 Without this option, it doesn't apply a project that has such files.
 
 ```text

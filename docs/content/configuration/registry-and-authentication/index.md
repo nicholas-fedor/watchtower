@@ -64,7 +64,7 @@ Without verification, Watchtower can't tell whether it talks to the real registr
 
 This option doesn't affect the Docker daemon, which pulls the images. Add a registry that serves plain HTTP to the daemon's `insecure-registries` setting in the form your images use, such as `localhost:5000`. Otherwise, the pull fails with `http: server gave HTTP response to HTTPS client`.
 
-A local registry works without an entry as long as that setting is empty. Once it has any entry, Docker Engine 29.10.0 and later [don't trust loopback addresses](https://github.com/moby/moby/pull/53868) on their own.
+A registry on a loopback address, such as `localhost`, works without an entry as long as neither `daemon.json` nor the daemon's `--insecure-registry` flag sets any. Once one of them does, or `daemon.json` has an empty list, Docker Engine 29.10.0 and later [don't trust loopback addresses](https://github.com/moby/moby/pull/53868) on their own.
 
 ```json {filename="/etc/docker/daemon.json"}
 {

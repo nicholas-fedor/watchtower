@@ -5,7 +5,7 @@ weight: 10
 Watchtower updates containers that depend on each other in an order that keeps them working:
 
 - It stops dependents before the containers they depend on and starts them in the opposite order. A web app stops before its database and starts after it.
-- It recreates the dependents of an updated container with the images and anonymous volumes they already have but without the files in their [writable layers](../../configuration/update-behavior/#replacements). Reports, metrics, and the HTTP API count them as restarted.
+- It recreates the dependents of an updated container with the images and anonymous volumes they already have but without the files in their [writable layers](../../configuration/update-behavior/#replacements). Reports, metrics, and the HTTP API count them as restarted. A dependent with the Docker `AutoRemove` option also [loses its anonymous volumes](../../configuration/update-behavior/#remove-anonymous-volumes).
 - It recreates the containers that join a recreated container's network, or have a legacy link to it, even when they're monitor-only or not monitored. [One-off containers](../../getting-started/container-selection/#filters) are the exception.
 - It leaves a container in place while a running container that it can't recreate uses the container's network or has a legacy link to it. One-off containers are an example.
 - It ignores dependencies on unmonitored containers.

@@ -93,7 +93,9 @@ A socket proxy must allow the `/_ping`, `/build`, and `/session` endpoints.
 
 Set the `com.centurylinklabs.watchtower.git-dockerfile` label when the Dockerfile isn't at the root of the repository, such as `build/docker/Dockerfile`.
 
-By default, the whole repository is the build context. If the Dockerfile doesn't copy files from outside a subdirectory, you can set the `com.centurylinklabs.watchtower.git-context` label to that subdirectory. When that subdirectory is a Git submodule or contains one, use Docker 28.4 or later, because BuildKit in older versions [puts the submodule in the wrong directory](https://github.com/moby/buildkit/issues/6138).
+By default, the whole repository is the build context. If the Dockerfile doesn't copy files from outside a subdirectory, you can set the `com.centurylinklabs.watchtower.git-context` label to that subdirectory. The Dockerfile path is then relative to it. With `build/docker` as the context, the path is `Dockerfile` instead of `build/docker/Dockerfile`.
+
+When the subdirectory is a Git submodule or contains one, use Docker 28.4 or later, because BuildKit in older versions [puts the submodule in the wrong directory](https://github.com/moby/buildkit/issues/6138).
 
 ### Private repositories
 
@@ -263,7 +265,12 @@ With the [Run once](../../configuration/scheduling/#run-once) configuration opti
 
 ### HTTPS
 
-Set the [Git auth token](../../configuration/git-monitoring/#git-auth-token) configuration option, or both [Git username](../../configuration/git-monitoring/#git-username) and [Git password](../../configuration/git-monitoring/#git-password). The token takes precedence. Keep the values in [Docker Secrets](../../getting-started/docker-secrets/).
+Set one of the following:
+
+- [Git auth token](../../configuration/git-monitoring/#git-auth-token), which takes precedence
+- [Git username](../../configuration/git-monitoring/#git-username) and [Git password](../../configuration/git-monitoring/#git-password)
+
+Keep the token or the password in a [Docker Secret](../../getting-started/docker-secrets/). The user name can't come from a file.
 
 {{< callout type="warning" >}}
 **Watchtower sends these credentials to the host in a container's `git-repo` label**

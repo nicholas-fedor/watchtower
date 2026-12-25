@@ -107,7 +107,7 @@ Docker Hub [limits pulls](https://docs.docker.com/docker-hub/usage/pulls/) per s
 The cooldown check costs one pull for a single-platform image and two for a multi-platform image, each time Watchtower finds the newer image.
 The regular update check costs none.
 
-Over the limit, Watchtower marks the container as failed, logs one warning that names it, and tries again in the next session.
+Over the limit, Watchtower marks the container as failed and logs one warning that names it. It tries again in the next session.
 
 ### GitHub Container Registry (ghcr.io)
 

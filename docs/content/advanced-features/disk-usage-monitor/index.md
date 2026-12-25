@@ -7,7 +7,7 @@ Watchtower can check how much disk space Docker's images use before each update 
 - [`disk-space-max`](../../configuration/update-behavior/#disk-space-max) stops the session when the images use this much space or more.
 - [`disk-space-warn`](../../configuration/update-behavior/#disk-space-warn) logs a warning and lets the session continue.
 
-Each option works without the other.
+Each option works without the other, except that a percentage for `disk-space-warn` needs `disk-space-max`.
 
 {{< callout type="warning" >}}
 **The options don't guarantee free disk space**
@@ -51,7 +51,7 @@ docker run -d \
 
 ## Behavior
 
-Watchtower asks Docker for the image usage once at the start of each session. It's the figure that [`docker system df`](https://docs.docker.com/reference/cli/docker/system/df/) shows for images.
+With at least one of the options set, Watchtower asks Docker for the image usage once at the start of each session. It's the figure that [`docker system df`](https://docs.docker.com/reference/cli/docker/system/df/) shows for images.
 
 | Image usage               | Session    | Notification |
 |---------------------------|------------|--------------|
