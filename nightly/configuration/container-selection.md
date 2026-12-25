@@ -11,6 +11,8 @@ Environment Variable: WATCHTOWER_INCLUDE_STOPPED
 ```
 
 {{< callout type="info" >}}
+An interrupted `docker compose up` can leave a replacement that never started, with a name such as `0123456789ab_web-app-1`. Watchtower ignores that replacement as long as the old container exists.
+
 The `com.centurylinklabs.watchtower.include-stopped` label sets this option for one container.
 See [Stopped Containers by Label](../../getting-started/container-selection/#stopped-containers-by-label) and [Label Precedence](../../getting-started/container-selection/#label-precedence).
 
