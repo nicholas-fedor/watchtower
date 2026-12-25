@@ -38,6 +38,8 @@ By default, one notification covers a whole update session. With the [`notificat
 - a monitor-only container with a newer image
 - a container skipped during its update cooldown
 
+A session without any of these containers doesn't send a report, unless it ended in an error.
+
 Watchtower sends the remaining messages, such as a failed update check, in separate notifications without a report. A [report template](../templates/#report-templates) has to print `.Entries` to show them.
 
 ## Container labels

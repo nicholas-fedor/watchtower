@@ -18,7 +18,7 @@ Turning on this endpoint stops the [scheduled](../../../configuration/scheduling
 
 ## Parameters
 
-The `image` and `container` parameters limit the update to the containers that match. Watchtower can also recreate other containers that depend on an updated one or join its network, which then lose the files in their writable layers. [Linked Containers](../../../advanced-features/linked-containers/) has the rules.
+The `image` and `container` parameters limit the update to the containers that match. Watchtower can also recreate other containers that depend on an updated one or join its network, which then lose files in their writable layers. [Linked Containers](../../../advanced-features/linked-containers/) has the rules.
 
 ### Image name
 
@@ -42,7 +42,7 @@ The `timeout` parameter takes a duration such as `30s` or `5m`. It limits the up
 
 ### Asynchronous updates
 
-With `async=true`, Watchtower answers with status code 202 and no body and runs the update in the background. The parameter accepts `true` and `false`.
+With `async=true`, Watchtower answers with status code 202 and no body when the update starts, then runs it in the background. The parameter accepts `true` and `false`.
 
 ```bash
 curl -X POST -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/update?async=true"
@@ -86,7 +86,7 @@ Updates run one at a time:
 
 The `containers` field names the updated, restarted, and failed containers with the fields of a [history entry](../history/#containers). A response without such containers leaves it out.
 
-Besides the [common status codes](../../overview/#error-responses), the endpoint returns 503 when the update takes longer than the [`http-api-update-timeout`](../../../configuration/http-api/#http-api-update-timeout) configuration option. When a shorter `timeout` parameter ends a running update, Watchtower still finishes steps such as removing old images. The endpoint then returns 200 with `scan_failed` set to `true`, or 503 if those steps run past `http-api-update-timeout`.
+Besides the [common status codes](../../overview/#error-responses), a request without [`async=true`](#asynchronous-updates) returns 503 when the update takes longer than the [`http-api-update-timeout`](../../../configuration/http-api/#http-api-update-timeout) configuration option. When a shorter `timeout` parameter ends a running update, Watchtower still finishes steps such as removing old images. The request then returns 200 with `scan_failed` set to `true`, or 503 if those steps run past `http-api-update-timeout`.
 
 ## Events
 

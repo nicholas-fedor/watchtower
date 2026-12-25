@@ -105,7 +105,7 @@ Logs:
 ```
 
 - `.Report` is nil when a notification has no report, such as the messages of a check request. A template has to print `.Entries` to show such a notification.
-- With the [`notification-split-by-container`](../general-settings/#split-by-container) configuration option, `.Report.Focus` is the container that the notification is about. It's nil in the report of a whole session. Read it inside `{{ with .Report }}`, since the template fails when `.Report` is nil.
+- With the [`notification-split-by-container`](../general-settings/#split-by-container) configuration option, `.Report.Focus` is the container that the notification is about. It's nil in the report of a whole session. Check `.Report` first, since the template fails when it's nil.
 - The `default` template lists the containers by status and leaves out the logs. It shows a container with a newer image that Watchtower didn't apply, such as a monitor-only one, as `Stale`.
 
 To skip the report of a session in which no container needs a notification, set the [`notification-report-skip-unchanged`](../../configuration/notifications/#notification-report-skip-unchanged) configuration option.
@@ -190,9 +190,20 @@ The report has one list for each container status, and each list is present even
 | `stale`     | A newer image that wasn't applied, such as on a monitor-only container  |
 | `fresh`     | Already on the newest image                                             |
 
-In a session's report, each container in `scanned` is also listed under its status. A container that Watchtower restarts without checking its image, such as one that follows another [schedule](../../advanced-features/container-schedules/#scheduled-runs), is in `restarted` but not in `scanned`.
+In a session's report, each container in `scanned` is also listed under its status. An updated, failed, skipped, or stale container keeps its status when Watchtower also recreates it because of a container it depends on. A container that Watchtower restarts without checking its image, such as one that follows another [schedule](../../advanced-features/container-schedules/#scheduled-runs), is in `restarted` but not in `scanned`.
 
-With the [`notification-split-by-container`](../general-settings/#split-by-container) configuration option, the `updated` and `restarted` lists can contain no container except the one that the notification is about. When that container has any other status, both lists are empty, so identify it by the `container` field in the `data` of the log entries. The other lists cover the whole session.
+With the [`notification-split-by-container`](../general-settings/#split-by-container) configuration option, the `updated` and `restarted` lists can contain no container except the one that the notification is about. When that container has any other status, both lists are empty. The other lists, such as `skipped`, cover the whole session.
+
+A split notification can come without log entries. To find out which container it's about, use a template that adds `.Report.Focus` to the document:
+
+```text
+{
+  "focus": {{ with and .Report .Report.Focus }}{{ ToJSON .Name }}{{ else }}null{{ end }},
+  "document": {{ ToJSON . }}
+}
+```
+
+`focus` is the name of the container, or `null` in a notification about a whole session or without a report. The keys of `json.v1` are one level deeper, such as `document.report`.
 
 Every container has these keys:
 
