@@ -11,7 +11,7 @@ cascade:
 
 {{< cards >}}
   {{< card link="introduction/" title="Introduction" icon="bell" subtitle="Notification overview" >}}
-  {{< card link="general-settings/" title="General Settings" icon="adjustments" subtitle="Shared notification options" >}}
+  {{< card link="general-settings/" title="General Settings" icon="adjustments" subtitle="Choose which events notify you" >}}
   {{< card link="templates/" title="Templates" icon="template" subtitle="Customize notification content" >}}
   {{< card link="template-preview/" title="Template Preview" icon="eye" subtitle="Interactive template tester" >}}
   {{< card link="deprecations/" title="Deprecations" icon="exclamation" subtitle="Legacy notification backends" >}}

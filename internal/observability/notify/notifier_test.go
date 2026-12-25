@@ -155,7 +155,7 @@ func TestNotifier(t *testing.T) {
 			token := "abvsihdbau"
 			color := legacy.ColorInt
 			username := "containrrrbot"
-			iconURL := "https://github.com/nicholas-fedor/watchtower/blob/main/watchtower-sq180.png"
+			iconURL := "https://github.com/nicholas-fedor/watchtower/blob/main/.github/assets/watchtower-logo-square-180x180.png"
 			expected := fmt.Sprintf(
 				"discord://%s@%s?color=0x%x&colordebug=0x0&colorerror=0x0&colorinfo=0x0&colorwarn=0x0&username=watchtower",
 				token,
@@ -239,7 +239,7 @@ func TestNotifier(t *testing.T) {
 			tokenB := "BBBBBBBBB"
 			tokenC := "123456789123456789123456"
 			color := url.QueryEscape(legacy.ColorHex)
-			iconURL := "https://github.com/nicholas-fedor/watchtower/blob/main/watchtower-sq180.png"
+			iconURL := "https://github.com/nicholas-fedor/watchtower/blob/main/.github/assets/watchtower-logo-square-180x180.png"
 			iconEmoji := "whale"
 
 			t.Run("icon URL is specified", func(t *testing.T) {

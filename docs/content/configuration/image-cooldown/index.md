@@ -2,90 +2,35 @@
 title: Image Cooldown
 weight: 7
 ---
-## Cooldown Delay
+## Cooldown delay
 
-Sets a global minimum image age before Watchtower will perform the update.
-
-Image age is determined from the image creation timestamp in the registry config blob.
-This helps to establish a time buffer against newly pushed images; however, is not a comprehensive security control.
+Sets how old a new image must be before Watchtower updates a container to it.
 
 ```text
             Argument: --cooldown-delay
 Environment Variable: WATCHTOWER_COOLDOWN_DELAY
                 Type: String
-             Default: (empty / disabled)
-```
-
-- Accepted units: `h` (hours), `m` (minutes), `s` (seconds), `d` (days), `w` (weeks), `M` (months, i.e. 30 days).
-- These can be combined (e.g., `24h`, `3d`, `1w`, `1M`, `1w12h`).
-- Leaving the setting empty disables cooldown.
-
-{{< callout type="warning" >}}
-This setting delays *all* updates, including critical security patches.
-Operators should weigh the trade-off between update immediacy and exposure to unverified images.
-
-{{< /callout >}}
-
-{{< callout type="info" >}}
-See [Image Cooldown](../../advanced-features/image-cooldown/) for detailed information on how cooldown works, boundary behavior, per-container labels, limitations, and interaction with other features like `--no-pull`.
-
-{{< /callout >}}
-
-## Cooldown Platform OS
-
-Overrides the OS used for platform selection when fetching image manifests during cooldown checks.
-By default, Watchtower uses the runtime OS (e.g., `linux`).
-
-```text
-            Argument: None
-Environment Variable: WATCHTOWER_COOLDOWN_PLATFORM_OS
-                Type: String
-             Default: runtime.GOOS
-```
-
-{{< callout type="info" >}}
-Useful for cross-platform monitoring (e.g., monitoring Linux containers from a macOS or Windows host).
-Only affects the cooldown image age check; does not impact Docker's local platform detection.
-
-See [Image Cooldown](../../advanced-features/image-cooldown/) for details on how platform selection works with multi-platform images.
-
-{{< /callout >}}
-
-## Cooldown Platform Architecture
-
-Overrides the architecture used for platform selection when fetching image manifests during cooldown checks.
-By default, Watchtower uses the runtime architecture (e.g., `amd64`, `arm64`).
-
-```text
-            Argument: None
-Environment Variable: WATCHTOWER_COOLDOWN_PLATFORM_ARCH
-                Type: String
-             Default: runtime.GOARCH
-```
-
-{{< callout type="info" >}}
-Useful for cross-platform monitoring (e.g., monitoring `arm64` containers from an `amd64` host).
-Only affects the cooldown image age check; does not impact Docker's local platform detection.
-
-See [Image Cooldown](../../advanced-features/image-cooldown/) for details on how platform selection works with multi-platform images.
-
-{{< /callout >}}
-
-## Cooldown Platform Variant
-
-Specifies the platform variant for platform selection when fetching image manifests during cooldown checks. This disambiguates when multiple image index entries share the same OS and architecture but differ by variant (e.g., ARM `v7` vs `v8`).
-
-```text
-            Argument: None
-Environment Variable: WATCHTOWER_COOLDOWN_PLATFORM_VARIANT
-                Type: String
              Default: None
 ```
 
-{{< callout type="info" >}}
-Required only for ARM images with multiple variants (e.g., `v7`, `v8`).
-When not specified and multiple variants exist, Watchtower returns an ambiguous platform match error.
+- Units are `s`, `m`, `h`, `d` (days), `w` (weeks), and `M` (months of 30 days). You can combine them, as in `1w12h`.
+- The `com.centurylinklabs.watchtower.cooldown-delay` label overrides this option for one container.
 
-See [Image Cooldown](../../advanced-features/image-cooldown/) for details on how platform selection works with multi-platform images.
+{{< callout type="warning" >}}
+This option delays *all* updates, including critical security patches.
 
 {{< /callout >}}
+
+The [image cooldown guide](../../advanced-features/image-cooldown/) describes the check and its limitations.
+
+## Cooldown platform
+
+The cooldown check reads the age of a multi-platform image for the platform that Watchtower runs on.
+Set these environment variables when the monitored containers use another platform, such as `arm64` containers monitored from an `amd64` host.
+They have no command-line arguments and don't affect anything besides the cooldown check.
+
+| Environment variable                   | Sets                                                                             | Default                      |
+|----------------------------------------|----------------------------------------------------------------------------------|------------------------------|
+| `WATCHTOWER_COOLDOWN_PLATFORM_OS`      | The operating system, such as `linux`                                            | Watchtower's own             |
+| `WATCHTOWER_COOLDOWN_PLATFORM_ARCH`    | The architecture, such as `arm64`                                                | Watchtower's own             |
+| `WATCHTOWER_COOLDOWN_PLATFORM_VARIANT` | The variant, such as `v7`. Required for an image with more than one ARM variant  | None                         |

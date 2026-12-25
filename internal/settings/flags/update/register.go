@@ -109,7 +109,7 @@ func Specs() []spec.FlagSpec {
 			Kind:    spec.KindBool,
 			Default: false,
 			EnvKeys: []string{"WATCHTOWER_EPHEMERAL_SELF_UPDATE"},
-			Help:    "Use an ephemeral container to orchestrate Watchtower self-updates (experimental)",
+			Help:    "Use an ephemeral container to orchestrate Watchtower self-updates",
 		},
 		{
 			Name:    "disk-space-max",

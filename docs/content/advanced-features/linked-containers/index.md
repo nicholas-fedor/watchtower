@@ -2,107 +2,41 @@
 title: Linked Containers
 weight: 10
 ---
-## Overview
+Watchtower updates containers that depend on each other in an order that keeps them working:
 
-Watchtower, by default, ensures that interdependent containers are updated in the correct order to maintain application stability.
-It automatically detects container dependencies through various mechanisms and uses topological sorting to determine the optimal update sequence.
-
-When containers depend on each other (such as a web application depending on a database), updating them in the wrong order can cause service disruptions.
-
-Watchtower addresses this by:
-
-- Detecting dependencies through Docker links, labels, network configurations, and volumes from other containers
-- Sorting the containers topologically to find the update order
-- Stopping dependents before the containers they depend on, such as a web app before its database
-- Starting dependencies before their dependents, such as a database before its web app
-- Restarting the dependents of an updated container with the images and anonymous volumes they already have
-- Recreating the containers that join a recreated container's network, and those with a legacy link to it, against the new container, unless they are [one-off containers](../../getting-started/container-selection/#overview)
-- Replacing its own container through a self-update when that container shares a recreated container's network and Watchtower connects to Docker through a local socket, as [Watchtower in Another Container's Network](#watchtower-in-another-containers-network) describes
-- Leaving a container in place while a running one-off container, no-restart build, or Watchtower container that is not recreated shares its network or links to it
-- Ignoring dependencies on unmonitored containers
+- It stops dependents before the containers they depend on and starts them in the opposite order. A web app stops before its database and starts after it.
+- It recreates the dependents of an updated container with the images and anonymous volumes they already have. They lose the files in their [writable layers](../../configuration/update-behavior/#replacements), apart from the ones that a [`copy-file`](../copy-files/) label names. A dependent with the Docker `AutoRemove` option also [loses its anonymous volumes](../../configuration/update-behavior/#remove-anonymous-volumes).
+- It counts a recreated dependent as restarted in reports, metrics, and the HTTP API, unless the dependent isn't monitored or [keeps another status](../../notifications/templates/#json-report).
+- It recreates the containers that join a recreated container's network, or have a legacy link to it, even when they're monitor-only or not monitored. [One-off containers](../../getting-started/container-selection/#filters) are the exception.
+- It leaves a container in place while a running container that it can't recreate uses the container's network or has a legacy link to it. One-off containers are an example.
+- It ignores dependencies on unmonitored containers.
 
 ## Configuration
 
-### Automatic Detection
+### Automatic detection
 
-In most cases, no additional configuration is required. Watchtower automatically detects dependencies from:
+Watchtower detects dependencies from:
 
-- Docker Compose `depends_on` declarations
-- Existing Docker links
-- `network_mode: service:SERVICE` and `network_mode: container:CONTAINER` configurations
-- `volumes_from` configurations
-
-{{< callout type="info" >}}
-**Docker Compose Considerations**
-
-When using Docker Compose, Watchtower leverages `depends_on` declarations for dependency detection. Dependencies are resolved using service names, not container names. Ensure your `depends_on` references service names correctly.
-
-{{< /callout >}}
+- Docker Compose `depends_on` entries, which name services and not containers
+- Legacy Docker links
+- `network_mode: service:SERVICE` and `network_mode: container:CONTAINER`
+- `volumes_from`
 
 {{< callout type="warning" >}}
-**Rolling restarts don't support some container dependencies.**
+**Rolling restarts don't support some container dependencies**
 
 With rolling restarts, Watchtower exits at startup when a monitored container depends on another monitored container, or on any container through `volumes_from`. A dependency on a container whose network it joins or that it reaches through a Docker link doesn't count, since Watchtower stops and recreates the two together.
 
 {{< /callout >}}
 
-### Disable Docker Compose Depends-On
+### Disable Docker Compose depends-on
 
-If you want to disable automatic dependency detection from the Docker Compose `depends_on` configuration while preserving other dependency sources, use the following configuration:
+Set the [`use-compose-depends-on`](../../configuration/container-selection/#use-docker-compose-depends-on) configuration option to `false` to ignore Compose `depends_on` entries.
+All other dependencies still count.
 
-{{< tabs >}}
+### Explicit dependencies
 
-{{< tab name="Docker Compose" >}}
-
-```yaml
-services:
-  watchtower:
-    image: nickfedor/watchtower
-    environment:
-      - WATCHTOWER_USE_COMPOSE_DEPENDS_ON=false
-```
-
-{{< /tab >}}
-
-{{< tab name="Docker CLI" >}}
-
-```bash
-docker run -d \
-    --name watchtower \
-    -v /var/run/docker.sock:/var/run/docker.sock \
-    nickfedor/watchtower \
-    --use-compose-depends-on=false
-```
-
-{{< /tab >}}
-
-{{< /tabs >}}
-
-This disables parsing of the `com.docker.compose.depends_on` label while still honoring:
-
-- Watchtower's explicit `com.centurylinklabs.watchtower.depends-on` label
-- Legacy Docker links
-- Network mode dependencies (`network_mode: service:SERVICE` and `network_mode: container:CONTAINER`)
-- Volumes from another container (`volumes_from`)
-
-### Explicit Dependencies
-
-For cases where automatic detection is insufficient, use the Watchtower depends-on label:
-
-{{< tabs >}}
-
-{{< tab name="Dockerfile" >}}
-
-```dockerfile
-FROM nginx:latest
-
-# Declare dependencies on database and cache services
-LABEL com.centurylinklabs.watchtower.depends-on="postgres,redis"
-```
-
-{{< /tab >}}
-
-{{< tab name="Docker Compose" >}}
+Name further dependencies in the `com.centurylinklabs.watchtower.depends-on` label:
 
 ```yaml
 services:
@@ -116,23 +50,14 @@ services:
     image: redis
 ```
 
-{{< /tab >}}
+An entry is a container name, a Compose service name, or a project-qualified service name such as `myproject-db`.
+A non-empty label replaces the Compose `depends_on` entries. Links, the network mode, and `volumes_from` always count.
 
-{{< /tabs >}}
+## Examples
 
-A non-empty Watchtower depends-on label replaces the Docker Compose depends_on label, while links, network mode, and volumes-from always count as dependencies.
+### Update order
 
-### Advanced Scenarios
-
-#### Multiple Dependencies
-
-```dockerfile {filename="Multiple dependencies"}
-LABEL com.centurylinklabs.watchtower.depends-on="database,cache,queue"
-```
-
-#### Complex Dependency Chains
-
-```yaml {filename="Complex dependency chain"}
+```yaml
 services:
   web:
     image: nginx
@@ -149,129 +74,10 @@ services:
     image: redis
 ```
 
-In this scenario, Watchtower will update containers in the order: `cache`, `database`, `api`, `web`.
+When `database` has an update, Watchtower stops `web`, `api`, and then `database`.
+It starts them again in the order `database`, `api`, `web`.
 
-## Examples
-
-### MySQL-WordPress Scenario
-
-Consider a classic WordPress setup with MySQL database:
-
-{{< tabs >}}
-
-{{< tab name="Docker Compose" >}}
-
-```yaml
-services:
-  wordpress:
-    image: wordpress:latest
-    depends_on:
-      - mysql
-    environment:
-      WORDPRESS_DB_HOST: mysql
-  mysql:
-    image: mysql:8.0
-    environment:
-      MYSQL_ROOT_PASSWORD: 'DB_ROOT_PASSWORD'
-```
-
-Replace *`DB_ROOT_PASSWORD`* with a root password for the database, inside the single quotes so that YAML reads every character as part of it. Inside the quotes, write each `'` as `''`. Write each `$` as `$$`, because Compose reads a `$` as the start of a variable even inside quotes.
-
-{{< /tab >}}
-
-{{< tab name="Update Process" >}}
-
-When Watchtower detects a MySQL update:
-
-1. **Dependency Detection**: Identifies that `wordpress` depends on `mysql`
-2. **Stop Order**: Stops `wordpress` first, then `mysql`
-3. **Update Order**: Updates and restarts `mysql` first, then `wordpress`
-
-This prevents WordPress from losing database connectivity during the update.
-
-{{< /tab >}}
-
-{{< /tabs >}}
-
-### Microservices Architecture
-
-For complex applications with multiple services:
-
-{{< tabs >}}
-
-{{< tab name="Docker Compose" >}}
-
-```yaml
-services:
-  api-gateway:
-    image: nginx
-    depends_on:
-      - auth-service
-      - user-service
-  auth-service:
-    image: auth-service
-    depends_on:
-      - redis
-  user-service:
-    image: user-service
-    depends_on:
-      - postgres
-  redis:
-    image: redis
-  postgres:
-    image: postgres
-```
-
-{{< /tab >}}
-
-{{< tab name="Dependency Graph" >}}
-
-```
-postgres → user-service
-redis → auth-service
-auth-service → api-gateway
-user-service → api-gateway
-```
-
-Update order: `postgres`, `redis`, `user-service`, `auth-service`, `api-gateway`
-
-{{< /tab >}}
-
-{{< /tabs >}}
-
-### Legacy Docker Links
-
-For applications using traditional Docker linking:
-
-{{< tabs >}}
-
-{{< tab name="Docker Run Commands" >}}
-
-```bash
-# Start database
-docker run -d --name mysql mysql:8.0
-
-# Start web app with link
-docker run -d --name webapp --link mysql:db nginx
-```
-
-{{< /tab >}}
-
-{{< tab name="Watchtower Behavior" >}}
-
-Watchtower detects the link and stops `webapp` before `mysql` updates. Since Docker binds a link to the container it names, Watchtower recreates `webapp` against the new `mysql` after it starts, even when `webapp` is monitor-only or not monitored.
-
-{{< /tab >}}
-
-{{< /tabs >}}
-
-### Network Mode Dependencies
-
-Containers using `network_mode: service:SERVICE`:
-
-{{< tabs >}}
-
-{{< tab name="Docker Compose" >}}
+### Network mode dependencies
 
 ```yaml
 services:
@@ -282,28 +88,13 @@ services:
     image: main-app
 ```
 
-{{< /tab >}}
+When `main-app` has an update, Watchtower recreates `sidecar` so that it joins the network of the new `main-app` container.
+If Watchtower can't create the new `main-app` container, the old one keeps running, and so does `sidecar` unless it has an update of its own.
+[Replacements](../../configuration/update-behavior/#replacements) describes how an update recovers after a failure or an interruption.
 
-{{< tab name="Watchtower Behavior" >}}
+### Watchtower in another container's network
 
-The `sidecar` container is treated as dependent on `main-app`, ensuring proper update sequencing.
-
-{{< /tab >}}
-
-{{< /tabs >}}
-
-{{< callout type="info" >}}
-Watchtower creates the replacement of a container that others join before it stops the joining containers that have no update of their own, unless that replacement refers to another container the same update recreates. If Watchtower can't create the replacement, the container keeps running along with the joining containers that have no update of their own. A joining container with an update of its own has already stopped by then. Watchtower recreates it against the container that keeps running. See [Replacements](../../configuration/update-behavior/#replacements) for how an update renames containers and recovers after an interruption.
-
-{{< /callout >}}
-
-### Watchtower in Another Container's Network
-
-Watchtower can run in the network namespace of another container, such as a VPN client. It can also join an app that uses the network of the VPN client. In this example, it joins the VPN client itself:
-
-{{< tabs >}}
-
-{{< tab name="Docker Compose" >}}
+Watchtower can run in the network of another container, such as a VPN client:
 
 ```yaml
 services:
@@ -316,90 +107,22 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 ```
 
-{{< /tab >}}
-
-{{< tab name="Watchtower Behavior" >}}
-
-When `vpn` updates in a session that can self-update, Watchtower recreates it and then replaces its own container through a self-update. The new Watchtower container joins the new `vpn` container and runs the same image as before, even when Watchtower doesn't monitor its own container or runs it as monitor-only.
-
-{{< /tab >}}
-
-{{< /tabs >}}
+When `vpn` has an update, Watchtower recreates it and then replaces its own container through a self-update. The new Watchtower container joins the new `vpn` container and runs the same image as before, even when it's monitor-only or excluded from monitoring.
 
 {{< callout type="info" >}}
-**Self-Update Conditions**
+**Self-update conditions**
 
-Watchtower has no network from the moment `vpn` stops until its self-update completes. As in this example, it replaces its own container this way when it connects to Docker through a local socket and the session can self-update. Otherwise, Watchtower keeps `vpn` in place. Neither a run-once session nor a Watchtower that cannot identify its own container can self-update. Notifications from the session that updates `vpn` never reach the network, while the container logs keep its log lines.
+Watchtower keeps `vpn` in place unless it connects to Docker through a local socket and the session can self-update. A run-once session can't, and neither can a Watchtower that can't identify its own container.
+
+Watchtower has no network from the moment `vpn` stops until its self-update completes. Notifications from that session never arrive, while the container logs keep its log lines.
 
 {{< /callout >}}
 
 ## Troubleshooting
 
-### Common Issues
+Watchtower warns once per container about each of these problems. Later scans log it at debug level.
 
-Watchtower reports each of the following dependency problems once per container.
-The first scan that finds a problem logs and notifies it as a warning.
-Later scans log it at debug level.
-Every scan still skips a container that depends on itself or sits in a circular dependency, and lists it as skipped in the session report.
-A container depends on itself when one of its dependencies names it by its container name or by its own Compose service.
-A skipped container is not restarted when another of its dependencies is updated.
-A depends-on entry that names no container is only ignored, and its container is still checked and updated.
-A recreated container or a restart of Watchtower reports the problem again.
+- `Skipping container update (circular dependency)`: The container depends on itself, or on a container that depends on it. Watchtower skips it until you remove one of the dependencies, even when another of its dependencies has an update.
+- `Ignoring depends-on entry that names no container`: Check the name in the `com.centurylinklabs.watchtower.depends-on` label. Watchtower still updates the container.
 
-#### Containers Skipped Due to Circular Dependencies
-
-{{< callout type="warning" >}}
-If you see "Skipping container update (circular dependency)" warnings, check your dependency declarations for cycles.
-
-{{< /callout >}}
-
-**Solution**: Review and remove circular dependencies. For example, if A depends on B and B depends on A, remove one of the dependencies or restructure your services.
-
-#### Ignored Depends-On Entries
-
-{{< callout type="warning" >}}
-If you see "Ignoring depends-on entry that names no container" warnings, the named `com.centurylinklabs.watchtower.depends-on` entry matched no container.
-
-{{< /callout >}}
-
-**Solution**: Use the exact container name, a Compose service name, or a project-qualified service name such as `myproject-db`.
-
-#### Containers Not Updating in Expected Order
-
-**Check**:
-
-- Verify dependency labels are correctly formatted
-- Ensure container names match exactly
-- Check Docker Compose service names vs container names
-
-#### Missing Dependencies
-
-**Symptoms**: Containers update out of order or fail to connect after updates.
-
-**Debug**: Enable debug logging to see detected dependencies:
-
-```bash
-watchtower --debug
-```
-
-Look for log messages like:
-
-- "Found container dependencies", which lists each container's dependencies once per scan
-
-### Debugging Commands
-
-Enable verbose logging to inspect dependency detection:
-
-```bash
-docker run --rm \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  nickfedor/watchtower \
-  --debug \
-  --run-once
-```
-
-Check container labels:
-
-```bash
-docker inspect container_name | jq '.[0].Config.Labels'
-```
+If containers update in an unexpected order, turn on the [`debug`](../../configuration/logging-and-output/#debug) configuration option. The `Found container dependencies` lines list what each container depends on.

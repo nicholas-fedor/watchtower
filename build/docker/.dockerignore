@@ -6,7 +6,6 @@
 # Ignore CI/CD and configuration files
 .circleci/
 .editorconfig
-.all-contributorsrc
 .codecov.yaml
 .github/
 build/mockery/*
@@ -24,10 +23,6 @@ internal/update/mocks/
 # Ignore scripts and tools
 scripts/
 tools/
-
-# Ignore large images and assets
-*.png
-*.ico
 
 # Ignore GoReleaser build artifacts
 dist/

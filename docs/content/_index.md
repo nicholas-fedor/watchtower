@@ -1,7 +1,7 @@
 ---
 title: Watchtower
 layout: hextra-home
-description: A solution for automating Docker container image updates.
+description: Automate Docker container updates.
 ---
 
 <div class="wt-home-hero not-prose">
@@ -12,7 +12,7 @@ description: A solution for automating Docker container image updates.
 {{< /hextra/hero-headline >}}
 
 {{< hextra/hero-subtitle >}}
-  A solution for automating Docker container image updates
+  Automate Docker container updates
 {{< /hextra/hero-subtitle >}}
 
 {{< hextra/hero-button text="Get started" link="quickstart/" >}}

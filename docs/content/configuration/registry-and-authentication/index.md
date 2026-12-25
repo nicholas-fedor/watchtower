@@ -2,9 +2,9 @@
 title: Registry & Authentication
 weight: 5
 ---
-### REPO_USER
+## REPO_USER
 
-Sets the username for authenticating with a private registry, such as Docker Hub.
+Sets the user name for private registries.
 
 ```text
             Argument: None
@@ -13,17 +13,11 @@ Environment Variable: REPO_USER
              Default: None
 ```
 
-{{< callout type="info" >}}
-Must be used with `REPO_PASS` to provide valid credentials.
-Suitable for simple username/password authentication.
+It needs [`REPO_PASS`](#repo_pass) as well. Watchtower uses the pair for every registry that has no credentials in the [Docker configuration file](#docker_config).
 
-For Docker Hub, the registry is implicitly `https://index.docker.io/v1/`.
+## REPO_PASS
 
-{{< /callout >}}
-
-### REPO_PASS
-
-Sets the password for authenticating with a private registry, such as Docker Hub.
+Sets the password for private registries. A registry with two-factor authentication, such as Docker Hub, needs an access token instead.
 
 ```text
             Argument: None
@@ -32,42 +26,26 @@ Environment Variable: REPO_PASS
              Default: None
 ```
 
-{{< callout type="info" >}}
-Must be used with `REPO_USER`.
+This variable can't point to a file, so it doesn't work with Docker secrets. To keep the password out of your command line, use an environment file or a [Docker configuration file](../../advanced-features/private-registries/#docker-configuration-file).
 
-Can be a password or a personal access token for registries requiring 2FA (e.g., Docker Hub).
+## DOCKER_CONFIG
 
-`REPO_PASS` holds the password itself and cannot point to a file, so a Docker secret path is sent as the password. To keep the password out of command lines, set it in an environment file, or mount a Docker `config.json` and set [`DOCKER_CONFIG`](#docker_config).
-
-{{< /callout >}}
-
-### DOCKER_CONFIG
-
-Specifies the directory containing the Docker configuration file (`config.json`) for registry authentication.
+Sets the directory of the Docker configuration file, `config.json`, inside the container.
 
 ```text
             Argument: None
 Environment Variable: DOCKER_CONFIG
                 Type: String
-             Default: `/`
+             Default: /
 ```
 
-{{< callout type="info" >}}
-Useful for registries requiring complex authentication (e.g., 2FA on Docker Hub) or credential helpers (e.g., AWS ECR).
+See [Docker configuration file](../../advanced-features/private-registries/#docker-configuration-file) for how to create and mount the file.
 
-Mount the `config.json` file to the container (e.g., `-v ~/.docker/config.json:/config.json`) and set this variable to the directory containing the file (e.g., `/`).
+For `lscr.io` images, set credentials for `ghcr.io`, as [GitHub Container Registry](../../advanced-features/image-cooldown/#github-container-registry-ghcrio) describes.
 
-Changes to the mounted file may require a symlink to ensure updates propagate.
+## Skip registry TLS verification
 
-See [Usage](../../getting-started/usage/) and [Private Registries](../../advanced-features/private-registries/).
-
-Public `lscr.io` images are hosted on GitHub Container Registry. Watchtower remaps them to `ghcr.io` for digest checks. Authenticate to **`ghcr.io`** in this config (not only `lscr.io`) to separate your checks from anonymous throttling and restore parallel GHCR checks. Pulls of a public org can still share that org's bucket, which is empty for the first minute or two of each hour.
-
-{{< /callout >}}
-
-### Skip Registry TLS Verification
-
-Disables TLS certificate verification for registry connections, useful for self-signed certificates or insecure registries.
+Turns off TLS certificate verification for Watchtower's requests to every registry. Use it for a registry with a self-signed certificate.
 
 ```text
             Argument: --registry-tls-skip
@@ -77,16 +55,16 @@ Environment Variable: WATCHTOWER_REGISTRY_TLS_SKIP
 ```
 
 {{< callout type="warning" >}}
-Use cautiously, as it reduces security.
-Suitable for testing or private registries.
+Without verification, Watchtower can't tell whether it talks to the real registry. Don't use this option for registries on a network you don't trust.
 
 {{< /callout >}}
 
 {{< callout type="info" >}}
-**Local registries that serve plain HTTP**
-This option applies only to Watchtower's own registry requests. The Docker daemon pulls the image itself, and it pulls from a plain-HTTP registry, such as one at `localhost:5000`, only when its `insecure-registries` setting covers that registry.
+**Registries that serve plain HTTP**
 
-Docker Engine 29.10.0 and later count `localhost` and other loopback addresses as insecure only while `insecure-registries` is not set ([moby/moby#53868](https://github.com/moby/moby/pull/53868)). Once the list names any registry, add the local one in the same form your images use, such as `localhost:5000`. A pull by `127.0.0.1:5000` needs its own entry. Otherwise the daemon's pull fails with `http: server gave HTTP response to HTTPS client`.
+This option doesn't affect the Docker daemon, which pulls the images. Add a registry that serves plain HTTP to the daemon's `insecure-registries` setting in the form your images use, such as `localhost:5000`. Otherwise, the pull fails with `http: server gave HTTP response to HTTPS client`.
+
+A registry on a loopback address, such as `localhost`, works without an entry as long as neither `daemon.json` nor the daemon's `--insecure-registry` flag sets any. Once one of them does, or `daemon.json` has an empty list, Docker Engine 29.10.0 and later [don't trust loopback addresses](https://github.com/moby/moby/pull/53868) on their own.
 
 ```json {filename="/etc/docker/daemon.json"}
 {
@@ -96,9 +74,9 @@ Docker Engine 29.10.0 and later count `localhost` and other loopback addresses a
 
 {{< /callout >}}
 
-### Minimum Registry TLS Version
+## Minimum registry TLS version
 
-Sets the minimum TLS version for registry connections, overriding the default (TLS 1.2).
+Sets the lowest TLS version for registry connections.
 
 ```text
             Argument: --registry-tls-min-version
@@ -107,18 +85,11 @@ Environment Variable: WATCHTOWER_REGISTRY_TLS_MIN_VERSION
              Default: TLS1.2
 ```
 
-{{< callout type="info" >}}
-Older versions such as TLS1.0 and TLS1.1 are not accepted. Any other value logs a warning, and Watchtower uses TLS 1.2.
+Any other value logs a warning, and Watchtower uses TLS 1.2.
 
-{{< /callout >}}
+## Proxy configuration
 
-### Proxy Configuration
-
-Watchtower supports HTTP/HTTPS proxies for registry connections by respecting standard environment variables.
-Set these in the Watchtower container to route requests (e.g., to Docker Hub or private registries) through a proxy.
-This is useful in environments without direct internet access.
-
-Proxy settings are read from the following variables (uppercase and lowercase variants are supported for compatibility):
+Watchtower connects to registries through a proxy when its container has these [standard environment variables](https://pkg.go.dev/net/http#ProxyFromEnvironment). They have no command-line arguments.
 
 ```text
             Argument: None
@@ -141,23 +112,11 @@ Environment Variable: NO_PROXY / no_proxy
              Default: None
 ```
 
-{{< callout type="info" >}}
-Proxies may require authentication.
-Include it in the URL, such as `http://USERNAME:PASSWORD@proxy.example.com:3128` with your proxy user name and password, but avoid exposing credentials in the command line by using Docker secrets or environment files instead.
+For a proxy that needs a login, put the credentials in the URL, such as `http://USERNAME:PASSWORD@proxy.example.com:3128`.
 
-If your proxy uses a self-signed certificate, combine with `--registry-tls-skip` to disable TLS verification (use cautiously).
+## Warn on HEAD failure
 
-{{< /callout >}}
-
-For details on how Go handles these variables, see the [net/http.ProxyFromEnvironment](https://pkg.go.dev/net/http#ProxyFromEnvironment) documentation.
-
-### Warn on HEAD Failure
-
-Controls warnings for failed HEAD requests to registries.
-When a HEAD request fails, Watchtower falls back to a full pull, which counts against the registry's pull rate limit.
-`Auto` warns for registries known to support HEAD requests and rate-limit pulls (docker.io and ghcr.io).
-
-The warning is written to the log only and is not sent as a notification, because the fallback pull decides the outcome and reports its own failures.
+Controls the warning that Watchtower logs when a HEAD request for an image fails. Watchtower then pulls the image to compare it, which counts against the registry's pull rate limit.
 
 ```text
             Argument: --warn-on-head-failure
@@ -165,3 +124,6 @@ Environment Variable: WATCHTOWER_WARN_ON_HEAD_FAILURE
      Possible Values: always, auto, never
              Default: auto
 ```
+
+- `auto` warns for `docker.io` and `ghcr.io`, which support HEAD requests and limit pulls.
+- Watchtower logs the warning but doesn't send a notification for it.

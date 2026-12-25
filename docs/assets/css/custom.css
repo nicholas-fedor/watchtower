@@ -197,6 +197,12 @@ body {
   border-radius: 0;
 }
 
+/* The theme's selector for its bottom margin, which outranks the rule above */
+.hextra-code-block pre:not(.lntable pre) {
+  margin: 0;
+  border-radius: 0;
+}
+
 .content :not(pre) > code {
   background-color: var(--wt-bg-code) !important;
   color: hsl(var(--wt-hue) 18% 86%);
@@ -219,6 +225,7 @@ body {
 
 .content table th {
   background-color: var(--wt-bg-soft);
+  text-align: start;
 }
 
 /* Search */

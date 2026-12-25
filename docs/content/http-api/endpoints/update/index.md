@@ -2,170 +2,60 @@
 title: Update
 weight: 12
 ---
-## Overview
-
-Include `update` in [`http-api-endpoints`](../../../configuration/http-api/#http-api-endpoints) to enable this mode.
-
-## Configuration
-
-| Setting | Flag | Environment Variable | Default |
-|:--------|:-----|:---------------------|:--------|
-| Update API timeout | [`--http-api-update-timeout`](../../../configuration/http-api/#http-api-update-timeout) | `WATCHTOWER_HTTP_API_UPDATE_TIMEOUT` | `10m` |
-
-## Parameters
-
-### Image Name
-
-Watchtower supports using the `image` URL query parameter to filter updates for only certain images.
-
-#### No Image Filtering
-
-The following `curl` command would trigger an update of all container images monitored by Watchtower:
+The `/v1/update` endpoint updates containers and returns the result.
+To turn it on, include `update` in the [`http-api-endpoints`](../../../configuration/http-api/#http-api-endpoints) configuration option.
 
 ```bash
 curl -X POST -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/update"
 ```
 
-Replace *`API_TOKEN`* with your HTTP API token.
-
-#### Image Filtering with Tags
-
-You can specify image tags to target containers running a specific version (e.g., `org/app:1.0`).
-
-For example, to update only containers using `org/app:1.0` and `org/worker:latest`:
-
-```bash
-curl -X POST -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/update?image=org/app:1.0,org/worker:latest"
-```
-
-#### Image Filtering without Tags
-
-If no tag is provided, Watchtower matches containers regardless of their tag.
-
-The following `curl` command would trigger an update for the images `org/app` and `org/worker`:
-
-```bash
-curl -X POST -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/update?image=org/app,org/worker"
-```
-
-### Container Name
-
-Watchtower supports using the `container` URL query parameter to filter updates for only certain containers by name.
-
-#### Container Name Patterns
-
-You can specify exact container names or Go regex patterns to match containers.
-
-For example, to update only containers with names starting with `web-`:
-
-```bash
-curl -X POST -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/update?container=^web-.*"
-```
-
-#### Multiple Container Patterns
-
-Use commas to specify multiple patterns:
-
-```bash
-curl -X POST -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/update?container=^web-.*,^api-.*"
-```
-
-#### Regex Pattern Matching
-
-Container patterns support Go regex syntax.
-Invalid regex patterns are treated as literal strings for exact matching.
-
-| Pattern       | Matches                          |
-|:--------------|:---------------------------------|
-| `mycontainer` | Exact match for `mycontainer`    |
-| `^web-.*`     | Any name starting with `web-`    |
-| `.*-prod$`    | Any name ending with `-prod`     |
-
-A targeted update checks the containers that match the image and container filters and leaves the rest unchecked.
-It still restarts a monitored container that depends on one it updates and it recreates the containers that join the network of a container it recreates.
-Neither has to match the filters (see [Linked Containers](../../../advanced-features/linked-containers/)).
-
-### Timeout
-
-The `timeout` parameter overrides the per-request timeout for this update.
-It accepts Go durations such as `30s`, `2m`, or `10m`.
-The value is capped by the configured update API timeout (`--http-api-update-timeout` / `WATCHTOWER_HTTP_API_UPDATE_TIMEOUT`, default `10m`).
-
-```bash
-curl -X POST -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/update?timeout=15m"
-```
+Replace *`API_TOKEN`* with your [HTTP API token](../../configuration/authentication/).
 
 {{< callout type="info" >}}
-For synchronous updates, this bounds the time the HTTP response is held. For asynchronous updates (`?async=true`), this bounds how long the background update runs before being cancelled.
+Turning on this endpoint stops the [scheduled](../../../configuration/scheduling/#schedule) updates. To keep them, set the [`http-api-periodic-polls`](../../../configuration/scheduling/#http-api-periodic-polls) configuration option.
 
 {{< /callout >}}
 
-### Asynchronous Updates
+## Parameters
 
-The `/v1/update` endpoint supports an `async` query parameter to trigger updates without waiting for completion. This is useful for CI environments or automation that needs to fire-and-forget without maintaining a long-lived connection.
+The `image` and `container` parameters limit the update to the containers that match. Watchtower can also recreate other containers that depend on an updated one or join its network, which then lose files in their writable layers. [Linked Containers](../../../advanced-features/linked-containers/) has the rules.
 
-The parameter accepts `true` or `false`. A request without it runs a synchronous update, as `false` does. Watchtower rejects any other value, such as `1` or `yes`, with HTTP 400 before an update starts.
+### Image name
 
-#### Asynchronous Update Trigger
+The `image` parameter takes image names, separated by commas. A name without a tag matches every tag.
 
-Adding the `?async=true` parameter to a POST request causes the handler to spawn the update in a background goroutine and return immediately with HTTP 202 Accepted.
+```bash
+curl -X POST -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/update?image=org/app:1.0,org/worker"
+```
+
+### Container name
+
+The `container` parameter takes container names or Go regular expressions, separated by commas. A plain name has to match the whole container name.
+
+```bash
+curl -X POST -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/update?container=database,^web-.*"
+```
+
+### Timeout
+
+The `timeout` parameter takes a duration such as `30s` or `5m`. It limits the update and its wait for another update, even with `async=true`. It can't exceed the [`http-api-update-timeout`](../../../configuration/http-api/#http-api-update-timeout) configuration option, which is 10 minutes by default.
+
+### Asynchronous updates
+
+With `async=true`, Watchtower answers with status code 202 and no body when the update starts, then runs it in the background. The parameter accepts `true` and `false`.
 
 ```bash
 curl -X POST -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/update?async=true"
 ```
 
-Response:
+## Concurrent updates
 
-```http
-HTTP/1.1 202 Accepted
-```
+Updates run one at a time:
 
-The response has no body.
+- A request without the `image` and `container` parameters fails with status code 429 while another update runs. The `Retry-After` header is 30 seconds.
+- A request with one of them waits for the other update to finish, even with `async=true`. When the [timeout](#timeout) ends first, the request fails with status code 503 and doesn't update anything.
 
-Equivalent example for a targeted async update:
-
-```bash
-curl -X POST -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/update?image=org/app:latest&async=true"
-```
-
-The same concurrency behavior applies to async requests: full updates return 429 if another update is already in progress, while targeted updates block until the lock is available before spawning the async goroutine.
-
-#### Status Codes for Async Requests
-
-| Status Code | Description                                                                                                                                 |
-|:-----------:|:--------------------------------------------------------------------------------------------------------------------------------------------|
-|     202     | Update triggered successfully and running asynchronously                                                                                    |
-|     400     | The `async` parameter has a value other than `true` or `false`                                                                              |
-|     401     | Invalid or missing authentication token                                                                                                     |
-|     429     | Another update is already in progress (full updates only) or the request was rate limited                                                   |
-|     500     | Internal server error during request processing                                                                                             |
-|     503     | Update handler timed out (exceeded configured limit, default 10m), or client cancelled while waiting on update lock (targeted updates only) |
-
-The following example shows what happens when a full update is requested while another update is already running:
-
-```bash
-curl -i -X POST -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/update"
-```
-
-Response:
-
-```http
-HTTP/1.1 429 Too Many Requests
-Content-Type: application/problem+json
-Retry-After: 30
-
-{
-  "title": "Too Many Requests",
-  "status": 429,
-  "detail": "another update is already running"
-}
-```
-
-The client should wait at least 30 seconds (as indicated by the `Retry-After` header) before attempting another request.
-
-## Response Format
-
-The `/v1/update` endpoint returns a JSON response containing the results of the update operation:
+## Response format
 
 ```json
 {
@@ -186,147 +76,18 @@ The `/v1/update` endpoint returns a JSON response containing the results of the 
 }
 ```
 
-### Summary Section
+- `scanned`: Number of containers checked for updates
+- `updated`: Number of containers updated
+- `failed`: Number of containers whose update failed
+- `restarted`: Number of containers recreated because of a container they depend on
+- `skipped`: Number of containers skipped
+- `stale`: Number of other containers with a newer image that weren't updated
+- `scan_failed`: `true` when the update ended in an error. The counts then cover the update up to the error. Omitted otherwise
 
-- `scanned`: Number of containers that were scanned for updates
-- `updated`: Number of containers that were successfully updated
-- `failed`: Number of containers where the update failed
-- `restarted`: Number of containers that were restarted due to linked dependencies
-- `skipped`: Number of containers that were skipped during the update
-- `stale`: Number of containers with a newer image that were not updated. A container whose update failed or was skipped counts as `failed` or `skipped` instead
-- `scan_failed`: `true` when the update ended in an error. The counts are then those the update reached. Omitted otherwise
+The `containers` field names the updated, restarted, and failed containers with the fields of a [history entry](../history/#containers). A response without such containers leaves it out.
 
-### Containers Section
+Besides the [common status codes](../../overview/#error-responses), a request without [`async=true`](#asynchronous-updates) returns 503 when the update takes longer than the [`http-api-update-timeout`](../../../configuration/http-api/#http-api-update-timeout) configuration option. When a shorter `timeout` parameter ends a running update, Watchtower still finishes steps such as removing old images. The request then returns 200 with `scan_failed` set to `true`, or 503 if those steps run past `http-api-update-timeout`.
 
-The `containers` field names the containers behind the `updated`, `restarted`, and `failed` counts of the summary.
-It has the fields of the [containers of a history entry](../history/#containers), and it is omitted when all three counts are 0.
+## Events
 
-### Timing Section
-
-- `duration_ms`: Execution time in milliseconds
-- `duration`: Human-readable execution time
-
-### Metadata
-
-- `timestamp`: UTC timestamp when the response was generated (RFC3339 format)
-- `api_version`: API version identifier
-
-## HTTP Status Codes
-
-The `/v1/update` endpoint returns the following HTTP status codes:
-
-| Status Code | Description                                                                                                                                 |
-|:-----------:|:--------------------------------------------------------------------------------------------------------------------------------------------|
-|     200     | Update completed successfully                                                                                                               |
-|     202     | Update triggered successfully and running asynchronously (with `?async=true`)                                                               |
-|     400     | The `async` parameter has a value other than `true` or `false`                                                                              |
-|     401     | Invalid or missing authentication token                                                                                                     |
-|     429     | Another update is already in progress (full updates only) or the request was rate limited                                                   |
-|     500     | Internal server error during request processing                                                                                             |
-|     503     | Update handler timed out (exceeded configured limit, default 10m), or client cancelled while waiting on update lock (targeted updates only) |
-
-## Error Response Format
-
-When an error occurs, the API returns a problem details document, as every endpoint does.
-See [Error Responses](../../overview/#error-responses) for its fields.
-
-## Concurrency Behavior
-
-The `/v1/update` endpoint handles concurrent requests differently based on whether targeted or full updates are being performed:
-
-**Full Updates (no `?image=` or `?container=` parameter):**
-
-- Returns HTTP 429 immediately if another update is already in progress
-- Includes a `Retry-After: 30` header suggesting when to retry the request
-- Does not block or wait for the existing update to complete
-
-**Targeted Updates (with `?image=` or `?container=` parameter):**
-
-- Blocks until the update lock is available
-- Waits for any in-progress update to complete before proceeding
-- Does not return HTTP 429
-
-This behavior ensures that full updates (which may be resource-intensive) are not queued up, while targeted updates (which are typically faster) can wait for their turn.
-
-## Security
-
-### Rate Limiting
-
-Watchtower enforces two independent mechanisms that can each return HTTP 429 (Too Many Requests):
-
-**Per-IP request-rate limiting** (applies globally to all HTTP API endpoints):
-
-- Every incoming request is checked against a per-IP rate limiter using a **sliding window** algorithm **before** authentication is evaluated.
-- Default limit: 60 requests per minute.
-- Configurable via the [HTTP API Rate Limit](../../../configuration/http-api/#http-api-rate-limit) configuration option.
-- Rate-limited requests receive HTTP 429 with a problem details body and a `Retry-After` header that gives the seconds to wait.
-- Rate limit state is tracked per client IP address.
-
-**Concurrency-based update limiting** (applies only to `/v1/update`):
-
-- The `/v1/update` handler uses an internal lock to ensure only one update runs at a time.
-- If a full update (no `image` or `container` query parameter) is requested while another update is already in progress, the handler immediately returns HTTP 429 with a JSON error body and a `Retry-After: 30` header.
-- Targeted updates (with `image` or `container` query parameter) block until the lock is available rather than returning 429.
-
-**Precedence:** Per-IP rate limiting is evaluated first. If a request passes the rate limit, it proceeds to the endpoint handler where concurrency limiting may apply for `/v1/update`.
-
-### Request Body Protection
-
-- Request bodies are capped at 1 MiB to prevent resource exhaustion from large uploads
-- Requests exceeding this limit will be rejected with HTTP 413 (Payload Too Large)
-
-### Update Handler Timeout
-
-- The `/v1/update` handler has a timeout enforced by Fiber's timeout middleware. The default is 10 minutes.
-- The timeout covers the full lifecycle: waiting for the concurrency lock, performing the container update scan, and returning results.
-- When the timeout is exceeded, the handler returns HTTP 503 (Service Unavailable) and the handler goroutine is abandoned.
-- The handler listens on `c.Context().Done()` for cooperative cancellation — targeted updates waiting for the lock will return HTTP 503 when the request context is cancelled.
-- You can override the timeout per request with the `?timeout=` query parameter, up to the configured maximum.
-
-## Using the HTTP API and Periodic Updates
-
-By default, enabling the HTTP API prevents periodic updates (i.e. [scheduled](../../../configuration/scheduling/#schedule) or [interval](../../../configuration/scheduling/#interval) polling).
-
-Use the [HTTP API Periodic Polls](../../../configuration/scheduling/#http-api-periodic-polls) configuration option to enable periodic updates while using the HTTP API.
-
-## Example
-
-```yaml {filename="Example Docker Compose Configuration"}
-services:
-  app-monitored-by-watchtower:
-    image: myapps/monitored-by-watchtower
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
-
-  watchtower:
-    image: nickfedor/watchtower
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-    environment:
-      - WATCHTOWER_HTTP_API_TOKEN=API_TOKEN
-      - WATCHTOWER_HTTP_API_ENDPOINTS=update,metrics
-    labels:
-      - "com.centurylinklabs.watchtower.enable=false"
-    ports:
-      - 8080:8080
-    restart: unless-stopped
-```
-
-{{< callout type="info" >}}
-Enable multiple endpoints in one allowlist (for example `update,metrics`) via [`http-api-endpoints`](../../../configuration/http-api/#http-api-endpoints).
-
-{{< /callout >}}
-
-{{< callout type="warning" >}}
-Enabling the HTTP API with port mappings will automatically disable Watchtower's self-update functionality to prevent port conflicts during container recreation. See [Updating Watchtower](../../../getting-started/updating-watchtower/#port-configuration-limitation) for more details.
-
-{{< /callout >}}
-
-## SSE Events
-
-When the [`/v1/events`](../events/) SSE endpoint is also enabled, the update process broadcasts the following events:
-
-- `scan_started`:  Broadcasted before the update scan begins
-- `scan_completed`:  Broadcasted after the update scan finishes
-- `scan_failed`:  Broadcasted if the update scan encounters an error
-- `image_cleanup`:  Broadcasted after image cleanup if enabled and images were removed
+An update sends `scan_started` and then `scan_completed` or `scan_failed` to the [events endpoint](../events/). It also sends `image_cleanup` when it removes old images.

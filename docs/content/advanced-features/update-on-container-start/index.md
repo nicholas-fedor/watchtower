@@ -2,13 +2,8 @@
 title: Update on Container Start
 weight: 17
 ---
-## Overview
-
-By default, Watchtower checks a container for a new image at its next scheduled run.
-A container that is created between two runs then keeps the image it started with until that run.
-
-The [`update-on-container-start`](../../configuration/scheduling/#update-on-container-start) configuration option updates each monitored container when it first starts.
-Watchtower follows the Docker daemon's container events and runs one update session for the new containers.
+A container that you create between two scheduled runs keeps the image it started with until the next run.
+The [`update-on-container-start`](../../configuration/scheduling/#update-on-container-start) configuration option updates each monitored container when it first starts instead.
 
 ## Configuration
 
@@ -42,7 +37,7 @@ docker run -d \
 
 {{< /tabs >}}
 
-### Leave a Container Out
+### Leave a container out
 
 To leave one container out, set its `com.centurylinklabs.watchtower.update-on-container-start` label to `false`:
 
@@ -54,35 +49,28 @@ services:
             - com.centurylinklabs.watchtower.update-on-container-start=false
 ```
 
-The container still updates on the schedule and still restarts with a container it depends on.
+The container still updates on the schedule, and Watchtower still recreates it together with a container it depends on.
 The label can't turn the option on for a container.
 
 ## Behavior
 
-### Which Containers Count as New
+### Which containers count as new
 
-A container counts as new when it didn't exist when Watchtower started and no update created it.
+A container counts as new at its first start, unless it already existed when Watchtower started.
+Watchtower doesn't act on restarts, on containers that an update created, or on its own containers.
 
-- Only a container's first start counts.
-- Watchtower doesn't act when a container restarts.
-- Watchtower doesn't act when a container that existed at Watchtower's startup starts.
-- Watchtower never updates its own containers this way.
-
-### Update Sessions
+### Update sessions
 
 Watchtower waits until no further container has started for 10 seconds, for at most a minute.
 Containers started together, such as a Compose project, then share one session.
 
-That session checks only the new containers and runs its pre-check and post-check [lifecycle hooks](../lifecycle-hooks/) only in them.
-A container that depends on an updated container still restarts with it.
-
-## Notifications and Metrics
-
-Each session sends its notifications and counts as a scan in the [metrics](../../http-api/endpoints/metrics/), as a scheduled run does.
+That session leaves out all other containers, and so do its pre-check and post-check [lifecycle hooks](../lifecycle-hooks/).
+Watchtower still recreates the containers that depend on an updated one.
 
 ## Interactions
 
+- Each session sends its own notifications and counts as a scan in the [metrics](../../http-api/endpoints/metrics/).
 - The option doesn't need [`http-api-periodic-polls`](../../configuration/scheduling/#http-api-periodic-polls) when the HTTP API update endpoint is active.
 - A socket proxy must allow the events endpoint. Without it, Watchtower looks for new containers once a minute.
-- The option has no effect with [`run-once`](../../configuration/scheduling/#run-once). Watchtower logs a warning when the two options are combined.
-- A new container is updated when it first starts, whatever its [schedule label](../container-schedules/).
+- The option has no effect with [`run-once`](../../configuration/scheduling/#run-once).
+- Watchtower updates a new container when it first starts, whatever its [schedule label](../container-schedules/) is.

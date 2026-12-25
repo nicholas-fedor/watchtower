@@ -181,9 +181,6 @@ codecov/
 test-reports/
 *.cover
 
-# All-contributors
-.all-contributors/
-
 # Logs
 /Logs
 *.log

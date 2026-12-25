@@ -2,14 +2,21 @@
 title: Images
 weight: 8
 ---
-## Overview
+The `/v1/images` endpoint lists the images of the monitored containers, sorted by name.
+To turn it on, include `images` in the [`http-api-endpoints`](../../../configuration/http-api/#http-api-endpoints) configuration option.
 
-The `/v1/images` endpoint lists the images tracked by Watchtower along with their current digests and container counts.
-Include `images` in [`http-api-endpoints`](../../../configuration/http-api/#http-api-endpoints) to enable this read-only endpoint.
+## Parameters
 
-## Response Format
+- `name` selects the image with this exact name.
+- `id` selects the image with this ID, such as the value of `image_id` in a response.
 
-The `/v1/images` endpoint returns a JSON object with image statuses, sorted by image name and then by image ID:
+```bash
+curl -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/images?name=nginx:latest"
+```
+
+Replace *`API_TOKEN`* with your [HTTP API token](../../configuration/authentication/).
+
+## Response format
 
 ```json
 {
@@ -28,36 +35,6 @@ The `/v1/images` endpoint returns a JSON object with image statuses, sorted by i
 ```
 
 - `name`: Image name with tag
-- `image_id`: Local image config ID (sha256:...)
-- `digest`: Registry manifest digest (sha256:...) for the repository in `name`, or the first digest when none matches it. Empty for locally-built images.
-- `containers`: Number of watched containers using this image
-
-## Parameters
-
-### Image Name
-
-The `name` parameter filters results to a specific image by exact name.
-
-```bash
-curl -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/images?name=nginx:latest"
-```
-
-Replace *`API_TOKEN`* with your HTTP API token.
-
-### Image ID
-
-The `id` parameter filters results to a specific image by its image ID.
-
-```bash
-curl -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/images?id=IMAGE_ID"
-```
-
-Replace *`IMAGE_ID`* with the image ID, such as the value of `image_id` in a response.
-
-## HTTP Status Codes
-
-| Status Code | Description                                    |
-|:-----------:|:-----------------------------------------------|
-|     200     | Images retrieved successfully                  |
-|     401     | Invalid or missing authentication token        |
-|     500     | Internal server error during request processing|
+- `image_id`: Local image ID
+- `digest`: Registry digest of the image, as in [Containers](../containers/#response-format)
+- `containers`: Number of monitored containers with this image
