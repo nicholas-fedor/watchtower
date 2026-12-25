@@ -31,15 +31,16 @@ The preview runs at <http://localhost:1314/>.
 
 ## Layout
 
-| Path          | Contents                                                              |
-|---------------|-----------------------------------------------------------------------|
-| `content/`    | The pages                                                             |
-| `layouts/`    | The site's shortcodes and its overrides of the theme's partials       |
-| `assets/`     | The site's styles and the version selector's script                   |
-| `static/`     | Images, icons, and the template preview's form                        |
-| `root/`       | The pages at the site's root, outside every version                   |
-| `hugo.yaml`   | The site's configuration                                              |
-| `go.mod`      | The theme's version, as a Hugo Module                                 |
+| Path            | Contents                                                        |
+|-----------------|-----------------------------------------------------------------|
+| `content/`      | The pages                                                       |
+| `layouts/`      | The site's shortcodes and its overrides of the theme's partials |
+| `assets/`       | The site's styles and the version selector's script             |
+| `static/`       | Images, icons, and the template preview's form                  |
+| `root/`         | The pages at the site's root, outside every version             |
+| `hugo.yaml`     | The site's configuration                                        |
+| `go.mod`        | The theme's version, as a Hugo Module                           |
+| `docker-hub.md` | The text of the Docker Hub overview page, copied there by hand  |
 
 ## Writing pages
 
@@ -54,6 +55,7 @@ Each page is a bundle.
 - A new page needs a card in its section's `_index.md`.
 - Use the theme's shortcodes for callouts, tabs, and cards.
 - Write links between pages as relative links, such as `../../configuration/scheduling/#schedule`. Each version has its own directory, so a link that starts with `/` leaves the version.
+- Follow the [placeholder rules](../CONTRIBUTING.md#placeholders) in examples.
 - Label a code block with the `filename` attribute, such as `{filename="docker-compose.yml"}` after the language.
 
 ## Versions

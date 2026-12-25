@@ -5,6 +5,7 @@
 CAs
 [Cc]groupfs
 [Cc]odeberg
+[Cc]odecov
 [Cc]ontainerd
 [Cc]run
 Compose's
@@ -19,6 +20,7 @@ Fedor
 [Gg]otify
 GHCR's
 [Hh]extra
+[Hh]omelabs?
 [Hh]ttptest
 [Hh]uma
 [Ii]ndegree
@@ -50,6 +52,7 @@ MACs
 [Ss]ubtests?
 [Ss]uperfences
 [Ss]wappiness
+[Ss]yft
 [Ss]ynctest
 [Ss]ynology
 [Tt]arjan

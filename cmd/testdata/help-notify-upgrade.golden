@@ -23,7 +23,7 @@ Global Flags:
       --enable-changelog[=true|false]                            Include a release-notes link in notifications. Resolving the exact release tag adds one or two extra registry requests per updated container
       --enable-containers-by-label strings                       Comma-separated list of key=value label pairs to restrict monitoring to matching containers.
       --enable-lifecycle-hooks[=true|false]                      Enable the execution of commands triggered by pre- and post-update lifecycle hooks
-      --ephemeral-self-update[=true|false]                       Use an ephemeral container to orchestrate Watchtower self-updates (experimental)
+      --ephemeral-self-update[=true|false]                       Use an ephemeral container to orchestrate Watchtower self-updates
       --git-auth-token string                                    Git authentication token (HTTPS). Takes priority over username/password and SSH
       --git-ca-bundle string                                     Path to a PEM CA bundle for Git HTTPS (clone, ls-remote, REST probes, and local path project checkout)
       --git-compose-stash[=true|false]                           Save and restore local Compose project changes (for example an untracked .env) around checkout

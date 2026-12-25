@@ -2,50 +2,9 @@
 title: Ephemeral Self-Updates
 weight: 1
 ---
-## Overview
+By default, Watchtower updates itself by renaming its own container and starting a new one next to it, which a [published port](../../getting-started/updating-watchtower/#port-configuration-limitation) prevents. An ephemeral self-update also works with published ports, since a short-lived second container, the orchestrator, stops the old Watchtower before it starts the new one.
 
-{{< callout type="warning" >}}
-This is an experimental feature
-{{< /callout >}}
-
-The ephemeral self-update mechanism is an alternative to the default rename-based approach. It uses a short-lived orchestrator container to perform the container replacement, providing a more atomic handoff between old and new Watchtower instances.
-
-## How It Works
-
-1. Watchtower finds a new version of its own image and pulls it.
-2. Watchtower creates a short-lived orchestrator container from the new image.
-3. The orchestrator replaces Watchtower:
-    - Renames the old Watchtower container, which keeps running.
-    - Creates a new container from the new image with the same configuration.
-    - Stops the old Watchtower container.
-    - Starts the new Watchtower container.
-    - Verifies the new container is running.
-    - Removes the old container.
-4. When the orchestrator exits, Docker removes its container.
-
-### Failed and Interrupted Self-Updates
-
-If Docker cannot create the new container, the old one keeps running. If the new container cannot start, the orchestrator removes it and starts the old one again.
-
-If Docker or the host stops during the self-update, the old container restarts together with Docker. It then starts the new container or, when that fails, takes its original name back and retries the update at the next check. This requires the `always` or `unless-stopped` restart policy.
-
-{{< callout type="info" >}}
-Docker does not restart a stopped container that has the `unless-stopped` restart policy. Before the orchestrator stops the old container, it sets that container's policy to `always`. The new container keeps `unless-stopped`.
-{{< /callout >}}
-
-### What the Orchestrator Takes from Watchtower
-
-The orchestrator connects to the Docker daemon the same way Watchtower does. It uses these settings of Watchtower's:
-
-- Docker connection settings, whether you set them as flags or as environment variables.
-- The mount of a local Docker socket, such as a socket proxy's.
-- Networks.
-- Extra hosts, DNS settings, security options, and user namespace mode.
-- Log level, log format setting, and log driver.
-
-A log driver that stores logs outside the container, such as `journald` or `syslog`, keeps the orchestrator's output after Docker removes it. The orchestrator has no terminal, so the default `auto` log format writes logfmt even when Watchtower writes pretty output.
-
-## Enabling Ephemeral Self-Updates
+## Configuration
 
 {{< tabs >}}
 
@@ -54,6 +13,7 @@ A log driver that stores logs outside the container, such as `journald` or `sysl
 services:
     watchtower:
         image: nickfedor/watchtower
+        restart: unless-stopped
         volumes:
             - /var/run/docker.sock:/var/run/docker.sock
         environment:
@@ -68,25 +28,41 @@ docker run -d \
     --name watchtower \
     -v /var/run/docker.sock:/var/run/docker.sock \
     --restart unless-stopped \
-    -e WATCHTOWER_EPHEMERAL_SELF_UPDATE=true \
-    nickfedor/watchtower
+    nickfedor/watchtower \
+    --ephemeral-self-update
 ```
 
 {{< /tab >}}
 
 {{< /tabs >}}
 
-## Differences from Default Self-Update
+## How it works
 
-| Aspect                | Default (Rename)                                 | Ephemeral                                         |
-|-----------------------|--------------------------------------------------|---------------------------------------------------|
-| Mechanism             | Renames old container, creates new               | Orchestrator handles create/stop/start            |
-| Port conflicts        | Skipped automatically                            | Self-update not skipped when ports are configured |
-| Old container cleanup | Deferred to next startup                         | Immediate removal by orchestrator                 |
-| Failure recovery      | Old container takes its original name back       | Old container starts again under its own name     |
+1. Watchtower pulls its new image and starts the orchestrator from it.
+2. The orchestrator renames the old Watchtower container and creates the new one with the same configuration.
+3. It replaces the old container with the new one and checks that the new one runs.
+4. It removes the old container and exits, and Docker removes the orchestrator.
 
-## Limitations
+### Failed and interrupted self-updates
 
-- For both update mechanisms, the Watchtower container requires the Docker socket to be mounted as a volume or a Docker host URL.
-- The orchestrator container is identified by the `com.centurylinklabs.watchtower.ephemeral-orchestrator` label. Orphaned orchestrators from crashes are cleaned up on Watchtower startup.
-- Docker deletes a Watchtower container that runs with the `AutoRemove` option (`docker run --rm`) when the orchestrator stops it. When the new container then fails to start, or Docker stops before it runs, Watchtower stays down until you run it again.
+If Docker can't create the new container, the old one keeps running. If the new container can't start, the orchestrator removes it and starts the old one again.
+
+If Docker or the host stops during the self-update, the old container starts again together with Docker. It then starts the new container or retries the update at the next check. This requires the `always` or `unless-stopped` restart policy.
+
+{{< callout type="warning" >}}
+**Containers with the `AutoRemove` option (`docker run --rm`)**
+
+Docker deletes such a Watchtower container when the orchestrator stops it. If the new container then can't start, Watchtower stays down until you run it again.
+
+{{< /callout >}}
+
+### Settings of the orchestrator
+
+The orchestrator takes these settings from Watchtower:
+
+- The Docker connection, including the mount of a local socket
+- Networks, extra hosts, and DNS settings
+- Security options and user namespace mode
+- Log level, log format, and log driver
+
+Docker deletes the orchestrator's log with its container. A log driver that stores logs elsewhere, such as `journald` or `syslog`, keeps it.

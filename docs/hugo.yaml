@@ -73,7 +73,7 @@ menu:
 
 params:
   title: Watchtower
-  description: Automate Docker container image updates.
+  description: Automate Docker container updates.
   images:
     - images/og-image.png
 

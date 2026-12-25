@@ -2,52 +2,21 @@
 title: History
 weight: 7
 ---
-## Overview
-
-The `/v1/history` endpoint returns historical scan results from an in-memory ring buffer (up to 500 entries).
-Each entry has the scan's counts and [the containers it changed](#containers).
-Watchtower keeps the history in memory and starts with an empty one after a restart.
-Include `history` in [`http-api-endpoints`](../../../configuration/http-api/#http-api-endpoints) to enable this read-only endpoint.
-
-## Parameters
-
-### Since
-
-The `since` parameter filters entries to those at or after the specified RFC3339 timestamp.
-
-```bash
-curl -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/history?since=2025-01-20T11:00:00Z"
-```
-
-Replace *`API_TOKEN`* with your HTTP API token.
-
-### Until
-
-The `until` parameter filters entries to those at or before the specified RFC3339 timestamp.
-
-```bash
-curl -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/history?until=2025-01-20T12:00:00Z"
-```
-
-### Limit
-
-The `limit` parameter restricts the maximum number of entries returned.
-
-```bash
-curl -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/history?limit=10"
-```
-
-### Combining Parameters
-
-Parameters can be combined to query a specific time range with a limit:
+The `/v1/history` endpoint returns the results of the last 500 scans. Watchtower keeps them in memory, so the history is empty after a restart.
+To turn it on, include `history` in the [`http-api-endpoints`](../../../configuration/http-api/#http-api-endpoints) configuration option.
 
 ```bash
 curl -H "Authorization: Bearer API_TOKEN" "localhost:8080/v1/history?since=2025-01-20T11:00:00Z&until=2025-01-20T12:00:00Z&limit=50"
 ```
 
-## Response Format
+Replace *`API_TOKEN`* with your [HTTP API token](../../configuration/authentication/).
 
-The `/v1/history` endpoint returns a JSON object with scan history entries:
+## Parameters
+
+- `since` and `until` take an RFC 3339 time and leave out the scans before or after it.
+- `limit` returns the most recent scans, up to that number.
+
+## Response format
 
 ```json
 {
@@ -96,14 +65,11 @@ The `/v1/history` endpoint returns a JSON object with scan history entries:
 }
 ```
 
-An entry for a scan that ended in an error also has `"scan_failed": true`, and its counts are those the scan reached.
-The field is omitted for other scans.
+The `scan_failed` field appears, with the value `true`, when a scan ended in an error. The counts then cover the scan up to the error.
 
 ### Containers
 
-The `containers` field of an entry lists the containers that the scan updated, restarted, or failed to update.
-Watchtower omits the field when the scan didn't change any container.
-The other containers are counted without being listed, including those the scan skipped and those it left with a newer image.
+The `containers` field of an entry lists the containers that the scan updated, restarted, or failed to update. An entry without such containers leaves it out.
 
 | Field                   | Description                                                                                         |
 |-------------------------|-----------------------------------------------------------------------------------------------------|
@@ -116,13 +82,4 @@ The other containers are counted without being listed, including those the scan 
 | `current_image_version` | OCI `org.opencontainers.image.version` of the image the container ran before the scan, when present |
 | `latest_image_version`  | OCI `org.opencontainers.image.version` of the newest image, when present                            |
 
-An `error` or a version longer than 1,024 characters is shortened to its start and end, with an ellipsis between them.
-
-## HTTP Status Codes
-
-| Status Code | Description                                    |
-|:-----------:|:-----------------------------------------------|
-|     200     | History retrieved successfully                 |
-|     400     | Invalid query parameter                        |
-|     401     | Invalid or missing authentication token        |
-|     500     | Internal server error during request processing|
+Watchtower shortens an `error` or a version longer than 1,024 characters to its start and end, with an ellipsis between them.

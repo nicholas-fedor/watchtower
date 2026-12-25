@@ -1,13 +1,12 @@
-# Security Policy
+# Security policy
 
-## Supported Versions
+## Supported versions
 
-Security updates will always only be applied to the latest version of Watchtower.
-As the software by default is set to auto-update if you use the `latest` tag, you will get these security updates automatically as soon as they are released.
+The latest release of Watchtower gets security fixes, and older releases don't.
+With the `latest` tag, Watchtower [updates itself](https://watchtower.nickfedor.com/latest/getting-started/updating-watchtower/) to a new release by default.
 
-## Reporting a Vulnerability
+## Reporting a vulnerability
 
-Critical vulnerabilities that might open up for external attacks are best reported directly to <nick@nickfedor.com>.
-I'll always try to get back to you as swiftly as possible, but keep in mind that since this is a personal fork of a community project, I can't really leave any guarantees about the speed.
+If a vulnerability is critical, such as one that opens Watchtower to attacks from outside, report it privately [on GitHub](https://github.com/nicholas-fedor/watchtower/security/advisories/new).
 
-Non-critical vulnerabilities may be reported as regular GitHub issues.
+Report any other vulnerability as a [GitHub issue](https://github.com/nicholas-fedor/watchtower/issues/new/choose).

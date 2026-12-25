@@ -2,59 +2,25 @@
 title: Notifications
 weight: 12
 ---
-## Deprecation Notice
-
-{{< callout type="warning" >}}
-**Watchtower v2 Legacy Notification Deprecation**
-
-Deprecated configuration options will be removed with the release of Watchtower v2.
-
-Use the the [`NOTIFICATION URL`](#notification-url) with the appropriate Shoutrrr URL scheme instead.
-
-{{< /callout >}}
-
 ## Notification URL
 
-Configures the notification service URL(s).
+Sets the [Shoutrrr](https://shoutrrr.nickfedor.com/latest/services/overview/) URLs of the services to notify.
 
 ```text
-             Argument: --notification-url
- Environment Variable: WATCHTOWER_NOTIFICATION_URL
-                   Type: String (comma-separated or space-separated)
-               Default: None
+            Argument: --notification-url
+Environment Variable: WATCHTOWER_NOTIFICATION_URL
+                Type: Comma- or space-separated string list
+             Default: None
 ```
 
-{{< callout type="info" >}}
-This option can also reference a file, in which case the contents of the file are used.
-{{< /callout >}}
+- The value can also be the path of a file with one URL per line. See [Docker Secrets](../../getting-started/docker-secrets/).
+- Repeat the argument for more URLs, or list all URLs in one value of the environment variable.
 
-{{< callout type="info" >}}
-**Multiple Notification URLs**
+See [Using multiple notification services](../../notifications/introduction/#using-multiple-notification-services) for examples.
 
-To send notifications to multiple services simultaneously, you can:
+## Notification split by container
 
-- Use comma-separated URLs: `--notification-url="DISCORD_URL,TELEGRAM_URL"`
-- Specify the flag multiple times: `--notification-url=DISCORD_URL --notification-url=TELEGRAM_URL`
-
-Replace *`DISCORD_URL`* and *`TELEGRAM_URL`* with the `discord://` and `telegram://` URLs of your services.
-
-See [Configuring Multiple Notification URLs](../../notifications/introduction/#using-multiple-notification-services) for detailed examples.
-
-{{< /callout >}}
-
-{{< callout type="info" >}}
-**CLI Flags vs Environment Variables**
-
-The CLI flag can be called multiple times as CLI arguments; however, defining the environment variable multiple times will NOT work and only the last value will be used.
-
-This is because CLI flags use a StringArray type that supports multiple invocations,  while environment variables are simple key-value pairs that get overwritten when defined multiple times.
-For environment variables, use comma-separated or space-separated values.
-
-{{< /callout >}}
-
-## Notification Split by Container
-
-Send a separate notification for each container instead of grouping them.
+Sends a separate notification for each container instead of one for each update session.
 
 ```text
             Argument: --notification-split-by-container
@@ -63,49 +29,34 @@ Environment Variable: WATCHTOWER_NOTIFICATION_SPLIT_BY_CONTAINER
              Default: false
 ```
 
-{{< callout type="info" >}}
-When disabled (default), notifications are grouped for all updated containers in a single session.
-When enabled, a separate notification is sent for each container that needs one. See [Split by Container](../../notifications/general-settings/#split-by-container) for the containers that get one.
+See [Split by container](../../notifications/general-settings/#split-by-container) for the containers that get one.
 
-{{< /callout >}}
+## Notification template
 
-## Notification Template
-
-Sets the Go template used for formatting notification messages.
+Sets the Go template for notifications, or the name of a [built-in template](../../notifications/templates/).
 
 ```text
             Argument: --notification-template
 Environment Variable: WATCHTOWER_NOTIFICATION_TEMPLATE
                 Type: String
-             Default: See default templates below
+             Default: default-legacy, or default with notification-report
 ```
 
-## Notification Template File
+## Notification template file
 
-Specifies the path to a file containing the Shoutrrr text/template for notification messages.
+Sets the path of a file with the template. It takes precedence over the [`notification-template`](#notification-template) configuration option.
 
 ```text
-             Argument: --notification-template-file
- Environment Variable: WATCHTOWER_NOTIFICATION_TEMPLATE_FILE
-                 Type: String
-              Default: None
+            Argument: --notification-template-file
+Environment Variable: WATCHTOWER_NOTIFICATION_TEMPLATE_FILE
+                Type: String
+             Default: None
 ```
 
-{{< callout type="info" >}}
-If both the [`notification-template`](#notification-template) and [`notification-template-file`](#notification-template-file) configuration options are specified, then the file-based template takes precedence over the inline template.
+## Notification report
 
-{{< /callout >}}
-
-{{< callout type="warning" >}}
-**New Feature**
-
-This is a new feature and is not yet fully documented in the main configuration reference. It is intentionally omitted from the deprecation notice.
-
-{{< /callout >}}
-
-## Notification Report
-
-Enables the session report as the notification template data, including container statuses and logs.
+Sends a report of each update session instead of its log lines.
+See [Report templates](../../notifications/templates/#report-templates).
 
 ```text
             Argument: --notification-report
@@ -114,7 +65,7 @@ Environment Variable: WATCHTOWER_NOTIFICATION_REPORT
              Default: false
 ```
 
-## Notification Report Skip Unchanged
+## Notification report skip unchanged
 
 Skips the report of an update session in which no container needs a notification.
 
@@ -126,14 +77,14 @@ Environment Variable: WATCHTOWER_NOTIFICATION_REPORT_SKIP_UNCHANGED
 ```
 
 {{< callout type="info" >}}
-- Watchtower still sends the report when the session has a container that gets its own notification with [split notifications](../../notifications/general-settings/#split-by-container), such as an updated container or one that waits out its update cooldown.
+- The containers that need a notification are the ones that [split notifications](../../notifications/general-settings/#split-by-container) sends one for, such as an updated container.
 - The option needs the [`notification-report`](#notification-report) configuration option and has no effect with the [`notification-split-by-container`](#notification-split-by-container) configuration option.
 
 {{< /callout >}}
 
-## Notifications Level
+## Notifications level
 
-The lowest level at which Watchtower sends a notification. Possible values: panic, fatal, error, warn, info, debug or trace.
+Sets the lowest level at which Watchtower sends a notification, from `panic`, `fatal`, `error`, `warn`, `info`, `debug`, and `trace`.
 
 ```text
             Argument: --notifications-level
@@ -142,15 +93,11 @@ Environment Variable: WATCHTOWER_NOTIFICATIONS_LEVEL
              Default: info
 ```
 
-{{< callout type="info" >}}
-- [Level](../../notifications/general-settings/#level) describes what each value sends, with and without the [`notification-report`](#notification-report) configuration option.
-- A container can have its own level through its [labels](../../notifications/general-settings/#container-labels).
+See [Level](../../notifications/general-settings/#level) for what each level sends and [Container labels](../../notifications/general-settings/#container-labels) for setting it per container.
 
-{{< /callout >}}
+## Notifications hostname
 
-## Notifications Hostname
-
-Custom hostname for notification titles.
+Sets the host name in notification titles in place of the system's.
 
 ```text
             Argument: --notifications-hostname
@@ -159,9 +106,9 @@ Environment Variable: WATCHTOWER_NOTIFICATIONS_HOSTNAME
              Default: None
 ```
 
-## Notifications Delay
+## Notifications delay
 
-Delay before sending notifications, expressed in seconds. Watchtower exits at startup if the value is negative.
+Sets the number of seconds that Watchtower waits before it sends a notification. Watchtower exits at startup if the value is negative.
 
 ```text
             Argument: --notifications-delay
@@ -170,9 +117,9 @@ Environment Variable: WATCHTOWER_NOTIFICATIONS_DELAY
              Default: None
 ```
 
-## Notification Title Tag
+## Notification title tag
 
-Title prefix tag for notifications.
+Adds a prefix to notification titles, which helps to tell Watchtower instances apart.
 
 ```text
             Argument: --notification-title-tag
@@ -181,9 +128,9 @@ Environment Variable: WATCHTOWER_NOTIFICATION_TITLE_TAG
              Default: None
 ```
 
-## Notification Skip Title
+## Notification skip title
 
-Do not pass the title param to notifications.
+Sends notifications without Watchtower's title. A service then uses its own configured title, if it has one.
 
 ```text
             Argument: --notification-skip-title
@@ -192,9 +139,9 @@ Environment Variable: WATCHTOWER_NOTIFICATION_SKIP_TITLE
              Default: false
 ```
 
-## Notification Log Stdout
+## Notification log stdout
 
-Write notification logs to stdout instead of logging (to stderr).
+Writes the output of Shoutrrr's `logger://` service to stdout instead of stderr.
 
 ```text
             Argument: --notification-log-stdout
@@ -203,15 +150,9 @@ Environment Variable: WATCHTOWER_NOTIFICATION_LOG_STDOUT
              Default: false
 ```
 
-{{< callout type="info" >}}
-Only the `logger://` output goes to stdout.
-Shoutrrr's own messages, such as a warning that a service sends without TLS, go to Watchtower's log at their level.
+## Disable startup message
 
-{{< /callout >}}
-
-## Disable Startup Message
-
-Suppresses the info-level notification sent when Watchtower starts.
+Turns off the notification that Watchtower sends when it starts.
 
 ```text
             Argument: --no-startup-message
@@ -220,17 +161,18 @@ Environment Variable: WATCHTOWER_NO_STARTUP_MESSAGE
              Default: false
 ```
 
-## Deprecated Configuration Options
+## Deprecated configuration options
 
 {{< callout type="warning" >}}
-The following legacy configuration options and examples are deprecated and will be removed with the release of Watchtower v2.
+Watchtower v2 removes these configuration options. Use the [`notification-url`](#notification-url) configuration option instead. The [migration tool](../../notifications/deprecations/migration-tool/) converts your settings.
+
 {{< /callout >}}
 
-### General Options
+### General options
 
 #### Notifications
 
-Specifies the notification services to use (comma-separated). Legacy providers (email, slack, etc.) are deprecated.
+Sets the notification services to use, from `email`, `gotify`, `msteams`, and `slack`.
 
 ```text
             Argument: --notifications, -n
@@ -240,14 +182,15 @@ Environment Variable: WATCHTOWER_NOTIFICATIONS
 ```
 
 {{< callout type="warning" >}}
-Remove a provider from this option when a [notification URL](#notification-url) replaces it. If you leave it there, Watchtower sends every notification through both. When that provider's own options are missing, it doesn't start.
+Remove a provider from this option when a [notification URL](#notification-url) replaces it. Otherwise, Watchtower sends every notification through both, or doesn't start when that provider's own options are missing.
+
 {{< /callout >}}
 
 ### SMTP
 
-#### Email From
+#### Email from
 
-The e-mail address from which notifications will be sent.
+The email address that sends the notifications.
 
 ```text
             Argument: --notification-email-from
@@ -256,9 +199,9 @@ Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_FROM
              Default: None
 ```
 
-#### Email To
+#### Email to
 
-The e-mail address to which notifications will be sent.
+The email address that receives the notifications.
 
 ```text
             Argument: --notification-email-to
@@ -267,7 +210,7 @@ Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_TO
              Default: None
 ```
 
-#### Email Server
+#### Email server
 
 The SMTP server (IP or FQDN) to send notifications through.
 
@@ -278,7 +221,7 @@ Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SERVER
              Default: None
 ```
 
-#### Email Server TLS Skip Verify
+#### Email server TLS skip verify
 
 Skip verification of the server certificate when using TLS.
 
@@ -289,7 +232,7 @@ Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SERVER_TLS_SKIP_VERIFY
              Default: false
 ```
 
-#### Email Server User
+#### Email server user
 
 The username for the SMTP server if it requires authentication.
 
@@ -300,7 +243,7 @@ Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SERVER_USER
              Default: None
 ```
 
-#### Email Server Password
+#### Email server password
 
 The password for the SMTP server if it requires authentication.
 
@@ -311,11 +254,9 @@ Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PASSWORD
              Default: None
 ```
 
-{{< callout type="info" >}}
-This option can also reference a file, in which case the contents of the file are used.
-{{< /callout >}}
+The value can also be the path of a file.
 
-#### Email Subject Tag
+#### Email subject tag
 
 Subject prefix tag for notifications via mail.
 
@@ -323,15 +264,12 @@ Subject prefix tag for notifications via mail.
             Argument: --notification-email-subjecttag
 Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SUBJECTTAG
                 Type: String
-             Default: ""
+             Default: None
 ```
 
-{{< callout type="info" >}}
-Use the [Notification Title Tag](#notification-title-tag) option instead. The `notify-upgrade` command does not carry this setting into the generated URL.
+Use the [Notification title tag](#notification-title-tag) option instead.
 
-{{< /callout >}}
-
-#### Email Server Port
+#### Email server port
 
 The port the SMTP server listens on. Watchtower exits at startup if the value is outside 0 to 65535.
 
@@ -342,9 +280,9 @@ Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PORT
              Default: 25
 ```
 
-#### Email Delay
+#### Email delay
 
-The delay (in seconds) between sending notifications if multiple containers are updated at once. Watchtower exits at startup if the value is negative.
+Sets the number of seconds that Watchtower waits before it sends a notification. Watchtower exits at startup if the value is negative.
 
 ```text
             Argument: --notification-email-delay
@@ -353,10 +291,7 @@ Environment Variable: WATCHTOWER_NOTIFICATION_EMAIL_DELAY
              Default: None
 ```
 
-{{< callout type="info" >}}
-Use the [Notifications Delay](#notifications-delay) option instead. The `notify-upgrade` command does not carry this setting into the generated URL.
-
-{{< /callout >}}
+Use the [Notifications delay](#notifications-delay) option instead.
 
 ### Gotify
 
@@ -371,11 +306,9 @@ Environment Variable: WATCHTOWER_NOTIFICATION_GOTIFY_URL
              Default: None
 ```
 
-#### Gotify Token
+#### Gotify token
 
-Sets the Gotify application token for notifications.
-A client token is rejected at startup.
-Watchtower sends the token in the `X-Gotify-Key` header, which keeps it out of the server's access logs.
+Sets the Gotify application token for notifications. Watchtower doesn't start with a client token.
 
 ```text
             Argument: --notification-gotify-token
@@ -384,11 +317,9 @@ Environment Variable: WATCHTOWER_NOTIFICATION_GOTIFY_TOKEN
              Default: None
 ```
 
-{{< callout type="info" >}}
-This option can also reference a file, in which case the contents of the file are used.
-{{< /callout >}}
+The value can also be the path of a file.
 
-#### Gotify TLS Skip Verify
+#### Gotify TLS skip verify
 
 Skip verification of the server certificate when using TLS.
 
@@ -399,13 +330,9 @@ Environment Variable: WATCHTOWER_NOTIFICATION_GOTIFY_TLS_SKIP_VERIFY
              Default: false
 ```
 
-{{< callout type="warning" >}}
-Deprecated: Use `disabletls=yes` query parameter in the `gotify://` URL instead.
-{{< /callout >}}
-
 ### Microsoft Teams
 
-#### Microsoft Teams Hook
+#### Microsoft Teams hook
 
 Sets the Microsoft Teams webhook URL for notifications.
 
@@ -417,18 +344,15 @@ Environment Variable: WATCHTOWER_NOTIFICATION_MSTEAMS_HOOK_URL
 ```
 
 {{< callout type="warning" >}}
-The value of the `notification-msteams-hook` configuration option **must** be a Power Automate or Azure Logic Apps workflow webhook URL. It uses `https://` and carries a `sig` signature parameter.
-Watchtower refuses to start with any other URL, such as a retired Office 365 connector URL on `webhook.office.com`.
+The value must be the webhook URL of a Power Automate or Azure Logic Apps workflow. Watchtower doesn't start with any other URL, such as a retired Office 365 connector URL on `webhook.office.com`.
 
 {{< /callout >}}
 
-{{< callout type="info" >}}
-This option can also reference a file, in which case the contents of the file are used.
-{{< /callout >}}
+The value can also be the path of a file.
 
 ### Slack
 
-#### Slack Hook URL
+#### Slack hook URL
 
 Sets the Slack webhook URL for notifications.
 
@@ -439,9 +363,9 @@ Environment Variable: WATCHTOWER_NOTIFICATION_SLACK_HOOK_URL
              Default: None
 ```
 
-#### Slack Identifier
+#### Slack identifier
 
-Custom name under which messages are sent.
+Custom name for the sender of the messages.
 
 ```text
             Argument: --notification-slack-identifier
@@ -450,16 +374,12 @@ Environment Variable: WATCHTOWER_NOTIFICATION_SLACK_IDENTIFIER
              Default: watchtower
 ```
 
-{{< callout type="warning" >}}
-Use the `botname` query parameter in the `slack://` URL instead.
+In a `slack://` URL, use the `botname` query parameter.
 
-{{< /callout >}}
+#### Slack channel
 
-#### Slack Channel
-
-A Slack channel ID, such as `C0123456789`, which overrides the default channel of a legacy custom-integration webhook (optional).
-Slack ignores this override for webhooks created by a Slack app, which always post to the channel chosen when the webhook was created.
-A channel name such as `#ops` or a user such as `@alice` cannot be carried into the Shoutrrr URL, so Watchtower logs a warning and posts to the webhook's own channel.
+Sets the ID of the Slack channel to post to, such as `C0123456789`, in place of the webhook's own.
+It needs a legacy custom-integration webhook. Slack ignores it for the webhook of a Slack app, and Watchtower ignores a channel name such as `#ops` with a warning.
 
 ```text
             Argument: --notification-slack-channel
@@ -468,11 +388,9 @@ Environment Variable: WATCHTOWER_NOTIFICATION_SLACK_CHANNEL
              Default: None
 ```
 
-{{< callout type="info" >}}
-This option can also reference a file, in which case the contents of the file are used.
-{{< /callout >}}
+The value can also be the path of a file.
 
-#### Slack Icon Emoji
+#### Slack icon emoji
 
 An emoji code string to use in place of the default icon.
 
@@ -483,14 +401,11 @@ Environment Variable: WATCHTOWER_NOTIFICATION_SLACK_ICON_EMOJI
              Default: None
 ```
 
-{{< callout type="warning" >}}
-Use the `icon_emoji` query parameter in the `slack://` or `discord://` URL instead.
+In a `slack://` URL, use the `icon_emoji` query parameter.
 
-{{< /callout >}}
+#### Slack icon URL
 
-#### Slack Icon URL
-
-An icon image URL string to use in place of the default icon.
+The URL of an image that replaces the default icon.
 
 ```text
             Argument: --notification-slack-icon-url
@@ -499,7 +414,4 @@ Environment Variable: WATCHTOWER_NOTIFICATION_SLACK_ICON_URL
              Default: None
 ```
 
-{{< callout type="warning" >}}
-Use the `icon_url` query parameter in the `slack://` or `discord://` URL instead.
-
-{{< /callout >}}
+In a `slack://` URL, use the `icon_url` query parameter.

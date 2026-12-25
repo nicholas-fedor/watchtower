@@ -4,14 +4,7 @@ weight: 4
 ---
 ## Schedule
 
-Defines when and how often Watchtower checks for new images using a [cron expression](https://pkg.go.dev/github.com/robfig/cron/v3#hdr-CRON_Expression_Format). The schedule takes one of these forms:
-
-- 5 fields: minute, hour, day of month, month and day of week.
-- 6 fields, with a seconds field before the minute.
-- A [predefined schedule](https://pkg.go.dev/github.com/robfig/cron/v3#hdr-Predefined_schedules), such as `@daily`.
-- An [interval](https://pkg.go.dev/github.com/robfig/cron/v3#hdr-Intervals), such as `@every 6h`, counted from when Watchtower starts.
-
-Example: `--schedule "0 4 * * *"` and `--schedule "0 0 4 * * *"` both run daily at 4 AM.
+Defines when and how often Watchtower checks for new images using a [cron expression](https://pkg.go.dev/github.com/robfig/cron/v3#hdr-CRON_Expression_Format).
 
 ```text
             Argument: --schedule, -s
@@ -20,10 +13,25 @@ Environment Variable: WATCHTOWER_SCHEDULE
              Default: None
 ```
 
+The schedule takes one of these forms:
+
+- 5 fields: minute, hour, day of month, month, and day of week.
+- 6 fields, with a seconds field before the minute.
+- A [predefined schedule](https://pkg.go.dev/github.com/robfig/cron/v3#hdr-Predefined_schedules), such as `@daily`.
+- An [interval](https://pkg.go.dev/github.com/robfig/cron/v3#hdr-Intervals), such as `@every 6h`, that counts from Watchtower's start.
+
+This example runs daily at 4 AM in Rome:
+
+```yaml
+environment:
+    WATCHTOWER_SCHEDULE: "0 4 * * *"
+    TZ: Europe/Rome
+```
+
 {{< callout type="info" >}}
-- Cannot be used with the [`interval`](#interval) configuration option.
-- Requires a time zone set via `TZ` or a mounted `/etc/localtime` file. See [Time Zone](#time-zone).
-- Shared registry buckets, such as GHCR's for `lscr.io/linuxserver/*` images, are empty for the first minute or two of every hour. Pick a minute away from `:00`, for example `0 17 3 * * *`. See [GitHub Container Registry](../../advanced-features/image-cooldown/#github-container-registry-ghcrio).
+- Don't combine this option with the [`interval`](#interval) configuration option.
+- The schedule uses the [time zone](#time-zone) of the Watchtower container, which is UTC by default.
+- Avoid the top of the hour, when [GHCR](../../advanced-features/image-cooldown/#github-container-registry-ghcrio) throttles requests. Use a schedule such as `0 17 3 * * *`.
 
 {{< /callout >}}
 
@@ -38,15 +46,11 @@ Environment Variable: WATCHTOWER_POLL_INTERVAL
              Default: 86400 (24 hours)
 ```
 
-{{< callout type="info" >}}
-Cannot be used with `--schedule`.
-Overrides cron-based scheduling.
+Don't combine this option with the [`schedule`](#schedule) configuration option.
 
-{{< /callout >}}
+## Run once
 
-## Run Once
-
-Triggers a single update attempt for specified containers and exits immediately.
+Runs one update session and exits.
 
 ```text
             Argument: --run-once, -R
@@ -55,16 +59,26 @@ Environment Variable: WATCHTOWER_RUN_ONCE
              Default: false
 ```
 
+This command updates two containers:
+
+```bash
+docker run --rm \
+    -v /var/run/docker.sock:/var/run/docker.sock \
+    nickfedor/watchtower \
+    --run-once \
+    nginx redis
+```
+
 {{< callout type="info" >}}
-- Watchtower automatically sets its own restart policy to `no` in run-once mode to prevent unwanted restarts.
+- Watchtower sets its own container's restart policy to `no`.
 - A run-once Watchtower never updates or restarts its own container, even when the session updates a container it depends on.
-- A run-once Watchtower that can identify its own container checks its image and reports a newer one. It doesn't check the images of other Watchtower containers, since they belong to other instances.
+- A run-once Watchtower that can identify its own container checks its image and reports a newer one.
 
 {{< /callout >}}
 
-## Time Zone
+## Time zone
 
-Sets the time zone for Watchtower's logs and for the cron expressions of the `--schedule` flag and of [schedule labels](#container-schedules).
+Sets the time zone for Watchtower's logs and for the cron expressions of the [`schedule`](#schedule) configuration option and of [schedule labels](#container-schedules).
 
 ```text
             Argument: None
@@ -73,13 +87,12 @@ Environment Variable: TZ
              Default: UTC
 ```
 
-- To specify a time zone, use a value from the [TZ Database](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) (e.g., `Europe/Rome`).
-- Alternatively, mount the host's `/etc/localtime` file using `-v /etc/localtime:/etc/localtime:ro`.
+- Use a value from the [TZ Database](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), such as `Europe/Rome`.
+- You can also mount the host's `/etc/localtime` file using `-v /etc/localtime:/etc/localtime:ro`.
 
-## Update on Start
+## Update on start
 
-Performs an update check on startup.
-If a schedule is configured (via --schedule or --interval), then Watchtower continues with periodic updates.
+Runs an update session at startup, before the scheduled ones.
 
 ```text
             Argument: --update-on-start
@@ -88,12 +101,9 @@ Environment Variable: WATCHTOWER_UPDATE_ON_START
              Default: false
 ```
 
-{{< callout type="info" >}}
-If used with [`run-once`](#run-once), a warning is logged and [`run-once`](#run-once) takes precedence.
+With [`run-once`](#run-once), Watchtower logs a warning and ignores this option.
 
-{{< /callout >}}
-
-## Update on Container Start
+## Update on container start
 
 Updates each monitored container when it first starts, without waiting for the next scheduled run.
 
@@ -104,16 +114,11 @@ Environment Variable: WATCHTOWER_UPDATE_ON_CONTAINER_START
              Default: false
 ```
 
-{{< callout type="info" >}}
-- To leave one container out, set its `com.centurylinklabs.watchtower.update-on-container-start` label to `false`.
-- A socket proxy must allow the events endpoint. Without it, Watchtower looks for new containers once a minute.
-- Watchtower logs a warning when the option is combined with [`run-once`](#run-once), where it has no effect.
+With [`run-once`](#run-once), Watchtower logs a warning and ignores this option.
 
-See [Update on Container Start](../../advanced-features/update-on-container-start/) for which containers count as new, how Watchtower groups them into one session, and how the option works with other features.
+See [Update on Container Start](../../advanced-features/update-on-container-start/).
 
-{{< /callout >}}
-
-## Container Schedules
+## Container schedules
 
 Lets a container follow a schedule of its own in place of the [`schedule`](#schedule) or the [`interval`](#interval).
 The container's `com.centurylinklabs.watchtower.schedule` label holds that schedule, in any form the [`schedule`](#schedule) configuration option accepts.
@@ -125,18 +130,13 @@ Environment Variable: WATCHTOWER_CONTAINER_SCHEDULES
              Default: false
 ```
 
-{{< callout type="info" >}}
-- Without this option, Watchtower logs a warning about a container that has the label and ignores it.
-- To update the labeled containers alone, pass `--schedule ""` on the command line.
-- The label has no effect with [`run-once`](#run-once) or while the HTTP API update endpoint is active without [`http-api-periodic-polls`](#http-api-periodic-polls).
+The label has no effect with [`run-once`](#run-once) or while the HTTP API update endpoint is active without [`http-api-periodic-polls`](#http-api-periodic-polls).
 
-See [Container Schedules](../../advanced-features/container-schedules/) for an example, how a scheduled run treats dependencies, when Watchtower finds a new label, and how `@every` intervals count.
+See [Container Schedules](../../advanced-features/container-schedules/).
 
-{{< /callout >}}
+## HTTP API periodic polls
 
-## HTTP API Periodic Polls
-
-Enables periodic updates when the HTTP API update endpoint is active.
+Keeps the scheduled updates while the HTTP API's [`update`](../../http-api/endpoints/update/) endpoint is on. Without this option, turning on that endpoint stops them.
 
 ```text
             Argument: --http-api-periodic-polls
@@ -144,9 +144,3 @@ Environment Variable: WATCHTOWER_HTTP_API_PERIODIC_POLLS
                 Type: Boolean
              Default: false
 ```
-
-{{< callout type="info" >}}
-- Requires the [`update`](../../http-api/endpoints/update/) endpoint to be enabled via the [`http-api-endpoints`](../http-api/#http-api-endpoints) configuration option.
-- The deprecated [`http-api-update`](../http-api/#http-api-update) configuration option still works until Watchtower v2. (See [Deprecated Configuration Options](../http-api/#deprecated-configuration-options)).
-
-{{< /callout >}}

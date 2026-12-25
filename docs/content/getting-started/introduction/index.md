@@ -2,86 +2,23 @@
 title: Introduction
 weight: 1
 ---
-## Overview
+Watchtower monitors your running Docker containers and their images.
+When the registry has a new version of an image, Watchtower pulls it, stops the container, and starts it again from the new image with the same options.
 
-Watchtower is an application that will monitor your running Docker containers and watch for changes to the images that those containers were originally started from.
-If Watchtower detects that an image has changed, it will automatically restart the container using the new image.
+Watchtower can also follow a branch or tag of a Git repository and rebuild the image when it changes. See [Git Monitoring](../../advanced-features/git-monitoring/).
 
-With Watchtower you can update the container by pushing a new image to the registry that is respective to the container's image.
-Watchtower will pull the new image, gracefully shut down the existing container, and restart it with the same options that were used when it was deployed initially.
+## Image tags
 
-Alternatively, [Git monitoring](../../advanced-features/git-monitoring/) uses a hosted Git branch or tag as the staleness signal.
-When that ref changes, Watchtower asks the Docker host to rebuild the image from a [Git URL context](https://docs.docker.com/build/concepts/context/#git-repositories) or a local Compose [project directory](https://docs.docker.com/reference/compose-file/build/#context), then uses the same container update process.
+Watchtower follows the exact tag that a container runs. It never moves a container to another tag.
 
-## How Image Updates Work
-
-Watchtower monitors containers using their **exact image reference**, including any tags specified.
-
-This means:
-
-- A container running `nginx:1.29` will **only** be updated when new images become available under the `nginx:1.29` tag
-- It will **not** update when `nginx:latest`, `nginx:1.30`, or other tags receive updates
-- A container running `myapp` (without a tag) will update when `myapp:latest` changes
-
-This tag-specific behavior provides fine-grained control over update scopes, allowing you to pin containers to specific versions while still receiving updates within that version series.
-
-## Examples of Different Tagging Schemes
-
-While semantic versioning is ideal for predictable updates, many popular Docker images use different approaches.
-
-The following examples show how Watchtower handles various tag types:
-
-{{< tabs >}}
-
-{{< tab name="Latest Tags" >}}
-Containers using the implicit or explicit `latest` tag will update when the image maintainer pushes new content to the `latest` tag.
-
-```bash {filename="Running an nginx:latest container"}
-CONTAINER ID   IMAGE          STATUS          PORTS                    NAMES
-abc123def456   nginx:latest   Up 10 minutes   0.0.0.0:80->80/tcp       webserver
-```
-
-**Expected behavior:**
-
-Watchtower checks for updates to `nginx:latest`.
-If nginx releases a new version and tags it as `latest`, the container will be updated.
+| Container's image         | Updates when                                                                   |
+|---------------------------|--------------------------------------------------------------------------------|
+| `nginx` or `nginx:latest` | The `latest` tag gets a new image, which can be a new major version            |
+| `nginx:1.29`              | The `1.29` tag gets a new image, such as for a patch release, but not for 1.30 |
+| `pihole/pihole:2023.11`   | The `2023.11` tag gets a new image, but not for 2023.12                        |
+| `nginx@sha256:DIGEST`     | Never, since a digest always refers to the same image                          |
 
 {{< callout type="warning" >}}
-This is commonly used, but can lead to unexpected changes because `latest` may include breaking changes from major version updates.
+An update of the `latest` tag can include breaking changes. A version tag lowers that risk but doesn't remove it, since the publisher can move the tag to another image. To keep a container on one exact image, pin it to a digest.
+
 {{< /callout >}}
-
-{{< /tab >}}
-
-{{< tab name="Semantic Version Tags" >}}
-Semantic versioning (e.g., `1.29`) provides more predictable updates within a major version.
-
-```bash {filename="Running an nginx:1.29 container"}
-CONTAINER ID   IMAGE          STATUS          PORTS                    NAMES
-def456ghi789   nginx:1.29     Up 10 minutes   0.0.0.0:80->80/tcp       webserver
-```
-
-**Expected behavior:**
-
-Watchtower monitors the image `nginx:1.29` specifically.
-When nginx releases a new patch for version 1.29 (e.g. `1.29.1`, `1.29.2`, etc.), the maintainers will typically build and release a new patched version of the image with the `1.29` tag being applied to the updated image.
-Watchtower will then update the container to reflect the updated, `1.29`-tagged image.
-
-{{< /tab >}}
-
-{{< tab name="Other Tagging Schemes" >}}
-Some images use date-based or incremental versioning schemes instead of semantic versioning.
-
-```bash {filename="Running a pihole:2023.11 container"}
-CONTAINER ID   IMAGE               STATUS          PORTS                    NAMES
-ghi789jkl012   pihole/pihole:2023.11   Up 10 minutes   0.0.0.0:8080->80/tcp   pihole
-```
-
-**Expected behavior:**
-
-Watchtower checks for updates to `pihole/pihole:2023.11`.
-Pi-hole releases updates like `2023.11.1`, `2023.11.2` within the same month/year tag.
-The container updates to the latest patch within that period but not to `2023.12` or newer major releases.
-
-{{< /tab >}}
-
-{{< /tabs >}}

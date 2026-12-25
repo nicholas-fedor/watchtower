@@ -1,6 +1,6 @@
 ---
 title: Quickstart
-description: Run Watchtower in minutes with a single Docker command.
+description: Run Watchtower in minutes with one Docker command.
 weight: 1
 type: docs
 cascade:
@@ -10,17 +10,9 @@ sidebar:
   hide: true
 ---
 
-## Prerequisites
-
-- Docker installed and running: <https://docs.docker.com/engine/install/>
-
-## Overview
-
-Watchtower is designed to run as a Docker container. It only requires access to the Docker host's Docker socket in order to interact with the Docker engine. By default, Watchtower will review the monitored containers for image updates. If a container has an updated image, then Watchtower will perform the update task by pulling the new image, stopping the old container, rebuilding the container with the new image, and starting the new container.
+Watchtower runs as a Docker container and needs access to the Docker socket of its host. Install [Docker](https://docs.docker.com/engine/install/) first.
 
 ## Running Watchtower
-
-Watchtower can be run using either a Docker Compose file or via the Docker CLI.
 
 {{< tabs >}}
 
@@ -29,7 +21,7 @@ Watchtower can be run using either a Docker Compose file or via the Docker CLI.
 <ol>
 <li>
 
-Obtain the example Docker Compose file:
+Get the example Compose file:
 
 {{< tabs >}}
 
@@ -49,7 +41,7 @@ services:
 {{< tab name="Download via PowerShell (Windows)" >}}
 
 ```powershell
-iwr -Uri https://raw.githubusercontent.com/nicholas-fedor/watchtower/refs/heads/main/examples/default/docker-compose.yaml -OutFile docker-compose.yaml
+iwr -Uri "https://raw.githubusercontent.com/nicholas-fedor/watchtower/refs/heads/main/examples/default/docker-compose.yaml" -OutFile docker-compose.yaml
 ```
 
 {{< /tab >}}
@@ -67,13 +59,11 @@ curl -L https://raw.githubusercontent.com/nicholas-fedor/watchtower/refs/heads/m
 </li>
 <li>
 
-Run the Compose file:
+Start Watchtower:
 
 ```bash
 docker compose up -d
 ```
-
-[Docker Compose File Reference](https://docs.docker.com/reference/compose-file/)
 
 </li>
 </ol>
@@ -81,8 +71,6 @@ docker compose up -d
 {{< /tab >}}
 
 {{< tab name="Docker CLI" >}}
-
-Run the following Docker CLI command:
 
 ```bash {filename="Pull and run Watchtower"}
 docker run -d \
@@ -92,21 +80,18 @@ docker run -d \
     nickfedor/watchtower
 ```
 
-[Docker Run CLI Reference](https://docs.docker.com/reference/cli/docker/container/run/)
-
 {{< /tab >}}
 
 {{< /tabs >}}
 
-## Expected Behavior
+## Default behavior
 
-When running Watchtower with default settings:
+[Every 24 hours](../configuration/scheduling/), Watchtower checks [all running containers](../getting-started/container-selection/) for new images. When it finds one, it does the following:
 
-- It will monitor all running containers on the host
-- Every 24 hours, it will poll if the monitored containers have updated image digests
+1. Pulls the new image.
+2. Stops the container.
+3. Starts a new container from the new image with the same configuration.
 
-If an updated image digest is detected, then Watchtower will:
+An update can also stop and recreate the containers that depend on the updated one, such as a web app when its database gets a new image. See [Linked Containers](../advanced-features/linked-containers/).
 
-- Pull the updated container image
-- Perform a graceful shutdown of the target container and its dependencies
-- Start a new container with the updated image while maintaining the previous container's configuration
+[Configuration](../configuration/introduction/) explains how to change the default behavior. Watchtower can also send [notifications](../notifications/introduction/) about its updates.

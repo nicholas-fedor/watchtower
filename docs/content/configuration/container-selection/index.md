@@ -2,7 +2,9 @@
 title: Container Selection
 weight: 3
 ---
-## Include Stopped Containers
+The [container selection guide](../../getting-started/container-selection/) explains how these options work together.
+
+## Include stopped containers
 
 Includes created and exited containers in monitoring and updates.
 
@@ -17,13 +19,13 @@ Environment Variable: WATCHTOWER_INCLUDE_STOPPED
 An interrupted `docker compose up` can leave a replacement that never started, with a name such as `0123456789ab_web-app-1`. Watchtower ignores that replacement as long as the old container exists.
 
 The `com.centurylinklabs.watchtower.include-stopped` label sets this option for one container.
-See [Stopped Containers by Label](../../getting-started/container-selection/#stopped-containers-by-label) and [Label Precedence](../../getting-started/container-selection/#label-precedence).
+See [Stopped containers by label](../../getting-started/container-selection/#stopped-containers-by-label) and [Label precedence](../../getting-started/container-selection/#label-precedence).
 
 {{< /callout >}}
 
-## Revive Stopped Containers
+## Revive stopped containers
 
-Restarts stopped containers after their images are updated.
+Restarts stopped containers after an update of their images.
 
 ```text
             Argument: --revive-stopped
@@ -33,16 +35,16 @@ Environment Variable: WATCHTOWER_REVIVE_STOPPED
 ```
 
 {{< callout type="info" >}}
-Requires the [include-stopped](#include-stopped-containers) configuration option or a container's own include-stopped label. Without either, Watchtower updates no stopped containers, so this option has no effect. Watchtower logs a warning at startup when you set this option without the include-stopped configuration option.
+Requires the [include-stopped](#include-stopped-containers) configuration option or a container's own include-stopped label. Watchtower logs a warning at startup when you set this option without the include-stopped configuration option.
 
-A stopped container whose own image is unchanged stays stopped, even when Watchtower recreates it because a container it depends on was updated.
+A stopped container whose own image didn't change stays stopped, even when Watchtower recreates it because of an update of a container it depends on.
 
 The `com.centurylinklabs.watchtower.revive-stopped` label sets this option for one container.
-See [Stopped Containers by Label](../../getting-started/container-selection/#stopped-containers-by-label) and [Label Precedence](../../getting-started/container-selection/#label-precedence).
+See [Stopped containers by label](../../getting-started/container-selection/#stopped-containers-by-label) and [Label precedence](../../getting-started/container-selection/#label-precedence).
 
 {{< /callout >}}
 
-## Include Restarting Containers
+## Include restarting containers
 
 Includes containers in the restarting state for monitoring and updates.
 
@@ -53,10 +55,10 @@ Environment Variable: WATCHTOWER_INCLUDE_RESTARTING
              Default: false
 ```
 
-## Enable Label Filter
+## Enable label filter
 
-Restricts monitoring to containers with the `com.centurylinklabs.watchtower.enable` label set to `true` when the `--label-enable` flag is specified.
-Without `--label-enable`, containers with this label set to `false` are excluded, while others are monitored by default.
+Limits monitoring to containers whose `com.centurylinklabs.watchtower.enable` label is `true`.
+Without this option, Watchtower also monitors the containers without the label.
 
 ```text
             Argument: --label-enable
@@ -65,19 +67,7 @@ Environment Variable: WATCHTOWER_LABEL_ENABLE
              Default: false
 ```
 
-{{< callout type="info" >}}
-When `--label-enable` is unset, containers without the `com.centurylinklabs.watchtower.enable` label or with it set to `true` are monitored, and those with `false` are excluded.
-
-When `--label-enable` is set, only containers with `true` are monitored, ignoring those with `false` or no label.
-
-{{< /callout >}}
-
-{{< callout type="warning" >}}
-- Dependencies on excluded containers are ignored. See [Linked Containers](../../advanced-features/linked-containers/).
-
-{{< /callout >}}
-
-## Disable Specific Containers
+## Disable specific containers
 
 Excludes containers by container name from monitoring, even if they have the enable label set to `true`.
 
@@ -89,16 +79,11 @@ Environment Variable: WATCHTOWER_DISABLE_CONTAINERS
 ```
 
 {{< callout type="info" >}}
-Regex patterns are supported. See [Regex Pattern Matching](../../getting-started/container-selection/#regex-pattern-matching) for details.
+The names can be [regular expressions](../../getting-started/container-selection/#regular-expressions).
 
 {{< /callout >}}
 
-{{< callout type="warning" >}}
-- Dependencies on excluded containers are ignored. See [Linked Containers](../../advanced-features/linked-containers/).
-
-{{< /callout >}}
-
-## Enable Containers by Label
+## Enable containers by label
 
 Restricts monitoring to containers that have at least one of the specified label key-value pairs.
 
@@ -110,25 +95,13 @@ Environment Variable: WATCHTOWER_ENABLE_CONTAINERS_BY_LABEL
 ```
 
 {{< callout type="info" >}}
-Values containing commas are not supported.
-Use individual `key=value` pairs separated by commas.
+An entry with an empty value (`key=`) matches any value of the label.
+To match more than one value of a label, list the key more than once, as in `env=prod,env=staging`.
+Values can't contain commas.
 
 {{< /callout >}}
 
-{{< callout type="info" >}}
-A label entry with an empty value (`key=`) performs a presence check: the label must exist on the container with any value.
-A non-empty value requires an exact match.
-A key can be listed more than once, as in `env=prod,env=staging`.
-A container then matches when its label has any of those values.
-
-{{< /callout >}}
-
-{{< callout type="warning" >}}
-- Dependencies on excluded containers are ignored. See [Linked Containers](../../advanced-features/linked-containers/).
-
-{{< /callout >}}
-
-## Disable Containers by Label
+## Disable containers by label
 
 Excludes containers that have any of the specified label key-value pairs from monitoring.
 
@@ -139,72 +112,40 @@ Environment Variable: WATCHTOWER_DISABLE_CONTAINERS_BY_LABEL
              Default: None
 ```
 
-{{< callout type="info" >}}
-Values containing commas are not supported. Use individual `key=value` pairs separated by commas.
+The entries have the same form as those of [Enable containers by label](#enable-containers-by-label).
 
-{{< /callout >}}
+## Monitor specific images
 
-{{< callout type="info" >}}
-A label entry with an empty value (`key=`) performs a presence check: the label must exist on the container with any value. A non-empty value requires an exact match. A key can be listed more than once, as in `env=dev,env=test`. A container is then excluded when its label has any of those values.
-
-{{< /callout >}}
-
-{{< callout type="warning" >}}
-- Dependencies on excluded containers are ignored. See [Linked Containers](../../advanced-features/linked-containers/).
-
-{{< /callout >}}
-
-## Monitor Specific Images
-
-Restricts monitoring to containers whose image name matches one of the supplied image name patterns, even if other selection criteria would include them.
+Limits monitoring to containers whose image name matches one of the patterns.
 
 ```text
             Argument: --monitor-image-names
 Environment Variable: WATCHTOWER_MONITOR_IMAGE_NAMES
-                Type: Comma or space-separated string list
+                Type: Comma- or space-separated string list
              Default: None
 ```
 
 {{< callout type="info" >}}
-Image name patterns include the tag (for example `nginx:latest`).
-Regex patterns are supported and anchored to the **full** image name.
-See [Regex Pattern Matching](../../getting-started/container-selection/#regex-pattern-matching)
-for details.
+The patterns are [regular expressions](../../getting-started/container-selection/#regular-expressions) that match the full image name with its tag, such as `nginx:latest`.
 
 {{< /callout >}}
 
-{{< callout type="warning" >}}
-- Dependencies on excluded containers are ignored. See [Linked Containers](../../advanced-features/linked-containers/).
-
-{{< /callout >}}
-
-## Skip Specific Images
+## Skip specific images
 
 Excludes containers by image name pattern from monitoring, even if they have the enable label set to `true`.
 
 ```text
             Argument: --skip-image-names
 Environment Variable: WATCHTOWER_SKIP_IMAGE_NAMES
-                Type: Comma or space-separated string list
+                Type: Comma- or space-separated string list
              Default: None
 ```
 
-{{< callout type="info" >}}
-Image name patterns include the tag (for example `nginx:latest`).
-Regex patterns are supported and anchored to the **full** image name.
-See [Regex Pattern Matching](../../getting-started/container-selection/#regex-pattern-matching)
-for details.
+The patterns work as in [Monitor specific images](#monitor-specific-images).
 
-{{< /callout >}}
+## Scope filter
 
-{{< callout type="warning" >}}
-- Dependencies on excluded containers are ignored. See [Linked Containers](../../advanced-features/linked-containers/).
-
-{{< /callout >}}
-
-## Scope Filter
-
-Monitors containers with a `com.centurylinklabs.watchtower.scope` label matching the specified value, enabling multiple Watchtower instances.
+Limits monitoring to containers whose `com.centurylinklabs.watchtower.scope` label has the same value, so that more than one Watchtower instance can run on a host.
 
 ```text
             Argument: --scope
@@ -214,26 +155,18 @@ Environment Variable: WATCHTOWER_SCOPE
 ```
 
 {{< callout type="info" >}}
-Set to `none` to ignore scoped containers.
-Without this option, Watchtower takes its scope from the `com.centurylinklabs.watchtower.scope` label of its own container.
-Without that label either, it monitors only containers without a scope, as with `none`.
+With the value `none`, Watchtower monitors the containers without a scope.
 
-For self-updates, ensure all Watchtower containers share the same `com.centurylinklabs.watchtower.scope` label to guarantee cleanup of renamed containers and old images.
-Mismatched labels may prevent detection, leaving resources running.
+Set the label on the Watchtower container too. An unscoped instance on the same host otherwise removes it at startup.
 
 See [Running Multiple Instances](../../advanced-features/running-multiple-instances/).
 
 {{< /callout >}}
 
-{{< callout type="warning" >}}
-- Dependencies on excluded containers are ignored. See [Linked Containers](../../advanced-features/linked-containers/).
-
-{{< /callout >}}
-
-## Label Precedence
+## Label precedence
 
 Allows container labels, such as `com.centurylinklabs.watchtower.monitor-only`, to override the corresponding configuration options.
-See [Label Precedence](../../getting-started/container-selection/#label-precedence) for the options it applies to.
+See [Label precedence](../../getting-started/container-selection/#label-precedence) for the options it applies to.
 
 ```text
             Argument: --label-take-precedence
@@ -242,9 +175,9 @@ Environment Variable: WATCHTOWER_LABEL_TAKE_PRECEDENCE
              Default: false
 ```
 
-## Use Docker Compose Depends-On
+## Use Docker Compose depends-on
 
-Enables or disables processing of the Docker Compose [`depends_on`](https://docs.docker.com/reference/compose-file/services/#depends_on) configuration for determining container update order.
+Counts the Docker Compose [`depends_on`](https://docs.docker.com/reference/compose-file/services/#depends_on) entries of a service as dependencies when Watchtower orders updates.
 
 ```text
             Argument: --use-compose-depends-on
@@ -253,27 +186,8 @@ Environment Variable: WATCHTOWER_USE_COMPOSE_DEPENDS_ON
              Default: true
 ```
 
-- By default, Watchtower automatically detects and respects Docker Compose service dependencies.
-- When this feature is disabled, only the Watchtower `depends-on` label, Docker links, network mode, and `volumes_from` are used.
-
 {{< callout type="info" >}}
-Disabling this is useful when you want to prevent Watchtower from automatically using Docker Compose dependencies but still use explicit Watchtower labels or Docker links for ordering.
-For more information on Watchtower's handling of linked containers, please reference the [Linked Containers documentation](../../advanced-features/linked-containers/).
+Turning this off leaves the Watchtower `depends-on` label, Docker links, the network mode, and `volumes_from` as dependencies.
+See [Linked Containers](../../advanced-features/linked-containers/).
 
 {{< /callout >}}
-
-{{< callout type="warning" >}}
-Rolling restarts don't support some dependencies between containers, as [Linked Containers](../../advanced-features/linked-containers/) describes.
-When [`rolling-restart`](../../configuration/update-behavior/#rolling-restart) is enabled, the [`use-compose-depends-on`](../../configuration/container-selection/#use-docker-compose-depends-on) configuration option controls whether Docker Compose `depends_on` labels are included in the dependency validation check.
-
-{{< /callout >}}
-
-## Copy Files During Recreate
-
-Copies named files from the old container into the replacement container during an update.
-
-This is a per-container label, not a Watchtower process option. Set [`com.centurylinklabs.watchtower.copy-file`](../../getting-started/container-selection/#container-labels) to a comma-separated list of absolute paths inside the container.
-
-Use this for [Docker Compose configs](https://docs.docker.com/reference/compose-file/configs/) that use `content:` or `environment:`. Compose `file:` configs are bind-mounts and are already preserved.
-
-See [Copy Files](../../advanced-features/copy-files/) for path rules and Compose examples.

@@ -16,7 +16,7 @@ cascade:
   {{< card link="scheduling/" title="Scheduling" icon="clock" subtitle="Intervals, cron, and run-once" >}}
   {{< card link="registry-and-authentication/" title="Registry & Authentication" icon="lock-closed" subtitle="Private registries and credentials" >}}
   {{< card link="git-monitoring/" title="Git Monitoring" icon="code" subtitle="Git watcher options and credentials" >}}
-  {{< card link="image-cooldown/" title="Image Cooldown" icon="pause" subtitle="Delay repeated image updates" >}}
+  {{< card link="image-cooldown/" title="Image Cooldown" icon="pause" subtitle="Set the minimum age of new images" >}}
   {{< card link="image-signatures/" title="Image Signatures" icon="badge-check" subtitle="Signature policy options" >}}
   {{< card link="update-behavior/" title="Update Behavior" icon="cog" subtitle="How containers are replaced" >}}
   {{< card link="lifecycle-hooks/" title="Lifecycle Hooks" icon="code" subtitle="Pre/post update commands" >}}

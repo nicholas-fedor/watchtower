@@ -2,23 +2,16 @@
 title: Deprecation Notice
 weight: 1
 ---
-## Overview
+Watchtower v2 removes the notification options on this page.
+To keep getting notifications, set the [`notification-url`](../../../configuration/notifications/#notification-url) configuration option to the Shoutrrr URL of your service. You don't need to install anything.
 
-Watchtower has a number of legacy notification configuration options that will be removed with the release of Watchtower v2.
+The [migration tool](../migration-tool/) converts your settings. Remove the service from the `notifications` option once you use the URL. Otherwise, Watchtower sends every notification twice.
 
-This deprecation and eventual removal of legacy notification configuration options is a long-term migration that started with the refactoring of Shoutrrr into a separate notification library. The removal of the legacy notification configuration options is simply a removal of an unnecessary abstraction layer in favor of using Shoutrrr URL's directly.
-
-In order to continue receiving notifications, users will need to add Shoutrrr URL's directly using the [`NOTIFICATION URL`](../../../configuration/notifications/#notification-url) configuration option.
-
-Watchtower users do not need to install any new software to implement Shoutrrr URL's.
-
-Use Watchtower's CLI [`migration tool`](../migration-tool/) to help convert legacy email configurations to Shoutrrr URLs or use the [Shoutrrr Playground](https://shoutrrr.nickfedor.com/latest/playground/) to help convert configurations for other services to Shoutrrr URLs.
-
-## General Options
+## General options
 
 - [`notifications`](../../../configuration/notifications/#notifications)
 
-## [Email Notifications](../email/)
+## [Email notifications](../email/)
 
 - [`notification-email-from`](../../../configuration/notifications/#email-from)
 - [`notification-email-to`](../../../configuration/notifications/#email-to)
@@ -30,17 +23,17 @@ Use Watchtower's CLI [`migration tool`](../migration-tool/) to help convert lega
 - [`notification-email-server-port`](../../../configuration/notifications/#email-server-port)
 - [`notification-email-delay`](../../../configuration/notifications/#email-delay)
 
-## [Gotify Notifications](../gotify/)
+## [Gotify notifications](../gotify/)
 
 - [`notification-gotify-url`](../../../configuration/notifications/#gotify-url)
 - [`notification-gotify-token`](../../../configuration/notifications/#gotify-token)
 - [`notification-gotify-tls-skip-verify`](../../../configuration/notifications/#gotify-tls-skip-verify)
 
-## [Microsoft Teams Notifications](../teams/)
+## [Microsoft Teams notifications](../teams/)
 
 - [`notification-msteams-hook`](../../../configuration/notifications/#microsoft-teams-hook)
 
-## [Slack Notifications](../slack/)
+## [Slack notifications](../slack/)
 
 - [`notification-slack-hook-url`](../../../configuration/notifications/#slack-hook-url)
 - [`notification-slack-identifier`](../../../configuration/notifications/#slack-identifier)

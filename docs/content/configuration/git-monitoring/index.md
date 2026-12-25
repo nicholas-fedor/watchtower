@@ -2,10 +2,11 @@
 title: Git Monitoring
 weight: 6
 ---
-## Git Enable
+The [Git monitoring guide](../../advanced-features/git-monitoring/) explains how to set it up.
 
-Sets the process-wide default for Git ref change detection.
-When true, associated containers are watched unless a container [`com.centurylinklabs.watchtower.git-watch`](../../advanced-features/git-monitoring/#labels) label overrides it.
+## Git enable
+
+Turns on Git monitoring for every container that has a repository. The [`com.centurylinklabs.watchtower.git-watch`](../../advanced-features/git-monitoring/#labels) label overrides it for one container.
 
 ```text
             Argument: --git-enable
@@ -14,110 +15,80 @@ Environment Variable: WATCHTOWER_GIT_ENABLE
              Default: false
 ```
 
-{{< callout type="info" >}}
-A repository URL does not enable the watcher by itself.
-See [Git Monitoring](../../advanced-features/git-monitoring/#behavior).
+## Git image
 
-{{< /callout >}}
-
-## Git Image
-
-Associates an image name with a Git repository.
-Repeatable.
-Not comma-glued.
-Format: `image=repo[#ref][@policy]`.
+Sets the Git repository for containers with an image name, as [`image=repo[#ref][@policy]`](../../advanced-features/git-monitoring/#per-image-mapping).
+Repeat the argument for more entries, or separate the entries of the environment variable with newlines.
 
 ```text
             Argument: --git-image
 Environment Variable: WATCHTOWER_GIT_IMAGE
                 Type: String array
-             Default: (empty)
+             Default: None
 ```
 
-{{< callout type="info" >}}
-See [Git Monitoring](../../advanced-features/git-monitoring/#per-image-mapping).
+## Git auth token
 
-{{< /callout >}}
-
-## Git Auth Token
-
-HTTPS authentication token for private repositories.
-Takes priority over username/password and SSH.
+Sets the token for private repositories over [HTTPS](../../advanced-features/git-monitoring/#https). It takes precedence over the user name and password.
 
 ```text
             Argument: --git-auth-token
 Environment Variable: WATCHTOWER_GIT_AUTH_TOKEN
                 Type: String
-             Default: (empty)
+             Default: None
 ```
 
-{{< callout type="info" >}}
-Supports a file path for [Docker Secrets](../../getting-started/docker-secrets/) (for example `/run/secrets/git_auth_token`).
-Prefer Docker Secrets over putting the token in the environment.
-Tokens never appear in labels, `/v1/config`, or events.
+The value can also be the path of a file, such as a [Docker Secret](../../getting-started/docker-secrets/).
 
-{{< /callout >}}
+## Git username
 
-## Git Username
-
-Basic-auth username for private repositories.
+Sets the user name for private repositories over HTTPS.
 
 ```text
             Argument: --git-username
 Environment Variable: WATCHTOWER_GIT_USERNAME
                 Type: String
-             Default: (empty)
+             Default: None
 ```
 
-## Git Password
+## Git password
 
-Basic-auth password for private repositories.
+Sets the password for private repositories over HTTPS.
 
 ```text
             Argument: --git-password
 Environment Variable: WATCHTOWER_GIT_PASSWORD
                 Type: String
-             Default: (empty)
+             Default: None
 ```
 
-{{< callout type="info" >}}
-Supports a file path for [Docker Secrets](../../getting-started/docker-secrets/) (for example `/run/secrets/git_password`).
-Prefer Docker Secrets over putting the password in the environment.
-Passwords never appear in labels, `/v1/config`, or events.
+The value can also be the path of a file, such as a [Docker Secret](../../getting-started/docker-secrets/).
 
-{{< /callout >}}
+## Git SSH key path
 
-## Git SSH Key Path
-
-Path to an SSH private key used for clone, ls-remote, and local path project checkout.
+Sets the path of the private key for [SSH](../../advanced-features/git-monitoring/#ssh) repositories.
 
 ```text
             Argument: --git-ssh-key-path
 Environment Variable: WATCHTOWER_GIT_SSH_KEY_PATH
                 Type: String
-             Default: (empty)
+             Default: None
 ```
 
-## Git SSH Known Hosts
+## Git SSH known hosts
 
-Path to an SSH `known_hosts` file used to verify Git hosts.
-Required for SSH remotes in the scratch runtime image, which has no default host keys.
+Sets the path of the `known_hosts` file for [SSH](../../advanced-features/git-monitoring/#ssh) repositories. The Watchtower image has no host keys, so SSH needs this file.
 
 ```text
             Argument: --git-ssh-known-hosts
 Environment Variable: WATCHTOWER_GIT_SSH_KNOWN_HOSTS
                 Type: String
-             Default: (empty)
+             Default: None
 ```
 
-{{< callout type="info" >}}
-See [Git Monitoring](../../advanced-features/git-monitoring/#authentication).
+## Git timeout
 
-{{< /callout >}}
-
-## Git Timeout
-
-Timeout for Git network operations (for example `30s` or `1m`). Watchtower exits at startup if the value is negative.
+Sets how long a check for a new commit or a checkout can take, such as `30s` or `1m`. Watchtower exits at startup if the value is negative.
 
 ```text
             Argument: --git-timeout
@@ -126,39 +97,22 @@ Environment Variable: WATCHTOWER_GIT_TIMEOUT
              Default: 30s
 ```
 
-Time limits for each step of a Git rebuild:
+Builds and Compose applies have a fixed limit of 30 minutes instead.
 
-| Step                                                                                                                                    | Limit       |
-|-----------------------------------------------------------------------------------------------------------------------------------------|-------------|
-| Check a hosted ref for a new commit                                                                                                     | Git timeout |
-| Check out a [local path context](../../advanced-features/git-monitoring/#local-path-context)                                    | Git timeout |
-| Build an image from a [Git URL context](../../advanced-features/git-monitoring/#git-url-context), including the daemon's clone  | 30 minutes  |
-| Apply a Compose project                                                                                                                 | 30 minutes  |
+## Git CA bundle
 
-{{< callout type="info" >}}
-Builds and Compose applies run Dockerfile steps that can take minutes, so the Git timeout does not limit them.
-
-{{< /callout >}}
-
-A ref check sends its request to the provider's [HTTP API](../../advanced-features/git-monitoring/#hosts) first when one is available, then falls back to Git ls-remote if the API request fails.
-The API request may use up to half of the Git timeout, so ls-remote still has time when the API does not respond.
-
-## Git CA Bundle
-
-Path to a PEM file of extra CA certificates for Git HTTPS.
-Applied to clone, ls-remote, REST probes, and local path project checkout.
+Sets the path of a PEM file with extra CA certificates for Git over HTTPS. The Docker daemon's clone for a build doesn't use it.
 
 ```text
             Argument: --git-ca-bundle
 Environment Variable: WATCHTOWER_GIT_CA_BUNDLE
                 Type: String
-             Default: (empty)
+             Default: None
 ```
 
-## Git Insecure Skip TLS
+## Git insecure skip TLS
 
-Skip TLS verification for Git HTTPS.
-Applied to clone, ls-remote, REST probes, and local path project checkout.
+Turns off the verification of certificates for Git over HTTPS. The Docker daemon's clone for a build still verifies them.
 
 ```text
             Argument: --git-insecure-skip-tls
@@ -169,48 +123,32 @@ Environment Variable: WATCHTOWER_GIT_INSECURE_SKIP_TLS
 
 ## Git Dockerfile
 
-Default Dockerfile path relative to the build context.
-Used when a container does not set `com.centurylinklabs.watchtower.git-dockerfile`.
-Empty means `Dockerfile` in the build context.
+Sets the default [Dockerfile path](../../advanced-features/git-monitoring/#nested-dockerfiles) relative to the build context, which is `Dockerfile` when empty.
+The `com.centurylinklabs.watchtower.git-dockerfile` label overrides it for one container.
 
 ```text
             Argument: --git-dockerfile
 Environment Variable: WATCHTOWER_GIT_DOCKERFILE
                 Type: String
-             Default: (empty)
+             Default: None
 ```
 
-{{< callout type="info" >}}
-See [Git Monitoring](../../advanced-features/git-monitoring/#labels).
-Watchtower's own image uses `build/docker/Dockerfile` with the repository root as the context.
+## Git context
 
-{{< /callout >}}
-
-## Git Context
-
-Default subdirectory of a Git URL context sent to the Docker daemon as the build context.
-Used when a container does not set `com.centurylinklabs.watchtower.git-context`.
-Empty means the repository root.
+Sets the default [subdirectory](../../advanced-features/git-monitoring/#nested-dockerfiles) of a repository to use as the build context, which is the whole repository when empty.
+The `com.centurylinklabs.watchtower.git-context` label overrides it for one container.
 
 ```text
             Argument: --git-context
 Environment Variable: WATCHTOWER_GIT_CONTEXT
                 Type: String
-             Default: (empty)
+             Default: None
 ```
 
-{{< callout type="info" >}}
-See [Git Monitoring](../../advanced-features/git-monitoring/#labels).
-Keep the context at the repository root when the Dockerfile `COPY`s files from outside its directory.
+## Git Compose stash
 
-{{< /callout >}}
-
-## Git Compose Stash
-
-Save local files in a Compose project directory, check out the monitored commit, then write those files back.
-Use this when the project has local files that are not gitignored, such as an extra `.env`.
-When false, a dirty worktree aborts Compose apply.
-Compose interpolates that project's `.env`. It does not interpolate Watchtower's process environment.
+Keeps [local files](../../advanced-features/git-monitoring/#local-files) in a Compose project directory, such as an `.env` file that's neither in Git nor listed in `.gitignore`. Watchtower saves them, checks out the new commit, and writes them back.
+Without this option, it doesn't apply a project that has such files.
 
 ```text
             Argument: --git-compose-stash
@@ -219,23 +157,14 @@ Environment Variable: WATCHTOWER_GIT_COMPOSE_STASH
              Default: false
 ```
 
-## Compose Project
+## Compose project
 
-Maps a Docker Compose project name to a directory inside Watchtower.
-Format: `name=/path`. Repeatable, newline-separated.
-
-This is an explicit opt-in for a [local path context](../../advanced-features/git-monitoring/#local-path-context), together with `com.centurylinklabs.watchtower.compose-dir`.
-Watchtower does not infer a project from `com.docker.compose.project.working_dir`.
-Each applied container needs `com.docker.compose.service`.
-
-{{< callout type="info" >}}
-See [Local path context](../../advanced-features/git-monitoring/#local-path-context).
-
-{{< /callout >}}
+Maps a Compose project to its directory inside Watchtower for a [local path context](../../advanced-features/git-monitoring/#local-path-context), as `name=/path`.
+Repeat the argument for more entries, or separate the entries of the environment variable with newlines.
 
 ```text
             Argument: --compose-project
 Environment Variable: WATCHTOWER_COMPOSE_PROJECT
-                Type: List
-             Default: (empty)
+                Type: String array
+             Default: None
 ```
