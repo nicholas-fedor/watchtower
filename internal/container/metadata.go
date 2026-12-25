@@ -17,6 +17,7 @@ import (
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerMount "github.com/moby/moby/api/types/mount"
 
+	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	scheduleConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/schedule"
@@ -884,19 +885,24 @@ func (c *Container) IsWatchtowerInstance() bool {
 	return c.IsWatchtower() && !c.IsEphemeralOrchestrator()
 }
 
-// IsJobRun reports whether the container is a run of a Docker Engine job.
+// IsOneOff reports whether the container is a run of a Docker Engine job or comes
+// from docker compose run.
 //
-// The engine creates each run and removes it after a success. It keeps a
-// failed run for the job's history. A run that Watchtower recreated or
-// restarted would run outside the job's schedule, and a recreated failed run
-// would lose its exit status and logs, so Watchtower leaves job runs alone.
+// Watchtower leaves such a container alone, because recreating it would run the
+// command again and discard the exit status and logs of a finished run.
 //
 // Returns:
-//   - bool: True when the container carries the engine's job label.
-func (c *Container) IsJobRun() bool {
-	_, ok := c.GetLabel(labels.JobID)
+//   - bool: True when the container has the engine's job label or Compose's
+//     one-off label.
+func (c *Container) IsOneOff() bool {
+	info := c.ContainerInfo()
+	if info == nil || info.Config == nil {
+		return false
+	}
 
-	return ok
+	_, isJobRun := info.Config.Labels[labels.JobID]
+
+	return isJobRun || composeLabels.IsOneOff(info.Config.Labels)
 }
 
 // IsEphemeralOrchestrator reports whether the container is the ephemeral

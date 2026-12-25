@@ -131,13 +131,13 @@ func Reconcile(
 //
 // A container is rebound whether it is running or stopped, including one that
 // is monitor-only or not monitored. So is a container that needs a rebound
-// container. Runs of Docker Engine jobs, excluded containers, and containers
-// already in plan are never rebound. The only Watchtower container rebound is
-// the one the session's self-update replaces, when the session connects to the
-// Docker daemon through a local socket. A container that needs a Watchtower
-// container is never rebound, since the self-update replaces that container
-// after this process hands over. [sorter.DependencyGraph.PlaceRebound]
-// describes where the containers go.
+// container. One-off containers, excluded containers, and containers already in
+// plan are never rebound. The only Watchtower container rebound is the one the
+// session's self-update replaces, when the session connects to the Docker
+// daemon through a local socket. A container that needs a Watchtower container
+// is never rebound, since the self-update replaces that container after this
+// process hands over. [sorter.DependencyGraph.PlaceRebound] describes where the
+// containers go.
 //
 // Parameters:
 //   - log: Process logger.
@@ -508,7 +508,7 @@ func markRebound(
 //   - excluded: Container IDs that must not be rebound.
 //
 // Returns:
-//   - bool: False when the container is excluded or runs a Docker Engine job.
+//   - bool: False when the container is excluded or a one-off container.
 //     A Watchtower container can be rebound only when the session's self-update
 //     replaces it and connects to Docker through a local socket.
 func canRebind(
@@ -516,7 +516,7 @@ func canRebind(
 	params updateParams.Params,
 	excluded map[container.ContainerID]struct{},
 ) bool {
-	if _, skip := excluded[c.ID()]; skip || c.IsJobRun() {
+	if _, skip := excluded[c.ID()]; skip || c.IsOneOff() {
 		return false
 	}
 

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
 )
@@ -794,9 +795,12 @@ func TestDependencyGraph_ServiceNames(t *testing.T) {
 // unmonitored container exactly names nothing else, not even a Watchtower
 // container known by that replica-free name. A service name whose service in
 // the linking container's own project is unmonitored names nothing either,
-// rather than the service of another project.
+// rather than the service of another project. A one-off container never takes
+// the place of its service.
 func TestDependencyGraph_Dependents(t *testing.T) {
 	t.Parallel()
+
+	oneOff := map[string]string{composeLabels.ComposeOneOffLabel: "True"}
 
 	tests := []struct {
 		name        string
@@ -912,6 +916,27 @@ func TestDependencyGraph_Dependents(t *testing.T) {
 				deployed{name: "b-db-1", project: "b", service: "db", number: "1"},
 			),
 			unmonitored: deploy(deployed{name: "c-db-1", project: "c", service: "db", number: "1"}),
+			of:          "b-db-1",
+			want:        []string{"a-web-1"},
+		},
+		{
+			name: "service beside its one-off container",
+			monitored: deploy(
+				deployed{name: "a-web-1", project: "a", service: "web", number: "1", composeDependsOn: "db"},
+				deployed{name: "a-db-1", project: "a", service: "db", number: "1"},
+			),
+			unmonitored:         deploy(deployed{name: "migrate", project: "a", service: "db", labels: oneOff}),
+			useComposeDependsOn: true,
+			of:                  "a-db-1",
+			want:                []string{"a-web-1"},
+		},
+		{
+			name: "service of its own project with a one-off container only",
+			monitored: deploy(
+				deployed{name: "a-web-1", project: "a", service: "web", number: "1", dependsOn: "db"},
+				deployed{name: "b-db-1", project: "b", service: "db", number: "1"},
+			),
+			unmonitored: deploy(deployed{name: "migrate", project: "a", service: "db", labels: oneOff}),
 			of:          "b-db-1",
 			want:        []string{"a-web-1"},
 		},

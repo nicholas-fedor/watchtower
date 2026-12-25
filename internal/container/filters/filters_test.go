@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	mockFilters "github.com/nicholas-fedor/watchtower/internal/container/filters/mocks"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
@@ -117,16 +118,18 @@ func TestIsOldWatchtower(t *testing.T) {
 	similarPrefix.AssertExpectations(t)
 }
 
-// TestExcludeJobRunsFilterChain verifies that a container carrying Docker
-// Engine's job label is rejected before the base filter runs, and that any
-// other container gets the base filter's answer.
-func TestExcludeJobRunsFilterChain(t *testing.T) {
+// TestExcludeOneOffsFilterChain verifies that a one-off container is rejected
+// before the base filter runs, and that any other container gets the base
+// filter's answer.
+func TestExcludeOneOffsFilterChain(t *testing.T) {
 	t.Parallel()
 
-	jobRun := modelfixture.Container(containerfixture.WithLabels(map[string]string{
-		labels.JobID: "e8076a55d2a8",
+	oneOff := modelfixture.Container(containerfixture.WithLabels(map[string]string{
+		composeLabels.ComposeOneOffLabel: "True",
 	}))
-	service := modelfixture.Container(containerfixture.WithLabels(map[string]string{}))
+	service := modelfixture.Container(containerfixture.WithLabels(map[string]string{
+		composeLabels.ComposeOneOffLabel: "False",
+	}))
 
 	baseCalls := 0
 	base := func(FilterableContainer) bool {
@@ -135,24 +138,27 @@ func TestExcludeJobRunsFilterChain(t *testing.T) {
 		return true
 	}
 
-	filter := excludeJobRunsFilterChain(base)
-	assert.False(t, filter(jobRun))
-	assert.Zero(t, baseCalls, "a job run must not reach the base filter")
+	filter := excludeOneOffsFilterChain(base)
+	assert.False(t, filter(oneOff))
+	assert.Zero(t, baseCalls, "a one-off container must not reach the base filter")
 
 	assert.True(t, filter(service))
 	assert.Equal(t, 1, baseCalls)
 
-	assert.False(t, excludeJobRunsFilterChain(func(FilterableContainer) bool { return false })(service))
+	assert.False(t, excludeOneOffsFilterChain(func(FilterableContainer) bool { return false })(service))
 }
 
-// TestBuildFilter_excludesJobRuns verifies that BuildFilter never selects a
-// container Docker Engine runs for a job, even when the configured names,
+// TestBuildFilter_excludesOneOffs verifies that BuildFilter never selects a
+// job run or a container of docker compose run, even when the configured names,
 // enabled labels or enable label would select it, and that it still selects
-// the service beside it.
-func TestBuildFilter_excludesJobRuns(t *testing.T) {
+// the service beside them.
+func TestBuildFilter_excludesOneOffs(t *testing.T) {
 	t.Parallel()
 
-	const jobRunName = "job-jp.work-1-b6fcceb1f393"
+	const (
+		jobRunName     = "job-jp.work-1-b6fcceb1f393"
+		composeRunName = "jp-app-run-0123456789ab"
+	)
 
 	jobRun := modelfixture.Container(
 		containerfixture.WithName(jobRunName),
@@ -160,6 +166,14 @@ func TestBuildFilter_excludesJobRuns(t *testing.T) {
 			labels.JobID:  "e8076a55d2a8",
 			labels.Enable: "true",
 			"tier":        "jobs",
+		}),
+	)
+	composeRun := modelfixture.Container(
+		containerfixture.WithName(composeRunName),
+		containerfixture.WithLabels(map[string]string{
+			composeLabels.ComposeOneOffLabel: "True",
+			labels.Enable:                    "true",
+			"tier":                           "jobs",
 		}),
 	)
 	service := modelfixture.Container(
@@ -175,9 +189,9 @@ func TestBuildFilter_excludesJobRuns(t *testing.T) {
 		wantSelected bool
 	}{
 		{name: "no options", wantSelected: true},
-		{name: "name selects the run", names: []string{jobRunName}},
-		{name: "enabled label selects both", enabled: []string{"tier=jobs"}, wantSelected: true},
-		{name: "label-enable selects both", enableLabel: true, wantSelected: true},
+		{name: "names select the runs", names: []string{jobRunName, composeRunName}},
+		{name: "enabled label selects all", enabled: []string{"tier=jobs"}, wantSelected: true},
+		{name: "label-enable selects all", enableLabel: true, wantSelected: true},
 	}
 
 	for _, tt := range tests {
@@ -188,6 +202,7 @@ func TestBuildFilter_excludesJobRuns(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.False(t, filter(jobRun))
+			assert.False(t, filter(composeRun))
 			assert.Equal(t, tt.wantSelected, filter(service))
 		})
 	}
@@ -618,7 +633,7 @@ func TestBuildFilterNoneScope(t *testing.T) {
 
 	scoped := new(mockFilters.MockFilterableContainer)
 
-	scoped.On("IsJobRun").Return(false).Maybe()
+	scoped.On("IsOneOff").Return(false).Maybe()
 	scoped.On("NameBeforeReplacement").Return("", false).Maybe()
 	scoped.On("ReplacementOf").Return("", "", false).Maybe()
 	scoped.On("IsWatchtower").Return(false).Maybe()
@@ -629,7 +644,7 @@ func TestBuildFilterNoneScope(t *testing.T) {
 
 	unscoped := new(mockFilters.MockFilterableContainer)
 
-	unscoped.On("IsJobRun").Return(false).Maybe()
+	unscoped.On("IsOneOff").Return(false).Maybe()
 	unscoped.On("NameBeforeReplacement").Return("", false).Maybe()
 	unscoped.On("ReplacementOf").Return("", "", false).Maybe()
 	unscoped.On("IsWatchtower").Return(false).Maybe()
@@ -646,7 +661,7 @@ func TestBuildFilterNoneScope(t *testing.T) {
 
 	oldNamed := new(mockFilters.MockFilterableContainer)
 
-	oldNamed.On("IsJobRun").Return(false).Maybe()
+	oldNamed.On("IsOneOff").Return(false).Maybe()
 	oldNamed.On("NameBeforeReplacement").Return("", false).Maybe()
 	oldNamed.On("ReplacementOf").Return("", "", false).Maybe()
 	oldNamed.On("IsWatchtower").Return(true)
@@ -904,7 +919,7 @@ func TestBuildFilter(t *testing.T) {
 
 	container := new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -918,7 +933,7 @@ func TestBuildFilter(t *testing.T) {
 
 	container = new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -932,7 +947,7 @@ func TestBuildFilter(t *testing.T) {
 
 	container = new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -946,7 +961,7 @@ func TestBuildFilter(t *testing.T) {
 
 	container = new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -960,7 +975,7 @@ func TestBuildFilter(t *testing.T) {
 
 	container = new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -985,7 +1000,7 @@ func TestBuildFilterEnableLabel(t *testing.T) {
 
 	// Container without enable label: excluded because enableLabel requires it.
 	container := new(mockFilters.MockFilterableContainer)
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -997,7 +1012,7 @@ func TestBuildFilterEnableLabel(t *testing.T) {
 
 	// Container with enable=false: excluded by boolean parsing.
 	container = new(mockFilters.MockFilterableContainer)
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1009,7 +1024,7 @@ func TestBuildFilterEnableLabel(t *testing.T) {
 
 	// Container with enable=true: included.
 	container = new(mockFilters.MockFilterableContainer)
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Once()
@@ -1044,7 +1059,7 @@ func TestBuildFilterEnableLabelPreservesUserCriteria(t *testing.T) {
 
 	container := new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1068,7 +1083,7 @@ func TestBuildFilterDisableContainer(t *testing.T) {
 
 	container := new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1082,7 +1097,7 @@ func TestBuildFilterDisableContainer(t *testing.T) {
 
 	container = new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1096,7 +1111,7 @@ func TestBuildFilterDisableContainer(t *testing.T) {
 
 	container = new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1110,7 +1125,7 @@ func TestBuildFilterDisableContainer(t *testing.T) {
 
 	container = new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1124,7 +1139,7 @@ func TestBuildFilterDisableContainer(t *testing.T) {
 
 	container = new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1138,7 +1153,7 @@ func TestBuildFilterDisableContainer(t *testing.T) {
 
 	container = new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1152,7 +1167,7 @@ func TestBuildFilterDisableContainer(t *testing.T) {
 
 	container = new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1277,7 +1292,7 @@ func TestBuildFilterImageNames(t *testing.T) {
 
 	// Image matches a pattern and is not skipped -> kept.
 	container := new(mockFilters.MockFilterableContainer)
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1291,7 +1306,7 @@ func TestBuildFilterImageNames(t *testing.T) {
 
 	// Image matches no pattern -> excluded.
 	container = new(mockFilters.MockFilterableContainer)
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1305,7 +1320,7 @@ func TestBuildFilterImageNames(t *testing.T) {
 
 	// Image matches a pattern but is explicitly skipped -> excluded.
 	container = new(mockFilters.MockFilterableContainer)
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1319,7 +1334,7 @@ func TestBuildFilterImageNames(t *testing.T) {
 
 	// Image matches pattern and skip pattern does not match -> kept.
 	container = new(mockFilters.MockFilterableContainer)
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1351,7 +1366,7 @@ func TestBuildFilterImageNamesWithContainerNames(t *testing.T) {
 
 	// Matches both container name and image name -> kept.
 	container := new(mockFilters.MockFilterableContainer)
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1365,7 +1380,7 @@ func TestBuildFilterImageNamesWithContainerNames(t *testing.T) {
 
 	// Matches container name but not image name -> excluded.
 	container = new(mockFilters.MockFilterableContainer)
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1379,7 +1394,7 @@ func TestBuildFilterImageNamesWithContainerNames(t *testing.T) {
 
 	// Matches image name but not container name -> excluded.
 	container = new(mockFilters.MockFilterableContainer)
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1488,7 +1503,7 @@ func TestBuildFilterEnabledLabels(t *testing.T) {
 
 	container := new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1502,7 +1517,7 @@ func TestBuildFilterEnabledLabels(t *testing.T) {
 
 	container = new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1525,7 +1540,7 @@ func TestBuildFilterDisabledLabels(t *testing.T) {
 
 	container := new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1539,7 +1554,7 @@ func TestBuildFilterDisabledLabels(t *testing.T) {
 
 	container = new(mockFilters.MockFilterableContainer)
 
-	container.On("IsJobRun").Return(false).Maybe()
+	container.On("IsOneOff").Return(false).Maybe()
 	container.On("NameBeforeReplacement").Return("", false).Maybe()
 	container.On("ReplacementOf").Return("", "", false).Maybe()
 	container.On("IsWatchtower").Return(false).Maybe()
@@ -1858,7 +1873,7 @@ func TestFilters_QuietLoggers(t *testing.T) {
 
 			labeled := new(mockFilters.MockFilterableContainer)
 
-			labeled.On("IsJobRun").Return(false).Maybe()
+			labeled.On("IsOneOff").Return(false).Maybe()
 			labeled.On("NameBeforeReplacement").Return("", false).Maybe()
 			labeled.On("ReplacementOf").Return("", "", false).Maybe()
 			labeled.On("GetLabel", "env").Return("prod", true)
@@ -1868,7 +1883,7 @@ func TestFilters_QuietLoggers(t *testing.T) {
 
 			scoped := new(mockFilters.MockFilterableContainer)
 
-			scoped.On("IsJobRun").Return(false).Maybe()
+			scoped.On("IsOneOff").Return(false).Maybe()
 			scoped.On("NameBeforeReplacement").Return("", false).Maybe()
 			scoped.On("ReplacementOf").Return("", "", false).Maybe()
 			scoped.On("NormalizedScope").Return("prod")
@@ -1878,7 +1893,7 @@ func TestFilters_QuietLoggers(t *testing.T) {
 
 			imaged := new(mockFilters.MockFilterableContainer)
 
-			imaged.On("IsJobRun").Return(false).Maybe()
+			imaged.On("IsOneOff").Return(false).Maybe()
 			imaged.On("NameBeforeReplacement").Return("", false).Maybe()
 			imaged.On("ReplacementOf").Return("", "", false).Maybe()
 			imaged.On("ImageName").Return("nginx:latest")
@@ -1892,7 +1907,7 @@ func TestFilters_QuietLoggers(t *testing.T) {
 
 			built := new(mockFilters.MockFilterableContainer)
 
-			built.On("IsJobRun").Return(false).Maybe()
+			built.On("IsOneOff").Return(false).Maybe()
 			built.On("NameBeforeReplacement").Return("", false).Maybe()
 			built.On("ReplacementOf").Return("", "", false).Maybe()
 			built.On("IsWatchtower").Return(false)
@@ -1916,7 +1931,7 @@ func TestBuildFilterRepeatedLabelKey(t *testing.T) {
 
 	for _, value := range []string{"prod", "staging"} {
 		container := new(mockFilters.MockFilterableContainer)
-		container.On("IsJobRun").Return(false).Maybe()
+		container.On("IsOneOff").Return(false).Maybe()
 		container.On("NameBeforeReplacement").Return("", false).Maybe()
 		container.On("ReplacementOf").Return("", "", false).Maybe()
 		container.On("IsWatchtower").Return(false).Maybe()

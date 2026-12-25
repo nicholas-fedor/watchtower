@@ -142,6 +142,16 @@ func TestComposeLabelGetters(t *testing.T) {
 	}
 }
 
+// TestIsOneOff verifies that only Compose's own value marks a container of
+// docker compose run. Compose sets the label to False on the others.
+func TestIsOneOff(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, IsOneOff(map[string]string{ComposeOneOffLabel: "True"}))
+	assert.False(t, IsOneOff(map[string]string{ComposeOneOffLabel: "False"}))
+	assert.False(t, IsOneOff(nil))
+}
+
 // TestParseReplacement verifies that only a replacement under the temporary
 // name that Compose gave it is recognized, with each value that Compose
 // versions store in the replace label. Without that label, the final name has to

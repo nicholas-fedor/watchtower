@@ -201,12 +201,12 @@ func (_c *MockFilterableContainer_ImageName_Call) RunAndReturn(run func() string
 	return _c
 }
 
-// IsJobRun provides a mock function for the type MockFilterableContainer
-func (_mock *MockFilterableContainer) IsJobRun() bool {
+// IsOneOff provides a mock function for the type MockFilterableContainer
+func (_mock *MockFilterableContainer) IsOneOff() bool {
 	ret := _mock.Called()
 
 	if len(ret) == 0 {
-		panic("no return value specified for IsJobRun")
+		panic("no return value specified for IsOneOff")
 	}
 
 	var r0 bool
@@ -218,29 +218,29 @@ func (_mock *MockFilterableContainer) IsJobRun() bool {
 	return r0
 }
 
-// MockFilterableContainer_IsJobRun_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'IsJobRun'
-type MockFilterableContainer_IsJobRun_Call struct {
+// MockFilterableContainer_IsOneOff_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'IsOneOff'
+type MockFilterableContainer_IsOneOff_Call struct {
 	*mock.Call
 }
 
-// IsJobRun is a helper method to define mock.On call
-func (_e *MockFilterableContainer_Expecter) IsJobRun() *MockFilterableContainer_IsJobRun_Call {
-	return &MockFilterableContainer_IsJobRun_Call{Call: _e.mock.On("IsJobRun")}
+// IsOneOff is a helper method to define mock.On call
+func (_e *MockFilterableContainer_Expecter) IsOneOff() *MockFilterableContainer_IsOneOff_Call {
+	return &MockFilterableContainer_IsOneOff_Call{Call: _e.mock.On("IsOneOff")}
 }
 
-func (_c *MockFilterableContainer_IsJobRun_Call) Run(run func()) *MockFilterableContainer_IsJobRun_Call {
+func (_c *MockFilterableContainer_IsOneOff_Call) Run(run func()) *MockFilterableContainer_IsOneOff_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		run()
 	})
 	return _c
 }
 
-func (_c *MockFilterableContainer_IsJobRun_Call) Return(b bool) *MockFilterableContainer_IsJobRun_Call {
+func (_c *MockFilterableContainer_IsOneOff_Call) Return(b bool) *MockFilterableContainer_IsOneOff_Call {
 	_c.Call.Return(b)
 	return _c
 }
 
-func (_c *MockFilterableContainer_IsJobRun_Call) RunAndReturn(run func() bool) *MockFilterableContainer_IsJobRun_Call {
+func (_c *MockFilterableContainer_IsOneOff_Call) RunAndReturn(run func() bool) *MockFilterableContainer_IsOneOff_Call {
 	_c.Call.Return(run)
 	return _c
 }

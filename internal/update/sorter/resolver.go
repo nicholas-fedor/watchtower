@@ -174,23 +174,6 @@ func projectOf(c *container.Container) string {
 	return composeLabels.GetProjectName(info.Config.Labels)
 }
 
-// serviceOf returns the normalized Compose service of c, or empty when it
-// has none.
-//
-// Parameters:
-//   - c: A container.
-//
-// Returns:
-//   - string: The value of the Compose service label, normalized as a link.
-func serviceOf(c *container.Container) string {
-	info := c.ContainerInfo()
-	if info == nil || info.Config == nil {
-		return ""
-	}
-
-	return container.NormalizeContainerName(composeLabels.GetServiceName(info.Config.Labels))
-}
-
 // memberProjects maps the identifier of each member with a Compose project
 // label to its project.
 //
@@ -223,7 +206,7 @@ func memberServices(members map[string]*container.Container) map[string][]string
 	services := make(map[string][]string)
 
 	for identifier, c := range members {
-		if service := serviceOf(c); service != "" {
+		if service := container.NormalizeContainerName(c.ComposeService()); service != "" {
 			services[service] = append(services[service], identifier)
 		}
 	}
@@ -256,7 +239,7 @@ func projectNames(containers []*container.Container) map[string]*matchSet {
 		for _, name := range []string{
 			container.NormalizeContainerName(container.ResolveContainerIdentifier(c)),
 			container.NormalizeContainerName(c.Name()),
-			serviceOf(c),
+			container.NormalizeContainerName(c.ComposeService()),
 		} {
 			if name != "" {
 				projects[project][name] = true

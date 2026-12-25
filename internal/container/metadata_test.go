@@ -16,6 +16,7 @@ import (
 	dockerImage "github.com/moby/moby/api/types/image"
 	dockerMount "github.com/moby/moby/api/types/mount"
 
+	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
@@ -984,6 +985,53 @@ func TestContainer_IsWatchtowerInstance(t *testing.T) {
 			assert.Equal(t, tt.want, c.IsWatchtowerInstance())
 		})
 	}
+}
+
+// TestContainer_IsOneOff verifies that a job run and a container of docker
+// compose run count as one-off containers, and that a service container doesn't.
+func TestContainer_IsOneOff(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		containerLabels map[string]string
+		want            bool
+	}{
+		{
+			name:            "job run",
+			containerLabels: map[string]string{labels.JobID: "e8076a55d2a8", composeLabels.ComposeOneOffLabel: "False"},
+			want:            true,
+		},
+		{name: "docker compose run", containerLabels: map[string]string{composeLabels.ComposeOneOffLabel: "True"}, want: true},
+		{name: "service container", containerLabels: map[string]string{composeLabels.ComposeOneOffLabel: "False"}, want: false},
+		{name: "no labels", containerLabels: nil, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := &Container{containerInfo: &dockerContainer.InspectResponse{
+				Config: &dockerContainer.Config{Labels: tt.containerLabels},
+			}}
+
+			assert.Equal(t, tt.want, c.IsOneOff())
+		})
+	}
+
+	t.Run("no inspect data", func(t *testing.T) {
+		t.Parallel()
+
+		assert.False(t, (&Container{}).IsOneOff())
+	})
+
+	t.Run("no config", func(t *testing.T) {
+		t.Parallel()
+
+		c := &Container{containerInfo: &dockerContainer.InspectResponse{}}
+
+		assert.False(t, c.IsOneOff())
+	})
 }
 
 // TestContainer_IsEphemeralOrchestrator verifies that only the exact value

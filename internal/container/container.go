@@ -605,6 +605,20 @@ func (c *Container) ReplacementOf() (name, shortID string, found bool) {
 	return match[1], match[2], true
 }
 
+// ComposeService returns the Compose service that the container is a replica of.
+//
+// Returns:
+//   - string: The service name. Empty when the container has none or is a one-off
+//     container, which has the service's label but can't stand for the service.
+func (c *Container) ComposeService() string {
+	info := c.ContainerInfo()
+	if info == nil || info.Config == nil || c.IsOneOff() {
+		return ""
+	}
+
+	return composeLabels.GetServiceName(info.Config.Labels)
+}
+
 // ComposeReplacement describes a container that Compose created to replace
 // another one and that still has its temporary name.
 //

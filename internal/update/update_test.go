@@ -941,8 +941,8 @@ func TestPlanRestarts_protectsRunningDependents(t *testing.T) {
 }
 
 // TestPlanRestarts_keepsHeldContainers verifies that a container joined by a
-// job run or a Watchtower container stays out of the restarts with its
-// dependents and is reported as skipped with one warning.
+// one-off container or a Watchtower container stays out of the restarts with
+// its dependents and is reported as skipped with one warning.
 func TestPlanRestarts_keepsHeldContainers(t *testing.T) {
 	t.Parallel()
 
@@ -951,6 +951,7 @@ func TestPlanRestarts_keepsHeldContainers(t *testing.T) {
 		sidecarLabels map[string]string
 	}{
 		{name: "job run", sidecarLabels: map[string]string{labels.JobID: "backup"}},
+		{name: "docker compose run", sidecarLabels: map[string]string{composeLabels.ComposeOneOffLabel: "True"}},
 		{name: "watchtower", sidecarLabels: map[string]string{labels.Watchtower: "true"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

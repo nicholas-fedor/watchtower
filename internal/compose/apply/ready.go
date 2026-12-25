@@ -50,12 +50,8 @@ func awaitReady(
 	listed := make(map[string]struct{}, len(project.Services))
 
 	for _, summary := range summaries {
-		// Compose up does not start the containers of docker compose run, so
-		// one that failed says nothing about the apply.
-		if summary.Labels[api.OneoffLabel] != "True" {
-			containerIDs = append(containerIDs, summary.ID)
-			listed[summary.Service] = struct{}{}
-		}
+		containerIDs = append(containerIDs, summary.ID)
+		listed[summary.Service] = struct{}{}
 	}
 
 	for _, name := range project.ServiceNames() {
