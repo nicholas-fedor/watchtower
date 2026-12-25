@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Leave docker compose run containers alone by @nicholas-fedor in [#4529](https://github.com/nicholas-fedor/watchtower/pull/4529)
 - Skip unfinished replacements when listing containers by @nicholas-fedor in [#4527](https://github.com/nicholas-fedor/watchtower/pull/4527)
 - Keep up-to-date containers on Git apply retries by @nicholas-fedor in [#4525](https://github.com/nicholas-fedor/watchtower/pull/4525)
 - Keep retrying a failed Git apply by @nicholas-fedor in [#4521](https://github.com/nicholas-fedor/watchtower/pull/4521)
