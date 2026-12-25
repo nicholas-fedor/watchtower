@@ -68,7 +68,7 @@ Could not reconnect container to a recreated container: failed to create contain
 Starting Watchtower ephemeral self-update
 Failed to clean up ephemeral orchestrator after start failure: Error response from daemon: removal of container 0dd0dd000000 is already in progress
 Could not update container. Its configuration cannot be recreated: no image info available
-Could not inspect a container Compose created. It may lose its network if it joins a recreated container: failed to inspect container: daemon unavailable
+Could not inspect a container Compose created. Updates of the containers it needs wait for the next session: failed to inspect container: daemon unavailable
 Restored container name after an interrupted update
 Could not restore container name after an interrupted update: failed to rename container: Conflict. The container name "/vpn" is already in use
 Could not start container after an interrupted update: failed to start container abcdef123456: driver failed programming external connectivity

@@ -628,6 +628,36 @@ func Test_categorizeContainer(t *testing.T) {
 			},
 		},
 		{
+			name: "updated container on the same image",
+			args: args{
+				r: &Report{},
+				update: &ContainerStatus{
+					state:       UpdatedState,
+					oldImage:    "img1",
+					newImage:    "img1",
+					containerID: "cont3",
+				},
+			},
+			want: &Report{
+				scanned: []*ContainerStatus{
+					{
+						state:       UpdatedState,
+						oldImage:    "img1",
+						newImage:    "img1",
+						containerID: "cont3",
+					},
+				},
+				updated: []*ContainerStatus{
+					{
+						state:       UpdatedState,
+						oldImage:    "img1",
+						newImage:    "img1",
+						containerID: "cont3",
+					},
+				},
+			},
+		},
+		{
 			name: "restarted container",
 			args: args{
 				r: &Report{},

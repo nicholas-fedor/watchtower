@@ -109,8 +109,8 @@ const (
 //   - log: Session logger.
 //   - ctx: Context for cancellation and timeouts.
 //   - containers: Containers to restart, in dependency order.
-//   - replaced: Containers the session replaced before the restart phase,
-//     such as through a Compose apply.
+//   - replaced: Containers the session replaced or started again before the
+//     restart phase, such as through a Compose apply.
 //   - client: Container client for Docker operations.
 //   - config: Update options controlling restart behavior.
 //   - cleanupImageInfos: Images to remove after the session, extended with the
@@ -133,7 +133,8 @@ func Run(
 	repairs := needingReplaced(containers, replaced)
 
 	// The session already replaced these containers, so no restart adds their old
-	// images.
+	// images. One that only started again still uses its image, which the cleanup
+	// then leaves alone.
 	for _, c := range replaced {
 		cleanup.AddImage(cleanupImageInfos, c.ImageID(), c.ImageName(), c.Name(), c.ID())
 	}

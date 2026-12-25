@@ -120,8 +120,8 @@ var Templates = map[string]string{
     Update failed for {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}} ({{with (index $e.Data "image")}}{{.}}{{else}}unknown{{end}}){{with (index $e.Data "error")}}: {{.}}{{end}}
 {{- else if eq $msg "Could not reconnect container to a recreated container" -}}
     Could not reconnect {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}} to {{with (index $e.Data "network_container")}}the network of {{.}}{{else}}a recreated container{{end}}{{with (index $e.Data "error")}}: {{.}}{{end}}
-{{- else if eq $msg "Could not inspect a container Compose created. It may lose its network if it joins a recreated container" -}}
-    Could not inspect {{with (index $e.Data "container_id")}}container {{.}}{{else}}a container{{end}} that Compose created. It may lose its network if it joins a recreated container{{with (index $e.Data "error")}}: {{.}}{{end}}
+{{- else if eq $msg "Could not inspect a container Compose created. Updates of the containers it needs wait for the next session" -}}
+    Could not inspect {{with (index $e.Data "container_id")}}container {{.}}{{else}}a container{{end}} that Compose created. Updates of the containers it needs wait for the next session{{with (index $e.Data "error")}}: {{.}}{{end}}
 {{- else if eq $msg "Restored container name after an interrupted update" -}}
     Restored the name of {{with (index $e.Data "container")}}{{.}}{{else}}a container{{end}} after an interrupted update
 {{- else if eq $msg "Could not restore container name after an interrupted update" -}}

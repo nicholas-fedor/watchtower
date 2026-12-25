@@ -113,19 +113,19 @@ func awaitReady(
 func containerReady(ctx context.Context, engine dockerClient.APIClient, containerID string) (bool, error) {
 	// One inspect returns the state, exit code, and health of the same moment.
 	// Compose ps combines two requests, between which the container can exit.
-	inspected, err := engine.ContainerInspect(ctx, containerID, dockerClient.ContainerInspectOptions{})
+	c, err := inspectContainer(ctx, engine, containerID)
 	if err != nil {
-		return false, fmt.Errorf("inspect container %s: %w", containerID, withContextError(ctx, err))
+		return false, err
 	}
 
-	name := container.NormalizeContainerName(inspected.Container.Name)
-	state := inspected.Container.State
+	info := c.ContainerInfo()
+	state := info.State
 
 	switch {
 	case state == nil:
 		return false, nil
 	case state.Status == dockerContainer.StateExited && state.ExitCode != 0:
-		return false, fmt.Errorf("%w: %s (exit code %d)", errContainerExited, name, state.ExitCode)
+		return false, fmt.Errorf("%w: %s (exit code %d)", errContainerExited, c.Name(), state.ExitCode)
 	case state.Status == dockerContainer.StateExited:
 		return true, nil
 	}
@@ -133,11 +133,11 @@ func containerReady(ctx context.Context, engine dockerClient.APIClient, containe
 	// Docker reports a container with a health check as unhealthy between its
 	// restarts, so one that keeps crashing fails here. The wait goes on for one
 	// without a health check, which may crash until its database answers.
-	switch container.HealthStatus(&inspected.Container) {
+	switch container.HealthStatus(info) {
 	case dockerContainer.NoHealthcheck, dockerContainer.Healthy:
 		return state.Status == dockerContainer.StateRunning, nil
 	case dockerContainer.Unhealthy:
-		return false, fmt.Errorf("%w: %s", errContainerUnhealthy, name)
+		return false, fmt.Errorf("%w: %s", errContainerUnhealthy, c.Name())
 	case dockerContainer.Starting:
 		// The next check looks at the container again.
 	}

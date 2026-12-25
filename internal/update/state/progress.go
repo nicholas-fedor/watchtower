@@ -377,11 +377,11 @@ func (m Progress) RecordRestart(log *zerolog.Logger, c *container.Container, new
 
 	m.SetNewContainerID(log, status.containerID, newID)
 
-	if status.containerID != c.ID() || c.IsStale() {
+	if status.containerID != c.ID() {
 		return
 	}
 
-	reported := status.state == SkippedState || status.state == FailedState
+	reported := status.state == UpdatedState || status.state == SkippedState || status.state == FailedState
 	newerImage := status.newImage != "" && status.newImage != status.oldImage
 
 	if !reported && !newerImage {

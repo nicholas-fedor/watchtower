@@ -5,10 +5,14 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/rs/zerolog"
 
+	dockerContainer "github.com/moby/moby/api/types/container"
+
 	composeApply "github.com/nicholas-fedor/watchtower/internal/compose/apply"
+	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	composeProject "github.com/nicholas-fedor/watchtower/internal/compose/project"
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
@@ -31,9 +35,10 @@ type Applier interface {
 	//   - req: Project, services, labels, and build-only flag.
 	//
 	// Returns:
-	//   - []composeApply.Container: Service instances after apply. After a
-	//     failed compose up, the instances compose ps still reports. Nil when
-	//     the listing fails.
+	//   - []composeApply.Container: Instances of the services and their
+	//     dependencies after apply. After a failed compose up, the instances
+	//     compose ps still reports. A build-only apply leaves the dependencies
+	//     out. Nil when the listing fails.
 	//   - error: Non-nil when load, compose up, or a build-only apply fails, or
 	//     when a started container fails or is missing. A cancellation that
 	//     ends the wait for ready containers is not an error.
@@ -63,12 +68,20 @@ type Session struct {
 	// including one whose result matched no instance and one a failed apply
 	// replaced before it failed.
 	applied map[container.ContainerID]struct{}
+	// started holds the start time of each container that ran after a Compose
+	// apply, including one that failed. The time is zero when it is not known.
+	started map[container.ContainerID]time.Time
+	// keepRunning holds the IDs of the containers that no Compose apply may
+	// restart.
+	keepRunning map[container.ContainerID]struct{}
+	// listed holds the host's containers from before the applies.
+	listed []*container.Container
 	// reserved holds the image names that containers outside Git monitoring
 	// are about to update to.
 	reserved map[string]struct{}
-	// created holds the IDs of the containers Compose reported after the
-	// session's applies that recreate containers.
-	created []container.ContainerID
+	// created holds the containers Compose reported after the session's
+	// applies that recreate containers.
+	created []composeApply.Container
 	// mu guards the session's maps and the list of created containers, since
 	// the session's Git checks run in parallel.
 	mu sync.Mutex
@@ -90,6 +103,7 @@ func NewSession(client *git.Client, apply Applier) *Session {
 		results:  make(map[container.ContainerID]git.CheckResult),
 		built:    make(map[container.ContainerID]container.ImageID),
 		applied:  make(map[container.ContainerID]struct{}),
+		started:  make(map[container.ContainerID]time.Time),
 		reserved: make(map[string]struct{}),
 	}
 }
@@ -245,7 +259,28 @@ func (s *Session) PrepareRebuilds(
 	return nil
 }
 
-// ExcludeApplied drops containers already recreated by Compose apply.
+// KeepRunning sets the containers that the session's Compose applies must not
+// restart. The caller sets them before [Session.PrepareRebuilds].
+//
+// Parameters:
+//   - containerIDs: IDs of the containers.
+//   - listed: Containers the session listed. A running one also keeps the
+//     container running whose IPC or PID namespace it uses, unless Compose
+//     restarts both.
+func (s *Session) KeepRunning(containerIDs map[container.ContainerID]struct{}, listed []*container.Container) {
+	if s == nil {
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.keepRunning, s.listed = containerIDs, listed
+}
+
+// ExcludeApplied drops the listed containers whose inspect data is out of date
+// after a Compose apply. These are the ones it replaced and the stopped ones it
+// started.
 //
 // Parameters:
 //   - containers: Full candidate list.
@@ -260,14 +295,15 @@ func (s *Session) ExcludeApplied(containers []*container.Container) []*container
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if len(s.applied) == 0 {
-		return containers
-	}
-
 	kept := make([]*container.Container, 0, len(containers))
 
 	for _, c := range containers {
-		if _, ok := s.applied[c.ID()]; ok {
+		// A container that ran before is recreated the same way after a
+		// restart, so its inspect data still serves.
+		_, replaced := s.applied[c.ID()]
+		_, runs := s.started[c.ID()]
+
+		if replaced || (runs && !c.IsRunning()) {
 			continue
 		}
 
@@ -277,21 +313,30 @@ func (s *Session) ExcludeApplied(containers []*container.Container) []*container
 	return kept
 }
 
-// IncludeApplied adds the listed containers that a Compose apply replaced to
-// the restart plan, unless the plan already holds them.
+// IncludeApplied adds the listed containers that a Compose apply replaced or
+// started again to the restart plan, unless the plan already holds them.
 //
-// A failed or unmatched apply leaves the container it replaced out of the
-// plan, while the containers that need it still have to be rebound to its
-// replacement. [Session.ExcludeApplied] drops it again once they're rebound.
+// The plan can lack such a container, while the containers that need it still
+// have to be rebound to its replacement or its new network namespace. Once
+// they're rebound, the caller drops it again.
+//
+// An earlier session can end after Compose started a container again but before
+// the containers that need it are rebound. Such a container is added too while a
+// running one is still cut off from its network, if this session applies its
+// Compose project.
 //
 // Parameters:
 //   - plan: Containers to restart, in restart order.
 //   - all: Containers the session listed.
+//   - params: Update parameters.
 //
 // Returns:
-//   - []*container.Container: The plan, followed by the replaced containers
-//     it lacked.
-func (s *Session) IncludeApplied(plan, all []*container.Container) []*container.Container {
+//   - []*container.Container: The plan, followed by the replaced and started
+//     containers it lacked.
+func (s *Session) IncludeApplied(
+	plan, all []*container.Container,
+	params updateParams.Params,
+) []*container.Container {
 	if s == nil {
 		return plan
 	}
@@ -299,18 +344,25 @@ func (s *Session) IncludeApplied(plan, all []*container.Container) []*container.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if len(s.applied) == 0 {
-		return plan
-	}
-
 	inPlan := make(map[container.ContainerID]struct{}, len(plan))
 	for _, c := range plan {
 		inPlan[c.ID()] = struct{}{}
 	}
 
 	for _, c := range all {
-		_, applied := s.applied[c.ID()]
-		if _, planned := inPlan[c.ID()]; applied && !planned {
+		if _, planned := inPlan[c.ID()]; planned {
+			continue
+		}
+
+		// The container gets new namespaces with each start, even if it ran when
+		// the session listed it. An unknown start time counts as a new start,
+		// because the containers that need this one may have lost their network.
+		_, replaced := s.applied[c.ID()]
+		started, runs := s.started[c.ID()]
+		listedStart, _ := c.StartedAt()
+
+		if replaced || (runs && (started.IsZero() || !started.Equal(listedStart))) ||
+			(s.cutsOff(c, all) && s.appliesProjectOf(c, all, params)) {
 			plan = append(plan, c)
 		}
 	}
@@ -401,6 +453,28 @@ func (s *Session) BuildOnlyIDs(
 	return ids
 }
 
+// Replaced returns the listed containers that a Compose apply replaced.
+//
+// Parameters:
+//   - all: Containers the session listed.
+//
+// Returns:
+//   - []*container.Container: The replaced containers, in listing order.
+func (s *Session) Replaced(all []*container.Container) []*container.Container {
+	if s == nil {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return slices.DeleteFunc(slices.Clone(all), func(c *container.Container) bool {
+		_, replaced := s.applied[c.ID()]
+
+		return !replaced
+	})
+}
+
 // ComposeContainerIDs returns the IDs of the containers that Compose reported
 // after the session's applies, including an apply that failed partway.
 //
@@ -416,7 +490,61 @@ func (s *Session) ComposeContainerIDs() []container.ContainerID {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return slices.Clone(s.created)
+	var ids []container.ContainerID
+	for _, item := range s.created {
+		ids = append(ids, item.ID)
+	}
+
+	return ids
+}
+
+// RunningCompose returns the running containers that Compose reported, as they
+// were right after the apply.
+//
+// If Docker couldn't inspect a container then, its listed data takes the place
+// of the inspection. A container that the session didn't list has only its ID
+// and its name.
+//
+// Parameters:
+//   - containerIDs: IDs of the reported containers to return.
+//   - listed: Containers the session listed.
+//
+// Returns:
+//   - []*container.Container: The containers, in apply order.
+func (s *Session) RunningCompose(
+	containerIDs map[container.ContainerID]struct{},
+	listed []*container.Container,
+) []*container.Container {
+	if s == nil {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var running []*container.Container
+
+	for _, item := range s.created {
+		if _, wanted := containerIDs[item.ID]; !wanted || !item.Running {
+			continue
+		}
+
+		c := item.Inspected
+		if c == nil {
+			// The network mode and the links of a container never change, so
+			// the listed data still applies to one that Compose kept.
+			i := slices.IndexFunc(listed, func(c *container.Container) bool { return c.ID() == item.ID })
+			if i >= 0 {
+				c = listed[i]
+			} else {
+				c = container.NewContainer(nil, &dockerContainer.InspectResponse{ID: string(item.ID), Name: item.Name}, nil)
+			}
+		}
+
+		running = append(running, c)
+	}
+
+	return running
 }
 
 // store records the Git check result of a container.
@@ -457,6 +585,87 @@ func (s *Session) result(containerID container.ContainerID) (git.CheckResult, bo
 	result, ok := s.results[containerID]
 
 	return result, ok
+}
+
+// cutsOff reports whether a running container has lost the network it joins
+// because the container that provides it started again. The caller holds the
+// session's lock.
+//
+// Parameters:
+//   - c: The container that provides the network.
+//   - all: Containers the session listed.
+//
+// Returns:
+//   - bool: True when a container that joins the network started before its
+//     provider.
+func (s *Session) cutsOff(c *container.Container, all []*container.Container) bool {
+	// Rebinding to a container that keeps crashing would only fail.
+	started, known := s.runningSince(c)
+	if !known || c.IsRestarting() {
+		return false
+	}
+
+	return slices.ContainsFunc(all, func(other *container.Container) bool {
+		otherStarted, known := s.runningSince(other)
+
+		return known && other.JoinsNetworkOf(c) && otherStarted.Before(started)
+	})
+}
+
+// runningSince returns when a running container last started, after any Compose
+// apply of the session. The caller holds the session's lock.
+//
+// Parameters:
+//   - c: A container the session listed.
+//
+// Returns:
+//   - time.Time: The start time.
+//   - bool: False when the time isn't known, when the container doesn't run or
+//     when Compose replaced it.
+func (s *Session) runningSince(c *container.Container) (time.Time, bool) {
+	if _, replaced := s.applied[c.ID()]; replaced {
+		return time.Time{}, false
+	}
+
+	if started, runs := s.started[c.ID()]; runs {
+		return started, !started.IsZero()
+	}
+
+	if !c.IsRunning() {
+		return time.Time{}, false
+	}
+
+	return c.StartedAt()
+}
+
+// appliesProjectOf reports whether the session applies the Compose project of
+// a container when its Git repository has a new commit. The caller holds the
+// session's lock.
+//
+// Parameters:
+//   - c: A container of the project, which may be unmonitored.
+//   - all: Containers the session listed.
+//   - params: Update parameters.
+//
+// Returns:
+//   - bool: True when the session checks Git for a container of the project and
+//     may recreate it through Compose.
+func (s *Session) appliesProjectOf(c *container.Container, all []*container.Container, params updateParams.Params) bool {
+	name := composeLabels.GetProjectName(containerLabels(c))
+	if name == "" || params.NoRestart {
+		return false
+	}
+
+	return slices.ContainsFunc(all, func(member *container.Container) bool {
+		_, checked := s.results[member.ID()]
+		if !checked || composeLabels.GetProjectName(containerLabels(member)) != name || !Allowed(member, params.Policy) {
+			return false
+		}
+
+		ref, err := composeProject.ResolveProjectDir(containerLabels(member), params.ComposeProjects)
+
+		return err == nil && ref.Dir != ""
+	})
 }
 
 // needsApply reports whether a container is a stale Git-associated container that may be rebuilt.

@@ -1,6 +1,7 @@
 package rebuild
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -30,6 +31,8 @@ import (
 	dockerConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
 	gitConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/git"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 	mockUpdate "github.com/nicholas-fedor/watchtower/internal/update/mocks"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 	mockRebuild "github.com/nicholas-fedor/watchtower/internal/update/rebuild/mocks"
@@ -882,10 +885,31 @@ func TestSession_ExcludeApplied(t *testing.T) {
 		require.Len(t, got, 1)
 		assert.Equal(t, kept.ID(), got[0].ID())
 	})
+
+	t.Run("drops the stopped containers that Compose started", func(t *testing.T) {
+		t.Parallel()
+
+		listed := func(id string, status dockerContainer.ContainerState) *container.Container {
+			return modelfixture.Container(containerfixture.WithID(id), containerfixture.WithContainerState(dockerContainer.State{
+				Running: status == dockerContainer.StateRunning, Status: status,
+			}))
+		}
+
+		restarted := listed("restarted", dockerContainer.StateRunning)
+		started := listed("started", dockerContainer.StateExited)
+		stopped := listed("stopped", dockerContainer.StateExited)
+
+		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
+		sess.started[restarted.ID()] = time.Now()
+		sess.started[started.ID()] = time.Now()
+
+		got := sess.ExcludeApplied([]*container.Container{restarted, started, stopped})
+		assert.Equal(t, []*container.Container{restarted, stopped}, got)
+	})
 }
 
 // TestSession_IncludeApplied verifies that IncludeApplied appends each
-// container a Compose apply replaced that the plan lacks, once each.
+// container a Compose apply replaced or started that the plan lacks, once each.
 func TestSession_IncludeApplied(t *testing.T) {
 	t.Parallel()
 
@@ -900,10 +924,10 @@ func TestSession_IncludeApplied(t *testing.T) {
 		plan := []*container.Container{planned}
 
 		var sess *Session
-		assert.Equal(t, plan, sess.IncludeApplied(plan, []*container.Container{appliedOut}))
+		assert.Equal(t, plan, sess.IncludeApplied(plan, []*container.Container{appliedOut}, updateParams.Params{}))
 
 		sess = NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
-		assert.Equal(t, plan, sess.IncludeApplied(plan, []*container.Container{appliedOut}))
+		assert.Equal(t, plan, sess.IncludeApplied(plan, []*container.Container{appliedOut}, updateParams.Params{}))
 	})
 
 	t.Run("adds the replaced containers the plan lacks", func(t *testing.T) {
@@ -916,9 +940,181 @@ func TestSession_IncludeApplied(t *testing.T) {
 		got := sess.IncludeApplied(
 			[]*container.Container{planned, appliedPlanned},
 			[]*container.Container{planned, appliedPlanned, appliedOut, other},
+			updateParams.Params{},
 		)
 		assert.Equal(t, []*container.Container{planned, appliedPlanned, appliedOut}, got)
 	})
+
+	t.Run("adds the containers that started after the listing", func(t *testing.T) {
+		t.Parallel()
+
+		listedStart := time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
+
+		listed := func(id string, startedAt time.Time) *container.Container {
+			return modelfixture.Container(containerfixture.WithID(id), containerfixture.WithContainerState(dockerContainer.State{
+				Running: true, Status: dockerContainer.StateRunning, StartedAt: startedAt.Format(time.RFC3339Nano),
+			}))
+		}
+
+		kept := listed("kept", listedStart)
+		unreported := listed("unreported", listedStart)
+		restarted := listed("restarted", listedStart)
+		unknown := listed("unknown", listedStart)
+		neverStarted := listed("never-started", time.Time{})
+
+		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
+		sess.started[kept.ID()] = listedStart.In(time.FixedZone("UTC-7", -7*60*60))
+		sess.started[restarted.ID()] = listedStart.Add(time.Nanosecond)
+		sess.started[unknown.ID()] = time.Time{}
+		sess.started[neverStarted.ID()] = time.Time{}
+
+		got := sess.IncludeApplied(nil, []*container.Container{kept, unreported, restarted, unknown, neverStarted}, updateParams.Params{})
+		assert.Equal(t, []*container.Container{restarted, unknown, neverStarted}, got)
+	})
+}
+
+// TestSession_IncludeApplied_cutOff verifies when IncludeApplied adds the vpn
+// container because the app container has lost its network. That happens when
+// an earlier session started vpn again and ended before it rebound app. The
+// vpn container itself isn't monitored. It counts only while the session
+// applies its Compose project, which the web container belongs to.
+func TestSession_IncludeApplied_cutOff(t *testing.T) {
+	t.Parallel()
+
+	first := time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
+	second, third := first.Add(time.Hour), first.Add(2*time.Hour)
+
+	running := func(startedAt time.Time) dockerContainer.State {
+		return dockerContainer.State{
+			Running: true, Status: dockerContainer.StateRunning, StartedAt: startedAt.Format(time.RFC3339Nano),
+		}
+	}
+	exited := func(startedAt time.Time) dockerContainer.State {
+		return dockerContainer.State{Status: dockerContainer.StateExited, StartedAt: startedAt.Format(time.RFC3339Nano)}
+	}
+
+	crashing := running(second)
+	crashing.Restarting = true
+
+	dir := writeComposeProjectDir(t)
+	byLabel := map[string]string{labels.ComposeDir: dir}
+
+	tests := []struct {
+		name string
+		vpn  dockerContainer.State
+		app  dockerContainer.State
+		// networkMode is the network mode of app, container:vpn-id by default.
+		networkMode string
+		// links holds the legacy links of app.
+		links []string
+		// project is the Compose project of vpn. The web container belongs to
+		// webstack.
+		project string
+		// member holds the labels that web has apart from its project.
+		member map[string]string
+		// unchecked is true when the session didn't check Git for web.
+		unchecked bool
+		params    updateParams.Params
+		// started and applied are what Compose applies of the session reported.
+		started map[container.ContainerID]time.Time
+		applied map[container.ContainerID]struct{}
+		want    []string
+	}{
+		{name: "vpn started after app", vpn: running(second), app: running(first), project: "webstack", member: byLabel, want: []string{"vpn"}},
+		{
+			name: "the compose-project configuration option selects the project",
+			vpn:  running(second), app: running(first), project: "webstack",
+			params: updateParams.Params{ComposeProjects: map[string]string{"webstack": dir}},
+			want:   []string{"vpn"},
+		},
+		{name: "app started after vpn", vpn: running(first), app: running(second), project: "webstack", member: byLabel},
+		{name: "app doesn't run", vpn: running(second), app: exited(first), project: "webstack", member: byLabel},
+		{name: "vpn doesn't run", vpn: exited(second), app: running(first), project: "webstack", member: byLabel},
+		{name: "vpn keeps crashing", vpn: crashing, app: running(first), project: "webstack", member: byLabel},
+		{name: "app has its own network", vpn: running(second), app: running(first), networkMode: "bridge", project: "webstack", member: byLabel},
+		{
+			// Docker updates the address of a linked container when it restarts.
+			name: "app has a legacy link to vpn",
+			vpn:  running(second), app: running(first), networkMode: "bridge", links: []string{"/vpn:/app/vpn"},
+			project: "webstack", member: byLabel,
+		},
+		{name: "vpn belongs to another project", vpn: running(second), app: running(first), project: "media", member: byLabel},
+		{name: "vpn belongs to no project", vpn: running(second), app: running(first), member: byLabel},
+		{
+			name: "neither vpn nor web belongs to a project",
+			vpn:  running(second), app: running(first),
+			member: map[string]string{labels.ComposeDir: dir, composeLabels.ComposeProjectLabel: ""},
+		},
+		{name: "Watchtower doesn't apply the project", vpn: running(second), app: running(first), project: "webstack"},
+		{name: "Git check failed", vpn: running(second), app: running(first), project: "webstack", member: byLabel, unchecked: true},
+		{
+			name: "web is monitor-only",
+			vpn:  running(second), app: running(first), project: "webstack",
+			member: map[string]string{labels.ComposeDir: dir, labels.MonitorOnly: "true"},
+		},
+		{
+			name: "no-restart configuration option",
+			vpn:  running(second), app: running(first), project: "webstack", member: byLabel,
+			params: updateParams.Params{NoRestart: true},
+		},
+		{
+			name: "Compose restarted app",
+			vpn:  running(second), app: running(first), project: "webstack", member: byLabel,
+			started: map[container.ContainerID]time.Time{"app-id": third},
+			want:    []string{"app"},
+		},
+		{
+			name: "Compose restarted app at an unknown time",
+			vpn:  running(second), app: running(first), project: "webstack", member: byLabel,
+			started: map[container.ContainerID]time.Time{"app-id": {}},
+			want:    []string{"app"},
+		},
+		{
+			name: "Compose replaced app",
+			vpn:  running(second), app: running(first), project: "webstack", member: byLabel,
+			applied: map[container.ContainerID]struct{}{"app-id": {}},
+			want:    []string{"app"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			memberLabels := map[string]string{composeLabels.ComposeProjectLabel: "webstack"}
+			maps.Copy(memberLabels, tt.member)
+
+			web := gitAssociatedContainer("web-id", "/web", "web:latest", memberLabels)
+			vpn := modelfixture.Container(
+				containerfixture.WithName("/vpn"),
+				containerfixture.WithID("vpn-id"),
+				containerfixture.WithContainerState(tt.vpn),
+				containerfixture.WithLabels(map[string]string{composeLabels.ComposeProjectLabel: tt.project}),
+			)
+			app := modelfixture.Container(
+				containerfixture.WithName("/app"),
+				containerfixture.WithID("app-id"),
+				containerfixture.WithContainerState(tt.app),
+				containerfixture.WithNetworkMode(cmp.Or(tt.networkMode, "container:vpn-id")),
+				containerfixture.WithLinks(tt.links),
+			)
+
+			sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
+			maps.Copy(sess.started, tt.started)
+			maps.Copy(sess.applied, tt.applied)
+
+			if !tt.unchecked {
+				sess.store(web.ID(), git.CheckResult{})
+			}
+
+			var got []string
+			for _, c := range sess.IncludeApplied(nil, []*container.Container{web, vpn, app}, tt.params) {
+				got = append(got, c.Name())
+			}
+
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }
 
 // TestSession_AcceptReplaced checks that the retries of a failed Compose apply
@@ -1120,6 +1316,68 @@ func TestSession_ComposeContainerIDs(t *testing.T) {
 		var sess *Session
 		assert.Nil(t, sess.ComposeContainerIDs())
 	})
+}
+
+// TestSession_Replaced checks that a session returns the listed containers that
+// Compose replaced, without one that it started again.
+func TestSession_Replaced(t *testing.T) {
+	t.Parallel()
+
+	replaced := modelfixture.Container(containerfixture.WithID("app-id"))
+	restarted := modelfixture.Container(containerfixture.WithID("vpn-id"))
+	listed := []*container.Container{restarted, replaced}
+
+	sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
+	sess.applied["app-id"] = struct{}{}
+	sess.started["vpn-id"] = time.Now()
+
+	assert.Equal(t, []*container.Container{replaced}, sess.Replaced(listed))
+	assert.Len(t, listed, 2)
+
+	var none *Session
+	assert.Empty(t, none.Replaced(listed))
+}
+
+// TestSession_RunningCompose checks which of the containers that Compose
+// reported a session returns. A container counts when it runs and its ID is
+// among the requested ones. If the apply couldn't inspect one that Compose kept,
+// the session returns the listed container with its ID. A replacement has only
+// its ID and its name then, because the commit may have changed its network mode.
+func TestSession_RunningCompose(t *testing.T) {
+	t.Parallel()
+
+	api := modelfixture.Container(containerfixture.WithID("api-id"), containerfixture.WithNetworkMode("container:vpn"))
+
+	sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
+	sess.created = []composeApply.Container{
+		{Service: "api", Name: "/api", ID: "api-id", Inspected: api, Running: true},
+		{Service: "job", Name: "/job", ID: "job-id"},
+		{Service: "db", Name: "/db", ID: "db-id", Running: true},
+		{Service: "web", Name: "/web", ID: "web-id", Running: true},
+		{Service: "kept", Name: "/kept", ID: "kept-id", Running: true},
+	}
+
+	kept := modelfixture.Container(containerfixture.WithName("/kept"), containerfixture.WithID("kept-id"))
+	listed := []*container.Container{
+		modelfixture.Container(containerfixture.WithName("/web"), containerfixture.WithID("old-web-id")),
+		modelfixture.Container(containerfixture.WithName("/api"), containerfixture.WithID("api-id")),
+		kept,
+	}
+
+	containerIDs := map[container.ContainerID]struct{}{"api-id": {}, "job-id": {}, "web-id": {}, "kept-id": {}}
+
+	got := sess.RunningCompose(containerIDs, listed)
+	require.Len(t, got, 3)
+	assert.Same(t, api, got[0])
+	assert.Equal(t, container.ContainerID("web-id"), got[1].ID())
+	assert.Equal(t, "web", got[1].Name())
+	assert.Nil(t, got[1].ContainerInfo().HostConfig)
+	assert.Same(t, kept, got[2])
+
+	assert.Empty(t, sess.RunningCompose(nil, listed))
+
+	var none *Session
+	assert.Empty(t, none.RunningCompose(containerIDs, listed))
 }
 
 // TestSession_reuseUnrestartedBuild covers repeated sessions with the

@@ -78,10 +78,10 @@ const (
 	// legacy link to.
 	ContainerRebindFailed = "Could not reconnect container to a recreated container"
 	// ComposeContainerUninspected is logged when a container that a Compose
-	// apply created cannot be inspected to check whether it joins the network
-	// namespace of a container that is recreated.
+	// apply created cannot be inspected, so it can't be rebound to a container
+	// that is recreated.
 	ComposeContainerUninspected = "Could not inspect a container Compose created. " +
-		"It may lose its network if it joins a recreated container"
+		"Updates of the containers it needs wait for the next session"
 	// ReplacedNameRestored is logged when a container that an interrupted
 	// update left under its temporary name takes its own name back.
 	ReplacedNameRestored = "Restored container name after an interrupted update"

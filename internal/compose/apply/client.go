@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 
 	composeTypes "github.com/compose-spec/compose-go/v2/types"
 	dockerFlags "github.com/docker/cli/cli/flags"
+	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerClient "github.com/moby/moby/client"
 
 	composeProject "github.com/nicholas-fedor/watchtower/internal/compose/project"
@@ -44,6 +46,13 @@ type Client struct {
 type Request struct {
 	// Labels are extra service labels merged onto the compose model before apply.
 	Labels map[string]map[string]string
+	// KeepRunning holds the IDs of the containers that the apply must not
+	// restart.
+	KeepRunning map[container.ContainerID]struct{}
+	// Listed holds the host's containers as they were before the apply. A
+	// container keeps running while a listed one that Compose wouldn't restart
+	// with it uses its IPC or PID namespace.
+	Listed []*container.Container
 	// Ref is the resolved project directory and optional compose files.
 	Ref composeProject.ProjectRef
 	// Services are Compose service names to build or recreate.
@@ -54,6 +63,10 @@ type Request struct {
 
 // Container is a running Compose service instance after apply.
 type Container struct {
+	// Inspected is the container as Docker described it after the apply. It is
+	// nil for a container that didn't run or that Docker couldn't inspect, and
+	// after a build-only apply.
+	Inspected *container.Container
 	// Service is the Compose service the container belongs to.
 	Service string
 	// Name is the container name from compose ps, used to match replicas.
@@ -67,11 +80,24 @@ type Container struct {
 	// container does not run that image yet. It is empty when the ID is not
 	// known.
 	ImageID container.ImageID
+	// Running reports whether the container ran when Compose listed it.
+	Running bool
 }
 
-// upListTimeout bounds the listing of the containers after compose up, which
-// runs even when the context of compose up has ended.
-const upListTimeout = 30 * time.Second
+const (
+	// upListTimeout bounds the listing of the containers after compose up, which
+	// runs even when the context of compose up has ended.
+	upListTimeout = 30 * time.Second
+
+	// rejoinTimeout is how long the restart of detached services after compose
+	// up may go on once the context of compose up has ended.
+	rejoinTimeout = 2 * time.Minute
+)
+
+// temporaryName matches the name that Compose gives a replacement until the old
+// container is removed, such as 0123456789ab_web-app-1. It captures the short ID
+// of the old container and the name that the replacement gets afterward.
+var temporaryName = regexp.MustCompile(`^([0-9a-f]{12})_(.+)$`)
 
 // NewClient returns an applier that talks to the Docker daemon on first Apply.
 //
@@ -82,6 +108,24 @@ const upListTimeout = 30 * time.Second
 //   - *Client: Lazy Compose service.
 func NewClient(docker dockerConfig.Docker) *Client {
 	return &Client{docker: docker}
+}
+
+// FinalName returns the name that Compose gives a container once it has replaced
+// the old one.
+//
+// Parameters:
+//   - name: Container name without a leading slash.
+//
+// Returns:
+//   - string: The final name for a replacement's temporary name. Any other name
+//     is returned as it is.
+func FinalName(name string) string {
+	match := temporaryName.FindStringSubmatch(name)
+	if match == nil {
+		return name
+	}
+
+	return match[2]
 }
 
 // ExportConnection sets the DOCKER_* connection variables to the Docker connection settings.
@@ -114,18 +158,22 @@ func ExportConnection(settings dockerConfig.Docker) error {
 
 // Apply loads the project and runs compose up, or compose build when BuildOnly is set.
 //
+// A container that already matches the project keeps its ID.
+//
 // Parameters:
 //   - ctx: Cancellation and timeout. Its logger receives the failures that
 //     do not change the result.
 //   - req: Project, services, labels, and build-only flag.
 //
 // Returns:
-//   - []Container: Service instances after apply. After a failed compose up,
-//     the instances compose ps still reports. Nil when the listing fails.
-//   - error: Non-nil when load, compose up, or a build-only apply fails, or
-//     when a started container fails or is missing. It wraps ctx's error when
-//     ctx had ended by then. A cancellation that ends the wait for ready
-//     containers is not an error.
+//   - []Container: Instances of the services and their dependencies after
+//     apply. After a failed compose up, the instances compose ps still reports.
+//     A build-only apply leaves the dependencies out. Nil when the listing
+//     fails.
+//   - error: Non-nil when load, compose up, the restart of a detached service,
+//     or a build-only apply fails, or when a started container fails or is
+//     missing. It wraps ctx's error when ctx had ended by then. A cancellation
+//     that ends the wait for ready containers is not an error.
 func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 	if req.Ref.Dir == "" {
 		return nil, composeProject.ErrEmptyProjectDir
@@ -173,6 +221,16 @@ func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 		return listBuilt(ctx, svc, engine, project, req.Services)
 	}
 
+	before, err := serviceContainers(ctx, svc, project, project.ServiceNames())
+	if err != nil {
+		return nil, err
+	}
+
+	err = repairRecreations(ctx, engine, project, before)
+	if err != nil {
+		return nil, err
+	}
+
 	forceBuilds(project, req.Services)
 
 	err = svc.Up(ctx, project, api.UpOptions{
@@ -182,15 +240,26 @@ func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 				Quiet:    true,
 				Progress: "quiet",
 			},
-			Services:             req.Services,
-			Recreate:             api.RecreateForce,
+			Services: req.Services,
+			// A new commit changes the stamp label of every container, which makes
+			// Compose recreate them. On a retry of the same commit, the containers
+			// that an earlier apply created already match and keep running.
+			Recreate:             api.RecreateDiverged,
 			RecreateDependencies: api.RecreateNever,
 			Inherit:              true,
 		},
 	})
 	if err != nil {
 		err = fmt.Errorf("compose up: %w", withContextError(ctx, err))
-	} else {
+	}
+
+	// Compose up can start a container before it fails on another one.
+	rejoinErr := rejoinNamespaces(ctx, svc, engine, project, before, req)
+	if rejoinErr != nil {
+		err = errors.Join(err, withContextError(ctx, rejoinErr))
+	}
+
+	if err == nil {
 		err = awaitReady(ctx, svc, engine, project)
 		// Compose has started every container by now, so a stop during the wait
 		// does not make the apply a failure.
@@ -204,7 +273,7 @@ func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 	listCtx, cancelList := context.WithTimeout(context.WithoutCancel(ctx), upListTimeout)
 	defer cancelList()
 
-	applied, listErr := listApplied(listCtx, svc, project, req.Services)
+	applied, listErr := listApplied(listCtx, svc, engine, project)
 	if listErr != nil {
 		zerolog.Ctx(ctx).Debug().Err(listErr).Msg("Failed to list Compose containers after compose up")
 	}
@@ -360,6 +429,318 @@ func stampComposeIdentity(project *composeTypes.Project) (*composeTypes.Project,
 	return project, nil
 }
 
+// repairRecreations removes or renames the replacements that an interrupted
+// compose up left under a temporary name.
+//
+// If the old container still exists, the replacement is removed so that compose
+// up can create it again. If the old container is gone, the replacement gets its
+// final name.
+//
+// Parameters:
+//   - ctx: Cancellation and timeout.
+//   - engine: Docker API client that removes and renames the replacements.
+//   - project: The applied services and their dependencies, which compose up
+//     also starts.
+//   - summaries: The containers of the project's services before compose up.
+//
+// Returns:
+//   - error: Non-nil when removing or renaming a container fails.
+func repairRecreations(
+	ctx context.Context,
+	engine dockerClient.APIClient,
+	project *composeTypes.Project,
+	summaries []api.ContainerSummary,
+) error {
+	// Compose up doesn't repair such a replacement. It would keep the temporary
+	// name, or stop the old container and fail because its name is taken.
+	for _, summary := range summaries {
+		match := temporaryName.FindStringSubmatch(summary.Name)
+		if match == nil {
+			continue
+		}
+
+		oldID, name := match[1], match[2]
+
+		// A project name or a configured container name can also look like a
+		// temporary one. Compose labels only a replacement, with the name
+		// configured for it or its default name without the project.
+		replaces := summary.Labels[api.ContainerReplaceLabel]
+		if replaces == "" || (name != replaces && name != project.Name+api.Separator+replaces) {
+			continue
+		}
+
+		// The commit can change the configured name. The old container then has
+		// another name than its replacement gets, but its ID still matches.
+		oldExists := slices.ContainsFunc(summaries, func(other api.ContainerSummary) bool {
+			return other.Name == name || strings.HasPrefix(other.ID, oldID)
+		})
+
+		switch {
+		case !oldExists:
+			_, err := engine.ContainerRename(ctx, summary.ID, dockerClient.ContainerRenameOptions{NewName: name})
+			if err != nil {
+				return fmt.Errorf("rename container %s: %w", summary.Name, withContextError(ctx, err))
+			}
+		case summary.State == dockerContainer.StateCreated:
+			_, err := engine.ContainerRemove(ctx, summary.ID, dockerClient.ContainerRemoveOptions{})
+			if err != nil {
+				return fmt.Errorf("remove container %s: %w", summary.Name, withContextError(ctx, err))
+			}
+		default:
+			// A replacement that ran isn't a leftover of compose up.
+			continue
+		}
+
+		zerolog.Ctx(ctx).Debug().
+			Str("container", summary.Name).
+			Bool("renamed", !oldExists).
+			Msg("Repaired an interrupted Compose recreation")
+	}
+
+	return nil
+}
+
+// rejoinNamespaces restarts the project's detached services, which run in
+// namespaces that another service's container has left behind.
+//
+// A container that starts again keeps its ID but gets new namespaces. Compose
+// compares only the ID and leaves a container that joined the old ones alone.
+// With network_mode: service:NAME, that container has no network until it
+// restarts.
+//
+// The restarts go on for up to 2 minutes after ctx ends. A detached service
+// stays as it is when its restart would also restart a container that must keep
+// running.
+//
+// Parameters:
+//   - ctx: Cancellation and timeout.
+//   - svc: Compose service.
+//   - engine: Docker API client that inspects the containers.
+//   - project: The applied services and their dependencies.
+//   - before: The containers of the project's services before compose up.
+//   - req: The apply request, which holds the containers to keep running and the
+//     listed containers.
+//
+// Returns:
+//   - error: Non-nil when Docker cannot list or inspect the containers, or when
+//     the restart fails.
+func rejoinNamespaces(
+	ctx context.Context,
+	svc api.Compose,
+	engine dockerClient.APIClient,
+	project *composeTypes.Project,
+	before []api.ContainerSummary,
+	req Request,
+) error {
+	var involved []string
+
+	for name, service := range project.Services {
+		if parents := namespaceServices(&service); len(parents) > 0 {
+			involved = append(append(involved, name), parents...)
+		}
+	}
+
+	if len(involved) == 0 {
+		return nil
+	}
+
+	rejoinCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(rejoinTimeout, cancel) })
+	defer stop()
+
+	slices.Sort(involved)
+
+	detached, err := detachedServices(rejoinCtx, svc, engine, project, slices.Compact(involved))
+	if err != nil || len(detached) == 0 {
+		return err
+	}
+
+	// The restart of a service detaches the ones that joined its namespaces.
+	// Compose restarts those after it when their depends_on entry for it has
+	// restart: true, which an entry that the project declares often lacks.
+	project, err = project.WithServicesTransform(func(_ string, service composeTypes.ServiceConfig) (composeTypes.ServiceConfig, error) {
+		for _, parent := range namespaceServices(&service) {
+			dependency := service.DependsOn[parent]
+			dependency.Restart = true
+			service.DependsOn[parent] = dependency
+		}
+
+		return service, nil
+	})
+	if err != nil {
+		return fmt.Errorf("transform compose services: %w", err)
+	}
+
+	// Restarting a service also restarts those that depend on it with
+	// restart: true. If one of them must not restart, neither may the service.
+	kept := keptServices(project, before, req)
+	for i := 0; i < len(kept); i++ {
+		for parent, dependency := range project.Services[kept[i]].DependsOn {
+			if dependency.Restart && !slices.Contains(kept, parent) {
+				kept = append(kept, parent)
+			}
+		}
+	}
+
+	detached = slices.DeleteFunc(detached, func(name string) bool {
+		keep := slices.Contains(kept, name)
+		if keep {
+			zerolog.Ctx(ctx).Debug().
+				Str("service", name).
+				Msg("Left a detached Compose service running because another container needs it")
+		}
+
+		return keep
+	})
+	if len(detached) == 0 {
+		return nil
+	}
+
+	err = svc.Restart(rejoinCtx, project.Name, api.RestartOptions{Project: project, Services: detached})
+	if err != nil {
+		return fmt.Errorf("compose restart: %w", err)
+	}
+
+	zerolog.Ctx(ctx).Debug().
+		Strs("services", detached).
+		Msg("Restarted Compose services detached from the namespaces they join")
+
+	return nil
+}
+
+// keptServices returns the services with a container that must not restart.
+//
+// Parameters:
+//   - project: The project, whose depends_on entries have restart: true where
+//     Compose restarts the dependent too.
+//   - summaries: The containers of the project's services.
+//   - req: The apply request, which holds the containers to keep running and the
+//     listed containers.
+//
+// Returns:
+//   - []string: Service names, one for each such container.
+func keptServices(project *composeTypes.Project, summaries []api.ContainerSummary, req Request) []string {
+	// restartsWith reports whether Compose restarts a container together with
+	// a service. It leaves the containers of docker compose run alone.
+	restartsWith := func(c *container.Container, service string) bool {
+		return slices.ContainsFunc(summaries, func(summary api.ContainerSummary) bool {
+			return summary.ID == string(c.ID()) && summary.Labels[api.OneoffLabel] != "True" &&
+				project.Services[summary.Service].DependsOn[service].Restart
+		})
+	}
+
+	var names []string
+
+	for _, summary := range summaries {
+		_, keep := req.KeepRunning[container.ContainerID(summary.ID)]
+
+		// A restart gives the container new IPC and PID namespaces. Watchtower
+		// doesn't reconnect the containers that use the old ones, and the end
+		// of a PID namespace kills every process in it.
+		if keep || slices.ContainsFunc(req.Listed, func(c *container.Container) bool {
+			joined := c.IPCAndPIDContainers()
+
+			return c.IsRunning() && (slices.Contains(joined, summary.ID) || slices.Contains(joined, summary.Name)) &&
+				!restartsWith(c, summary.Service)
+		}) {
+			names = append(names, summary.Service)
+		}
+	}
+
+	return names
+}
+
+// detachedServices returns the services with a container that started before the
+// container whose namespaces it joins.
+//
+// Docker starts the joined container first, so the other order means that the
+// joined container has started again since then.
+//
+// Parameters:
+//   - ctx: Cancellation and timeout.
+//   - svc: Compose service.
+//   - engine: Docker API client that inspects the containers.
+//   - project: The applied services and their dependencies.
+//   - services: The services that join namespaces and the ones they join.
+//
+// Returns:
+//   - []string: Names of the detached services, sorted.
+//   - error: Non-nil when Docker cannot list or inspect the containers.
+func detachedServices(
+	ctx context.Context,
+	svc api.Compose,
+	engine dockerClient.APIClient,
+	project *composeTypes.Project,
+	services []string,
+) ([]string, error) {
+	summaries, err := serviceContainers(ctx, svc, project, services)
+	if err != nil {
+		return nil, err
+	}
+
+	running := make(map[string]*container.Container, len(summaries))
+	serviceOf := make(map[string]string, len(summaries))
+
+	for _, summary := range summaries {
+		// Compose doesn't restart the containers of docker compose run.
+		if summary.State != dockerContainer.StateRunning || summary.Labels[api.OneoffLabel] == "True" {
+			continue
+		}
+
+		c, err := inspectContainer(ctx, engine, summary.ID)
+		if err != nil {
+			return nil, err
+		}
+
+		running[summary.ID] = c
+		serviceOf[summary.ID] = summary.Service
+	}
+
+	var detached []string
+
+	for containerID, c := range running {
+		started, _ := c.StartedAt()
+
+		for _, joinedID := range append(c.IPCAndPIDContainers(), c.NetworkContainer()) {
+			joined, runs := running[joinedID]
+			if !runs {
+				continue
+			}
+
+			if joinedStart, known := joined.StartedAt(); known && started.Before(joinedStart) {
+				detached = append(detached, serviceOf[containerID])
+			}
+		}
+	}
+
+	slices.Sort(detached)
+
+	return slices.Compact(detached), nil
+}
+
+// namespaceServices returns the services whose network, IPC or PID namespace a
+// service joins.
+//
+// Parameters:
+//   - service: Compose service.
+//
+// Returns:
+//   - []string: Service names. A service that shares several namespaces is
+//     repeated.
+func namespaceServices(service *composeTypes.ServiceConfig) []string {
+	var names []string
+
+	for _, mode := range []string{service.NetworkMode, service.Ipc, service.Pid} {
+		if name, joins := strings.CutPrefix(mode, composeTypes.ServicePrefix); joins {
+			names = append(names, name)
+		}
+	}
+
+	return names
+}
+
 // forceBuilds sets the build pull policy on each named service of project
 // that has a build section, so compose up rebuilds its image as
 // docker compose up --build does.
@@ -373,7 +754,7 @@ func stampComposeIdentity(project *composeTypes.Project) (*composeTypes.Project,
 //
 // Parameters:
 //   - project: Project about to be started, changed in place.
-//   - services: Services the apply builds and recreates.
+//   - services: Services the apply builds and brings up.
 func forceBuilds(project *composeTypes.Project, services []string) {
 	for _, name := range services {
 		service, ok := project.Services[name]
@@ -471,13 +852,15 @@ func (c *Client) newDockerCLI() (*command.DockerCli, error) {
 	return dockerCLI, nil
 }
 
-// listApplied returns the service containers after compose up.
+// listApplied returns the containers of the project's services after compose
+// up. That includes the dependencies, which compose up and the restart of
+// detached services can start too.
 //
 // Parameters:
 //   - ctx: Cancellation and timeout.
 //   - svc: Compose service.
-//   - project: Loaded project.
-//   - services: Service names that were applied.
+//   - engine: Docker API client that inspects the running containers.
+//   - project: The applied services and their dependencies.
 //
 // Returns:
 //   - []Container: Service instances.
@@ -485,9 +868,11 @@ func (c *Client) newDockerCLI() (*command.DockerCli, error) {
 func listApplied(
 	ctx context.Context,
 	svc api.Compose,
+	engine dockerClient.APIClient,
 	project *composeTypes.Project,
-	services []string,
 ) ([]Container, error) {
+	services := project.ServiceNames()
+
 	summaries, err := serviceContainers(ctx, svc, project, services)
 	if err != nil {
 		return nil, err
@@ -503,12 +888,25 @@ func listApplied(
 	out := make([]Container, 0, len(summaries))
 
 	for _, summary := range summaries {
-		out = append(out, Container{
-			Service: summary.Service,
-			Name:    summary.Name,
-			ID:      container.ContainerID(summary.ID),
-			ImageID: appliedImageID(summary, images),
-		})
+		applied := Container{
+			Inspected: nil,
+			Service:   summary.Service,
+			Name:      summary.Name,
+			ID:        container.ContainerID(summary.ID),
+			ImageID:   appliedImageID(summary, images),
+			Running:   summary.State == dockerContainer.StateRunning,
+		}
+
+		if applied.Running {
+			c, err := inspectContainer(ctx, engine, summary.ID)
+			if err != nil {
+				zerolog.Ctx(ctx).Debug().Err(err).Msg("Failed to inspect a Compose container after compose up")
+			} else {
+				applied.Inspected = c
+			}
+		}
+
+		out = append(out, applied)
 	}
 
 	return out, nil
@@ -568,10 +966,12 @@ func listBuilt(
 
 	for _, summary := range summaries {
 		out = append(out, Container{
-			Service: summary.Service,
-			Name:    summary.Name,
-			ID:      container.ContainerID(summary.ID),
-			ImageID: built[summary.Service],
+			Inspected: nil,
+			Service:   summary.Service,
+			Name:      summary.Name,
+			ID:        container.ContainerID(summary.ID),
+			ImageID:   built[summary.Service],
+			Running:   summary.State == dockerContainer.StateRunning,
 		})
 	}
 
@@ -605,6 +1005,25 @@ func serviceContainers(
 	}
 
 	return summaries, nil
+}
+
+// inspectContainer returns the current state of a container.
+//
+// Parameters:
+//   - ctx: Cancellation and timeout. Its logger becomes the container's logger.
+//   - engine: Docker API client that inspects the container.
+//   - containerID: ID of the container.
+//
+// Returns:
+//   - *container.Container: The container, without image metadata.
+//   - error: Non-nil when Docker cannot inspect the container.
+func inspectContainer(ctx context.Context, engine dockerClient.APIClient, containerID string) (*container.Container, error) {
+	inspected, err := engine.ContainerInspect(ctx, containerID, dockerClient.ContainerInspectOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("inspect container %s: %w", containerID, withContextError(ctx, err))
+	}
+
+	return container.NewContainer(zerolog.Ctx(ctx), &inspected.Container, nil), nil
 }
 
 // appliedImageID prefers the inspected image ID from compose images over the Ps name.

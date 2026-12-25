@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dockerContainer "github.com/moby/moby/api/types/container"
+	dockerImage "github.com/moby/moby/api/types/image"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
@@ -845,7 +848,7 @@ func TestExcludeHeld(t *testing.T) {
 		job := namedContainer("job", "container:vpn")
 		plan := []*container.Container{vpn, db}
 
-		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, db, job})
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, db, job}, nil)
 
 		assert.Equal(t, []string{"db"}, containerNames(kept))
 		assert.Equal(t, []string{"vpn by job"}, held(got))
@@ -863,7 +866,7 @@ func TestExcludeHeld(t *testing.T) {
 		plan := []*container.Container{db, reader}
 
 		kept, got := ExcludeHeld(testGraph(t, []*container.Container{db}, []*container.Container{reader, job}),
-			plan, []*container.Container{db, reader, job})
+			plan, []*container.Container{db, reader, job}, nil)
 
 		assert.Empty(t, kept, "the rebinding container that links to db leaves the plan with it")
 		assert.Equal(t, []string{"db by job"}, held(got))
@@ -876,7 +879,7 @@ func TestExcludeHeld(t *testing.T) {
 		vpn := namedContainer("vpn", "bridge")
 		job := namedContainer("job", "container:vpn", restarting)
 
-		kept, got := ExcludeHeld(testGraph(t, []*container.Container{vpn}, nil), []*container.Container{vpn}, []*container.Container{vpn, job})
+		kept, got := ExcludeHeld(testGraph(t, []*container.Container{vpn}, nil), []*container.Container{vpn}, []*container.Container{vpn, job}, nil)
 
 		assert.Empty(t, kept)
 		assert.Equal(t, []string{"vpn by job"}, held(got))
@@ -888,7 +891,7 @@ func TestExcludeHeld(t *testing.T) {
 		vpn := namedContainer("vpn", "bridge")
 		job := namedContainer("job", "container:vpn", stopped)
 
-		kept, got := ExcludeHeld(testGraph(t, []*container.Container{vpn}, nil), []*container.Container{vpn}, []*container.Container{vpn, job})
+		kept, got := ExcludeHeld(testGraph(t, []*container.Container{vpn}, nil), []*container.Container{vpn}, []*container.Container{vpn, job}, nil)
 
 		assert.Equal(t, []string{"vpn"}, containerNames(kept))
 		assert.Empty(t, got)
@@ -902,7 +905,7 @@ func TestExcludeHeld(t *testing.T) {
 		app.SetRebinding(true)
 		plan := []*container.Container{vpn, app}
 
-		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, plan)
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, plan, nil)
 
 		assert.Equal(t, []string{"vpn", "app"}, containerNames(kept))
 		assert.Empty(t, got)
@@ -923,7 +926,7 @@ func TestExcludeHeld(t *testing.T) {
 		job := namedContainer("job", "container:vpn")
 		plan := []*container.Container{vpn, proxy, app, db}
 
-		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, proxy, app, db, job})
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, proxy, app, db, job}, nil)
 
 		assert.Equal(t, []string{"db"}, containerNames(kept))
 		assert.Equal(t, []string{"vpn by job"}, held(got))
@@ -941,7 +944,7 @@ func TestExcludeHeld(t *testing.T) {
 		job := namedContainer("job", "container:proxy")
 		plan := []*container.Container{vpn, proxy}
 
-		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, proxy, job})
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, proxy, job}, nil)
 
 		assert.Empty(t, kept)
 		assert.Equal(t, []string{"vpn by proxy"}, held(got),
@@ -961,7 +964,7 @@ func TestExcludeHeld(t *testing.T) {
 		plan := []*container.Container{vpn, db, proxy}
 
 		kept, got := ExcludeHeld(testGraph(t, []*container.Container{vpn, db}, []*container.Container{proxy, job}),
-			plan, []*container.Container{vpn, db, proxy, job})
+			plan, []*container.Container{vpn, db, proxy, job}, nil)
 
 		assert.Empty(t, kept)
 		assert.ElementsMatch(t, []string{"vpn by proxy", "db by proxy"}, held(got))
@@ -975,10 +978,50 @@ func TestExcludeHeld(t *testing.T) {
 		job := namedContainer("job", "container:vpn")
 		plan := []*container.Container{vpn, app}
 
-		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, app, job})
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, app, job}, nil)
 
 		assert.Equal(t, []string{"app"}, containerNames(kept))
 		assert.Equal(t, []string{"vpn by job"}, held(got))
+	})
+
+	t.Run("a dependent that started after the listing holds a container", func(t *testing.T) {
+		t.Parallel()
+
+		vpn := namedContainer("vpn", "bridge")
+		db := namedContainer("db", "bridge")
+		reader := namedContainer("reader", "container:db", stopped)
+		app := namedContainer("app", "container:vpn", stopped)
+		web := namedContainer("web", "bridge")
+		plan := []*container.Container{vpn, db, reader}
+
+		// The plan recreates the reader, so it doesn't hold db.
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, plan, []*container.Container{app, web, reader})
+
+		assert.Equal(t, []string{"db", "reader"}, containerNames(kept))
+		assert.Equal(t, []string{"vpn by app"}, held(got))
+	})
+
+	t.Run("a dependent without a host config holds every container that isn't rebinding", func(t *testing.T) {
+		t.Parallel()
+
+		vpn := namedContainer("vpn", "bridge")
+		db := namedContainer("db", "bridge")
+		reader := namedContainer("reader", "container:db")
+		torrent := namedContainer("torrent", "container:replaced")
+		plan := []*container.Container{vpn, db, reader, torrent}
+
+		// The reader needs db, which stays in place. The torrent container has
+		// already lost the network of a replaced container.
+		reader.SetRebinding(true)
+		torrent.SetRebinding(true)
+
+		unknown := container.NewContainer(nil, &dockerContainer.InspectResponse{ID: "web-id", Name: "/web"}, nil)
+
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, plan, []*container.Container{unknown})
+
+		assert.Equal(t, []string{"torrent"}, containerNames(kept))
+		assert.Equal(t, []string{"vpn by web", "db by web"}, held(got))
+		assert.False(t, reader.IsRebinding())
 	})
 }
 
@@ -1099,4 +1142,140 @@ func TestHold(t *testing.T) {
 		assert.Empty(t, got)
 		assert.False(t, app.IsRebinding(), "the hold clears the rebinding marks it sets")
 	})
+}
+
+// TestKeepRunning verifies which containers must not restart because of a
+// running container that can't be rebound to them.
+func TestKeepRunning(t *testing.T) {
+	t.Parallel()
+
+	jobRun := containerfixture.WithLabels(map[string]string{labels.JobID: "backup"})
+	watchtower := containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"})
+	stopped := containerfixture.WithContainerState(dockerContainer.State{Status: "exited"})
+	restarting := containerfixture.WithContainerState(dockerContainer.State{Status: "restarting", Restarting: true})
+
+	tests := []struct {
+		name string
+		// dependent is the container that joins the network of proxy, which
+		// joins the network of vpn.
+		dependent *container.Container
+		params    updateParams.Params
+		excluded  map[container.ContainerID]struct{}
+		want      map[container.ContainerID]struct{}
+	}{
+		{
+			name:      "running job run",
+			dependent: namedContainer("job", "container:proxy", jobRun),
+			want:      map[container.ContainerID]struct{}{"proxy-id": {}, "vpn-id": {}},
+		},
+		{
+			name:      "restarting job run",
+			dependent: namedContainer("job", "container:proxy", jobRun, restarting),
+			want:      map[container.ContainerID]struct{}{"proxy-id": {}, "vpn-id": {}},
+		},
+		{
+			name:      "finished job run",
+			dependent: namedContainer("job", "container:proxy", jobRun, stopped),
+			want:      map[container.ContainerID]struct{}{},
+		},
+		{
+			name:      "excluded container",
+			dependent: namedContainer("held", "container:proxy"),
+			excluded:  map[container.ContainerID]struct{}{"held-id": {}},
+			want:      map[container.ContainerID]struct{}{"proxy-id": {}, "vpn-id": {}},
+		},
+		{
+			name:      "Watchtower container that the session doesn't replace",
+			dependent: namedContainer("watchtower", "container:proxy", watchtower),
+			want:      map[container.ContainerID]struct{}{"proxy-id": {}, "vpn-id": {}},
+		},
+		{
+			name:      "Watchtower container that the self-update replaces",
+			dependent: namedContainer("watchtower", "container:proxy", watchtower),
+			params:    updateParams.Params{CurrentContainerID: "watchtower-id"},
+			want:      map[container.ContainerID]struct{}{},
+		},
+		{
+			name:      "container that can be rebound",
+			dependent: namedContainer("app", "container:proxy"),
+			want:      map[container.ContainerID]struct{}{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			candidates := []*container.Container{
+				namedContainer("vpn", "bridge"),
+				namedContainer("proxy", "container:vpn"),
+				namedContainer("other", "container:vpn"),
+				tt.dependent,
+			}
+
+			assert.Equal(t, tt.want, KeepRunning(candidates, tt.params, tt.excluded))
+		})
+	}
+}
+
+// TestKeepNamespaces verifies which containers stay in place because a running
+// container uses their IPC or PID namespace. The proxy container joins the
+// network of vpn, and app joins the network of proxy.
+func TestKeepNamespaces(t *testing.T) {
+	t.Parallel()
+
+	ipcOf := func(name string) containerfixture.Update { return containerfixture.WithIPC("container:"+name, 0) }
+	pidOf := func(name string) containerfixture.Update {
+		return func(c *dockerContainer.InspectResponse, _ *dockerImage.InspectResponse) {
+			c.HostConfig.PidMode = dockerContainer.PidMode("container:" + name)
+		}
+	}
+	stopped := containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited})
+
+	vpn := namedContainer("vpn", "bridge")
+	proxy := namedContainer("proxy", "container:vpn-id")
+	app := namedContainer("app", "container:proxy-id")
+	linked := namedContainer("linked", "bridge", containerfixture.WithLinks([]string{"/vpn:/linked/vpn"}))
+
+	tests := []struct {
+		name      string
+		user      *container.Container
+		recreated []*container.Container
+		want      []container.ContainerID
+	}{
+		{name: "IPC namespace in use", user: namedContainer("reader", "bridge", ipcOf("proxy-id")), want: []container.ContainerID{"proxy-id"}},
+		{name: "PID namespace in use", user: namedContainer("debugger", "bridge", pidOf("proxy")), want: []container.ContainerID{"proxy-id"}},
+		{name: "user doesn't run", user: namedContainer("reader", "bridge", ipcOf("proxy-id"), stopped)},
+		{name: "network in use", user: namedContainer("reader", "container:proxy-id")},
+		{
+			name:      "network provider is recreated",
+			user:      namedContainer("reader", "bridge", ipcOf("proxy-id")),
+			recreated: []*container.Container{vpn},
+		},
+		{
+			name:      "network provider is rebound to a recreated container",
+			user:      namedContainer("reader", "bridge", ipcOf("app-id")),
+			recreated: []*container.Container{vpn},
+		},
+		{
+			name:      "linked container is recreated",
+			user:      namedContainer("reader", "bridge", ipcOf("linked-id")),
+			recreated: []*container.Container{vpn},
+		},
+		{
+			name:      "another container is recreated",
+			user:      namedContainer("reader", "bridge", ipcOf("proxy-id")),
+			recreated: []*container.Container{app},
+			want:      []container.ContainerID{"proxy-id"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := KeepNamespaces(tt.recreated, []*container.Container{vpn, proxy, app, linked, tt.user})
+			assert.ElementsMatch(t, tt.want, slices.Collect(maps.Keys(got)))
+		})
+	}
 }

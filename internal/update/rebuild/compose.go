@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/rs/zerolog"
 
@@ -289,12 +291,18 @@ func (s *Session) runComposeApply(
 	progress *state.Progress,
 	failed map[container.ContainerID]error,
 ) ([]composeApply.Container, error) {
+	s.mu.Lock()
+	keepRunning, listed := s.keepRunning, s.listed
+	s.mu.Unlock()
+
 	applyCtx, cancelApply := context.WithTimeout(log.WithContext(ctx), rebuildTimeout)
 	applied, err := s.apply.Apply(applyCtx, composeApply.Request{
-		Ref:       batch.ref,
-		Services:  services.names,
-		Labels:    services.labels,
-		BuildOnly: params.NoRestart,
+		Ref:         batch.ref,
+		Services:    services.names,
+		Labels:      services.labels,
+		KeepRunning: keepRunning,
+		Listed:      listed,
+		BuildOnly:   params.NoRestart,
 	})
 
 	cancelApply()
@@ -306,7 +314,16 @@ func (s *Session) runComposeApply(
 		s.mu.Lock()
 		for _, item := range applied {
 			if item.ID != "" {
-				s.created = append(s.created, item.ID)
+				s.created = append(s.created, item)
+			}
+
+			if item.Running {
+				var started time.Time
+				if item.Inspected != nil {
+					started, _ = item.Inspected.StartedAt()
+				}
+
+				s.started[item.ID] = started
 			}
 		}
 		s.mu.Unlock()
@@ -319,9 +336,11 @@ func (s *Session) runComposeApply(
 		// once it has its container's name. Compose renames a replacement from
 		// its temporary name before compose up starts any container, so one
 		// that still has that name never ran and nothing can join it.
+		// The result also contains the services' dependencies, which the apply
+		// doesn't update.
 		reported := make(map[string]container.ContainerID, len(applied))
 		for _, item := range applied {
-			if item.Name != "" {
+			if item.Name != "" && slices.Contains(services.names, item.Service) {
 				reported[strings.TrimPrefix(item.Name, "/")] = item.ID
 			}
 		}
@@ -376,8 +395,9 @@ func (s *Session) recordComposeResults(
 	failed map[container.ContainerID]error,
 ) {
 	// failUnmatched records a member that no instance in the result matched.
-	// With restarts, Compose ran up for its service and replaced it. The
-	// session then rebinds the containers that need it.
+	// With restarts, it counts as replaced, since the result contains every
+	// container that Compose kept. The session then rebinds the containers that
+	// need it.
 	failUnmatched := func(c *container.Container, service, message string) {
 		failed[c.ID()] = errGitComposeInstance
 		c.SetStale(false)
@@ -467,6 +487,9 @@ func logComposeReplaced(log *zerolog.Logger, c *container.Container, item compos
 
 // recordCompose records a successful Compose apply for one container.
 //
+// The container counts as updated even when Compose kept it, since an earlier
+// session reported the apply that created it as failed.
+//
 // Parameters:
 //   - c: Stale associated container.
 //   - item: Compose instance after apply.
@@ -492,6 +515,18 @@ func (s *Session) recordCompose(
 	if progress != nil {
 		meta := reportGitImage(log, progress, c, item.ImageID, result, params)
 		provenance.LogChangelog(log, c, params.Policy, meta)
+	}
+
+	// Compose kept the container, so Watchtower recreates it only when it joins
+	// the network of a container that Watchtower recreates.
+	if !params.NoRestart && item.ID == c.ID() {
+		c.SetStale(false)
+
+		if progress != nil {
+			progress.MarkForUpdate(log, c.ID())
+		}
+
+		return
 	}
 
 	s.recordComposeApply(log, progress, c.ID(), item, result.Commit, params)
@@ -599,6 +634,8 @@ func markComposeResultFailures(
 
 // recordComposeReplicas records successful Compose results for tracked replicas that were not already matched.
 //
+// A replica that Compose kept is left out, since the apply didn't change it.
+//
 // Parameters:
 //   - items: Compose results returned for the service.
 //   - members: Containers that share the service name.
@@ -653,12 +690,16 @@ func (s *Session) recordComposeReplicas(
 			log.Debug().
 				Str("service", item.Service).
 				Str("replica", item.Name).
-				Msg("Compose recreated a replica absent from filtered progress")
+				Msg("Compose reported a replica absent from filtered progress")
 
 			continue
 		}
 
 		if _, alreadyMatched := matched[status.ID()]; alreadyMatched {
+			continue
+		}
+
+		if !params.NoRestart && item.ID == status.ID() {
 			continue
 		}
 
@@ -757,8 +798,11 @@ func failComposeBatchWithRuntime(
 
 // matchedComposeInstance finds the compose result for one container.
 //
-// A single container uses the only result. Replicas match by container name.
-// An unmatched replica is not applied.
+// A container that Compose kept matches by its ID, since the apply may have
+// changed its name from a temporary one. Any other container matches by its
+// name, or takes the only result when the service has one container. A
+// replacement that the apply removed under its temporary name matches the
+// container that got its final name.
 //
 // Parameters:
 //   - c: Container being recorded.
@@ -775,7 +819,17 @@ func matchedComposeInstance(
 	items []composeApply.Container,
 	byName map[string]composeApply.Container,
 ) (composeApply.Container, bool) {
-	if named, ok := byName[strings.TrimPrefix(c.Name(), "/")]; ok {
+	kept := slices.IndexFunc(items, func(item composeApply.Container) bool { return item.ID == c.ID() })
+	if kept >= 0 {
+		return items[kept], true
+	}
+
+	name := strings.TrimPrefix(c.Name(), "/")
+	if named, ok := byName[name]; ok {
+		return named, true
+	}
+
+	if named, ok := byName[composeApply.FinalName(name)]; ok {
 		return named, true
 	}
 

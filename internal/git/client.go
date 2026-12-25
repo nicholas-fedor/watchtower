@@ -312,8 +312,8 @@ func CheckContainer(
 	result.repo = repo
 	result.failedCommits = failedCommits
 
-	// The container comes from a failed apply, so it has to be replaced even
-	// when the remote is back at the revision from before that apply.
+	// The container comes from a failed apply, so its project is applied again
+	// even when the remote is back at the revision from before that apply.
 	if rejected {
 		result.Stale = true
 	}
@@ -392,11 +392,11 @@ func (c *Client) RejectApply(target *container.Container, result CheckResult) {
 
 // AcceptApply forgets the failed Compose applies of a container's service.
 //
-// Compose recreates every container of a service that it applies, including
-// one that the session doesn't update.
+// An apply brings up a service with all its containers, including one that the
+// session doesn't update.
 //
 // Parameters:
-//   - target: A container of a service that a later apply has recreated.
+//   - target: A container of a service that a later apply has brought up.
 func (c *Client) AcceptApply(target *container.Container) {
 	key, ok := composeContainerKeyOf(target)
 	if c == nil || !ok {

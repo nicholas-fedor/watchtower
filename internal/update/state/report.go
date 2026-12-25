@@ -296,11 +296,13 @@ func categorizeContainer(log *zerolog.Logger, report *Report, update *ContainerS
 		Bool("images_equal", update.newImage == update.oldImage).
 		Msg("Categorizing container status")
 
-	// Categorize based on image or state. An unchecked container's latest
-	// image is a copy of the image it runs, so equal images say nothing about
-	// it and its state decides.
+	// Categorize based on image or state. An updated container can run the same
+	// image as before, such as after a Git commit that left the image as it was.
+	// An unchecked container's latest image is a copy of the image it runs, so
+	// equal images say nothing about it and its state decides.
 	if !update.unchecked &&
 		update.newImage == update.oldImage &&
+		update.state != UpdatedState &&
 		update.state != RestartedState &&
 		update.state != FailedState {
 		log.Debug().

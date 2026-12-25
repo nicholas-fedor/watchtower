@@ -96,6 +96,44 @@ func TestContainer_NetworkContainer(t *testing.T) {
 	}
 }
 
+// TestContainer_IPCAndPIDContainers verifies that a container reports the
+// containers whose IPC or PID namespace it joins, and no other namespace mode.
+func TestContainer_IPCAndPIDContainers(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		hostConfig *dockerContainer.HostConfig
+		want       []string
+	}{
+		{name: "IPC namespace", hostConfig: &dockerContainer.HostConfig{IpcMode: "container:db"}, want: []string{"db"}},
+		{name: "PID namespace by name with a leading slash", hostConfig: &dockerContainer.HostConfig{PidMode: "container:/db"}, want: []string{"db"}},
+		{
+			name:       "both namespaces",
+			hostConfig: &dockerContainer.HostConfig{IpcMode: "container:db", PidMode: "container:app"},
+			want:       []string{"db", "app"},
+		},
+		{name: "network namespace", hostConfig: &dockerContainer.HostConfig{NetworkMode: "container:vpn"}},
+		{name: "other modes", hostConfig: &dockerContainer.HostConfig{IpcMode: "shareable", PidMode: "host"}},
+		{name: "no host config"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := NewContainer(nil, &dockerContainer.InspectResponse{Name: "/web", HostConfig: tt.hostConfig}, nil)
+			assert.Equal(t, tt.want, c.IPCAndPIDContainers())
+
+			byName := NewContainer(nil, &dockerContainer.InspectResponse{ID: "db-id", Name: "/db"}, nil)
+			assert.Equal(t, slices.Contains(tt.want, "db"), c.JoinsIPCOrPIDOf(byName))
+
+			byID := NewContainer(nil, &dockerContainer.InspectResponse{ID: "db", Name: "/postgres"}, nil)
+			assert.Equal(t, slices.Contains(tt.want, "db"), c.JoinsIPCOrPIDOf(byID))
+		})
+	}
+}
+
 // TestContainer_Networks verifies that a container reports the networks it
 // joins, and none when it joins another container's network namespace, for
 // which Podman reports that container's networks.

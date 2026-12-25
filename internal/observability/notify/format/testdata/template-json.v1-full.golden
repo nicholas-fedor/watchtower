@@ -674,7 +674,7 @@
         "error": "failed to inspect container: daemon unavailable"
       },
       "level": "error",
-      "message": "Could not inspect a container Compose created. It may lose its network if it joins a recreated container",
+      "message": "Could not inspect a container Compose created. Updates of the containers it needs wait for the next session",
       "time": "2026-10-07T12:01:10Z"
     },
     {

@@ -1566,12 +1566,12 @@ func TestProgressRecordRestart(t *testing.T) {
 		name      string
 		state     State
 		newImage  container.ImageID
-		stale     bool
 		wantState State
 	}{
 		{name: "restarted with an updated dependency", state: ScannedState, newImage: "img", wantState: RestartedState},
 		{name: "restarted with no known latest image", state: ScannedState, wantState: RestartedState},
-		{name: "updated to a new image", state: UpdatedState, stale: true, wantState: UpdatedState},
+		{name: "updated to a new image", state: UpdatedState, newImage: "newer", wantState: UpdatedState},
+		{name: "updated on the same image", state: UpdatedState, newImage: "img", wantState: UpdatedState},
 		{name: "newer image not applied", state: ScannedState, newImage: "newer", wantState: ScannedState},
 		{name: "skipped by the scan", state: SkippedState, newImage: "img", wantState: SkippedState},
 		{name: "failed in the scan", state: FailedState, newImage: "img", wantState: FailedState},
@@ -1591,7 +1591,6 @@ func TestProgressRecordRestart(t *testing.T) {
 			}}
 
 			c := modelfixture.Container(containerfixture.WithID(string(id)))
-			c.SetStale(tt.stale)
 
 			progress.RecordRestart(log, c, "newcont1")
 			assert.Equal(t, container.ContainerID("newcont1"), progress[id].NewContainerID())

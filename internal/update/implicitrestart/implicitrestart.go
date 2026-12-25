@@ -176,6 +176,9 @@ func Rebind(
 //   - plan: Containers to restart, in restart order.
 //   - candidates: Containers that may join one in the plan, including the
 //     plan's own.
+//   - started: Containers that count as running whatever their inspect data
+//     says. While one of them has no host config, the containers it needs aren't
+//     known and the plan keeps the rebinding containers alone.
 //
 // Returns:
 //   - []*container.Container: The plan without the held containers, in
@@ -184,7 +187,7 @@ func Rebind(
 //     that holds it.
 func ExcludeHeld(
 	graph *sorter.DependencyGraph,
-	plan, candidates []*container.Container,
+	plan, candidates, started []*container.Container,
 ) ([]*container.Container, []Held) {
 	inPlan := make(map[container.ContainerID]bool, len(plan))
 	for _, c := range plan {
@@ -201,6 +204,12 @@ func ExcludeHeld(
 		}
 	}
 
+	for _, c := range started {
+		if !inPlan[c.ID()] {
+			queue = append(queue, c)
+		}
+	}
+
 	outside := len(queue)
 
 	var held []Held
@@ -210,6 +219,9 @@ func ExcludeHeld(
 		left := i >= outside
 		holds := !left || out.IsRunning() || out.IsRestarting()
 
+		info := out.ContainerInfo()
+		unknown := !left && (info == nil || info.HostConfig == nil)
+
 		for _, c := range plan {
 			if !inPlan[c.ID()] {
 				continue
@@ -217,6 +229,7 @@ func ExcludeHeld(
 
 			switch {
 			case holds && out.NeedsRunning(c),
+				unknown && !c.IsRebinding(),
 				left && graph.DependsOn(out, c):
 				if !c.IsRebinding() {
 					held = append(held, Held{Container: c, Dependent: out})
@@ -239,6 +252,90 @@ func ExcludeHeld(
 	})
 
 	return kept, held
+}
+
+// KeepRunning returns the containers that must not restart, because a running
+// container that needs one of them can't be rebound afterward.
+//
+// A container that one of these needs must not restart either.
+//
+// Parameters:
+//   - candidates: Running and stopped containers that may need each other.
+//   - params: Update parameters.
+//   - excluded: Container IDs that must not be rebound.
+//
+// Returns:
+//   - map[container.ContainerID]struct{}: The IDs of the containers.
+func KeepRunning(
+	candidates []*container.Container,
+	params updateParams.Params,
+	excluded map[container.ContainerID]struct{},
+) map[container.ContainerID]struct{} {
+	// The queue starts with the running containers that can't be rebound, and
+	// each container that they need joins it.
+	var queue []*container.Container
+
+	for _, c := range candidates {
+		if (c.IsRunning() || c.IsRestarting()) && !canRebind(c, params, excluded) {
+			queue = append(queue, c)
+		}
+	}
+
+	keep := make(map[container.ContainerID]struct{})
+
+	for i := 0; i < len(queue); i++ {
+		for _, c := range candidates {
+			if _, kept := keep[c.ID()]; !kept && queue[i].NeedsRunning(c) {
+				keep[c.ID()] = struct{}{}
+				queue = append(queue, c)
+			}
+		}
+	}
+
+	return keep
+}
+
+// KeepNamespaces returns the containers that must not be rebound to a container
+// that started again, because a running one uses their IPC or PID namespace.
+//
+// Watchtower doesn't rebind the user of such a namespace, so the user would lose
+// it. The result leaves out a container that needs a recreated one, directly or
+// through others, because Docker couldn't start it again without the rebind.
+//
+// Parameters:
+//   - recreated: Containers that Watchtower or Compose recreates.
+//   - candidates: Containers that may be rebound or use a namespace.
+//
+// Returns:
+//   - map[container.ContainerID]struct{}: The IDs of the containers.
+func KeepNamespaces(recreated, candidates []*container.Container) map[container.ContainerID]struct{} {
+	needRebind := make(map[container.ContainerID]struct{})
+
+	queue := slices.Clone(recreated)
+	for i := 0; i < len(queue); i++ {
+		for _, c := range candidates {
+			if _, seen := needRebind[c.ID()]; !seen && c.NeedsRunning(queue[i]) {
+				needRebind[c.ID()] = struct{}{}
+				queue = append(queue, c)
+			}
+		}
+	}
+
+	keep := make(map[container.ContainerID]struct{})
+
+	for _, user := range candidates {
+		if !user.IsRunning() {
+			continue
+		}
+
+		for _, c := range candidates {
+			if _, needed := needRebind[c.ID()]; !needed && user.JoinsIPCOrPIDOf(c) {
+				keep[c.ID()] = struct{}{}
+			}
+		}
+	}
+
+	return keep
 }
 
 // Hold returns the containers that must stay in place this session, each with
@@ -291,7 +388,7 @@ func Hold(
 
 		plan := Reconcile(log, graph, allContainers, containers, params, noRestart)
 		plan = Rebind(log, graph, plan, candidates, params, stay)
-		kept, found := ExcludeHeld(graph, plan, candidates)
+		kept, found := ExcludeHeld(graph, plan, candidates, nil)
 		held = append(held, found...)
 
 		// Every container that left the plan is held. Only those that were not
@@ -359,11 +456,6 @@ func markRebound(
 	// The queue holds the plan, followed by each marked candidate in turn.
 	providers := slices.Clone(plan)
 
-	// This process has no network once the container its own container joins
-	// goes away. It finishes the session only when it connects to the daemon
-	// through a local socket.
-	rebindsOwn := params.Docker.LocalSocket()
-
 	for i := 0; i < len(providers); i++ {
 		provider := providers[i]
 
@@ -377,9 +469,7 @@ func markRebound(
 		// rebinds its own container only through the self-update, which
 		// replaces that container after the others.
 		for _, c := range candidates {
-			_, skip := excluded[c.ID()]
-			if skip || seen[c.ID()] || (c.IsWatchtower() && (!rebindsOwn || !params.SelfUpdates(c))) || c.IsJobRun() ||
-				!c.NeedsRunning(provider) {
+			if seen[c.ID()] || !c.NeedsRunning(provider) || !canRebind(c, params, excluded) {
 				continue
 			}
 
@@ -407,4 +497,31 @@ func markRebound(
 	}
 
 	return providers[len(plan):]
+}
+
+// canRebind reports whether the session can rebind a container to another
+// container that it recreates.
+//
+// Parameters:
+//   - c: The container to check.
+//   - params: Update parameters.
+//   - excluded: Container IDs that must not be rebound.
+//
+// Returns:
+//   - bool: False when the container is excluded or runs a Docker Engine job.
+//     A Watchtower container can be rebound only when the session's self-update
+//     replaces it and connects to Docker through a local socket.
+func canRebind(
+	c *container.Container,
+	params updateParams.Params,
+	excluded map[container.ContainerID]struct{},
+) bool {
+	if _, skip := excluded[c.ID()]; skip || c.IsJobRun() {
+		return false
+	}
+
+	// This process has no network once the container its own container joins
+	// goes away. It finishes the session only when it connects to the daemon
+	// through a local socket.
+	return !c.IsWatchtower() || (params.Docker.LocalSocket() && params.SelfUpdates(c))
 }
