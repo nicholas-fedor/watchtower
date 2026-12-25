@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	composeTypes "github.com/compose-spec/compose-go/v2/types"
+	cerrdefs "github.com/containerd/errdefs"
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerClient "github.com/moby/moby/client"
 
@@ -677,8 +678,10 @@ func TestClientApplyKeepsTheContextError(t *testing.T) {
 }
 
 // TestClientApplyRepairsRecreations verifies what an apply does with a
-// replacement that an interrupted compose up left under its temporary name. The
-// apply ends before compose up when it can't list or repair the containers.
+// replacement that an interrupted compose up left under its temporary name. It
+// finishes the removal of an old container that Docker failed to remove before
+// it renames the replacement, and leaves unrelated containers alone. The apply
+// ends before compose up when it can't list or repair the containers.
 func TestClientApplyRepairsRecreations(t *testing.T) {
 	t.Parallel()
 
@@ -700,13 +703,15 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 		name string
 		// containers are the service's containers before the apply.
 		containers []api.ContainerSummary
+		// configured is the container name that the service configures, if any.
+		configured string
 		listErr    error
 		// removes and renames are the IDs of the containers that the apply
 		// removes and renames.
-		removes string
-		renames string
-		// engineErr is the error of the removal or the rename.
-		engineErr error
+		removes   string
+		renames   string
+		removeErr error
+		renameErr error
 	}{
 		{
 			name: "old container still exists",
@@ -750,7 +755,9 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 			containers: []api.ContainerSummary{
 				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
 				{ID: "0123456789abcdef", Name: "app", State: dockerContainer.StateDead, Labels: replica},
+				{ID: "db", Name: "project-db-1", State: dockerContainer.StateDead, Labels: otherService},
 			},
+			removes: "0123456789abcdef",
 			renames: "new",
 		},
 		{
@@ -759,7 +766,36 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
 				{ID: "0123456789abcdef", Name: "project-app-1", State: dockerContainer.StateDead, Labels: replica},
 			},
-			removes: "new",
+			removes: "0123456789abcdef",
+			renames: "new",
+		},
+		{
+			name: "container of another service couldn't be removed and has the final name",
+			containers: []api.ContainerSummary{
+				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
+				{ID: "db", Name: "project-app-1", State: dockerContainer.StateDead, Labels: otherService},
+			},
+			removes: "db",
+			renames: "new",
+		},
+		{
+			name: "old container is gone by the time of its removal",
+			containers: []api.ContainerSummary{
+				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
+				{ID: "old", Name: "project-app-1", State: dockerContainer.StateRemoving, Labels: replica},
+			},
+			removes:   "old",
+			removeErr: cerrdefs.ErrNotFound,
+			renames:   "new",
+		},
+		{
+			name: "old container still can't be removed",
+			containers: []api.ContainerSummary{
+				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
+				{ID: "old", Name: "project-app-1", State: dockerContainer.StateDead, Labels: replica},
+			},
+			removes:   "old",
+			removeErr: unavailable,
 		},
 		{
 			name: "another service has the final name",
@@ -767,7 +803,11 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
 				{ID: "db", Name: "project-app-1", State: dockerContainer.StateRunning, Labels: otherService},
 			},
-			removes: "new",
+		},
+		{
+			name:       "configured name that looks temporary",
+			containers: []api.ContainerSummary{{ID: "app", Name: leftover, Service: "app", State: dockerContainer.StateRunning, Labels: replica}},
+			configured: leftover,
 		},
 		{
 			name: "running container with such a name",
@@ -791,13 +831,13 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 				{ID: "old", Name: "project-app-1", State: dockerContainer.StateRunning, Labels: replica},
 			},
 			removes:   "new",
-			engineErr: unavailable,
+			removeErr: unavailable,
 		},
 		{
 			name:       "rename fails",
 			containers: []api.ContainerSummary{{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated}},
 			renames:    "new",
-			engineErr:  unavailable,
+			renameErr:  unavailable,
 		},
 	}
 
@@ -806,8 +846,13 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 			t.Parallel()
 
 			dir := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"),
-				[]byte("services:\n  app:\n    build: .\n    depends_on: [db]\n  db:\n    image: db\n"), 0o600))
+
+			compose := "services:\n  db:\n    image: db\n  app:\n    build: .\n    depends_on: [db]\n"
+			if tt.configured != "" {
+				compose += "    container_name: " + tt.configured + "\n"
+			}
+
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(compose), 0o600))
 
 			// The listing includes the dependency, since compose up also starts it.
 			service := mockCompose.NewMockCompose(t)
@@ -820,15 +865,19 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 			engine := mockContainer.NewMockAPIClient(t)
 			if tt.removes != "" {
 				engine.EXPECT().ContainerRemove(mock.Anything, tt.removes, dockerClient.ContainerRemoveOptions{}).
-					Return(dockerClient.ContainerRemoveResult{}, tt.engineErr).Once()
+					Return(dockerClient.ContainerRemoveResult{}, tt.removeErr).Once()
 			}
 
 			if tt.renames != "" {
 				engine.EXPECT().ContainerRename(mock.Anything, tt.renames, dockerClient.ContainerRenameOptions{NewName: "project-app-1"}).
-					Return(dockerClient.ContainerRenameResult{}, tt.engineErr).Once()
+					Return(dockerClient.ContainerRenameResult{}, tt.renameErr).Once()
 			}
 
-			wantErr := cmp.Or(tt.listErr, tt.engineErr, stopped)
+			wantErr := cmp.Or(tt.listErr, tt.removeErr, tt.renameErr, stopped)
+			if cerrdefs.IsNotFound(wantErr) {
+				wantErr = stopped
+			}
+
 			if errors.Is(wantErr, stopped) {
 				service.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).Return(stopped).Once()
 				service.EXPECT().Ps(mock.Anything, "project", mock.Anything).Return(nil, unavailable).Once()

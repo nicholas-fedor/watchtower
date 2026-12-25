@@ -264,6 +264,26 @@ func TestReplacement_Replaces(t *testing.T) {
 	}
 }
 
+// TestReplacement_Replaces_sameDefaultName verifies that a replica of another
+// project counts when both replicas have the same default name. Dependency
+// ordering can't tell them apart, so a session with both would fail.
+func TestReplacement_Replaces_sameDefaultName(t *testing.T) {
+	t.Parallel()
+
+	replacement, ok := ParseReplacement("0123456789ab_web-app-api-1", map[string]string{
+		ComposeProjectLabel:    "web",
+		ComposeServiceLabel:    "app-api",
+		ComposeContainerNumber: "1",
+	})
+	require.True(t, ok)
+
+	assert.True(t, replacement.Replaces("other", "web-app-api-1", map[string]string{
+		ComposeProjectLabel:    "web-app",
+		ComposeServiceLabel:    "api",
+		ComposeContainerNumber: "1",
+	}))
+}
+
 // TestImageLabelValue verifies that a com.docker.compose.image label naming the
 // old image ID maps to the new image ID, and one naming a platform manifest maps
 // to the new image's available manifest for the same platform, and that no

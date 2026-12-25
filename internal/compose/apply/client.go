@@ -19,6 +19,7 @@ import (
 	"github.com/rs/zerolog"
 
 	composeTypes "github.com/compose-spec/compose-go/v2/types"
+	cerrdefs "github.com/containerd/errdefs"
 	dockerFlags "github.com/docker/cli/cli/flags"
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerClient "github.com/moby/moby/client"
@@ -203,7 +204,7 @@ func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 		return nil, err
 	}
 
-	err = repairRecreations(ctx, engine, before)
+	err = repairRecreations(ctx, engine, project, before)
 	if err != nil {
 		return nil, err
 	}
@@ -409,13 +410,14 @@ func stampComposeIdentity(project *composeTypes.Project) (*composeTypes.Project,
 // repairRecreations removes or renames the replacements that an interrupted
 // compose up left under a temporary name.
 //
-// The apply removes the replacement if the old container still exists or another
-// container has the final name. Compose up then creates it again. Otherwise, the
-// replacement gets its final name.
+// The apply removes the replacement if the old container still exists. Compose up
+// then creates it again. If the old container is gone, the replacement gets its
+// final name unless another container has it.
 //
 // Parameters:
 //   - ctx: Cancellation and timeout.
-//   - engine: Docker API client that removes and renames the replacements.
+//   - engine: Docker API client that removes and renames the containers.
+//   - project: Loaded project.
 //   - summaries: The containers before compose up of the applied services and
 //     of the dependencies that it also starts.
 //
@@ -424,43 +426,93 @@ func stampComposeIdentity(project *composeTypes.Project) (*composeTypes.Project,
 func repairRecreations(
 	ctx context.Context,
 	engine dockerClient.APIClient,
+	project *composeTypes.Project,
 	summaries []api.ContainerSummary,
 ) error {
+	existing := slices.DeleteFunc(slices.Clone(summaries), func(summary api.ContainerSummary) bool {
+		return container.IsRemovalState(summary.State)
+	})
+
 	// Compose up doesn't repair such a replacement. It would keep the temporary
 	// name, or stop the old container and fail because its name is taken.
-	for _, summary := range summaries {
+	for _, summary := range existing {
 		replacement, ok := composeLabels.ParseReplacement(summary.Name, summary.Labels)
-		if !ok {
+
+		// A service can configure a container name that looks temporary.
+		if !ok || summary.Name == project.Services[summary.Service].ContainerName {
 			continue
 		}
 
-		// An old container that Docker failed to remove counts as gone, but it can
-		// still hold the final name.
-		superseded := slices.ContainsFunc(summaries, func(other api.ContainerSummary) bool {
-			return other.Name == replacement.FinalName ||
-				!container.IsRemovalState(other.State) && replacement.Replaces(other.ID, other.Name, other.Labels)
+		oldExists := slices.ContainsFunc(existing, func(other api.ContainerSummary) bool {
+			return replacement.Replaces(other.ID, other.Name, other.Labels)
+		})
+		nameTaken := slices.ContainsFunc(existing, func(other api.ContainerSummary) bool {
+			return other.Name == replacement.FinalName
 		})
 
 		switch {
-		case !superseded:
-			_, err := engine.ContainerRename(ctx, summary.ID, dockerClient.ContainerRenameOptions{NewName: replacement.FinalName})
+		case !oldExists && !nameTaken:
+			err := finishRemovals(ctx, engine, replacement, summaries)
+			if err != nil {
+				return err
+			}
+
+			_, err = engine.ContainerRename(ctx, summary.ID, dockerClient.ContainerRenameOptions{NewName: replacement.FinalName})
 			if err != nil {
 				return fmt.Errorf("rename container %s: %w", summary.Name, withContextError(ctx, err))
 			}
-		case summary.State == dockerContainer.StateCreated:
+		case oldExists && summary.State == dockerContainer.StateCreated:
 			_, err := engine.ContainerRemove(ctx, summary.ID, dockerClient.ContainerRemoveOptions{})
 			if err != nil {
 				return fmt.Errorf("remove container %s: %w", summary.Name, withContextError(ctx, err))
 			}
 		default:
-			// A replacement that ran isn't a leftover of compose up.
+			// A replacement that ran isn't a leftover of compose up. One whose final
+			// name is taken can be the last container of its service.
 			continue
 		}
 
 		zerolog.Ctx(ctx).Debug().
 			Str("container", summary.Name).
-			Bool("renamed", !superseded).
+			Bool("renamed", !oldExists).
 			Msg("Repaired an interrupted Compose recreation")
+	}
+
+	return nil
+}
+
+// finishRemovals removes the containers that Docker failed to remove earlier and
+// that keep a replacement from taking over.
+//
+// Such a container still has its name, which can be the final one. An old
+// container also makes compose up leave the replacement stopped, since both have
+// the same container number.
+//
+// Parameters:
+//   - ctx: Cancellation and timeout.
+//   - engine: Docker API client that removes the containers.
+//   - replacement: The replacement whose old container is gone.
+//   - summaries: The containers before compose up.
+//
+// Returns:
+//   - error: Non-nil when Docker still can't remove a container.
+func finishRemovals(
+	ctx context.Context,
+	engine dockerClient.APIClient,
+	replacement composeLabels.Replacement,
+	summaries []api.ContainerSummary,
+) error {
+	for _, summary := range summaries {
+		blocks := summary.Name == replacement.FinalName || replacement.Replaces(summary.ID, summary.Name, summary.Labels)
+		if !blocks || !container.IsRemovalState(summary.State) {
+			continue
+		}
+
+		// Docker can finish the removal on its own in the meantime.
+		_, err := engine.ContainerRemove(ctx, summary.ID, dockerClient.ContainerRemoveOptions{})
+		if err != nil && !cerrdefs.IsNotFound(err) {
+			return fmt.Errorf("remove container %s: %w", summary.Name, withContextError(ctx, err))
+		}
 	}
 
 	return nil

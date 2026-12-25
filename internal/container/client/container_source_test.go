@@ -1621,7 +1621,7 @@ func Test_listSourceContainers_stoppedWithOptionOn(t *testing.T) {
 // Test_listSourceContainers_interruptedRecreation verifies that a listing with
 // stopped containers leaves out a replacement that Compose never started while
 // the old container is on the host, whether the listing has that container or
-// not. A failed search for the old container also leaves out the replacement.
+// not. When the search on the host fails, the listing's own containers decide.
 // The other containers stay in the listing.
 func Test_listSourceContainers_interruptedRecreation(t *testing.T) {
 	t.Parallel()
@@ -1629,6 +1629,7 @@ func Test_listSourceContainers_interruptedRecreation(t *testing.T) {
 	const (
 		replacementID = "replacement-id"
 		unrelatedID   = "unrelated-id"
+		oldID         = "old-id"
 	)
 
 	replica := map[string]string{
@@ -1653,6 +1654,8 @@ func Test_listSourceContainers_interruptedRecreation(t *testing.T) {
 		state   dockerContainer.ContainerState
 		// unlabeled is true for a replacement without the replace label.
 		unlabeled bool
+		// oldListed is true when the listing has the old container too.
+		oldListed bool
 		// others are the host's containers outside the listing.
 		others  []dockerContainer.Summary
 		hostErr error
@@ -1725,9 +1728,21 @@ func Test_listSourceContainers_interruptedRecreation(t *testing.T) {
 			want:          true,
 		},
 		{
-			name:    "search for the old container fails",
+			name:      "old container is in the listing",
+			state:     dockerContainer.StateCreated,
+			oldListed: true,
+		},
+		{
+			name:      "search on the host fails and the listing has the old container",
+			state:     dockerContainer.StateCreated,
+			oldListed: true,
+			hostErr:   daemonError("list failed"),
+		},
+		{
+			name:    "search on the host fails and the listing lacks the old container",
 			state:   dockerContainer.StateCreated,
 			hostErr: daemonError("list failed"),
+			want:    true,
 		},
 	}
 
@@ -1753,12 +1768,31 @@ func Test_listSourceContainers_interruptedRecreation(t *testing.T) {
 			unrelatedInfo := stoppedInspect(unrelatedID, nil)
 			unrelatedInfo.Name = "/unrelated"
 
+			summaries := []dockerContainer.Summary{listed, unrelated}
+			host := dockerClient.ContainerListResult{Items: append(tt.others, onHost, unrelated)}
+			want := []container.ContainerID{unrelatedID}
+
 			api := newDockerAPI(t)
+
+			if tt.oldListed {
+				old := dockerContainer.Summary{ID: oldID, Names: []string{"/web-app-1"}, State: dockerContainer.StateExited, Labels: replica}
+				summaries = append(summaries, old)
+				host.Items = append(host.Items, old)
+				want = append(want, oldID)
+
+				oldInfo := stoppedInspect(oldID, replica)
+				oldInfo.Name = "/web-app-1"
+				expectInspect(api, oldID, oldInfo, nil)
+			}
+
+			if tt.hostErr != nil {
+				host.Items = nil
+			}
+
 			api.EXPECT().
 				ContainerList(mock.Anything, dockerClient.ContainerListOptions{Filters: statusFilters("running", "created", "exited")}).
-				Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{listed, unrelated}}, nil).Once()
-			api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).
-				Return(dockerClient.ContainerListResult{Items: append(tt.others, onHost, unrelated)}, tt.hostErr)
+				Return(dockerClient.ContainerListResult{Items: summaries}, nil).Once()
+			api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).Return(host, tt.hostErr)
 			expectInspect(api, replacementID, info, nil)
 			expectInspect(api, unrelatedID, unrelatedInfo, nil)
 			expectTestImage(api)
@@ -1771,7 +1805,6 @@ func Test_listSourceContainers_interruptedRecreation(t *testing.T) {
 				got = append(got, c.ID())
 			}
 
-			want := []container.ContainerID{unrelatedID}
 			if tt.want {
 				want = append(want, replacementID)
 			}

@@ -198,8 +198,8 @@ func ParseReplacement(name string, labels map[string]string) (Replacement, bool)
 //
 // Returns:
 //   - bool: True for the old container, even if it has been recreated since.
-//     Also true for a container that isn't a service replica but has the
-//     replica's default name.
+//     Also true for any other container with the same identifier in dependency
+//     ordering.
 func (r Replacement) Replaces(id, name string, labels map[string]string) bool {
 	if strings.HasPrefix(id, r.oldID) {
 		return true
@@ -213,9 +213,11 @@ func (r Replacement) Replaces(id, name string, labels map[string]string) bool {
 
 	// Recreating the old container gives it a new ID and also a new name if the
 	// service configures another one. Its labels still identify the replica.
-	// Dependency ordering goes by the name of a container without such labels,
-	// so one with the replica's default name would collide with the replacement
-	// as well.
+	//
+	// The default name is also the replica's identifier in dependency ordering,
+	// which goes by the container name if the labels are missing. An update
+	// session fails if two containers share an identifier, so any container with
+	// this one counts, even one of another project.
 	return cmp.Or(defaultName(labels, "-"), name) == r.replica
 }
 
