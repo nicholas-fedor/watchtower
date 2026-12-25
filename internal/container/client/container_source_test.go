@@ -1621,11 +1621,15 @@ func Test_listSourceContainers_stoppedWithOptionOn(t *testing.T) {
 // Test_listSourceContainers_interruptedRecreation verifies that a listing with
 // stopped containers leaves out a replacement that Compose never started while
 // the old container is on the host, whether the listing has that container or
-// not. A failed search for the old container fails the listing.
+// not. A failed search for the old container also leaves out the replacement.
+// The other containers stay in the listing.
 func Test_listSourceContainers_interruptedRecreation(t *testing.T) {
 	t.Parallel()
 
-	const replacementID = "replacement-id"
+	const (
+		replacementID = "replacement-id"
+		unrelatedID   = "unrelated-id"
+	)
 
 	replica := map[string]string{
 		composeLabels.ComposeProjectLabel:    "web",
@@ -1633,8 +1637,11 @@ func Test_listSourceContainers_interruptedRecreation(t *testing.T) {
 		composeLabels.ComposeContainerNumber: "1",
 	}
 
-	replacementLabels := maps.Clone(replica)
-	replacementLabels[composeLabels.ComposeReplaceLabel] = "app-1"
+	labeled := maps.Clone(replica)
+	labeled[composeLabels.ComposeReplaceLabel] = "app-1"
+
+	otherProject := maps.Clone(replica)
+	otherProject[composeLabels.ComposeProjectLabel] = "api"
 
 	tests := []struct {
 		name string
@@ -1644,15 +1651,24 @@ func Test_listSourceContainers_interruptedRecreation(t *testing.T) {
 		// the inspect, if it has.
 		renamed string
 		state   dockerContainer.ContainerState
+		// unlabeled is true for a replacement without the replace label.
+		unlabeled bool
 		// others are the host's containers outside the listing.
 		others  []dockerContainer.Summary
 		hostErr error
-		want    int
+		// want is true when the listing keeps the replacement.
+		want bool
 	}{
 		{
 			name:   "old container exists",
 			state:  dockerContainer.StateCreated,
-			others: []dockerContainer.Summary{{ID: "recreated", Names: []string{"/web-app-1"}}},
+			others: []dockerContainer.Summary{{ID: "recreated", Names: []string{"/web-app-1"}, Labels: replica}},
+		},
+		{
+			name:      "old container exists and the replacement has no replace label",
+			state:     dockerContainer.StateCreated,
+			unlabeled: true,
+			others:    []dockerContainer.Summary{{ID: "0123456789abcdef", Names: []string{"/web-app-1"}, Labels: replica}},
 		},
 		{
 			name:   "old container exists under another name",
@@ -1668,7 +1684,18 @@ func Test_listSourceContainers_interruptedRecreation(t *testing.T) {
 			name:   "old container is gone",
 			state:  dockerContainer.StateCreated,
 			others: []dockerContainer.Summary{{ID: "other-id", Names: []string{"/web-app-2"}}},
-			want:   1,
+			want:   true,
+		},
+		{
+			name:   "another project has the final name",
+			state:  dockerContainer.StateCreated,
+			others: []dockerContainer.Summary{{ID: "other-id", Names: []string{"/web-app-1"}, Labels: otherProject}},
+			want:   true,
+		},
+		{
+			name:   "container without labels has the final name",
+			state:  dockerContainer.StateCreated,
+			others: []dockerContainer.Summary{{ID: "other-id", Names: []string{"/web-app-1"}}},
 		},
 		{
 			name:  "old container couldn't be removed",
@@ -1676,26 +1703,26 @@ func Test_listSourceContainers_interruptedRecreation(t *testing.T) {
 			others: []dockerContainer.Summary{
 				{ID: "0123456789abcdef", Names: []string{"/web-app-1"}, State: dockerContainer.StateDead},
 			},
-			want: 1,
+			want: true,
 		},
 		{
 			name:    "replacement finished after its inspect",
 			renamed: "/web-app-1",
 			state:   dockerContainer.StateCreated,
-			want:    1,
+			want:    true,
 		},
 		{
 			name:   "replacement ran",
 			state:  dockerContainer.StateExited,
 			others: []dockerContainer.Summary{{ID: "0123456789abcdef", Names: []string{"/web-app-1"}}},
-			want:   1,
+			want:   true,
 		},
 		{
 			name:          "new replica",
 			containerName: "/web-app-2",
 			state:         dockerContainer.StateCreated,
 			others:        []dockerContainer.Summary{{ID: "0123456789abcdef", Names: []string{"/web-app-1"}}},
-			want:          1,
+			want:          true,
 		},
 		{
 			name:    "search for the old container fails",
@@ -1708,6 +1735,11 @@ func Test_listSourceContainers_interruptedRecreation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
+			replacementLabels := labeled
+			if tt.unlabeled {
+				replacementLabels = replica
+			}
+
 			info := stoppedInspect(replacementID, replacementLabels)
 			info.Name = cmp.Or(tt.containerName, "/0123456789ab_web-app-1")
 			info.State.Status = tt.state
@@ -1717,24 +1749,34 @@ func Test_listSourceContainers_interruptedRecreation(t *testing.T) {
 			onHost := listed
 			onHost.Names = []string{cmp.Or(tt.renamed, info.Name)}
 
+			unrelated := dockerContainer.Summary{ID: unrelatedID, Names: []string{"/unrelated"}, State: dockerContainer.StateExited}
+			unrelatedInfo := stoppedInspect(unrelatedID, nil)
+			unrelatedInfo.Name = "/unrelated"
+
 			api := newDockerAPI(t)
 			api.EXPECT().
 				ContainerList(mock.Anything, dockerClient.ContainerListOptions{Filters: statusFilters("running", "created", "exited")}).
-				Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{listed}}, nil).Once()
+				Return(dockerClient.ContainerListResult{Items: []dockerContainer.Summary{listed, unrelated}}, nil).Once()
 			api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).
-				Return(dockerClient.ContainerListResult{Items: append(tt.others, onHost)}, tt.hostErr)
+				Return(dockerClient.ContainerListResult{Items: append(tt.others, onHost, unrelated)}, tt.hostErr)
 			expectInspect(api, replacementID, info, nil)
+			expectInspect(api, unrelatedID, unrelatedInfo, nil)
 			expectTestImage(api)
 
 			containers, err := listSourceContainers(newTestLogger(t), t.Context(), api, ClientOptions{IncludeStopped: true}, nil, &imageInfoStore{})
-			if tt.hostErr != nil {
-				require.ErrorIs(t, err, errListContainersFailed)
-				require.ErrorIs(t, err, tt.hostErr)
-			} else {
-				require.NoError(t, err)
+			require.NoError(t, err)
+
+			got := make([]container.ContainerID, 0, len(containers))
+			for _, c := range containers {
+				got = append(got, c.ID())
 			}
 
-			assert.Len(t, containers, tt.want)
+			want := []container.ContainerID{unrelatedID}
+			if tt.want {
+				want = append(want, replacementID)
+			}
+
+			assert.ElementsMatch(t, want, got)
 		})
 	}
 }

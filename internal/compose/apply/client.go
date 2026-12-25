@@ -409,9 +409,9 @@ func stampComposeIdentity(project *composeTypes.Project) (*composeTypes.Project,
 // repairRecreations removes or renames the replacements that an interrupted
 // compose up left under a temporary name.
 //
-// If the old container still exists, the replacement is removed so that compose
-// up can create it again. If the old container is gone, the replacement gets its
-// final name.
+// The apply removes the replacement if the old container still exists or another
+// container has the final name. Compose up then creates it again. Otherwise, the
+// replacement gets its final name.
 //
 // Parameters:
 //   - ctx: Cancellation and timeout.
@@ -434,12 +434,15 @@ func repairRecreations(
 			continue
 		}
 
-		oldExists := slices.ContainsFunc(summaries, func(other api.ContainerSummary) bool {
-			return replacement.Replaces(other.ID, other.Name, other.Labels)
+		// An old container that Docker failed to remove counts as gone, but it can
+		// still hold the final name.
+		superseded := slices.ContainsFunc(summaries, func(other api.ContainerSummary) bool {
+			return other.Name == replacement.FinalName ||
+				!container.IsRemovalState(other.State) && replacement.Replaces(other.ID, other.Name, other.Labels)
 		})
 
 		switch {
-		case !oldExists:
+		case !superseded:
 			_, err := engine.ContainerRename(ctx, summary.ID, dockerClient.ContainerRenameOptions{NewName: replacement.FinalName})
 			if err != nil {
 				return fmt.Errorf("rename container %s: %w", summary.Name, withContextError(ctx, err))
@@ -456,7 +459,7 @@ func repairRecreations(
 
 		zerolog.Ctx(ctx).Debug().
 			Str("container", summary.Name).
-			Bool("renamed", !oldExists).
+			Bool("renamed", !superseded).
 			Msg("Repaired an interrupted Compose recreation")
 	}
 

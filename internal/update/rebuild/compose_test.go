@@ -1406,7 +1406,10 @@ func TestSession_recordComposeResults_temporaryName(t *testing.T) {
 
 	log := newTestLogger(t)
 	replacement := gitAssociatedContainer("api-1", "0123456789ab_web-1", "webstack-api:latest", map[string]string{
-		composeLabels.ComposeReplaceLabel: "web-1",
+		composeLabels.ComposeProjectLabel:    "webstack",
+		composeLabels.ComposeServiceLabel:    "api",
+		composeLabels.ComposeContainerNumber: "1",
+		composeLabels.ComposeReplaceLabel:    "web-1",
 	})
 	replica := gitAssociatedContainer("api-2", "web-2", "webstack-api:latest", nil)
 	result := git.CheckResult{Stale: true, Commit: "abc"}

@@ -1,6 +1,7 @@
 package labels
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
 	"regexp"
@@ -21,8 +22,8 @@ type Replacement struct {
 	FinalName string
 	// oldID is the short ID of the old container.
 	oldID string
-	// replica identifies the service replica that both containers run. It is
-	// empty when the labels don't identify one.
+	// replica is the default name of the service replica that both containers
+	// run.
 	replica string
 }
 
@@ -46,7 +47,7 @@ const (
 	ComposeConfigFilesLabel = "com.docker.compose.project.config_files"
 	// ComposeReplaceLabel marks a container that Compose created to replace another one. It holds the container name
 	// that the service configures, or the default name without the project. Compose before 2.39 stores the ID of the
-	// old container instead.
+	// old container instead. Compose 5.2 and newer leave the label out when they renew anonymous volumes.
 	ComposeReplaceLabel = "com.docker.compose.replace"
 )
 
@@ -160,26 +161,31 @@ func GetContainerNumber(labels map[string]string) string {
 //     final name.
 func ParseReplacement(name string, labels map[string]string) (Replacement, bool) {
 	match := temporaryName.FindStringSubmatch(name)
-	replaced := labels[ComposeReplaceLabel]
+	replica := defaultName(labels, "-")
 
-	if match == nil || replaced == "" {
+	if match == nil || replica == "" {
 		return Replacement{}, false
 	}
 
 	oldID, finalName := match[1], match[2]
 	project := GetProjectName(labels)
+	replaced := labels[ComposeReplaceLabel]
 
 	// A project name or a configured container name can also look like a
-	// temporary one, so the label has to confirm the old ID or the final name.
+	// temporary one, so the labels have to confirm the old ID or the final name.
 	// Compose's compatibility mode separates the parts of a default name with _.
 	names := []string{replaced, project + "-" + replaced, project + "_" + replaced}
+	if replaced == "" {
+		names = []string{replica, defaultName(labels, "_")}
+	}
+
 	namesOldID := fullContainerID.MatchString(replaced) && strings.HasPrefix(replaced, oldID)
 
 	if !namesOldID && !slices.Contains(names, finalName) {
 		return Replacement{}, false
 	}
 
-	return Replacement{FinalName: finalName, oldID: oldID, replica: serviceReplica(labels)}, true
+	return Replacement{FinalName: finalName, oldID: oldID, replica: replica}, true
 }
 
 // Replaces reports whether a container is the one that the replacement takes
@@ -192,38 +198,44 @@ func ParseReplacement(name string, labels map[string]string) (Replacement, bool)
 //
 // Returns:
 //   - bool: True for the old container, even if it has been recreated since.
+//     Also true for a container that isn't a service replica but has the
+//     replica's default name.
 func (r Replacement) Replaces(id, name string, labels map[string]string) bool {
-	if name == r.FinalName || strings.HasPrefix(id, r.oldID) {
+	if strings.HasPrefix(id, r.oldID) {
 		return true
 	}
 
-	// The name and the ID both differ when the service's configured name has
-	// changed and the old container has been recreated. Its labels still identify
-	// the same replica. Another unfinished replacement has those labels too, but
-	// it isn't the old container.
+	// Another unfinished replacement has the labels of the same replica, but it
+	// isn't the old container.
 	if _, unfinished := ParseReplacement(name, labels); unfinished {
 		return false
 	}
 
-	return r.replica != "" && serviceReplica(labels) == r.replica
+	// Recreating the old container gives it a new ID and also a new name if the
+	// service configures another one. Its labels still identify the replica.
+	// Dependency ordering goes by the name of a container without such labels,
+	// so one with the replica's default name would collide with the replacement
+	// as well.
+	return cmp.Or(defaultName(labels, "-"), name) == r.replica
 }
 
-// serviceReplica identifies the replica of a Compose service that a container
-// runs.
+// defaultName returns the name that Compose gives a service replica when the
+// service doesn't configure one.
 //
 // Parameters:
 //   - labels: Map of container labels.
+//   - separator: Separator between the parts of the name.
 //
 // Returns:
-//   - string: The project, service and container number. Empty when a label is
-//     missing or the container is a one-off container, which isn't a replica.
-func serviceReplica(labels map[string]string) string {
-	project, service, number := GetProjectName(labels), GetServiceName(labels), GetContainerNumber(labels)
-	if project == "" || service == "" || number == "" || labels[ComposeOneOffLabel] == "True" {
+//   - string: The default name. Empty when a label is missing or the container
+//     is a one-off container, which isn't a replica.
+func defaultName(labels map[string]string, separator string) string {
+	parts := []string{GetProjectName(labels), GetServiceName(labels), GetContainerNumber(labels)}
+	if slices.Contains(parts, "") || labels[ComposeOneOffLabel] == "True" {
 		return ""
 	}
 
-	return project + "/" + service + "/" + number
+	return strings.Join(parts, separator)
 }
 
 // ImageLabelValue returns the com.docker.compose.image value that identifies

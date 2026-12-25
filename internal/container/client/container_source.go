@@ -297,10 +297,7 @@ func listSourceContainers(log *zerolog.Logger,
 		return nil, err
 	}
 
-	hostContainers, err = includedContainers(ctx, api, hostContainers, opts)
-	if err != nil {
-		return nil, err
-	}
+	hostContainers = includedContainers(clog, ctx, api, hostContainers, opts)
 
 	// The status filters leave out containers that still run their images,
 	// such as stopped ones. Without the list of every container, the refresh
@@ -358,9 +355,11 @@ func listImagesInUse(ctx context.Context, api dockerClient.APIClient) (map[strin
 // the include-stopped configuration option nor their own label includes in
 // updates, and the restarting containers while the include-restarting option
 // is off. It also drops a replacement that an interrupted Compose recreation
-// left next to its old container.
+// left next to its old container. If it can't list the host's containers to find
+// the old one, it drops the replacement too.
 //
 // Parameters:
+//   - log: Logger for list diagnostics.
 //   - ctx: Context for cancellation and timeout control.
 //   - api: Docker API client.
 //   - listed: The inspected containers the list requests returned.
@@ -370,14 +369,12 @@ func listImagesInUse(ctx context.Context, api dockerClient.APIClient) (map[strin
 // Returns:
 //   - []*container.Container: The running containers and the included
 //     stopped and restarting ones.
-//   - error: Non-nil if listing the host's containers to find a replacement's
-//     old container fails.
-func includedContainers(
+func includedContainers(log *zerolog.Logger,
 	ctx context.Context,
 	api dockerClient.APIClient,
 	listed []*container.Container,
 	opts ClientOptions,
-) ([]*container.Container, error) {
+) []*container.Container {
 	included := slices.DeleteFunc(listed, func(c *container.Container) bool {
 		if c.IsRestarting() {
 			return !opts.IncludeRestarting
@@ -395,22 +392,23 @@ func includedContainers(
 	}
 
 	if len(unstarted) == 0 {
-		return included, nil
+		return included
 	}
 
 	// The listing can lack the old container, such as a paused one or one that
 	// the caller's filter rejected.
 	host, err := api.ContainerList(ctx, dockerClient.ContainerListOptions{All: true})
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errListContainersFailed, err)
+		log.Debug().Err(err).Msg("Failed to look for the old containers of Compose replacements")
 	}
 
 	// The replacement and its old container are the same replica of a service.
 	// They share a dependency identifier, which would fail the whole session.
+	// Without the host's list, the replacement waits for a later listing.
 	return slices.DeleteFunc(included, func(c *container.Container) bool {
 		replacement, ok := unstarted[c.ID()]
 
-		return ok && slices.ContainsFunc(host.Items, func(other dockerContainer.Summary) bool {
+		return ok && (err != nil || slices.ContainsFunc(host.Items, func(other dockerContainer.Summary) bool {
 			// Compose can finish the replacement after its inspect. The host's
 			// list then has it under its final name.
 			if other.ID == string(c.ID()) {
@@ -422,8 +420,8 @@ func includedContainers(
 			return !container.IsRemovalState(other.State) && slices.ContainsFunc(other.Names, func(name string) bool {
 				return replacement.Replaces(other.ID, container.NormalizeContainerName(name), other.Labels)
 			})
-		})
-	}), nil
+		}))
+	})
 }
 
 // listLabeledStopped lists the stopped containers that have the

@@ -690,6 +690,9 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 	recreated := maps.Clone(replica)
 	recreated[api.ContainerReplaceLabel] = "app-1"
 
+	otherService := maps.Clone(replica)
+	otherService[api.ServiceLabel] = "db"
+
 	stopped := errors.New("stop the apply after compose up")
 	unavailable := errors.New("daemon unavailable")
 
@@ -709,7 +712,15 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 			name: "old container still exists",
 			containers: []api.ContainerSummary{
 				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
-				{ID: "old", Name: "project-app-1", State: dockerContainer.StateRunning},
+				{ID: "old", Name: "project-app-1", State: dockerContainer.StateRunning, Labels: replica},
+			},
+			removes: "new",
+		},
+		{
+			name: "old container still exists and the replacement has no replace label",
+			containers: []api.ContainerSummary{
+				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: replica},
+				{ID: "0123456789abcdef", Name: "project-app-1", State: dockerContainer.StateRunning, Labels: replica},
 			},
 			removes: "new",
 		},
@@ -735,10 +746,34 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 			renames:    "new",
 		},
 		{
+			name: "old container couldn't be removed",
+			containers: []api.ContainerSummary{
+				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
+				{ID: "0123456789abcdef", Name: "app", State: dockerContainer.StateDead, Labels: replica},
+			},
+			renames: "new",
+		},
+		{
+			name: "old container couldn't be removed and has the final name",
+			containers: []api.ContainerSummary{
+				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
+				{ID: "0123456789abcdef", Name: "project-app-1", State: dockerContainer.StateDead, Labels: replica},
+			},
+			removes: "new",
+		},
+		{
+			name: "another service has the final name",
+			containers: []api.ContainerSummary{
+				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
+				{ID: "db", Name: "project-app-1", State: dockerContainer.StateRunning, Labels: otherService},
+			},
+			removes: "new",
+		},
+		{
 			name: "running container with such a name",
 			containers: []api.ContainerSummary{
 				{ID: "other", Name: leftover, State: dockerContainer.StateRunning, Labels: recreated},
-				{ID: "old", Name: "project-app-1", State: dockerContainer.StateRunning},
+				{ID: "old", Name: "project-app-1", State: dockerContainer.StateRunning, Labels: replica},
 			},
 		},
 		{
@@ -753,7 +788,7 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 			name: "removal fails",
 			containers: []api.ContainerSummary{
 				{ID: "new", Name: leftover, State: dockerContainer.StateCreated, Labels: recreated},
-				{ID: "old", Name: "project-app-1", State: dockerContainer.StateRunning},
+				{ID: "old", Name: "project-app-1", State: dockerContainer.StateRunning, Labels: replica},
 			},
 			removes:   "new",
 			engineErr: unavailable,

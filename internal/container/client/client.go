@@ -672,7 +672,7 @@ func (c *Client) ListContainersWithLabel(
 		return nil, err
 	}
 
-	return includedContainers(ctx, c.api, containers, c.ClientOptions)
+	return includedContainers(c.logger(), ctx, c.api, containers, c.ClientOptions), nil
 }
 
 // ListContainersNamed returns the containers whose name matches a pattern, in

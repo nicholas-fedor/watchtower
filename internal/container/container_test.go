@@ -1756,9 +1756,14 @@ func TestContainer_ComposeReplacement(t *testing.T) {
 		want   string
 	}{
 		{
-			name:   "replacement",
-			config: &dockerContainer.Config{Labels: map[string]string{composeLabels.ComposeReplaceLabel: "web"}},
-			want:   "web",
+			name: "replacement",
+			config: &dockerContainer.Config{Labels: map[string]string{
+				composeLabels.ComposeProjectLabel:    "shop",
+				composeLabels.ComposeServiceLabel:    "app",
+				composeLabels.ComposeContainerNumber: "1",
+				composeLabels.ComposeReplaceLabel:    "web",
+			}},
+			want: "web",
 		},
 		{name: "no config"},
 	}
