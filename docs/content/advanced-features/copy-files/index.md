@@ -6,6 +6,8 @@ A container that Watchtower recreates keeps its bind mounts and named volumes bu
 
 You need the label for [Docker Compose configs](https://docs.docker.com/reference/compose-file/configs/) that use `content:` or `environment:`, since Compose writes them into the container after creating it. This applies even when the config's target is inside a volume. A config that uses `file:` is a bind mount and carries over without the label.
 
+Watchtower reads the files before it stops the container, so the copies can miss what the container writes during its shutdown. Keep such data in a named volume or a bind mount, and don't label it.
+
 The label has no effect in a [local path context](../git-monitoring/#local-path-context), where Docker Compose recreates the containers and keeps their anonymous volumes.
 
 ## Setting the label

@@ -106,7 +106,7 @@ Logs:
 
 - `.Report` is nil when a notification has no report, such as the messages of a check request. A template has to print `.Entries` to show such a notification.
 - With the [`notification-split-by-container`](../general-settings/#split-by-container) configuration option, `.Report.Focus` is the container that the notification is about. It's nil in the report of a whole session. Check `.Report` first, since the template fails when it's nil.
-- The `default` template lists the containers by status and leaves out the logs. It shows a container with a newer image that Watchtower didn't apply, such as a monitor-only one, as `Stale`.
+- The `default` template lists the containers by status and leaves out the logs. For a notification without a report, it prints the log messages instead. In a report, it shows a container with a newer image that Watchtower didn't apply, such as a monitor-only one, as `Stale`.
 
 To skip the report of a session in which no container needs a notification, set the [`notification-report-skip-unchanged`](../../configuration/notifications/#notification-report-skip-unchanged) configuration option.
 

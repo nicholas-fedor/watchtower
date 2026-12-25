@@ -87,7 +87,7 @@ Environment Variable: WATCHTOWER_PORCELAIN
 - `v1` prints one container per line with the `porcelain.v1.summary-no-log` template. For the report of a session without containers, it prints `no containers matched filter`.
 - `json` prints a JSON document with the `porcelain.json` template.
 
-Watchtower prints the result when it sends the session's notification report. The [notifications level](../../notifications/general-settings/#level) and [split notifications](../../notifications/general-settings/#split-by-container) decide which sessions send one. A session that fails before it has a result doesn't print anything.
+Watchtower prints the result when it sends the session's notification report. The [notifications level](../../notifications/general-settings/#level) and [split notifications](../../notifications/general-settings/#split-by-container) decide which sessions send one. The `v1` and `json` templates don't print anything for a notification [without a report](../../notifications/templates/#report-templates), such as the error of a session that fails before it has a result.
 
 The option adds the notification URL `logger://` and turns on the [`notification-report`](../notifications/#notification-report) and [`notification-log-stdout`](../notifications/#notification-log-stdout) configuration options. It keeps the values that you set yourself for these two options. A template that you set with [`notification-template`](../notifications/#notification-template) or [`notification-template-file`](../notifications/#notification-template-file) replaces the one of `v1` or `json`.
 
