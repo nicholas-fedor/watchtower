@@ -1,8 +1,10 @@
 package labels
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -11,6 +13,19 @@ import (
 
 	dockerImage "github.com/moby/moby/api/types/image"
 )
+
+// Replacement describes a container that Compose created to replace another
+// one and that still has its temporary name.
+type Replacement struct {
+	// FinalName is the name that the replacement gets once the old container
+	// is removed.
+	FinalName string
+	// oldID is the short ID of the old container.
+	oldID string
+	// replica is the default name of the service replica that both containers
+	// run.
+	replica string
+}
 
 // Docker Compose labels.
 const (
@@ -22,12 +37,29 @@ const (
 	ComposeServiceLabel = "com.docker.compose.service"
 	// ComposeContainerNumber specifies the container number of the container in Docker Compose.
 	ComposeContainerNumber = "com.docker.compose.container-number"
+	// ComposeOneOffLabel is "True" on a container of docker compose run.
+	ComposeOneOffLabel = "com.docker.compose.oneoff"
 	// ComposeImageLabel identifies the image Compose created the container from.
 	ComposeImageLabel = "com.docker.compose.image"
 	// ComposeWorkingDirLabel is the host working directory Compose recorded on the container.
 	ComposeWorkingDirLabel = "com.docker.compose.project.working_dir"
 	// ComposeConfigFilesLabel lists compose files Compose used, comma-separated.
 	ComposeConfigFilesLabel = "com.docker.compose.project.config_files"
+	// ComposeReplaceLabel marks a container that Compose created to replace another one. It holds the container name
+	// that the service configures, or the default name without the project. Compose before 2.39 stores the ID of the
+	// old container instead. Compose 5.2 and newer leave the label out when they renew anonymous volumes.
+	ComposeReplaceLabel = "com.docker.compose.replace"
+)
+
+// Patterns that recognize a replacement.
+var (
+	// temporaryName matches the name that Compose gives a replacement until the
+	// old container is removed, such as 0123456789ab_web-app-1. It captures the
+	// short ID of the old container and the name that the replacement gets
+	// afterward.
+	temporaryName = regexp.MustCompile(`^([0-9a-f]{12})_(.+)$`)
+	// fullContainerID matches a full container ID.
+	fullContainerID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // ParseDependsOnLabel parses the Docker Compose depends_on label value.
@@ -114,6 +146,98 @@ func GetServiceName(labels map[string]string) string {
 //   - string: Container replica number if present, empty string otherwise.
 func GetContainerNumber(labels map[string]string) string {
 	return labels[ComposeContainerNumber]
+}
+
+// ParseReplacement reads the temporary name that Compose gives a replacement
+// until the old container is removed.
+//
+// Parameters:
+//   - name: Container name without a leading slash.
+//   - labels: Map of container labels.
+//
+// Returns:
+//   - Replacement: The container's final name and which container it replaces.
+//   - bool: False when the container isn't a replacement or already has its
+//     final name.
+func ParseReplacement(name string, labels map[string]string) (Replacement, bool) {
+	match := temporaryName.FindStringSubmatch(name)
+	replica := defaultName(labels, "-")
+
+	if match == nil || replica == "" {
+		return Replacement{}, false
+	}
+
+	oldID, finalName := match[1], match[2]
+	project := GetProjectName(labels)
+	replaced := labels[ComposeReplaceLabel]
+
+	// A project name or a configured container name can also look like a
+	// temporary one, so the labels have to confirm the old ID or the final name.
+	// Compose's compatibility mode separates the parts of a default name with _.
+	names := []string{replaced, project + "-" + replaced, project + "_" + replaced}
+	if replaced == "" {
+		names = []string{replica, defaultName(labels, "_")}
+	}
+
+	namesOldID := fullContainerID.MatchString(replaced) && strings.HasPrefix(replaced, oldID)
+
+	if !namesOldID && !slices.Contains(names, finalName) {
+		return Replacement{}, false
+	}
+
+	return Replacement{FinalName: finalName, oldID: oldID, replica: replica}, true
+}
+
+// Replaces reports whether a container is the one that the replacement takes
+// over from.
+//
+// Parameters:
+//   - id: Container ID.
+//   - name: Container name without a leading slash.
+//   - labels: Map of container labels.
+//
+// Returns:
+//   - bool: True for the old container, even if it has been recreated since.
+//     Also true for any other container with the same identifier in dependency
+//     ordering.
+func (r Replacement) Replaces(id, name string, labels map[string]string) bool {
+	if strings.HasPrefix(id, r.oldID) {
+		return true
+	}
+
+	// Another unfinished replacement has the labels of the same replica, but it
+	// isn't the old container.
+	if _, unfinished := ParseReplacement(name, labels); unfinished {
+		return false
+	}
+
+	// Recreating the old container gives it a new ID and also a new name if the
+	// service configures another one. Its labels still identify the replica.
+	//
+	// The default name is also the replica's identifier in dependency ordering,
+	// which goes by the container name if the labels are missing. An update
+	// session fails if two containers share an identifier, so any container with
+	// this one counts, even one of another project.
+	return cmp.Or(defaultName(labels, "-"), name) == r.replica
+}
+
+// defaultName returns the name that Compose gives a service replica when the
+// service doesn't configure one.
+//
+// Parameters:
+//   - labels: Map of container labels.
+//   - separator: Separator between the parts of the name.
+//
+// Returns:
+//   - string: The default name. Empty when a label is missing or the container
+//     is a one-off container, which isn't a replica.
+func defaultName(labels map[string]string, separator string) string {
+	parts := []string{GetProjectName(labels), GetServiceName(labels), GetContainerNumber(labels)}
+	if slices.Contains(parts, "") || labels[ComposeOneOffLabel] == "True" {
+		return ""
+	}
+
+	return strings.Join(parts, separator)
 }
 
 // ImageLabelValue returns the com.docker.compose.image value that identifies

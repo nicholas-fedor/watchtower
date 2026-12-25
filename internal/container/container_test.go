@@ -1745,6 +1745,42 @@ func TestReplacementOf(t *testing.T) {
 	})
 }
 
+// TestContainer_ComposeReplacement verifies that a container's own name and
+// labels tell whether Compose left it under a temporary name.
+func TestContainer_ComposeReplacement(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		config *dockerContainer.Config
+		want   string
+	}{
+		{
+			name: "replacement",
+			config: &dockerContainer.Config{Labels: map[string]string{
+				composeLabels.ComposeProjectLabel:    "shop",
+				composeLabels.ComposeServiceLabel:    "app",
+				composeLabels.ComposeContainerNumber: "1",
+				composeLabels.ComposeReplaceLabel:    "web",
+			}},
+			want: "web",
+		},
+		{name: "no config"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := NewContainer(nil, &dockerContainer.InspectResponse{Name: "/0123456789ab_web", Config: tt.config}, nil)
+
+			got, ok := c.ComposeReplacement()
+			assert.Equal(t, tt.want != "", ok)
+			assert.Equal(t, tt.want, got.FinalName)
+		})
+	}
+}
+
 // TestNamePattern verifies that the pattern for a container name anchors the
 // whole name without its leading slash and quotes regular expression
 // characters. It matches that name and no longer name.

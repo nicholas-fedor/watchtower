@@ -18,6 +18,7 @@ import (
 	dockerImage "github.com/moby/moby/api/types/image"
 	dockerClient "github.com/moby/moby/client"
 
+	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
@@ -296,7 +297,7 @@ func listSourceContainers(log *zerolog.Logger,
 		return nil, err
 	}
 
-	hostContainers = includedContainers(hostContainers, opts)
+	hostContainers = includedContainers(clog, ctx, api, summaries, hostContainers, opts)
 
 	// The status filters leave out containers that still run their images,
 	// such as stopped ones. Without the list of every container, the refresh
@@ -353,23 +354,78 @@ func listImagesInUse(ctx context.Context, api dockerClient.APIClient) (map[strin
 // the inspected state decides. It drops the stopped containers that neither
 // the include-stopped configuration option nor their own label includes in
 // updates, and the restarting containers while the include-restarting option
-// is off.
+// is off. It also drops a replacement that an interrupted Compose recreation
+// left next to its old container. If it can't list the host's containers to find
+// the old one, it looks among the containers of the list requests.
 //
 // Parameters:
-//   - listed: The inspected containers the list requests returned.
+//   - log: Logger for list diagnostics.
+//   - ctx: Context for cancellation and timeout control.
+//   - api: Docker API client.
+//   - summaries: The containers the list requests returned.
+//   - listed: The inspected ones among them that passed the caller's filter.
 //   - opts: Client options. The include-stopped and include-restarting
 //     options and label precedence apply.
 //
 // Returns:
 //   - []*container.Container: The running containers and the included
 //     stopped and restarting ones.
-func includedContainers(listed []*container.Container, opts ClientOptions) []*container.Container {
-	return slices.DeleteFunc(listed, func(c *container.Container) bool {
+func includedContainers(log *zerolog.Logger,
+	ctx context.Context,
+	api dockerClient.APIClient,
+	summaries []dockerContainer.Summary,
+	listed []*container.Container,
+	opts ClientOptions,
+) []*container.Container {
+	included := slices.DeleteFunc(listed, func(c *container.Container) bool {
 		if c.IsRestarting() {
 			return !opts.IncludeRestarting
 		}
 
 		return c.IsStopped() && !c.IsIncludedWhenStopped(opts.IncludeStopped, opts.LabelPrecedence)
+	})
+
+	unstarted := make(map[container.ContainerID]composeLabels.Replacement)
+
+	for _, c := range included {
+		if replacement, ok := c.ComposeReplacement(); ok && c.IsCreated() {
+			unstarted[c.ID()] = replacement
+		}
+	}
+
+	if len(unstarted) == 0 {
+		return included
+	}
+
+	// The list requests can lack the old container, such as a paused one. They
+	// still have every container that an update could list with the replacement.
+	existing := summaries
+
+	host, err := api.ContainerList(ctx, dockerClient.ContainerListOptions{All: true})
+	if err != nil {
+		log.Debug().Err(err).Msg("Failed to look for the old containers of Compose replacements")
+	} else {
+		existing = host.Items
+	}
+
+	// The replacement and its old container are the same replica of a service.
+	// They share a dependency identifier, which would fail the whole session.
+	return slices.DeleteFunc(included, func(c *container.Container) bool {
+		replacement, ok := unstarted[c.ID()]
+
+		return ok && slices.ContainsFunc(existing, func(other dockerContainer.Summary) bool {
+			// Compose can finish the replacement after its inspect. The host's
+			// list then has it under its final name.
+			if other.ID == string(c.ID()) {
+				return false
+			}
+
+			// The listing leaves out a container that Docker is removing or
+			// failed to remove, so such a container counts as gone here too.
+			return !container.IsRemovalState(other.State) && slices.ContainsFunc(other.Names, func(name string) bool {
+				return replacement.Replaces(other.ID, container.NormalizeContainerName(name), other.Labels)
+			})
+		})
 	})
 }
 

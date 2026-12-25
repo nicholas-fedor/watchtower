@@ -1,6 +1,7 @@
 // Package labels reads the Docker Compose labels Watchtower relies on.
 //
 // Compose labels supply the service identities used for dependency ordering.
-// The image label is mapped to the new image when a container is recreated, in
-// the form Compose recorded it.
+// They also confirm that a container with a temporary name is a replacement that
+// Compose hasn't finished. When Watchtower recreates a container, it maps the
+// image label to the new image in the form Compose recorded.
 package labels
