@@ -93,6 +93,22 @@ func NotificationLevel(status *ContainerStatus) (zerolog.Level, bool) {
 	return status.notificationLevel, status.ownNotificationLevel
 }
 
+// ErrorWithoutOutput returns a container's session error without the output of
+// a failed lifecycle hook.
+//
+// Parameters:
+//   - status: A container's status in the session.
+//
+// Returns:
+//   - string: Error message or empty if none.
+func ErrorWithoutOutput(status *ContainerStatus) string {
+	if status.containerError == nil {
+		return ""
+	}
+
+	return container.MessageWithoutOutput(status.containerError)
+}
+
 // ID returns the container ID.
 //
 // Returns:

@@ -43,16 +43,15 @@ var (
 	errReadExecOutputFailed = errors.New("failed to read exec output")
 	// errInspectExecFailed indicates a failure to inspect an exec instance's status.
 	errInspectExecFailed = errors.New("failed to inspect exec instance")
-	// errCommandFailed indicates a command executed in a container failed with a non-zero exit code.
-	errCommandFailed = errors.New("command execution failed")
 )
 
 // ExecuteCommand runs a command inside a container and evaluates its result.
 //
 // The command's output is written inside the container and is untrusted text.
-// When the command exits with a code other than 0 or 75, the error ends with
-// the end of that output, made printable. The timeout bounds the whole run of
-// the command, from the exec's creation to its exit.
+// When the command exits with a code other than 0 or 75, the error is a
+// [container.CommandError] with the end of that output, made printable. The
+// timeout bounds the whole run of the command, from the exec's creation to its
+// exit.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -289,10 +288,7 @@ func (c *Client) waitForExec(
 		}
 
 		if execInspect.ExitCode > 0 {
-			err := fmt.Errorf("%w with exit code %d", errCommandFailed, execInspect.ExitCode)
-			if execOutput != "" {
-				err = fmt.Errorf("%w: %s", err, execOutput)
-			}
+			err := &container.CommandError{Output: execOutput, ExitCode: execInspect.ExitCode}
 
 			clog.Debug().
 				Err(err).

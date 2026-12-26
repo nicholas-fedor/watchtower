@@ -1,7 +1,6 @@
 package update
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -316,12 +315,13 @@ func TestUpdateAction_LifecycleHooks(t *testing.T) {
 // TestUpdate_PreUpdateFailureNamesItOnce verifies that a container whose
 // pre-update hook fails is reported as failed with an error that names the
 // pre-update command once, followed by the command's own error, in both
-// restart modes. The container is started again like any container whose stop
-// fails, which does nothing for one that still runs.
+// restart modes. The report has the command's output, while the metric that the
+// HTTP API returns leaves it out. The container is started again like any
+// container whose stop fails, which does nothing for one that still runs.
 func TestUpdate_PreUpdateFailureNamesItOnce(t *testing.T) {
 	t.Parallel()
 
-	errCommand := errors.New("command execution failed with exit code 1: backup failed")
+	errCommand := &container.CommandError{Output: "backup failed", ExitCode: 1}
 
 	for _, rolling := range []bool{false, true} {
 		t.Run(fmt.Sprintf("rolling=%t", rolling), func(t *testing.T) {
@@ -349,6 +349,10 @@ func TestUpdate_PreUpdateFailureNamesItOnce(t *testing.T) {
 				"app": "pre-update command failed: command execution failed with exit code 1: backup failed",
 			}, reportErrors(report.Failed()))
 			assert.Empty(t, report.Updated())
+
+			outcomes := newScanMetric(report).Containers
+			require.Len(t, outcomes, 1)
+			assert.Equal(t, "pre-update command failed: command execution failed with exit code 1", outcomes[0].Error)
 		})
 	}
 }
