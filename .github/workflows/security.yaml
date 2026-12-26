@@ -64,7 +64,7 @@ jobs:
 
       - name: Run govulncheck
         id: govulncheck
-        uses: nicholas-fedor/govulncheck-action@36e0fbbdaaa9ee7dbde4d030ae08f68e268dac10 # v1.1.3
+        uses: nicholas-fedor/govulncheck-action@44b2b20bfd6f1d97179a0fb222354eb6b5c95538 # v1.1.4
         with:
           output-format: sarif
           output-file: ${{ env.OUTPUT_FILE }}
@@ -90,7 +90,7 @@ jobs:
 
       - name: Run govulncheck
         id: govulncheck
-        uses: nicholas-fedor/govulncheck-action@36e0fbbdaaa9ee7dbde4d030ae08f68e268dac10 # v1.1.3
+        uses: nicholas-fedor/govulncheck-action@44b2b20bfd6f1d97179a0fb222354eb6b5c95538 # v1.1.4
         with:
           output-format: sarif
           output-file: ${{ env.OUTPUT_FILE }}
