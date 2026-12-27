@@ -28,27 +28,49 @@
   const getTabJson = () => document.querySelector("#tab-json"); // Function to retrieve the JSON tab radio input element
   // Provides access to the JSON tab radio for event handling
 
-  // Format Output Function
-  // Function to process and format the output for display in the preview area
-  // Takes a string output and returns an object with formatting instructions
-  const formatOutput = (output) => {
-    // Check if the output starts with an error message
-    if (output.startsWith("Error: ")) {
-      // If true, return an object with HTML content highlighting the error
-      // The substring(7) removes the "Error: " prefix for clean display
-      return { isHtml: true, content: `<b>Error</b>: ${output.substring(7)}` };
-    } else if (output.length === 0) {
-      // If the output is empty, return an object with an italicized placeholder message
-      // Indicates that no notification would be sent, enhancing user feedback
-      return {
-        isHtml: true,
-        content: "<i>empty (would not be sent as a notification)</i>",
-      };
-    } else {
-      // Otherwise, return the output as plain text
-      // Preserves the original content without HTML formatting
-      return { isHtml: false, content: output };
+  // Render a template with the sample data, returning its output or the Error that stopped it
+  const render = (template, states, levels) => {
+    try {
+      const result = WATCHTOWER.tplprev(template, states, levels);
+      // The call returns undefined when the template crashes the renderer, such as by running out of memory
+      return result ?? new Error("the preview stopped working and needs a page reload");
+    } catch (err) {
+      console.error("Template preview failed:", err);
+      return err;
     }
+  };
+
+  // Show a render result in an output element
+  // A link can set the template, so its output is only ever added as text, never as HTML
+  const showResult = (pre, result) => {
+    if (!pre) return;
+    if (result instanceof Error) {
+      const label = document.createElement("b");
+      label.textContent = "Error";
+      pre.replaceChildren(label, `: ${result.message}`);
+    } else if (result === "") {
+      const note = document.createElement("i");
+      note.textContent = "empty (would not be sent as a notification)";
+      pre.replaceChildren(note);
+    } else {
+      pre.textContent = result;
+    }
+  };
+
+  // Return a count field's value as a whole number within the field's min and max
+  // The browser doesn't apply these limits to a value from a link or one that is being typed
+  const getCount = (input) => {
+    const count = Math.trunc(input.valueAsNumber) || 0; // An empty field counts as 0
+    return Math.min(Math.max(count, Number(input.min)), Number(input.max));
+  };
+
+  // Replace each count field's value with the count that the preview uses
+  const normalizeCounts = () => {
+    getForm()
+      .querySelectorAll('input[type="number"]')
+      .forEach((input) => {
+        input.value = getCount(input);
+      });
   };
 
   // Main Preview Update Function
@@ -75,8 +97,7 @@
 
     // Helper function to generate arrays based on numeric input values
     // Takes a key (e.g., "skipped") and returns an array of that length
-    const arrFromCount = (key) =>
-      Array.from(Array(form[key]?.valueAsNumber ?? 0), () => key);
+    const arrFromCount = (key) => Array(getCount(form[key])).fill(key);
 
     // Generate state arrays based on report toggle
     // Populates arrays for WASM processing based on form inputs
@@ -104,52 +125,8 @@
           ]
         : []; // Empty array if log is disabled
 
-    // Render text output using the WASM function with the user-provided template
-    // Try-catch block to handle potential WASM errors
-    let textOutput;
-    try {
-      textOutput = WATCHTOWER.tplprev(input, states, levels);
-    } catch (err) {
-      // Handle any errors during text output rendering
-      // Logs the error and sets a fallback message
-      console.error("Text output WASM error:", err);
-      textOutput = `Error: ${err.message}`;
-    }
-
-    // Render JSON output using a fixed JSON template
-    // Separate try-catch for JSON rendering
-    let jsonOutput;
-    const jsonTemplate = "{{ . | ToJSON }}"; // Fixed template for JSON output
-    try {
-      jsonOutput = WATCHTOWER.tplprev(jsonTemplate, states, levels);
-    } catch (err) {
-      // Handle any errors during JSON output rendering
-      console.error("JSON output WASM error:", err);
-      jsonOutput = `Error: ${err.message}`;
-    }
-
-    // Format the outputs for display
-    // Apply formatting rules to both text and JSON outputs
-    const textFormatted = formatOutput(textOutput);
-    const jsonFormatted = formatOutput(jsonOutput);
-
-    // Retrieve output elements
-    // Use helper functions to safely access DOM elements
-    const textPre = getTextOutput(); // Get text output pre element
-    const jsonPre = getJsonOutput(); // Get JSON output pre element
-
-    // Update text preview if element exists
-    // Use innerHTML for formatted content, innerText for plain text
-    if (textPre) {
-      textPre[textFormatted.isHtml ? "innerHTML" : "innerText"] =
-        textFormatted.content;
-    }
-
-    // Update JSON preview if element exists
-    if (jsonPre) {
-      jsonPre[jsonFormatted.isHtml ? "innerHTML" : "innerText"] =
-        jsonFormatted.content;
-    }
+    showResult(getTextOutput(), render(input, states, levels));
+    showResult(getJsonOutput(), render("{{ . | ToJSON }}", states, levels));
 
     // Force tab visibility based on current tab selection
     // Ensure the correct tab is displayed
@@ -227,6 +204,8 @@
     const form = getForm(); // Get form element
     if (!form) return; // Exit if form not found
     form.querySelectorAll("[data-toggle]").forEach(syncSectionEnabled);
+    normalizeCounts();
+    form.addEventListener("change", normalizeCounts);
 
     form.removeEventListener("input", handleInputChange); // Remove existing listener to prevent duplicates
     form.addEventListener("input", handleInputChange); // Add input change listener
@@ -340,31 +319,5 @@
     );
   } else {
     setTimeout(() => setupEventListeners(), 500);
-  }
-
-  // Input Validation Section
-  // Function to validate and correct negative number inputs
-  const validateNumberInputs = () => {
-    const form = getForm(); // Get form element
-    if (!form) return; // Exit if form not found
-    const numberInputs = form.querySelectorAll('input[type="number"]'); // Select all number inputs
-    numberInputs.forEach((input) => {
-      const value = parseInt(input.value, 10); // Parse input value as integer
-      if (value < 0) {
-        input.value = "0"; // Reset to 0 if negative
-        // Update the corresponding hidden input if it exists
-        const toggleKey = input.name;
-        const hiddenInput = form.querySelector(`input[name="${toggleKey}"]`);
-        if (hiddenInput) {
-          hiddenInput.value = input.value; // Sync hidden input
-        }
-      }
-    });
-  };
-
-  // Attach input validation on change
-  const form = getForm(); // Get form element
-  if (form) {
-    form.addEventListener("change", validateNumberInputs); // Validate on change event
   }
 })();

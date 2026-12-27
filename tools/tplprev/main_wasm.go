@@ -11,43 +11,81 @@ import (
 	"github.com/nicholas-fedor/tplprev/internal/preview"
 )
 
-// errInvalidJSArg is returned when a WASM argument is not a string or collection.
-var errInvalidJSArg = errors.New("invalid states or levels argument")
+var (
+	// errInvalidJSArg is returned when a WASM argument is not a string or collection.
+	errInvalidJSArg = errors.New("invalid states or levels argument")
 
+	// errMissingJSArgs is returned when the page passes fewer than three arguments.
+	errMissingJSArgs = errors.New("requires template, states and levels arguments")
+)
+
+// main registers the renderer as WATCHTOWER.tplprev for the preview page.
 func main() {
 	fmt.Println("tplprev " + metadata.String())
 
 	js.Global().Set("WATCHTOWER", js.ValueOf(map[string]any{
 		"tplprev": js.FuncOf(jsTplPrev),
 	}))
+
+	// The page can call the renderer only while the program runs, so it never exits.
 	<-make(chan bool)
 }
 
+// jsTplPrev renders a notification template for the preview page.
+//
+// A failure is a JavaScript Error, since a template can output any text and
+// the page could not tell an error message apart from it.
+//
+// Parameters:
+//   - args: The template, the container states, and the log levels.
+//
+// Returns:
+//   - any: The rendered text, or an Error when the arguments are invalid or the
+//     template fails.
 func jsTplPrev(_ js.Value, args []js.Value) any {
 	if len(args) < 3 {
-		return "Requires 3 arguments passed"
+		return jsError(errMissingJSArgs)
 	}
 
 	input := args[0].String()
 
 	states, err := statesFromJS(args[1])
 	if err != nil {
-		return "Error: " + err.Error()
+		return jsError(err)
 	}
 
 	levels, err := levelsFromJS(args[2])
 	if err != nil {
-		return "Error: " + err.Error()
+		return jsError(err)
 	}
 
 	result, err := preview.Render(input, states, levels)
 	if err != nil {
-		return "Error: " + err.Error()
+		return jsError(err)
 	}
 
 	return result
 }
 
+// jsError converts a Go error to a JavaScript Error.
+//
+// Parameters:
+//   - err: The error to convert.
+//
+// Returns:
+//   - js.Value: The Error object with the error's message.
+func jsError(err error) js.Value {
+	return js.Global().Get("Error").New(err.Error())
+}
+
+// statesFromJS converts a JavaScript value to container states.
+//
+// Parameters:
+//   - arg: A string with one character per state, or an array of state names.
+//
+// Returns:
+//   - []preview.State: The states in the order given.
+//   - error: Non-nil if the value is neither a string nor an array.
 func statesFromJS(arg js.Value) ([]preview.State, error) {
 	isArray, isTypedArray := jsCollectionFlags(arg)
 	switch classifyJSType(arg.Type().String(), isArray, isTypedArray) {
@@ -65,6 +103,14 @@ func statesFromJS(arg js.Value) ([]preview.State, error) {
 	}
 }
 
+// levelsFromJS converts a JavaScript value to log levels.
+//
+// Parameters:
+//   - arg: A string with one character per level, or an array of level names.
+//
+// Returns:
+//   - []preview.LogLevel: The levels in the order given.
+//   - error: Non-nil if the value is neither a string nor an array.
 func levelsFromJS(arg js.Value) ([]preview.LogLevel, error) {
 	isArray, isTypedArray := jsCollectionFlags(arg)
 	switch classifyJSType(arg.Type().String(), isArray, isTypedArray) {
@@ -82,6 +128,14 @@ func levelsFromJS(arg js.Value) ([]preview.LogLevel, error) {
 	}
 }
 
+// jsCollectionFlags reports which kind of JavaScript array a value is.
+//
+// Parameters:
+//   - arg: The value to check.
+//
+// Returns:
+//   - isArray: True for an Array.
+//   - isTypedArray: True for a typed array, such as Uint8Array, or a DataView.
 func jsCollectionFlags(arg js.Value) (isArray, isTypedArray bool) {
 	if arg.Type() != js.TypeObject {
 		return false, false
