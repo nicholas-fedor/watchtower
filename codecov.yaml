@@ -74,7 +74,7 @@ ignore:
   - "*.md"
   # Vendored dependencies
   - "vendor/*"
-  # Build/test scripts
+  # Scripts
   - "scripts/*"
   # Prometheus config
   - "prometheus/*"

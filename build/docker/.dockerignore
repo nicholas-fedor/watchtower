@@ -16,8 +16,7 @@ build/golangci-lint/*
 docs/
 examples/
 
-# Ignore test directories and data
-test/
+# Ignore the update package's mocks
 internal/update/mocks/
 
 # Ignore scripts and tools
