@@ -45,12 +45,12 @@
             <span>Container report</span>
         </label>
         <div class="numfield-row" role="group" aria-label="Container report counts">
-            <label class="numfield"><span class="numfield-label">Skipped</span><input type="number" name="skipped" value="3" min="0" /></label>
-            <label class="numfield"><span class="numfield-label">Updated</span><input type="number" name="updated" value="3" min="0" /></label>
-            <label class="numfield"><span class="numfield-label">Failed</span><input type="number" name="failed" value="3" min="0" /></label>
-            <label class="numfield"><span class="numfield-label">Restarted</span><input type="number" name="restarted" value="3" min="0" /></label>
-            <label class="numfield"><span class="numfield-label">Fresh</span><input type="number" name="fresh" value="3" min="0" /></label>
-            <label class="numfield"><span class="numfield-label">Stale</span><input type="number" name="stale" value="3" min="0" /></label>
+            <label class="numfield"><span class="numfield-label">Skipped</span><input type="number" name="skipped" value="3" min="0" max="100" /></label>
+            <label class="numfield"><span class="numfield-label">Updated</span><input type="number" name="updated" value="3" min="0" max="100" /></label>
+            <label class="numfield"><span class="numfield-label">Failed</span><input type="number" name="failed" value="3" min="0" max="100" /></label>
+            <label class="numfield"><span class="numfield-label">Restarted</span><input type="number" name="restarted" value="3" min="0" max="100" /></label>
+            <label class="numfield"><span class="numfield-label">Fresh</span><input type="number" name="fresh" value="3" min="0" max="100" /></label>
+            <label class="numfield"><span class="numfield-label">Stale</span><input type="number" name="stale" value="3" min="0" max="100" /></label>
         </div>
     </div>
 
@@ -61,10 +61,10 @@
             <span>Log entries</span>
         </label>
         <div class="numfield-row" role="group" aria-label="Log entry counts">
-            <label class="numfield"><span class="numfield-label">Error</span><input type="number" name="error" value="1" min="0" /></label>
-            <label class="numfield"><span class="numfield-label">Warning</span><input type="number" name="warning" value="2" min="0" /></label>
-            <label class="numfield"><span class="numfield-label">Info</span><input type="number" name="info" value="3" min="0" /></label>
-            <label class="numfield"><span class="numfield-label">Debug</span><input type="number" name="debug" value="4" min="0" /></label>
+            <label class="numfield"><span class="numfield-label">Error</span><input type="number" name="error" value="1" min="0" max="100" /></label>
+            <label class="numfield"><span class="numfield-label">Warning</span><input type="number" name="warning" value="2" min="0" max="100" /></label>
+            <label class="numfield"><span class="numfield-label">Info</span><input type="number" name="info" value="3" min="0" max="100" /></label>
+            <label class="numfield"><span class="numfield-label">Debug</span><input type="number" name="debug" value="4" min="0" max="100" /></label>
         </div>
     </div>
 </div>
