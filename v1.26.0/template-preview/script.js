@@ -36,7 +36,7 @@
     if (output.startsWith("Error: ")) {
       // If true, return an object with HTML content highlighting the error
       // The substring(7) removes the "Error: " prefix for clean display
-      return { isHtml: true, content: `<b>Error</b>: ${output.substring(7)}` };
+      return { isHtml: true, content: `<b>Error</b>: ${output.substring(7).replaceAll("&", "&amp;").replaceAll("<", "&lt;")}` };
     } else if (output.length === 0) {
       // If the output is empty, return an object with an italicized placeholder message
       // Indicates that no notification would be sent, enhancing user feedback
