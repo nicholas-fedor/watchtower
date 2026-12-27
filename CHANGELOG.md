@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/cenkalti/backoff/v7 to v7.1.5 by @renovate[bot] in [#4554](https://github.com/nicholas-fedor/watchtower/pull/4554)
+- Update go-openapi packages by @renovate[bot] in [#4551](https://github.com/nicholas-fedor/watchtower/pull/4551)
 - Remove unused scripts by @nicholas-fedor in [#4553](https://github.com/nicholas-fedor/watchtower/pull/4553)
 - Update dependency hugo to v0.173.2 by @renovate[bot] in [#4550](https://github.com/nicholas-fedor/watchtower/pull/4550)
 - Update module github.com/go-openapi/analysis to v1.1.0 by @renovate[bot] in [#4546](https://github.com/nicholas-fedor/watchtower/pull/4546)
