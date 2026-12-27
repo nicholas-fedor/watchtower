@@ -115,9 +115,8 @@ type manifestReply struct {
 	// retryURL is the URL at which the response requires the request to be
 	// retried, or empty.
 	retryURL string
-	// redirect reports that the retry URL came from the registry's redirect
-	// rather than a host Watchtower chose.
-	redirect bool
+	// keepToken reports that the retry gets the first request's token.
+	keepToken bool
 }
 
 // Errors for digest retrieval operations.
@@ -1030,8 +1029,9 @@ func (dl *digestLookup) resolve(ctx context.Context, state *endpointState) (*man
 // requestManifest sends one endpoint a manifest request and returns the digest
 // in its response, retrying at most once when the response requires it.
 //
-// A retry that follows the registry's redirect to another origin is sent
-// without the token, since a redirect can point anywhere.
+// A retry that follows the registry's redirect gets the token only when the
+// redirected request had it and [auth.CredentialsFollow] allows it, since a
+// redirect can point anywhere.
 //
 // Parameters:
 //   - ctx: Context for request lifecycle control.
@@ -1084,11 +1084,9 @@ func (dl *digestLookup) requestManifest(
 		Str("retry_url", auth.RedactURL(reply.retryURL)).
 		Msg("Retrying manifest request with updated URL")
 
-	// Hosts Watchtower picks for a retry serve the same registry, so they
-	// get the token.
 	retryToken := target.token
 
-	if reply.redirect && !sameOrigin(target.url, reply.retryURL) {
+	if retryToken != "" && !reply.keepToken {
 		dl.log.Debug().
 			Fields(dl.fields).
 			Fields(state.fields).
@@ -1190,6 +1188,7 @@ func (dl *digestLookup) sendManifest(ctx context.Context, method string, target 
 		dl.original,
 		target.redirected,
 		target.parsedURL,
+		target.token,
 	)
 }
 
@@ -1205,6 +1204,7 @@ func (dl *digestLookup) sendManifest(ctx context.Context, method string, target 
 //   - redirected: Whether the canonical registry's challenge redirected the request to
 //     another host.
 //   - parsedURL: Parsed URL of the request, whose host is the host it went to.
+//   - token: Token the request was sent with, or empty.
 //
 // Returns:
 //   - manifestReply: The digest, or the URL at which the response requires
@@ -1216,6 +1216,7 @@ func handleManifestResponse(log *zerolog.Logger,
 	original url.URL,
 	redirected bool,
 	parsedURL *url.URL,
+	token string,
 ) (manifestReply, error) {
 	currentHost := parsedURL.Host
 
@@ -1252,7 +1253,8 @@ func handleManifestResponse(log *zerolog.Logger,
 
 		moveToOrigin(parsedURL, original)
 
-		return manifestReply{digest: "", retryURL: parsedURL.String(), redirect: false}, nil
+		// The original host serves the same registry, so it gets the token.
+		return manifestReply{digest: "", retryURL: parsedURL.String(), keepToken: true}, nil
 	}
 
 	// A refused repository would refuse a GET too.
@@ -1304,7 +1306,13 @@ func handleManifestResponse(log *zerolog.Logger,
 
 					*parsedURL = *target
 
-					return manifestReply{digest: "", retryURL: target.String(), redirect: true}, nil
+					// A redirect URL with user information gives its request an
+					// Authorization header of its own, so only the token's value
+					// shows that the token got this far.
+					keepToken := token != "" && resp.Request.Header.Get("Authorization") == token &&
+						auth.CredentialsFollow(resp.Request.URL.String(), target.String())
+
+					return manifestReply{digest: "", retryURL: target.String(), keepToken: keepToken}, nil
 				}
 			}
 		}
@@ -1391,7 +1399,7 @@ func handleManifestResponse(log *zerolog.Logger,
 		Str("extracted_digest", digest).
 		Msg("Successfully extracted digest")
 
-	return manifestReply{digest: digest, retryURL: "", redirect: false}, nil
+	return manifestReply{digest: digest, retryURL: "", keepToken: false}, nil
 }
 
 // retriesOnOriginalHost reports whether a manifest request that failed on the
@@ -1697,56 +1705,6 @@ func digestsMatch(log *zerolog.Logger, localDigests []string, remoteDigest strin
 	}
 
 	return false
-}
-
-// sameOrigin reports whether two URLs share a scheme, host name, and port,
-// which decides whether a redirect may receive the registry token. A URL
-// without a port uses its scheme's default port.
-//
-// Parameters:
-//   - requestURL: URL of the request that was redirected.
-//   - redirectURL: URL the redirect points to.
-//
-// Returns:
-//   - bool: True when both parse and have the same scheme, host name, and port.
-func sameOrigin(requestURL, redirectURL string) bool {
-	from, err := url.Parse(requestURL)
-	if err != nil {
-		return false
-	}
-
-	target, err := url.Parse(redirectURL)
-	if err != nil {
-		return false
-	}
-
-	return strings.EqualFold(from.Scheme, target.Scheme) &&
-		strings.EqualFold(from.Hostname(), target.Hostname()) &&
-		effectivePort(from) == effectivePort(target)
-}
-
-// effectivePort returns the port a URL connects to, which is its scheme's
-// default port when the URL names none.
-//
-// Parameters:
-//   - u: URL to read the port of.
-//
-// Returns:
-//   - string: The URL's port, "443" or "80" by default for HTTPS or HTTP, or
-//     empty for another scheme without a port.
-func effectivePort(u *url.URL) string {
-	if port := u.Port(); port != "" {
-		return port
-	}
-
-	switch strings.ToLower(u.Scheme) {
-	case "https":
-		return "443"
-	case "http":
-		return "80"
-	default:
-		return ""
-	}
 }
 
 // makeManifestRequest creates an HTTP request for fetching the manifest with proper headers and authentication.

@@ -152,6 +152,70 @@ func RedactURL(rawURL string) string {
 	return parsed.String()
 }
 
+// CredentialsFollow reports whether a registry's credentials may go from one URL
+// to another, such as to a redirect's target.
+//
+// They may when both URLs have the same scheme, host name, and port. They may
+// also follow an upgrade from HTTP to HTTPS on the same host name when both use
+// their scheme's default port. A registry reached over HTTP often redirects
+// there, and the credentials already crossed the network unencrypted. A URL
+// without a port uses its scheme's default port.
+//
+// Parameters:
+//   - sourceURL: URL whose request carries the credentials.
+//   - targetURL: URL that would receive them.
+//
+// Returns:
+//   - bool: True when the credentials may go to the second URL. False when
+//     either URL does not parse.
+func CredentialsFollow(sourceURL, targetURL string) bool {
+	source, err := url.Parse(sourceURL)
+	if err != nil {
+		return false
+	}
+
+	target, err := url.Parse(targetURL)
+	if err != nil {
+		return false
+	}
+
+	if !strings.EqualFold(source.Hostname(), target.Hostname()) {
+		return false
+	}
+
+	sourcePort, targetPort := effectivePort(source), effectivePort(target)
+	if source.Scheme == target.Scheme {
+		return sourcePort == targetPort
+	}
+
+	return source.Scheme == "http" && sourcePort == "80" &&
+		target.Scheme == "https" && targetPort == "443"
+}
+
+// effectivePort returns the port a URL connects to, which is its scheme's
+// default port when the URL names none.
+//
+// Parameters:
+//   - u: URL to read the port of.
+//
+// Returns:
+//   - string: The URL's port, "443" or "80" by default for HTTPS or HTTP, or
+//     empty for another scheme without a port.
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+
+	switch u.Scheme {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	default:
+		return ""
+	}
+}
+
 // configureTLS applies the registry TLS settings to a TLS configuration.
 //
 // Parameters:
@@ -230,6 +294,9 @@ func buildRegistryTransport(tlsConfig *tls.Config) *http.Transport {
 
 // buildRegistryClient creates an HTTP client with the configured transport and timeouts.
 //
+// The Authorization header stops at the first redirect that [CredentialsFollow]
+// does not allow.
+//
 // Parameters:
 //   - tlsConfig: The TLS configuration to use.
 //
@@ -239,9 +306,18 @@ func buildRegistryClient(tlsConfig *tls.Config) *http.Client {
 	return &http.Client{
 		Transport: buildRegistryTransport(tlsConfig),
 		Timeout:   defaultTimeoutSeconds * time.Second, // Overall timeout for HTTP requests.
-		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= defaultMaxRedirects { // Limit redirects to prevent excessive loops or attacks.
 				return http.ErrUseLastResponse
+			}
+
+			// The HTTP client copies the first request's header to every redirect,
+			// except to an unrelated host name. Checking the previous request's
+			// header keeps a redirect back to the registry from restoring it.
+			previous := via[len(via)-1]
+			if previous.Header.Get("Authorization") == "" ||
+				!CredentialsFollow(previous.URL.String(), req.URL.String()) {
+				req.Header.Del("Authorization")
 			}
 
 			return nil

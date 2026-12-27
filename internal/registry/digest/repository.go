@@ -143,8 +143,8 @@ func (r *Repository) Manifest(ctx context.Context, reference string) ([]byte, er
 
 // Referrers lists the manifests whose subject is a digest.
 //
-// It follows the list's pages while they stay on the first page's origin, up
-// to 10 pages.
+// It follows the list's pages while [auth.CredentialsFollow] allows the token to
+// go to the next one, up to 10 pages.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -193,12 +193,11 @@ func (r *Repository) Referrers(ctx context.Context, subject string) ([]ocispec.D
 
 		// A relative link resolves against the URL that served the page, which
 		// a redirect can move away from the requested one. The list ends at a
-		// link to another origin than the requested page's, since the token
-		// belongs to that origin. It also ends at a link that is not a URL or
-		// that leads back to the same page.
+		// link that the requested page's token may not follow. It also ends at
+		// a link that is not a URL or that leads back to the same page.
 		next, _ := got.served.Parse(nextPage(got.header.Get("Link")))
 		if next == nil || next.String() == page.String() || next.String() == got.served.String() ||
-			!sameOrigin(page.String(), next.String()) {
+			!auth.CredentialsFollow(page.String(), next.String()) {
 			break
 		}
 

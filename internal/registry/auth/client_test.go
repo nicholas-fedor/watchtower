@@ -151,6 +151,48 @@ func TestRedactURL(t *testing.T) {
 	assert.Equal(t, "<unparseable>", RedactURL("http://[::1"))
 }
 
+// TestCredentialsFollow verifies which URLs may receive a registry's
+// credentials from a request to another URL.
+func TestCredentialsFollow(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		from string
+		to   string
+		want bool
+	}{
+		{name: "same scheme and host", from: "https://registry.example.com/v2/a", to: "https://registry.example.com/b?x=1", want: true},
+		{name: "host case differs", from: "https://Registry.example.com/v2/a", to: "https://registry.example.com/b", want: true},
+		{name: "scheme case differs", from: "HTTPS://registry.example.com/v2/a", to: "https://registry.example.com/b", want: true},
+		{name: "another host", from: "https://registry.example.com/v2/a", to: "https://cdn.example.com/b"},
+		{name: "another port", from: "https://registry.example.com/v2/a", to: "https://registry.example.com:8443/b"},
+		{name: "explicit default https port", from: "https://registry.example.com/v2/a", to: "https://registry.example.com:443/b", want: true},
+		{name: "explicit default http port", from: "http://registry.example.com:80/v2/a", to: "http://registry.example.com/b", want: true},
+		{name: "same non-default port", from: "https://registry.example.com:8443/v2/a", to: "https://REGISTRY.example.com:8443/b", want: true},
+		{name: "another non-default port", from: "https://registry.example.com:8443/v2/a", to: "https://registry.example.com:9443/b"},
+		{name: "ipv6 host with default port", from: "https://[::1]/v2/a", to: "https://[::1]:443/b", want: true},
+		{name: "http port on https", from: "https://registry.example.com/v2/a", to: "https://registry.example.com:80/b"},
+		{name: "downgrade to http", from: "https://registry.example.com/v2/a", to: "http://registry.example.com/b"},
+		{name: "upgrade to https", from: "http://registry.example.com/v2/a", to: "https://registry.example.com/b", want: true},
+		{name: "upgrade with explicit default ports", from: "http://registry.example.com:80/v2/a", to: "https://registry.example.com:443/b", want: true},
+		{name: "upgrade on another host", from: "http://registry.example.com/v2/a", to: "https://cdn.example.com/b"},
+		{name: "upgrade from a non-default port", from: "http://registry.example.com:5000/v2/a", to: "https://registry.example.com/b"},
+		{name: "upgrade to a non-default port", from: "http://registry.example.com/v2/a", to: "https://registry.example.com:8443/b"},
+		{name: "subdomain", from: "https://example.com/v2/a", to: "https://registry.example.com/b"},
+		{name: "unparseable source", from: "http://[::1", to: "https://registry.example.com/b"},
+		{name: "unparseable target", from: "https://registry.example.com/v2/a", to: "http://[::1"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, CredentialsFollow(tt.from, tt.to))
+		})
+	}
+}
+
 // Test_configureTLS verifies that configureTLS applies the minimum TLS version
 // from the settings, and falls back to TLS 1.2 with a warning for a version it
 // does not accept.
@@ -349,6 +391,112 @@ func Test_buildRegistryClient(t *testing.T) {
 
 			require.NotNil(t, got)
 			assert.NotNil(t, got.Transport)
+		})
+	}
+}
+
+// roundTripFunc answers requests without a network.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+// RoundTrip calls the function.
+//
+// Parameters:
+//   - req: The request to answer.
+//
+// Returns:
+//   - *http.Response: The function's response.
+//   - error: The function's error.
+func (r roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return r(req)
+}
+
+// Test_buildRegistryClient_redirectCredentials verifies that the client follows
+// redirects and that the credentials stop at the first one that leaves the
+// registry.
+func Test_buildRegistryClient_redirectCredentials(t *testing.T) {
+	t.Parallel()
+
+	const credentials = "Bearer token"
+
+	tests := []struct {
+		name string
+		// urls are the first request's URL and each redirect's target.
+		urls []string
+		// want is the Authorization header that each URL receives.
+		want []string
+	}{
+		{
+			name: "same origin",
+			urls: []string{"https://registry.test/v2/", "https://registry.test:443/a", "https://registry.test/b"},
+			want: []string{credentials, credentials, credentials},
+		},
+		{
+			name: "upgrade to https",
+			urls: []string{"http://registry.test/v2/", "https://registry.test/v2/", "https://registry.test/a"},
+			want: []string{credentials, credentials, credentials},
+		},
+		{
+			name: "downgrade to http",
+			urls: []string{"https://registry.test/v2/", "http://registry.test/v2/"},
+			want: []string{credentials, ""},
+		},
+		{
+			name: "another port",
+			urls: []string{"https://registry.test/v2/", "https://registry.test:8443/v2/"},
+			want: []string{credentials, ""},
+		},
+		{
+			name: "subdomain",
+			urls: []string{"https://registry.test/v2/", "https://cdn.registry.test/v2/"},
+			want: []string{credentials, ""},
+		},
+		{
+			name: "another host",
+			urls: []string{"https://registry.test/v2/", "https://cdn.test/v2/"},
+			want: []string{credentials, ""},
+		},
+		{
+			name: "back to the registry",
+			urls: []string{"https://registry.test/v2/", "https://registry.test:8443/a", "https://registry.test/b"},
+			want: []string{credentials, "", ""},
+		},
+		{
+			// The HTTP client sends a URL's user information as Basic credentials.
+			name: "user information in a redirect",
+			urls: []string{"https://registry.test/v2/", "https://user:pass@registry.test:8443/a", "https://registry.test:8443/b"},
+			want: []string{credentials, "Basic dXNlcjpwYXNz", ""},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var urls, got []string
+
+			client := buildRegistryClient(nil)
+			client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				urls = append(urls, req.URL.String())
+				got = append(got, req.Header.Get("Authorization"))
+
+				resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: req}
+				if len(urls) < len(tt.urls) {
+					resp.StatusCode = http.StatusTemporaryRedirect
+					resp.Header.Set("Location", tt.urls[len(urls)])
+				}
+
+				return resp, nil
+			})
+
+			req := mustNewRequest(t, tt.urls[0])
+			req.Header.Set("Authorization", credentials)
+
+			resp, err := client.Do(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			assert.Equal(t, tt.urls, urls)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }

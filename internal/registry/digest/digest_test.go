@@ -1066,44 +1066,10 @@ func TestCompareDigestWithRemote_hashesManifestWithoutDigestHeader(t *testing.T)
 	}
 }
 
-// TestSameOrigin verifies which redirect targets count as the registry's own
-// origin, so they may receive its token.
-func TestSameOrigin(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		from string
-		to   string
-		want bool
-	}{
-		{name: "same scheme and host", from: "https://registry.example.com/v2/a", to: "https://registry.example.com/b?x=1", want: true},
-		{name: "host case differs", from: "https://Registry.example.com/v2/a", to: "https://registry.example.com/b", want: true},
-		{name: "another host", from: "https://registry.example.com/v2/a", to: "https://cdn.example.com/b"},
-		{name: "another port", from: "https://registry.example.com/v2/a", to: "https://registry.example.com:8443/b"},
-		{name: "explicit default https port", from: "https://registry.example.com/v2/a", to: "https://registry.example.com:443/b", want: true},
-		{name: "explicit default http port", from: "http://registry.example.com:80/v2/a", to: "http://registry.example.com/b", want: true},
-		{name: "same non-default port", from: "https://registry.example.com:8443/v2/a", to: "https://REGISTRY.example.com:8443/b", want: true},
-		{name: "another non-default port", from: "https://registry.example.com:8443/v2/a", to: "https://registry.example.com:9443/b"},
-		{name: "ipv6 host with default port", from: "https://[::1]/v2/a", to: "https://[::1]:443/b", want: true},
-		{name: "http port on https", from: "https://registry.example.com/v2/a", to: "https://registry.example.com:80/b"},
-		{name: "downgrade to http", from: "https://registry.example.com/v2/a", to: "http://registry.example.com/b"},
-		{name: "unparseable target", from: "https://registry.example.com/v2/a", to: "http://[::1"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, tt.want, sameOrigin(tt.from, tt.to))
-		})
-	}
-}
-
 // TestDigestLookup_fetch_redirectPastClientLimit verifies the retry Watchtower
 // makes when a registry keeps redirecting a manifest request past the client's
 // redirect limit. The retry goes to the redirect's whole URL, and it carries
-// the registry token only when the redirect stays on the registry's origin.
+// the registry token only when no redirect left the registry's origin.
 func TestDigestLookup_fetch_redirectPastClientLimit(t *testing.T) {
 	t.Parallel()
 
@@ -1113,11 +1079,18 @@ func TestDigestLookup_fetch_redirectPastClientLimit(t *testing.T) {
 		name string
 		// crossOrigin sends the last redirect to another server.
 		crossOrigin bool
+		// detour serves the redirect before the last one from another server.
+		detour bool
+		// userInfo is the user information in the URL of the redirect before the
+		// last one, such as "user:password@".
+		userInfo string
 		// wantAuthorization is the Authorization header the redirect target expects.
 		wantAuthorization string
 	}{
 		{name: "same origin keeps the token", wantAuthorization: "Bearer mock-token"},
 		{name: "another origin gets no token", crossOrigin: true},
+		{name: "return from another origin gets no token", detour: true},
+		{name: "another origin with user information gets no token", crossOrigin: true, detour: true, userInfo: "user:password@"},
 	}
 
 	for _, tt := range tests {
@@ -1132,14 +1105,19 @@ func TestDigestLookup_fetch_redirectPastClientLimit(t *testing.T) {
 				target = other
 			}
 
-			// The client follows three redirects and returns the next one, so the
-			// third hop's Location is the one Watchtower retries.
+			detour := registry
+			if tt.detour {
+				detour = other
+			}
+
+			// The client follows two redirects and returns the next one, so the
+			// third redirect is the one Watchtower retries.
 			redirect := func(location string) http.HandlerFunc {
 				return httpstub.RespondWith(http.StatusTemporaryRedirect, "", http.Header{"Location": {location}})
 			}
 			registry.RouteToHandler(http.MethodGet, httpstub.Path(manifestPath), redirect("/hop1"))
-			registry.RouteToHandler(http.MethodGet, httpstub.Path("/hop1"), redirect("/hop2"))
-			registry.RouteToHandler(http.MethodGet, httpstub.Path("/hop2"),
+			registry.RouteToHandler(http.MethodGet, httpstub.Path("/hop1"), redirect("http://"+tt.userInfo+detour.Addr()+"/hop2"))
+			detour.RouteToHandler(http.MethodGet, httpstub.Path("/hop2"),
 				redirect("http://"+target.Addr()+"/final?sig=abc"))
 			target.RouteToHandler(http.MethodGet, httpstub.Path("/final"), httpstub.CombineHandlers(
 				httpstub.VerifyQuery(t, "sig=abc"),
@@ -3296,9 +3274,9 @@ func TestHandleManifestResponse(t *testing.T) {
 		parsedURL      *url.URL
 		expectedDigest string
 		expectedURL    string
-		// expectedRedirect reports that the retry follows the registry's redirect.
-		expectedRedirect bool
-		wantErr          bool
+		// wantKeepToken reports that the retry gets the token.
+		wantKeepToken bool
+		wantErr       bool
 		// wantErrIs, when set, is the error the response must produce.
 		wantErrIs error
 	}{
@@ -3331,13 +3309,13 @@ func TestHandleManifestResponse(t *testing.T) {
 					Request:    &http.Request{URL: mustParseURL("https://registry.example.com/v2/manifests/latest")},
 				}
 			},
-			originalHost:     "registry.example.com",
-			redirected:       false,
-			parsedURL:        mustParseURL("https://registry.example.com/v2/manifests/latest"),
-			expectedDigest:   "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
-			expectedURL:      "",
-			expectedRedirect: false,
-			wantErr:          false,
+			originalHost:   "registry.example.com",
+			redirected:     false,
+			parsedURL:      mustParseURL("https://registry.example.com/v2/manifests/latest"),
+			expectedDigest: "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+			expectedURL:    "",
+			wantKeepToken:  false,
+			wantErr:        false,
 		},
 		{
 			name:   "HEAD 404 returns error without retry",
@@ -3386,11 +3364,11 @@ func TestHandleManifestResponse(t *testing.T) {
 					Request:    &http.Request{URL: mustParseURL("https://redirect.example.com/v2/manifests/latest")},
 				}
 			},
-			originalHost:     "registry.example.com",
-			redirected:       true,
-			parsedURL:        mustParseURL("https://redirect.example.com/v2/manifests/latest"),
-			expectedURL:      "https://registry.example.com/v2/manifests/latest",
-			expectedRedirect: false,
+			originalHost:  "registry.example.com",
+			redirected:    true,
+			parsedURL:     mustParseURL("https://redirect.example.com/v2/manifests/latest"),
+			expectedURL:   "https://registry.example.com/v2/manifests/latest",
+			wantKeepToken: true,
 		},
 		{
 			name:   "HEAD 401 asks for the GET fallback",
@@ -3422,11 +3400,11 @@ func TestHandleManifestResponse(t *testing.T) {
 					Request:    &http.Request{URL: mustParseURL("https://redirect.example.com/v2/manifests/latest")},
 				}
 			},
-			originalHost:     "registry.example.com",
-			redirected:       true,
-			parsedURL:        mustParseURL("https://redirect.example.com/v2/manifests/latest"),
-			expectedURL:      "https://registry.example.com/v2/manifests/latest",
-			expectedRedirect: false,
+			originalHost:  "registry.example.com",
+			redirected:    true,
+			parsedURL:     mustParseURL("https://redirect.example.com/v2/manifests/latest"),
+			expectedURL:   "https://registry.example.com/v2/manifests/latest",
+			wantKeepToken: true,
 		},
 		{
 			name:   "HEAD 404 on redirected host retries on original host",
@@ -3440,11 +3418,11 @@ func TestHandleManifestResponse(t *testing.T) {
 					Request:    &http.Request{URL: mustParseURL("https://redirect.example.com/v2/manifests/latest")},
 				}
 			},
-			originalHost:     "registry.example.com",
-			redirected:       true,
-			parsedURL:        mustParseURL("https://redirect.example.com/v2/manifests/latest"),
-			expectedURL:      "https://registry.example.com/v2/manifests/latest",
-			expectedRedirect: false,
+			originalHost:  "registry.example.com",
+			redirected:    true,
+			parsedURL:     mustParseURL("https://redirect.example.com/v2/manifests/latest"),
+			expectedURL:   "https://registry.example.com/v2/manifests/latest",
+			wantKeepToken: true,
 		},
 		{
 			name:   "3xx redirect updates URL host",
@@ -3458,12 +3436,12 @@ func TestHandleManifestResponse(t *testing.T) {
 					Request:    &http.Request{URL: mustParseURL("https://registry.example.com/v2/manifests/latest")},
 				}
 			},
-			originalHost:     "registry.example.com",
-			redirected:       false,
-			parsedURL:        mustParseURL("https://registry.example.com/v2/manifests/latest"),
-			expectedURL:      "https://new-registry.example.com/v2/manifests/latest",
-			expectedRedirect: true,
-			wantErr:          false,
+			originalHost:  "registry.example.com",
+			redirected:    false,
+			parsedURL:     mustParseURL("https://registry.example.com/v2/manifests/latest"),
+			expectedURL:   "https://new-registry.example.com/v2/manifests/latest",
+			wantKeepToken: false,
+			wantErr:       false,
 		},
 		{
 			name:   "3xx redirect keeps the Location's path and query",
@@ -3477,10 +3455,10 @@ func TestHandleManifestResponse(t *testing.T) {
 					Request:    &http.Request{URL: mustParseURL("https://registry.example.com/v2/manifests/latest")},
 				}
 			},
-			originalHost:     "registry.example.com",
-			parsedURL:        mustParseURL("https://registry.example.com/v2/manifests/latest"),
-			expectedURL:      "https://registry.example.com/v2/mirror/manifests/latest?sig=abc",
-			expectedRedirect: true,
+			originalHost:  "registry.example.com",
+			parsedURL:     mustParseURL("https://registry.example.com/v2/manifests/latest"),
+			expectedURL:   "https://registry.example.com/v2/mirror/manifests/latest?sig=abc",
+			wantKeepToken: true,
 		},
 		{
 			name:   "3xx redirect to the request URL is not retried",
@@ -3510,12 +3488,12 @@ func TestHandleManifestResponse(t *testing.T) {
 					Request:    &http.Request{URL: mustParseURL("https://redirect.example.com/v2/manifests/latest")},
 				}
 			},
-			originalHost:     "registry.example.com",
-			redirected:       true,
-			parsedURL:        mustParseURL("https://redirect.example.com/v2/manifests/latest"),
-			expectedURL:      "https://registry.example.com/v2/manifests/latest",
-			expectedRedirect: false,
-			wantErr:          false,
+			originalHost:  "registry.example.com",
+			redirected:    true,
+			parsedURL:     mustParseURL("https://redirect.example.com/v2/manifests/latest"),
+			expectedURL:   "https://registry.example.com/v2/manifests/latest",
+			wantKeepToken: true,
+			wantErr:       false,
 		},
 		{
 			name:   "refused HEAD returns a refusal without GET fallback",
@@ -3596,11 +3574,11 @@ func TestHandleManifestResponse(t *testing.T) {
 					Request:    &http.Request{URL: mustParseURL("https://redirect.example.com/v2/manifests/latest")},
 				}
 			},
-			originalHost:     "registry.example.com",
-			redirected:       true,
-			parsedURL:        mustParseURL("https://redirect.example.com/v2/manifests/latest"),
-			expectedURL:      "https://registry.example.com/v2/manifests/latest",
-			expectedRedirect: false,
+			originalHost:  "registry.example.com",
+			redirected:    true,
+			parsedURL:     mustParseURL("https://redirect.example.com/v2/manifests/latest"),
+			expectedURL:   "https://registry.example.com/v2/manifests/latest",
+			wantKeepToken: true,
 		},
 		{
 			// The mirror's token belongs to the mirror, and the endpoint list
@@ -3666,6 +3644,8 @@ func TestHandleManifestResponse(t *testing.T) {
 			t.Parallel()
 
 			resp := tt.setupResponse()
+			resp.Request.Header = http.Header{"Authorization": []string{"Bearer token"}}
+
 			if resp.Body != nil {
 				defer resp.Body.Close()
 			}
@@ -3675,6 +3655,7 @@ func TestHandleManifestResponse(t *testing.T) {
 				url.URL{Scheme: "https", Host: tt.originalHost},
 				tt.redirected,
 				tt.parsedURL,
+				"Bearer token",
 			)
 			if tt.wantErr {
 				require.Error(t, err)
@@ -3693,9 +3674,9 @@ func TestHandleManifestResponse(t *testing.T) {
 			require.NoError(t, err)
 
 			want := manifestReply{
-				digest:   tt.expectedDigest,
-				retryURL: tt.expectedURL,
-				redirect: tt.expectedRedirect,
+				digest:    tt.expectedDigest,
+				retryURL:  tt.expectedURL,
+				keepToken: tt.wantKeepToken,
 			}
 			assert.Equal(t, want, got)
 		})

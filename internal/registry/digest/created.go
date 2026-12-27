@@ -853,8 +853,8 @@ func fetchConfigBlob(log *zerolog.Logger,
 //
 // Registries such as GHCR and Docker Hub redirect blob requests to their
 // storage. The new request copies the Accept header. It copies the
-// Authorization header only when the target has the redirecting request's
-// origin, since a redirect can point anywhere.
+// Authorization header only when [auth.CredentialsFollow] allows it, since a
+// redirect can point anywhere.
 //
 // Parameters:
 //   - log: Logger for retry notices. May be nil.
@@ -908,7 +908,7 @@ func followRedirect(
 		req.Header.Set("Accept", accept)
 	}
 
-	if sameOrigin(source.URL.String(), target.String()) {
+	if auth.CredentialsFollow(source.URL.String(), target.String()) {
 		if authorization := source.Header.Get("Authorization"); authorization != "" {
 			req.Header.Set("Authorization", authorization)
 		}
