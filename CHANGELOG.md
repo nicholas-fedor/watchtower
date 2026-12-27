@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Show template preview output as text by @nicholas-fedor in [#4549](https://github.com/nicholas-fedor/watchtower/pull/4549)
 - Keep lifecycle hook output out of update results by @nicholas-fedor in [#4538](https://github.com/nicholas-fedor/watchtower/pull/4538)
 - Leave docker compose run containers alone by @nicholas-fedor in [#4529](https://github.com/nicholas-fedor/watchtower/pull/4529)
 - Skip unfinished replacements when listing containers by @nicholas-fedor in [#4527](https://github.com/nicholas-fedor/watchtower/pull/4527)
