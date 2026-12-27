@@ -1377,8 +1377,8 @@ func (c *recordingClient) Do(req *http.Request) (*http.Response, error) {
 }
 
 // Test_followRedirect verifies which headers the request to the target of a
-// redirect gets. The token goes only to the redirecting request's origin,
-// which a default port or another letter case does not change.
+// redirect gets. The token stays behind when the target is on another origin. A
+// default port or another letter case does not make it one.
 func Test_followRedirect(t *testing.T) {
 	t.Parallel()
 

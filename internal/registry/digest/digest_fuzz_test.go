@@ -374,14 +374,15 @@ func FuzzHandleManifestResponse(f *testing.F) {
 		}
 
 		reply, err := handleManifestResponse(newNopLogger(), resp,
-			method, url.URL{Scheme: "https", Host: originalHost}, redirected, parsedURL)
+			method, url.URL{Scheme: "https", Host: originalHost}, redirected, parsedURL, "")
 
 		switch {
 		case reply.retryURL != "":
 			require.NoError(t, err)
 			assert.Empty(t, reply.digest)
-			assert.Equal(t, statusCode >= 300 && statusCode < 400, reply.redirect,
-				"only a 3xx response asks to follow a redirect")
+			// The request carried no token, so a redirect must not get one.
+			assert.Equal(t, statusCode < 300 || statusCode >= 400, reply.keepToken,
+				"only a retry on the original host gets the token")
 		case err != nil:
 			assert.True(t,
 				errors.Is(err, errInvalidRegistryResponse) || errors.Is(err, errRepositoryDenied) ||
@@ -415,7 +416,7 @@ func FuzzHandleManifestResponse(f *testing.F) {
 			assert.Equal(t, manifestReply{}, reply)
 		default:
 			assert.NotEmpty(t, reply.digest, "a response without an error gave no digest")
-			assert.False(t, reply.redirect, "a digest came with a redirect")
+			assert.False(t, reply.keepToken, "a digest came with a retry")
 		}
 	})
 }
