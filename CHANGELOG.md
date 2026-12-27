@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/go-openapi/analysis to v1.1.0 by @renovate[bot] in [#4546](https://github.com/nicholas-fedor/watchtower/pull/4546)
 - Update module dario.cat/mergo to v1.1.0 by @renovate[bot] in [#4544](https://github.com/nicholas-fedor/watchtower/pull/4544)
 - Update module github.com/huandu/xstrings to v1.7.0 by @renovate[bot] in [#4542](https://github.com/nicholas-fedor/watchtower/pull/4542)
 - Update nicholas-fedor/govulncheck-action action to v1.1.4 by @renovate[bot] in [#4540](https://github.com/nicholas-fedor/watchtower/pull/4540)
