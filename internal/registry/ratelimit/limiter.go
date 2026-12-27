@@ -53,6 +53,8 @@ type Limiter struct {
 	hostsMu sync.Mutex
 	// serialMu guards serialSlots.
 	serialMu sync.Mutex
+	// configured distinguishes an explicit window from the default.
+	configured bool
 }
 
 const (

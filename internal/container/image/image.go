@@ -491,6 +491,7 @@ func (c Client) HasNewImage(
 	}
 
 	clog.Info().
+		Ctx(ctx).
 		Str("new_id", newImageID.ShortID()).
 		Msg(logging.FoundNewImage)
 
@@ -808,6 +809,11 @@ func (c Client) pullLatestImage(
 		}
 	}
 
+	if c.session.Limiter.BackoffConfigured() {
+		ctx = sourceContainer.WithNotificationLevel(ctx)
+		ctx = ratelimit.WithRetryLogger(ctx, clog)
+	}
+
 	err = c.performImagePull(ctx, sourceContainer.ImageName(), opts)
 	if err != nil {
 		return false, sourceContainer.ImageID(), "", err
@@ -995,21 +1001,27 @@ func (c Client) performImagePull(
 
 	pullHost := ratelimit.Scope(address, opts.RegistryAuth != "")
 
-	pullErr := c.session.Limiter.Do(ctx, clog, pullHost, func() error {
-		err := acquirePullSlot(ctx, pullHost)
+	// A retry can time out in the queue. An active pull keeps the caller's context.
+	waitForSlot := func(waitCtx context.Context) (func(), error) {
+		err := acquirePullSlot(waitCtx, pullHost)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		defer releasePullSlot(pullHost)
 
 		// A sibling pull may have recorded a 429 after this attempt passed Wait
 		// and while it was queued on the slot. Recheck cooldown without taking
 		// another quota token.
-		cooldownErr := c.session.Limiter.WaitCooldown(ctx, pullHost)
+		cooldownErr := c.session.Limiter.WaitCooldown(waitCtx, pullHost)
 		if cooldownErr != nil {
-			return fmt.Errorf("rate-limit cooldown wait: %w", cooldownErr)
+			releasePullSlot(pullHost)
+
+			return nil, fmt.Errorf("rate-limit cooldown wait: %w", cooldownErr)
 		}
 
+		return func() { releasePullSlot(pullHost) }, nil
+	}
+
+	pullErr := c.session.Limiter.DoWithSlot(ctx, clog, pullHost, waitForSlot, func() error {
 		response, err := c.api.ImagePull(ctx, imageName, opts)
 		if err != nil {
 			info := ratelimit.FromError(err)

@@ -736,3 +736,39 @@ func TestSignatureSource_Signatures(t *testing.T) {
 
 	assert.Equal(t, 1, count)
 }
+
+// TestSignatureRetryRecovery checks that the notification for a signature
+// lookup uses the container whose image Watchtower is about to verify.
+func TestSignatureRetryRecovery(t *testing.T) {
+	t.Parallel()
+
+	registry := signedRegistry(t, signedDigest)
+	registry.RouteToHandler(http.MethodGet, httpstub.Path("/v2/"), func(w http.ResponseWriter, _ *http.Request) {
+		registry.RouteToHandler(http.MethodGet, httpstub.Path("/v2/"), httpstub.RespondWith(http.StatusOK, "", nil))
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+
+	image := registry.Addr() + "/test/image:latest"
+	running := runningImage(image, "sha256:"+containerfixture.RandomID())
+	api := newImageAPI(t)
+	api.EXPECT().ImageInspect(mock.Anything, image).
+		Return(inspected("sha256:"+containerfixture.RandomID(), registry.Addr()+"/test/image@"+signedDigest), nil).Once()
+
+	log, buf := logcapture.NewJSON(zerolog.InfoLevel)
+	client := verifyingClient(api, log, signaturePolicy(t, registry.Addr()+"/test/*", false))
+	client.session.Limiter.SetBackoffWindow(ratelimit.DefaultBackoffWindow)
+
+	err := client.VerifyUpdateImage(t.Context(), running, updateConfig.Policy{}, running.ImageID())
+	require.NoError(t, err)
+
+	events := logcapture.Entries[logcapture.Entry](t, buf.String())
+	require.Len(t, events, 2)
+	assert.Equal(t, "no", events[0]["notify"])
+	assert.Equal(t, logging.RegistryBackoffRecovered, events[1]["message"])
+	assert.NotContains(t, events[1], "notify")
+
+	for _, event := range events {
+		assert.Equal(t, running.Name(), event["container"])
+		assert.Equal(t, image, event["image"])
+	}
+}

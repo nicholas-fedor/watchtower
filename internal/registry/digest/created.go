@@ -125,6 +125,10 @@ func FetchImageCreationTime(log *zerolog.Logger,
 	}
 	defer release()
 
+	if session.Limiter.BackoffConfigured() {
+		ctx = c.WithNotificationLevel(ctx)
+	}
+
 	target, err := lookup.resolve(ctx, &lookup.endpoints[0])
 	if err != nil {
 		return time.Time{}, fmt.Errorf("%w: %w", errFetchManifestFailed, err)

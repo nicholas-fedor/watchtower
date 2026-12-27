@@ -116,6 +116,9 @@ var Templates = map[string]string{
     Skipped {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}: invalid git semver policy
 {{- else if eq $msg "Skipped container with an invalid git-host" -}}
     Skipped {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}: invalid git-host
+{{- else if eq $msg "Registry request succeeded after backoff" -}}
+    {{- $target := or (index $e.Data "image") (index $e.Data "host") -}}
+    Registry request for {{with (index $e.Data "container")}}{{.}} ({{$target}}){{else}}{{$target}}{{end}} succeeded after {{index $e.Data "retries"}} {{if eq (print (index $e.Data "retries")) "1"}}retry{{else}}retries{{end}} in {{index $e.Data "elapsed"}} (backoff window {{index $e.Data "backoff_window"}})
 {{- else if or (eq $msg "Registry rate limit retries exhausted. Container failed for this cycle") (eq $msg "Could not update container") -}}
     Update failed for {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}} ({{with (index $e.Data "image")}}{{.}}{{else}}unknown{{end}}){{with (index $e.Data "error")}}: {{.}}{{end}}
 {{- else if eq $msg "Could not reconnect container to a recreated container" -}}

@@ -145,6 +145,12 @@ func Load(log *zerolog.Logger, cmd *cobra.Command, args []string) (Config, *zero
 
 	cfg.Registry = loadRegistry(values)
 
+	const window = "registry-backoff-window"
+
+	if flagSet.Changed(window) || setByEnv(window) {
+		cfg.RegistryBackoffWindow = new(values.Duration(window))
+	}
+
 	cfg.API = loadAPI(values)
 	cfg.Notify = loadNotify(values)
 	cfg.Logging = loadLogging(values)

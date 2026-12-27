@@ -1894,3 +1894,66 @@ func newTestLogger(t *testing.T) *zerolog.Logger {
 
 	return new(zerolog.New(w))
 }
+
+// TestPullRetryLogsContainer checks the container and image on both outcomes.
+// The first 429 comes from ImagePull. The second response arrives on the stream.
+func TestPullRetryLogsContainer(t *testing.T) {
+	const image = "ghcr.io/example/worker:latest"
+
+	for _, tc := range []struct {
+		name    string
+		waitErr error
+		message string
+	}{
+		{"recovered", nil, "Registry request succeeded after backoff"},
+		{"delay exceeds window", errors.New("toomanyrequests: retry-after: 2s, allowed: 44000/minute"), "Registry retry window exhausted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Missing image metadata skips the network digest lookup.
+			target := container.NewContainer(nil, &dockerContainer.InspectResponse{
+				ID: "worker-id", Name: "worker", Config: &dockerContainer.Config{Image: image},
+			}, nil)
+			api := newImageAPI(t)
+
+			inspect := api.EXPECT().ImageInspect(mock.Anything, image).Return(inspected("sha256:"+containerfixture.RandomID()), nil)
+			if tc.waitErr == nil {
+				inspect.Twice()
+			} else {
+				inspect.Once()
+			}
+
+			api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).
+				Return(nil, errors.New("toomanyrequests: retry-after: 50.127µs, allowed: 44000/minute")).Once()
+			api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).Return(pullResponse(t, tc.waitErr), nil).Once()
+
+			log, logs := logcapture.NewJSON(zerolog.InfoLevel)
+			client := newTestImageClient(api, log, registryConfig.Registry{}, ratelimit.NewWithBackoffWindow(time.Second))
+
+			stale, _, _, err := client.IsContainerStale(t.Context(), target, updateConfig.Policy{}, warnNever)
+			if tc.waitErr != nil {
+				require.ErrorIs(t, err, ratelimit.ErrRateLimited)
+				assert.False(t, stale)
+				assert.Contains(t, err.Error(), "failed to pull image: "+image)
+				assert.Contains(t, err.Error(), "retry-after 2s allowed 44000 per 1m0s")
+				assert.Contains(t, err.Error(), "1 retry in")
+				assert.Contains(t, err.Error(), "Registry retry window exhausted")
+			} else {
+				require.NoError(t, err)
+				assert.True(t, stale)
+			}
+
+			var messages []string
+
+			for _, event := range logcapture.Entries[logcapture.Entry](t, logs.String()) {
+				switch event["message"] {
+				case "Registry request failed with HTTP 429. Retrying after delay", tc.message:
+					assert.Equal(t, "worker", event["container"])
+					assert.Equal(t, image, event["image"])
+					messages = append(messages, fmt.Sprint(event["message"]))
+				}
+			}
+
+			assert.Equal(t, []string{"Registry request failed with HTTP 429. Retrying after delay", tc.message}, messages)
+		})
+	}
+}

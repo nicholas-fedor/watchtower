@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"time"
+
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/api"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/client"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/compatibility"
@@ -22,6 +24,9 @@ import (
 // Use UpdateParams and ClientOptions to project this snapshot into the DTOs
 // consumed by the update pipeline and Docker client construction.
 type Config struct {
+	// RegistryBackoffWindow is nil unless the operator set the window.
+	// An explicit zero skips retries for short or missing waits.
+	RegistryBackoffWindow *time.Duration
 	// Registry holds registry TLS settings.
 	Registry registry.Registry
 	// Docker holds Docker daemon connection settings (host, TLS, API version, cert path).

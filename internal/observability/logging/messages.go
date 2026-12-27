@@ -67,6 +67,8 @@ const (
 	// ConfigNotRecreatable is logged when a stale container is skipped
 	// because its configuration cannot be recreated.
 	ConfigNotRecreatable = "Could not update container. Its configuration cannot be recreated"
+	// RegistryBackoffRecovered reports a successful request after exponential backoff.
+	RegistryBackoffRecovered = "Registry request succeeded after backoff"
 	// RateLimitRetriesExhausted is logged when a container's update check
 	// fails after every registry rate limit retry.
 	RateLimitRetriesExhausted = "Registry rate limit retries exhausted. Container failed for this cycle"

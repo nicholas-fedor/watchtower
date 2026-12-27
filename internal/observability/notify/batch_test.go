@@ -7,15 +7,18 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container/provenance"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/observability/notify/format"
+	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/reportfixture"
@@ -840,4 +843,86 @@ func TestSessionSend_FailedFocusCarriesFailure(t *testing.T) {
 	assert.Equal(t, []string{
 		"Update failed for " + failed.Name() + " (" + failed.ImageName() + "): pre-update command failed: exit code 1",
 	}, sentMessages(n))
+}
+
+// TestRegistryBackoffNotification checks that the default notification
+// includes each container that recovers, even when they share an image.
+func TestRegistryBackoffNotification(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const image = "ghcr.io/example/app:latest"
+
+		n := createTestNotifier(t, newTestLogger(t), []string{}, zerolog.InfoLevel, true, format.StaticData{}, 0)
+		t.Cleanup(n.Close)
+		n.SetContainerLevel(labeledContainer("silent", map[string]string{labels.Notify: "false"}))
+		root := zerolog.New(io.Discard).Hook(n).With().Str("image", image).Logger()
+		limiter := ratelimit.NewWithBackoffWindow(ratelimit.DefaultBackoffWindow)
+		end := n.StartNotification()
+
+		var want []string
+
+		for _, name := range []string{"worker", "silent", "frontend"} {
+			log := root.With().Str("container", name).Logger()
+			calls := 0
+
+			var start time.Time
+
+			err := limiter.Do(t.Context(), &log, "ghcr.io", func() error {
+				calls++
+				if calls == 1 {
+					start = time.Now()
+				}
+
+				if calls <= 2 {
+					return &ratelimit.Error{}
+				}
+
+				return nil
+			})
+			require.NoError(t, err)
+
+			if name != "silent" {
+				elapsed := time.Since(start).Round(time.Millisecond).String()
+				want = append(want, "Registry request for "+name+" ("+image+") succeeded after 2 retries in "+elapsed+" (backoff window 3m0s)")
+			}
+		}
+
+		end()
+		assert.Equal(t, []string{strings.Join(want, "\n")}, sentMessages(n))
+	})
+}
+
+// TestRegistryBackoffFailureNotification checks the warning in the
+// default notification after a pull runs out of retries.
+func TestRegistryBackoffFailureNotification(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const image = "ghcr.io/example/worker:latest"
+
+		n := createTestNotifier(t, newTestLogger(t), []string{}, zerolog.InfoLevel, true, format.StaticData{}, 0)
+		t.Cleanup(n.Close)
+		n.SetContainerLevel(labeledContainer("silent", map[string]string{labels.Notify: "false"}))
+		root := zerolog.New(io.Discard).Hook(n).With().Str("image", image).Logger()
+		end := n.StartNotification()
+
+		for _, name := range []string{"worker", "silent"} {
+			log := root.With().Str("container", name).Logger()
+			limiter := ratelimit.NewWithBackoffWindow(200 * time.Millisecond)
+			err := limiter.Do(t.Context(), &log, "ghcr.io", func() error {
+				return &ratelimit.Error{RetryAfter: 50127 * time.Nanosecond, Allowed: 44000, AllowedWindow: time.Minute}
+			})
+			require.ErrorIs(t, err, ratelimit.ErrRateLimited)
+			log.Warn().Err(err).Func(ratelimit.FailureFields(err)).Msg(logging.RateLimitRetriesExhausted)
+		}
+
+		end()
+
+		messages := sentMessages(n)
+		require.Len(t, messages, 1)
+		assert.Equal(t, 1, strings.Count(messages[0], "Update failed for worker ("+image+"): HTTP 429"))
+		assert.Contains(t, messages[0], "retry-after 50.127µs allowed 44000 per 1m0s")
+		assert.Contains(t, messages[0], "1 retry in")
+		assert.Contains(t, messages[0], "backoff window 200ms")
+		assert.Contains(t, messages[0], "retry window exhausted")
+		assert.Contains(t, messages[0], "check the registry quota")
+		assert.NotContains(t, messages[0], "silent")
+	})
 }

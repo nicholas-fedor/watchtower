@@ -394,6 +394,9 @@ func (p *process) preRun(cmd *cobra.Command, args []string) error {
 	// The rate limiter paces every registry request of the update sessions and
 	// the check API.
 	p.rateLimiter = ratelimit.New()
+	if window := p.cfg.RegistryBackoffWindow; window != nil {
+		p.rateLimiter.SetBackoffWindow(*window)
+	}
 
 	clientOptions := p.cfg.ClientOptions()
 

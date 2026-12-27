@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -27,9 +28,11 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/ephemeral"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
+	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	"github.com/nicholas-fedor/watchtower/internal/settings"
 	dockerConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 )
 
@@ -1263,4 +1266,50 @@ func preRunExitHelper(t *testing.T, helperCase string) {
 	cmd.SetContext(processCtx)
 
 	proc.exit(processCtx, cmd, proc.preRun(cmd, nil))
+}
+
+// TestPreRun_RegistryBackoffWindow checks the startup defaults, the explicit
+// three-minute window and recovery after three minutes with a longer window.
+func TestPreRun_RegistryBackoffWindow(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		args       []string
+		env        string
+		readyAfter time.Duration
+	}{
+		{name: "default", readyAfter: time.Second},
+		{name: "explicit default", args: []string{"--registry-backoff-window=3m"}, readyAfter: time.Second},
+		{name: "longer window", env: "5m", readyAfter: 3*time.Minute + 30*time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			proc := newPreRunProcess(t, mockCmd.NewMockDockerClient(t), selfDetection{})
+
+			root := newTestRootCommand(t, tt.args...)
+			if tt.env != "" {
+				t.Setenv("WATCHTOWER_REGISTRY_BACKOFF_WINDOW", tt.env)
+			}
+
+			require.NoError(t, proc.preRun(root, nil))
+
+			synctest.Test(t, func(t *testing.T) {
+				log, logs := logcapture.NewJSON(zerolog.InfoLevel)
+				ready := time.Now().Add(tt.readyAfter)
+
+				err := proc.rateLimiter.Do(t.Context(), log, "ghcr.io", func() error {
+					if time.Now().Before(ready) {
+						return &ratelimit.Error{RetryAfter: 50 * time.Microsecond}
+					}
+
+					return nil
+				})
+				require.NoError(t, err)
+
+				if tt.env == "" && len(tt.args) == 0 {
+					assert.Empty(t, logs.String())
+				} else {
+					assert.Contains(t, logs.String(), logging.RegistryBackoffRecovered)
+				}
+			})
+		})
+	}
 }

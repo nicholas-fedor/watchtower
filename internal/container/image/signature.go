@@ -12,6 +12,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/registry"
 	"github.com/nicholas-fedor/watchtower/internal/registry/digest"
+	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	"github.com/nicholas-fedor/watchtower/internal/registry/signature"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 )
@@ -176,6 +177,11 @@ func (c Client) verifySignature(
 	imageDigest := digests[0]
 
 	if c.signatures != nil {
+		if c.session != nil && c.session.Limiter.BackoffConfigured() {
+			ctx = sourceContainer.WithNotificationLevel(ctx)
+			ctx = ratelimit.WithRetryLogger(ctx, clog)
+		}
+
 		for i, candidate := range digests {
 			source := &signatureSource{client: c, image: sourceContainer.ImageName(), digest: candidate}
 

@@ -717,6 +717,18 @@
     },
     {
       "data": {
+        "backoff_window": "5m0s",
+        "elapsed": "3m45s",
+        "host": "ghcr.io",
+        "image": "org/app:latest",
+        "retries": 19
+      },
+      "level": "debug",
+      "message": "Registry request succeeded after backoff",
+      "time": "2026-10-07T12:01:15Z"
+    },
+    {
+      "data": {
         "alpha": "one",
         "beta": 2
       },

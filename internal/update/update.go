@@ -843,6 +843,10 @@ func checkStaleness(
 				return err
 			}
 
+			if registrySession.Limiter.BackoffConfigured() && ratelimit.Is(result.checkErr) {
+				clog = new(clog.With().Ctx(sourceContainer.WithNotificationLevel(ctx)).Logger())
+			}
+
 			resultMu.Lock()
 			defer resultMu.Unlock()
 
@@ -1063,6 +1067,7 @@ func recordStalenessCheck(
 			if !ratelimit.ExceedsHonorWindow(result.checkErr) {
 				clog.Warn().
 					Err(result.checkErr).
+					Func(ratelimit.FailureFields(result.checkErr)).
 					Msg(logging.RateLimitRetriesExhausted)
 			}
 

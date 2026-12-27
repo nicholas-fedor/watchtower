@@ -612,6 +612,12 @@ func TestDefaultLegacyGitSkipAndComposeMessages(t *testing.T) {
 			want:    "Skipped wtgit-app: invalid git-host",
 		},
 		{
+			name:    "registry request without an image recovers on the first retry",
+			message: "Registry request succeeded after backoff",
+			data:    map[string]any{"host": "ghcr.io", "retries": float64(1), "elapsed": "120ms", "backoff_window": "3m0s"},
+			want:    "Registry request for ghcr.io succeeded after 1 retry in 120ms (backoff window 3m0s)",
+		},
+		{
 			name:    "rate limit retries exhausted",
 			message: "Registry rate limit retries exhausted. Container failed for this cycle",
 			data: map[string]any{

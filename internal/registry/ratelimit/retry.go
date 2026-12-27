@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"time"
 
@@ -54,6 +55,16 @@ func (l *Limiter) DoValue[T any](
 	host string,
 	operation func() (T, error),
 ) (T, error) {
+	return l.doValue(ctx, log, host, nil, operation)
+}
+
+func (l *Limiter) doValue[T any](
+	ctx context.Context,
+	log *zerolog.Logger,
+	host string,
+	waitForSlot func(context.Context) (func(), error),
+	operation func() (T, error),
+) (T, error) {
 	var zero T
 
 	ctxErr := ctx.Err()
@@ -63,19 +74,22 @@ func (l *Limiter) DoValue[T any](
 
 	policy := newBucketPolicy()
 
-	var firstLimitedAt time.Time
+	var (
+		firstLimitedAt time.Time
+		window         retryWindow
+	)
 
 	attempt := 0
 	lastHonoredWait := time.Duration(0)
 	lastRawRetryAfter := time.Duration(0)
 
 	result, err := backoff.Retry(ctx, func() (T, error) {
-		waitErr := l.Wait(ctx, host)
+		release, waitErr := l.waitForAttempt(ctx, host, &window, waitForSlot)
 		if waitErr != nil {
 			return zero, backoff.Permanent(waitErr)
 		}
 
-		value, opErr := operation()
+		value, opErr := runAttempt(operation, release)
 		if opErr == nil {
 			l.observeSuccess(host)
 
@@ -112,14 +126,29 @@ func (l *Limiter) DoValue[T any](
 			wait = jitterWait(wait)
 		}
 
+		if l.configured && attempt == 0 {
+			log = retryLogger(ctx, log)
+		}
+
+		track := l.configured && !giveUp && budget > 0
+		if track {
+			wait = window.record(firstLimitedAt, budget, wait, info, opErr)
+		}
+
 		attempt++
 		lastHonoredWait = wait
 
 		if giveUp || now.Sub(firstLimitedAt)+wait > budget {
+			if track {
+				window.exhausted(now)
+			}
+
 			return zero, backoff.Permanent(opErr)
 		}
 
-		if log != nil {
+		if l.configured {
+			window.logRetry(log, host, bucket)
+		} else if log != nil {
 			log.Debug().
 				Str("host", host).
 				Bool("token_bucket", bucket).
@@ -137,10 +166,14 @@ func (l *Limiter) DoValue[T any](
 		backoff.WithMaxElapsedTime(0),
 	)
 	if err == nil {
+		window.logRecovery(log, host)
+
 		return result, nil
 	}
 
 	err = lastOperationError(err)
+	err = window.failure(log, host, err)
+
 	if log != nil && Is(err) {
 		log.WithLevel(exhaustionLevel(err)).
 			Err(err).
@@ -198,12 +231,13 @@ func exhaustionLevel(err error) zerolog.Level {
 // Returns:
 //   - uint: Maximum attempts passed to [backoff.WithMaxTries].
 func (l *Limiter) maxRetryAttempts() uint {
+	// A custom window can exceed the range of uint on a 32-bit host.
 	n := max(l.retryElapsed, l.bucketRetryElapsed)/minHonorWait + 1
 	if n < 1 {
 		return 1
 	}
 
-	return uint(n)
+	return uint(min(uint64(n), math.MaxUint))
 }
 
 // lastOperationError unwraps a cenkalti RetryError to the last operation error.

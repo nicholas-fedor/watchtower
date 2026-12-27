@@ -1148,3 +1148,28 @@ func Test_flagValues_Strings_failedRead(t *testing.T) {
 	assert.Equal(t, []string{}, notAList.Strings("scope"))
 	require.ErrorIs(t, notAList.err, errUnsupportedFlagKind)
 }
+
+// TestLoad_RegistryBackoffWindow distinguishes an explicit window from the
+// default even when the durations match.
+func TestLoad_RegistryBackoffWindow(t *testing.T) {
+	tests := []struct {
+		name string
+		env  string
+		args []string
+		want *time.Duration
+	}{
+		{name: "empty environment"},
+		{name: "explicit default in environment", env: "3m", want: new(3 * time.Minute)},
+		{name: "explicit default on command line", args: []string{"--registry-backoff-window=3m"}, want: new(3 * time.Minute)},
+		{name: "zero in environment", env: "0s", want: new(time.Duration(0))},
+		{name: "flag overrides environment", env: "5m", args: []string{"--registry-backoff-window=0s"}, want: new(time.Duration(0))},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := newLoadedCommand(t, map[string]string{"WATCHTOWER_REGISTRY_BACKOFF_WINDOW": tt.env}, tt.args...)
+			assert.Equal(t, tt.want, cfg.RegistryBackoffWindow)
+			assert.Equal(t, registry.Registry{TLSMinVersion: "TLS1.2"}, cfg.Registry)
+		})
+	}
+}

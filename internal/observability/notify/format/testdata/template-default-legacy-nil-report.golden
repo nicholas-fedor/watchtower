@@ -73,5 +73,6 @@ Restored the name of vpn after an interrupted update
 Could not restore the name of vpn after an interrupted update: failed to rename container: Conflict. The container name "/vpn" is already in use
 Could not start vpn after an interrupted update: failed to start container abcdef123456: driver failed programming external connectivity
 Skipped vpn: backup-job depends on it and is not recreated
+Registry request for org/app:latest succeeded after 19 retries in 3m45s (backoff window 5m0s)
 Unrecognized message with fields | alpha=one beta=2 
 Unrecognized message without fields

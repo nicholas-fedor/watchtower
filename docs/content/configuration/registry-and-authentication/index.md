@@ -127,3 +127,56 @@ Environment Variable: WATCHTOWER_WARN_ON_HEAD_FAILURE
 
 - `auto` warns for `docker.io` and `ghcr.io`, which support HEAD requests and limit pulls.
 - Watchtower logs the warning but doesn't send a notification for it.
+
+## Registry backoff window
+
+Limits the time Watchtower spends retrying a request after a registry returns `429 Too Many Requests`.
+
+```text
+            Argument: --registry-backoff-window
+Environment Variable: WATCHTOWER_REGISTRY_BACKOFF_WINDOW
+                Type: Duration
+             Default: 3m
+```
+
+If you leave this setting unset, Watchtower keeps its [usual retry timing and logging](../../advanced-features/image-cooldown/#throttled-requests).
+Set `3m` explicitly to keep the three-minute window and enable a one-millisecond buffer and an `info` log for each retry.
+
+Each request gets its own window, starting at its first `429`.
+The window limits when the next attempt can start. A pull in progress can finish later.
+Containers on the same registry share its rate limit. A failed pull leaves the container running, and Watchtower continues checking the other containers in scope.
+
+- If `Retry-After` is missing or under 100 milliseconds, waits start at 100 to 150 milliseconds and grow to 30 seconds. Set `0s` to skip these retries.
+- For longer waits, Watchtower uses the shorter of 30 seconds and the positive window you set. With `0s`, the 30-second limit still applies.
+- Before a retry, Watchtower waits at least one millisecond longer than the registry asks. If the delay would exceed the time left, Watchtower leaves the image for the next session.
+
+With a window of `3m` and a `Retry-After` of `50µs`, Watchtower schedules the first retry in 100 to 150 milliseconds.
+The [Docker Hub pull limit](../../advanced-features/image-cooldown/#docker-hub) still applies.
+
+At `info`, each failed attempt that schedules a retry logs the container, image, attempt number, registry wait (`retry_after`), and scheduled delay (`retry_delay`). Both times use milliseconds. A zero registry wait can mean the registry omitted it.
+A successful retry logs the number of retries, elapsed time, and window. The count excludes the first attempt.
+
+If the request runs out of time, Watchtower logs `Registry retry window exhausted` at `info`.
+The `stop_reason` field explains why Watchtower stopped.
+
+- `delay_exceeds_window` means the next wait would take longer than the time left.
+- `window_expired` means the window closed while the request waited for the registry or a pull slot.
+
+The container warning and session report include the retry count, elapsed time, window, and any quota the registry reported.
+The default log notification summarizes the outcome once per request.
+If a registry often limits your pulls, check its quota and spread out the pulls.
+
+For a five-minute window with Docker Compose, add `WATCHTOWER_REGISTRY_BACKOFF_WINDOW` to the `environment` section of the Watchtower service.
+
+```yaml {filename="docker-compose.yml"}
+services:
+  watchtower:
+    image: nickfedor/watchtower
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      WATCHTOWER_REGISTRY_BACKOFF_WINDOW: "5m"
+```
+
+If you also set `--registry-backoff-window` in `command`, the argument takes precedence.
+Run `docker compose up -d watchtower` to apply the change. Restarting the container keeps its old environment.

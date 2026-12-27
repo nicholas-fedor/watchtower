@@ -13,6 +13,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/registry"
 	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/digest"
+	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/settings/units"
 )
@@ -169,6 +170,11 @@ func fetchImageCreationTime(
 		session,
 	)
 	if err != nil {
+		if session.Limiter.BackoffConfigured() && ratelimit.Is(err) {
+			// The update check sends the rate-limit warning for this container.
+			clog = new(clog.With().Str("notify", "no").Logger())
+		}
+
 		clog.Info().
 			Err(err).
 			Msg(logging.CooldownUnavailable)

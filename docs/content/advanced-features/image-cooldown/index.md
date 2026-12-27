@@ -134,6 +134,8 @@ If the response has no wait or one under 100 milliseconds, as is common for GHCR
 After a `429` response, Watchtower slows down its later requests to that registry.
 When the retries run out, it marks the container as failed and logs one warning that names it.
 
+Set the [registry backoff window](../../configuration/registry-and-authentication/#registry-backoff-window) to change the retry limit, add a one-millisecond buffer to the registry wait and log each retry at `info`.
+
 ## Notifications
 
 Notifications show how the cooldown applies to an image:

@@ -69,7 +69,12 @@ func (n *Notifier) Run(event *zerolog.Event, level zerolog.Level, message string
 
 	// No event below the lowest level in use can notify, so its fields are
 	// not read (zerolog: higher ordinal is more severe).
-	if level < n.levels.floor(n.logLevel) {
+	minimum, saved := container.NotificationLevelFromContext(event.GetCtx(), n.logLevel)
+	if !saved {
+		minimum = n.levels.floor(n.logLevel)
+	}
+
+	if level < minimum {
 		return
 	}
 
@@ -94,7 +99,7 @@ func (n *Notifier) Run(event *zerolog.Event, level zerolog.Level, message string
 	// notify is an internal control field, not template data.
 	delete(fields, "notify")
 
-	if !n.Notifies(entryContainer(fields), level) {
+	if !saved && !n.Notifies(entryContainer(fields), level) {
 		return
 	}
 

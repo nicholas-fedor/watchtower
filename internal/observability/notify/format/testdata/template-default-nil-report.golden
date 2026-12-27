@@ -73,5 +73,6 @@ Restored container name after an interrupted update
 Could not restore container name after an interrupted update: failed to rename container: Conflict. The container name "/vpn" is already in use
 Could not start container after an interrupted update: failed to start container abcdef123456: driver failed programming external connectivity
 Skipping container update (a container that depends on it is not recreated)
+Registry request succeeded after backoff
 Unrecognized message with fields
 Unrecognized message without fields

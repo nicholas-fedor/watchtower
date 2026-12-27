@@ -3,6 +3,7 @@ package registry
 import (
 	"github.com/spf13/cobra"
 
+	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	"github.com/nicholas-fedor/watchtower/internal/settings/flags/spec"
 )
 
@@ -12,6 +13,13 @@ import (
 //   - []spec.FlagSpec: Registry flag specifications.
 func Specs() []spec.FlagSpec {
 	return []spec.FlagSpec{
+		{
+			Name:    "registry-backoff-window",
+			Kind:    spec.KindDuration,
+			Default: ratelimit.DefaultBackoffWindow,
+			EnvKeys: []string{"WATCHTOWER_REGISTRY_BACKOFF_WINDOW"},
+			Help:    "Set the registry 429 retry window and log each retry (0 skips retries when Retry-After is missing or below 100ms)",
+		},
 		{
 			Name:    "registry-tls-skip",
 			Kind:    spec.KindBool,

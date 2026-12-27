@@ -110,6 +110,7 @@ var legacyTemplateMessages = []string{
 	logging.ReplacedNameNotRestored,
 	logging.RestoredContainerNotStarted,
 	logging.DependentNotRecreated,
+	logging.RegistryBackoffRecovered,
 }
 
 // Disk sizes used by the image-usage budget fixtures, in bytes.
@@ -218,6 +219,10 @@ func goldenEntryData(message string) map[string]any {
 	case logging.ComposeBatchSortFailed,
 		logging.ComposeBatchOrderFailed:
 		return map[string]any{"error": "circular reference detected"}
+	case logging.RegistryBackoffRecovered:
+		return map[string]any{
+			"image": "org/app:latest", "host": "ghcr.io", "retries": 19, "elapsed": "3m45s", "backoff_window": "5m0s",
+		}
 	case logging.RateLimitRetriesExhausted:
 		return map[string]any{
 			"container": "app",

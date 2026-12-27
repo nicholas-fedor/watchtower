@@ -425,6 +425,12 @@ func CompareDigestWithRemote(log *zerolog.Logger,
 	}
 	defer release()
 
+	// Scope retry notices to this container. Other digest logs already include these fields.
+	if session.Limiter.BackoffConfigured() {
+		ctx = c.WithNotificationLevel(ctx)
+		ctx = ratelimit.WithRetryLogger(ctx, new(log.With().Fields(fields).Logger()))
+	}
+
 	// HEAD requests come first, since Docker Hub does not count them toward its
 	// pull limit.
 	remoteDigest, err := lookup.fetch(ctx, http.MethodHead)
@@ -560,6 +566,10 @@ func FetchDigestForTag(
 		return "", err
 	}
 	defer release()
+
+	if session.Limiter.BackoffConfigured() {
+		ctx = c.WithNotificationLevel(ctx)
+	}
 
 	remote, err := lookup.fetch(ctx, http.MethodHead)
 
