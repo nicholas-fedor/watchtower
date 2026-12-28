@@ -82,8 +82,8 @@ type Client struct {
 	// seen holds, per watch, the remote tip last observed while the container
 	// was up to date.
 	seen map[watchKey]remoteTip
-	// checking holds, per watch, the lock that a running check holds.
-	checking map[watchKey]*semaphore.Weighted
+	// checking holds the lock of each watch that has a running check.
+	checking map[watchKey]*watchLock
 	// rejected holds, per Compose container, the commits that failed applies
 	// wrote and the revision from before them.
 	rejected map[composeContainerKey]rejectedApply
@@ -115,6 +115,14 @@ type watchKey struct {
 	ref string
 	// policy is the semver policy.
 	policy string
+}
+
+// watchLock lets one check of a watch run at a time.
+type watchLock struct {
+	// sem is held by the running check.
+	sem *semaphore.Weighted
+	// checks counts the running check and the waiting ones.
+	checks int
 }
 
 // remoteTip is the commit and tag that a watched ref or policy resolved to.
@@ -869,24 +877,42 @@ func (c *Client) lockWatch(ctx context.Context, watch watchKey) (func(), error) 
 
 	c.mu.Lock()
 
-	running, ok := c.checking[watch]
+	lock, ok := c.checking[watch]
 	if !ok {
 		if c.checking == nil {
-			c.checking = make(map[watchKey]*semaphore.Weighted)
+			c.checking = make(map[watchKey]*watchLock)
 		}
 
-		running = semaphore.NewWeighted(1)
-		c.checking[watch] = running
+		lock = &watchLock{sem: semaphore.NewWeighted(1), checks: 0}
+		c.checking[watch] = lock
 	}
+
+	lock.checks++
 
 	c.mu.Unlock()
 
-	err := running.Acquire(ctx, 1)
+	// A waiting check still needs the lock, so only the last check removes it.
+	leave := func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+
+		lock.checks--
+		if lock.checks == 0 {
+			delete(c.checking, watch)
+		}
+	}
+
+	err := lock.sem.Acquire(ctx, 1)
 	if err != nil {
+		leave()
+
 		return nil, fmt.Errorf("wait for another check of the container: %w", err)
 	}
 
-	return func() { running.Release(1) }, nil
+	return func() {
+		lock.sem.Release(1)
+		leave()
+	}, nil
 }
 
 // recall returns the remote tip remembered for a watch.

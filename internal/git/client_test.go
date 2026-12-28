@@ -1795,7 +1795,8 @@ func TestCheckContainer_Remembered(t *testing.T) {
 
 // TestCheckContainer_ConcurrentFirstChecks checks two first checks of a container
 // that run at once while the branch advances. The second one waits for the first
-// and then finds the newer commit. A canceled one stops waiting.
+// and then finds the newer commit. A canceled one stops waiting. No lock is left
+// once every check has ended.
 func TestCheckContainer_ConcurrentFirstChecks(t *testing.T) {
 	t.Parallel()
 
@@ -1834,6 +1835,7 @@ func TestCheckContainer_ConcurrentFirstChecks(t *testing.T) {
 		next, err := CheckContainer(t.Context(), client, target, gitConfig.Defaults{})
 		require.NoError(t, err)
 		assert.True(t, next.Stale)
+		assert.Empty(t, client.checking)
 	})
 }
 
