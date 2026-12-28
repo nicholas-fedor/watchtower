@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -287,8 +288,8 @@ func TestCheckContainer_RejectedApplyPolicy(t *testing.T) {
 			require.True(t, result.Stale)
 
 			// A session checks every container before it applies the first
-			// project. The client remembers the release of this one for
-			// containers without a revision.
+			// project. The release of this one must not become the baseline of
+			// a container without a revision.
 			other := composeContainer("other", "api", "1", patch)
 			other.SetLabel(labels.GitSemverPolicy, semver.PolicyPatch)
 
@@ -1672,6 +1673,279 @@ func TestCheckContainer(t *testing.T) {
 		assert.True(t, stale.Stale)
 		assert.Equal(t, "bbb222cccc", stale.Commit)
 	})
+}
+
+// TestCheckContainer_Remembered checks containers whose commit is unknown. Each
+// one compares against the tip from the last check that found it up to date.
+func TestCheckContainer_Remembered(t *testing.T) {
+	t.Parallel()
+
+	const (
+		older = "aaa1111111"
+		newer = "bbb2222222"
+	)
+
+	// watcher returns a container that watches ref. Its image has a version
+	// label but no commit.
+	watcher := func(name, id, image, ref, version string) *container.Container {
+		return modelfixture.Container(
+			containerfixture.WithName(name),
+			containerfixture.WithID(id),
+			containerfixture.WithImageName("app:latest"),
+			containerfixture.WithImageID(image),
+			containerfixture.WithImageLabels(ociImageLabels("", version)),
+			containerfixture.WithLabels(map[string]string{
+				labels.GitRepo: "https://example.com/org/app.git",
+				labels.GitRef:  ref,
+			}),
+		)
+	}
+
+	tests := []struct {
+		name string
+		// before is the container that the first check sees at the older commit.
+		before *container.Container
+		// between is checked after the branches advance, or nil.
+		between *container.Container
+		// after is the container that the last check sees at the newer commit.
+		after *container.Container
+		want  bool
+	}{
+		{
+			name:    "another container already runs the newer commit",
+			before:  watcher("/api", "1", "sha256:old", "main", ""),
+			between: composeContainer("web", "worker", "1", newer),
+			after:   watcher("/api", "1", "sha256:old", "main", ""),
+			want:    true,
+		},
+		{
+			name:   "recreated container still needs the update",
+			before: watcher("/api", "1", "sha256:old", "main", ""),
+			after:  watcher("/api", "2", "sha256:old", "main", ""),
+			want:   true,
+		},
+		{
+			name:   "image has a version but no commit",
+			before: watcher("/api", "1", "sha256:old", "main", "1.2.0"),
+			after:  watcher("/api", "1", "sha256:old", "main", "1.2.0"),
+			want:   true,
+		},
+		{
+			name:   "Compose container was renamed",
+			before: composeContainer("web", "api", "1", ""),
+			after: modelfixture.ContainerWithoutImageInfo(
+				containerfixture.WithName("/renamed"),
+				containerfixture.WithLabels(composeContainer("web", "api", "1", "").ContainerInfo().Config.Labels),
+			),
+			want: true,
+		},
+		{
+			name:   "container was recreated from another image",
+			before: watcher("/api", "1", "sha256:old", "main", ""),
+			after:  watcher("/api", "2", "sha256:new", "main", ""),
+			want:   false,
+		},
+		{
+			name:   "container changes to another branch",
+			before: watcher("/api", "1", "sha256:old", "main", ""),
+			after:  watcher("/api", "2", "sha256:old", "dev", ""),
+			want:   false,
+		},
+		{
+			name:   "first check of another container",
+			before: watcher("/api", "1", "sha256:old", "main", ""),
+			after:  watcher("/worker", "2", "sha256:old", "main", ""),
+			want:   false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			lister := &mutableLister{refs: nil}
+			client := testClient(t, nil)
+			client.lister = lister
+
+			// stale reports whether a container is stale while both branches are
+			// at the remote commit.
+			stale := func(c *container.Container, remote string) bool {
+				lister.refs = []RemoteRef{
+					{Name: "refs/heads/main", Hash: remote},
+					{Name: "refs/heads/dev", Hash: remote},
+				}
+
+				result, err := CheckContainer(t.Context(), client, c, gitConfig.Defaults{})
+				require.NoError(t, err)
+
+				return result.Stale
+			}
+
+			require.False(t, stale(tt.before, older))
+
+			if tt.between != nil {
+				require.False(t, stale(tt.between, newer))
+			}
+
+			assert.Equal(t, tt.want, stale(tt.after, newer))
+			// Finding a container stale must not move its baseline.
+			assert.Equal(t, tt.want, stale(tt.after, newer))
+		})
+	}
+}
+
+// TestCheckContainer_ConcurrentFirstChecks checks two first checks of a container
+// that run at once while the branch advances. The second one waits for the first
+// and then finds the newer commit. A canceled one stops waiting. No lock is left
+// once every check has ended.
+func TestCheckContainer_ConcurrentFirstChecks(t *testing.T) {
+	t.Parallel()
+
+	target := labeledContainer(map[string]string{
+		labels.GitRepo: "https://example.com/org/app.git",
+		labels.GitRef:  "main",
+	})
+
+	synctest.Test(t, func(t *testing.T) {
+		client := testClient(t, nil)
+		client.lister = &advancingLister{}
+
+		first := make(chan CheckResult, 1)
+
+		go func() {
+			result, err := CheckContainer(t.Context(), client, target, gitConfig.Defaults{})
+			assert.NoError(t, err)
+
+			first <- result
+		}()
+
+		// The first check is now waiting for the remote's slow answer.
+		synctest.Wait()
+
+		canceled, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		_, err := CheckContainer(canceled, client, target, gitConfig.Defaults{})
+		require.ErrorIs(t, err, context.Canceled)
+
+		second, err := CheckContainer(t.Context(), client, target, gitConfig.Defaults{})
+		require.NoError(t, err)
+		assert.False(t, (<-first).Stale)
+		assert.True(t, second.Stale)
+
+		next, err := CheckContainer(t.Context(), client, target, gitConfig.Defaults{})
+		require.NoError(t, err)
+		assert.True(t, next.Stale)
+		assert.Empty(t, client.checking)
+	})
+}
+
+// TestCheckContainer_FirstCheckWait checks what happens to other checks of a
+// container while its first check waits for a slow remote.
+func TestCheckContainer_FirstCheckWait(t *testing.T) {
+	t.Parallel()
+
+	const timeout = 100 * time.Millisecond
+
+	// watcher returns the container with a commit label, or without one when the
+	// commit is empty.
+	watcher := func(commit string) *container.Container {
+		return labeledContainer(map[string]string{
+			labels.GitRepo:       "https://example.com/org/app.git",
+			labels.GitRef:        "main",
+			labels.GitLastCommit: commit,
+		})
+	}
+
+	tests := []struct {
+		name   string
+		commit string
+		// wait is how long the other check takes.
+		wait    time.Duration
+		wantErr error
+	}{
+		{name: "known commit does not wait", commit: "bbb2222222", wait: 0, wantErr: nil},
+		{name: "wait ends at the Git timeout", commit: "", wait: timeout, wantErr: context.DeadlineExceeded},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				client := testClient(t, nil)
+				client.opts.Timeout = timeout
+				client.lister = &advancingLister{}
+
+				var first sync.WaitGroup
+
+				first.Go(func() {
+					_, err := CheckContainer(t.Context(), client, watcher(""), gitConfig.Defaults{})
+					assert.NoError(t, err)
+				})
+
+				synctest.Wait()
+
+				start := time.Now()
+				_, err := CheckContainer(t.Context(), client, watcher(tt.commit), gitConfig.Defaults{})
+				require.ErrorIs(t, err, tt.wantErr)
+				assert.Equal(t, tt.wait, time.Since(start))
+
+				first.Wait()
+			})
+		})
+	}
+}
+
+// TestCheckContainer_LostRevision checks a stale container whose image no longer
+// shows its commit, for example after its git-SHORT_SHA tag was removed. The
+// container is still stale.
+func TestCheckContainer_LostRevision(t *testing.T) {
+	t.Parallel()
+
+	// watcher returns the container whose image has a revision label, or no commit
+	// when the revision is empty.
+	watcher := func(revision string) *container.Container {
+		return modelfixture.Container(
+			containerfixture.WithImageName("app:latest"),
+			containerfixture.WithImageID("sha256:old"),
+			containerfixture.WithImageLabels(ociImageLabels(revision, "")),
+			containerfixture.WithLabels(map[string]string{
+				labels.GitRepo: "https://example.com/org/app.git",
+				labels.GitRef:  "main",
+			}),
+		)
+	}
+
+	client := testClient(t, []RemoteRef{{Name: "refs/heads/main", Hash: "bbb2222222"}})
+
+	for _, revision := range []string{"aaa1111111", ""} {
+		result, err := CheckContainer(t.Context(), client, watcher(revision), gitConfig.Defaults{})
+		require.NoError(t, err)
+		assert.True(t, result.Stale)
+	}
+}
+
+// advancingLister lists a main branch that advances after the first request. The
+// first request takes a second and returns the older commit. Later requests
+// return the newer commit at once.
+type advancingLister struct {
+	requests atomic.Int32
+}
+
+// List returns the main branch at its older or newer commit.
+//
+// Returns:
+//   - []RemoteRef: The main branch.
+//   - error: Always nil.
+func (l *advancingLister) List(context.Context, string) ([]RemoteRef, error) {
+	if l.requests.Add(1) == 1 {
+		time.Sleep(time.Second)
+
+		return []RemoteRef{{Name: "refs/heads/main", Hash: "aaa1111111"}}, nil
+	}
+
+	return []RemoteRef{{Name: "refs/heads/main", Hash: "bbb2222222"}}, nil
 }
 
 type mutableLister struct {
