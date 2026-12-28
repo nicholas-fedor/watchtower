@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Ignore internal labels that an image supplies by @nicholas-fedor in [#4559](https://github.com/nicholas-fedor/watchtower/pull/4559)
 - Keep credentials from following redirects off the registry by @nicholas-fedor in [#4557](https://github.com/nicholas-fedor/watchtower/pull/4557)
 - Show template preview output as text by @nicholas-fedor in [#4549](https://github.com/nicholas-fedor/watchtower/pull/4549)
 - Keep lifecycle hook output out of update results by @nicholas-fedor in [#4538](https://github.com/nicholas-fedor/watchtower/pull/4538)
