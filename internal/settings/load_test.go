@@ -195,6 +195,15 @@ func TestLoad_GitAndComposeErrors(t *testing.T) {
 	})
 }
 
+// TestLoad_InvalidCredentialsRegistry verifies that a REPO_REGISTRY value that
+// isn't a registry host fails the load.
+func TestLoad_InvalidCredentialsRegistry(t *testing.T) {
+	t.Setenv("REPO_REGISTRY", "https://ghcr.io")
+
+	_, _, err := Load(newNopLogger(), newParsedCommand(t), nil)
+	require.ErrorContains(t, err, "REPO_REGISTRY must be a registry host")
+}
+
 func TestLoad_InvalidFilterLabel(t *testing.T) {
 	cmd := newParsedCommand(t, "--enable-containers-by-label", "not-a-pair")
 

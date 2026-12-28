@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/distribution/reference"
 	"github.com/maypok86/otter/v2"
 	"github.com/maypok86/otter/v2/stats"
 	"github.com/rs/zerolog"
@@ -29,8 +31,25 @@ const (
 	encodedAuthTTL = 2 * time.Minute
 )
 
+// Environment variables that hold the credentials for a registry.
+const (
+	// userEnv holds the user name.
+	userEnv = "REPO_USER"
+	// passwordEnv holds the password.
+	passwordEnv = "REPO_PASS"
+	// registryEnv names the registry the user name and password belong to, as
+	// its host appears in image names. Empty means every registry.
+	registryEnv = "REPO_REGISTRY"
+)
+
 // Errors for registry authentication operations.
 var (
+	// errInvalidEnvRegistry indicates a REPO_REGISTRY value that isn't a registry host.
+	errInvalidEnvRegistry = errors.New(
+		"REPO_REGISTRY must be a registry host as it appears in image names, such as ghcr.io",
+	)
+	// errOtherEnvRegistry indicates that REPO_USER and REPO_PASS belong to another registry than the image's.
+	errOtherEnvRegistry = errors.New("registry auth environment variables belong to another registry")
 	// errUnsetRegAuthVars indicates registry auth environment variables (REPO_USER, REPO_PASS) are not set.
 	errUnsetRegAuthVars = errors.New(
 		"registry auth environment variables (REPO_USER, REPO_PASS) not set",
@@ -130,10 +149,10 @@ func configFileModTime(configDir string) int64 {
 
 // EncodedAuth attempts to retrieve encoded authentication credentials for a given image name.
 //
-// Per-image Docker config credentials are preferred when present so REPO_USER/REPO_PASS
-// are not sent to every registry. Environment credentials are used when the config has
-// no entry for the image's registry (or config lookup fails), preserving the common
-// single-registry REPO_USER/REPO_PASS deployment.
+// Credentials in the Docker config file come first. The REPO_USER and REPO_PASS
+// environment variables are used when the config has no entry for the image's
+// registry or can't be read. With REPO_REGISTRY set, they are used only for images
+// from that registry.
 //
 // Parameters:
 //   - imageName: Image reference string (e.g., "docker.io/library/alpine").
@@ -171,14 +190,15 @@ func EncodedAuth(log *zerolog.Logger, imageName string) (string, error) {
 			Msg("No config credentials for registry, trying environment")
 	}
 
-	credentials, err := encodedEnvAuth(log)
+	credentials, err := encodedEnvAuth(log, imageName)
 	if err != nil {
-		// Prefer surfacing a config load/address error when env is also unset.
+		// Without usable environment credentials, a failed config lookup is the
+		// error to report.
 		if configErr != nil {
 			return "", configErr
 		}
 
-		// No config entry and no env: empty credentials is success (anonymous pull).
+		// Without any credentials for the registry, the pull is anonymous.
 		return "", nil
 	}
 
@@ -191,45 +211,125 @@ func EncodedAuth(log *zerolog.Logger, imageName string) (string, error) {
 	return credentials, nil
 }
 
-// encodedEnvAuth checks for REPO_USER and REPO_PASS environment variables and encodes them.
+// CheckEnvironment validates the REPO_REGISTRY environment variable.
 //
-// It returns an error if these variables are not set.
+// It logs a warning when the variable is set without the credentials it limits.
+//
+// Parameters:
+//   - log: Logger for the warning.
 //
 // Returns:
-//   - string: Base64-encoded auth string if credentials are found.
-//   - error: Non-nil if env vars are missing, nil on success.
-func encodedEnvAuth(log *zerolog.Logger) (string, error) {
-	// Retrieve username and password from environment.
-	username := os.Getenv("REPO_USER")
-	password := os.Getenv("REPO_PASS")
-
-	// Check if both variables are set.
-	if username != "" && password != "" {
-		credentials := dockerConfig.AuthConfig{
-			Username: username,
-			Password: password,
-		}
-
-		log.Debug().
-			Bool("has_username", true).
-			Msg("Loaded auth credentials from environment")
-
-		// Trace only non-sensitive presence indicators. Never log password or tokens.
-		if log.GetLevel() == zerolog.TraceLevel {
-			log.Trace().
-				Bool("has_username", true).
-				Bool("has_password", true).
-				Msg("Using environment credentials")
-		}
-
-		// Encode and return the auth config.
-		return encodeCredentials(log, credentials)
+//   - error: Non-nil when the value isn't a registry host.
+func CheckEnvironment(log *zerolog.Logger) error {
+	address, err := envRegistry(log)
+	if err != nil {
+		return err
 	}
 
-	// Return error if variables are missing.
-	log.Debug().Msg("Environment auth variables not set")
+	if address != "" && (os.Getenv(userEnv) == "" || os.Getenv(passwordEnv) == "") {
+		log.Warn().
+			Str("registry", address).
+			Msg("REPO_REGISTRY has no effect without REPO_USER and REPO_PASS")
+	}
 
-	return "", errUnsetRegAuthVars
+	return nil
+}
+
+// envRegistry returns the address of the registry that REPO_REGISTRY names.
+//
+// Parameters:
+//   - log: Logger for diagnostics.
+//
+// Returns:
+//   - string: The address in the form [GetRegistryAddress] returns for the
+//     registry's images. Empty when the variable is unset.
+//   - error: Non-nil when the value isn't a registry host.
+func envRegistry(log *zerolog.Logger) (string, error) {
+	host := strings.TrimSpace(os.Getenv(registryEnv))
+	if host == "" {
+		return "", nil
+	}
+
+	// A name without a dot or port, such as "ghcr", would count as a Docker Hub
+	// user. It then ends up in the repository path, and so does any path after
+	// the host.
+	const repository = "owner/image"
+
+	image := host + "/" + repository
+
+	// A URL can carry credentials, so an invalid value stays out of the error and
+	// the log.
+	named, err := reference.ParseNormalizedNamed(image)
+	if err != nil || reference.Path(named) != repository {
+		return "", errInvalidEnvRegistry
+	}
+
+	return GetRegistryAddress(log, image)
+}
+
+// encodedEnvAuth encodes the credentials of the REPO_USER and REPO_PASS
+// environment variables for an image.
+//
+// Parameters:
+//   - log: Logger for diagnostics.
+//   - imageRef: Image reference string for the registry comparison.
+//
+// Returns:
+//   - string: Base64-encoded auth string if the credentials apply to the image.
+//   - error: Non-nil when a variable is missing or invalid, or when
+//     REPO_REGISTRY names another registry than the image's.
+func encodedEnvAuth(log *zerolog.Logger, imageRef string) (string, error) {
+	// Retrieve username and password from environment.
+	username := os.Getenv(userEnv)
+	password := os.Getenv(passwordEnv)
+
+	if username == "" || password == "" {
+		log.Debug().Msg("Environment auth variables not set")
+
+		return "", errUnsetRegAuthVars
+	}
+
+	registry, err := envRegistry(log)
+	if err != nil {
+		return "", err
+	}
+
+	if registry != "" {
+		address, err := GetRegistryAddress(log, imageRef)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", errFailedGetRegistryAddress, err)
+		}
+
+		if !strings.EqualFold(address, registry) {
+			log.Debug().
+				Str("image_ref", imageRef).
+				Str("server", address).
+				Str("credentials_registry", registry).
+				Msg("Environment credentials belong to another registry")
+
+			return "", errOtherEnvRegistry
+		}
+	}
+
+	credentials := dockerConfig.AuthConfig{
+		Username: username,
+		Password: password,
+	}
+
+	log.Debug().
+		Bool("has_username", true).
+		Msg("Loaded auth credentials from environment")
+
+	// Trace only non-sensitive presence indicators. Never log password or tokens.
+	if log.GetLevel() == zerolog.TraceLevel {
+		log.Trace().
+			Bool("has_username", true).
+			Bool("has_password", true).
+			Msg("Using environment credentials")
+	}
+
+	// Encode and return the auth config.
+	return encodeCredentials(log, credentials)
 }
 
 // encodedConfigCredentials retrieves authentication credentials from the Docker config file.

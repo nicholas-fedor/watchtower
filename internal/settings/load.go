@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/api"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/client"
 	"github.com/nicholas-fedor/watchtower/internal/settings/config/compatibility"
@@ -156,6 +157,11 @@ func Load(log *zerolog.Logger, cmd *cobra.Command, args []string) (Config, *zero
 
 	if values.err != nil {
 		return Config{}, log, values.err
+	}
+
+	err = auth.CheckEnvironment(log)
+	if err != nil {
+		return Config{}, log, fmt.Errorf("registry credentials: %w", err)
 	}
 
 	err = validate(log, cfg)

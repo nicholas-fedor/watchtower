@@ -13,7 +13,7 @@ Environment Variable: REPO_USER
              Default: None
 ```
 
-It needs [`REPO_PASS`](#repo_pass) as well. Watchtower uses the pair for every registry that has no credentials in the [Docker configuration file](#docker_config).
+It needs [`REPO_PASS`](#repo_pass) as well. Watchtower uses the pair for every registry that has no credentials in the [Docker configuration file](#docker_config), unless [`REPO_REGISTRY`](#repo_registry) names one.
 
 ## REPO_PASS
 
@@ -27,6 +27,25 @@ Environment Variable: REPO_PASS
 ```
 
 This variable can't point to a file, so it doesn't work with Docker secrets. To keep the password out of your command line, use an environment file or a [Docker configuration file](../../advanced-features/private-registries/#docker-configuration-file).
+
+## REPO_REGISTRY
+
+Limits `REPO_USER` and `REPO_PASS` to images from one registry. Watchtower doesn't use them for images from any other registry.
+
+```text
+            Argument: None
+Environment Variable: REPO_REGISTRY
+                Type: String (e.g., "ghcr.io")
+             Default: None
+```
+
+The value is the registry's host as it appears in the image name, with its port if it has one. A URL or a path after the host stops Watchtower at startup.
+
+For Docker Hub, use `docker.io`. The Docker daemon's [registry mirrors](../../advanced-features/registry-mirrors/) can get the credentials as well, since they serve Docker Hub images.
+
+For `lscr.io` images, use `ghcr.io`. The credentials then apply to the images of both hosts.
+
+If you mount a Docker configuration file as well, make sure that it works. When Watchtower can't read the file or run its credential helper, update checks fail for images from every other registry.
 
 ## DOCKER_CONFIG
 
