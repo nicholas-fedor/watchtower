@@ -1322,14 +1322,6 @@ func removeKeptVolumes(log *zerolog.Logger,
 		Logger()
 	clog := &clogVal
 
-	// Without the image's labels, nothing tells a record the image supplies
-	// apart from one a recreation wrote.
-	if image := removed.ImageInfo(); image == nil || image.Config == nil {
-		clog.Debug().Msg("Leaving kept volumes, since the image's labels are unknown")
-
-		return
-	}
-
 	// Docker stops reporting a removed container before it releases the
 	// container's volumes. When the client removed an AutoRemove container
 	// itself, Docker's own removal may have just finished, with its volumes

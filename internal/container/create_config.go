@@ -112,12 +112,20 @@ func (c *Container) GetCreateConfig(isPodman bool) *dockerContainer.Config {
 
 	// Handle missing image info, including a nil image Config. The containerd
 	// image store can return image inspect with Config unset.
-	if c.imageInfo == nil || c.imageInfo.Config == nil {
+	if !c.imageLabelsKnown() {
 		clog.Warn().Msg("No image config available, using container config as-is")
 
 		config.Image = c.imageNameLocked()
 		// The labels are shared with the container's inspect data.
 		config.Labels = maps.Clone(config.Labels)
+
+		// The new container has these labels as its own, so a value that may
+		// come from the image would be trusted from then on.
+		delete(config.Labels, labels.KeptVolumes)
+
+		if _, ok := c.originalImageName(); !ok {
+			delete(config.Labels, labels.ZodiacOriginalImage)
+		}
 
 		return &config
 	}

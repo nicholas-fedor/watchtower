@@ -146,7 +146,7 @@ func CreateOrchestrator(
 
 	hostConfig := buildOrchestratorHostConfig(binds, mounts, sourceContainer)
 
-	name := orchestratorName(sourceContainer.ID())
+	name := container.OrchestratorName(sourceContainer.ID())
 
 	clog.Debug().
 		Str("orchestrator_name", name).
@@ -212,20 +212,7 @@ func CreateOrchestrator(
 // Returns:
 //   - bool: True while the orchestrator runs.
 func IsReplacing(candidate *container.Container, sourceID container.ContainerID) bool {
-	return candidate.IsEphemeralOrchestrator() && candidate.IsRunning() && candidate.Name() == orchestratorName(sourceID)
-}
-
-// orchestratorName returns the name of the orchestrator that replaces a
-// container.
-//
-// Parameters:
-//   - sourceID: ID of the Watchtower container to replace.
-//
-// Returns:
-//   - string: "watchtower-orchestrator-" followed by the full ID, which can't
-//     collide as a short ID could.
-func orchestratorName(sourceID container.ContainerID) string {
-	return "watchtower-orchestrator-" + string(sourceID)
+	return candidate.IsEphemeralOrchestrator() && candidate.IsRunning() && candidate.Name() == container.OrchestratorName(sourceID)
 }
 
 // removeLeftoverOrchestrator removes the container holding the name a new

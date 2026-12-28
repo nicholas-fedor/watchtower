@@ -947,6 +947,33 @@ func TestRestoreAnonymousVolumes(t *testing.T) {
 	})
 }
 
+// TestKeepAnonymousVolumes_unknownImageLabels verifies that a record is not
+// carried over when the image's labels are unknown. The new container would
+// otherwise have a record from the image as its own, and a later recreation
+// would release the named volume.
+func TestKeepAnonymousVolumes_unknownImageLabels(t *testing.T) {
+	t.Parallel()
+
+	log, _ := logcapture.New(zerolog.DebugLevel)
+	source := modelfixture.ContainerWithoutImageInfo(
+		containerfixture.WithLabels(map[string]string{
+			labels.KeptVolumes: `[{"destination": "/data", "volume": "named-data", "form": "bind"}]`,
+			"kept":             "true",
+		}),
+		containerfixture.WithBinds([]string{"named-data:/data"}),
+		containerfixture.WithInspectMounts([]dockerContainer.MountPoint{
+			{Type: dockerMount.TypeVolume, Name: "named-data", Destination: "/data"},
+		}),
+	)
+	config := source.GetCreateConfig(false)
+	hostConfig := &dockerContainer.HostConfig{Binds: []string{"named-data:/data"}}
+
+	keepAnonymousVolumes(log, source, config, hostConfig)
+
+	assert.Equal(t, []string{"named-data:/data"}, hostConfig.Binds)
+	assert.Equal(t, map[string]string{"kept": "true"}, config.Labels)
+}
+
 // TestKeepAnonymousVolumes_volumesFrom verifies that a volume the source
 // container got from a volumes-from container is not mounted by name. Docker
 // takes it from that container again, which may have a new volume there since

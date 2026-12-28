@@ -2192,3 +2192,70 @@ func TestContainer_IsBeingRemoved(t *testing.T) {
 		})
 	}
 }
+
+// TestContainer_ImageName_originalImageLabel verifies when the Zodiac
+// original-image label names the container's image. An image that supplies the
+// label could otherwise send the registry credentials to a registry it chose.
+func TestContainer_ImageName_originalImageLabel(t *testing.T) {
+	t.Parallel()
+
+	const (
+		imageID  = "sha256:running"
+		original = "registry.example.com/app:v1"
+	)
+
+	// unknownLabels leaves the image without a config.
+	unknownLabels := func(_ *dockerContainer.InspectResponse, image *dockerImage.InspectResponse) {
+		image.Config = nil
+	}
+
+	tests := []struct {
+		name string
+		// created is the reference the container was created from.
+		created string
+		// image sets what is known about the image's labels.
+		image containerfixture.Update
+		want  string
+		// wantLabel reports whether a recreation keeps the label.
+		wantLabel bool
+	}{
+		{name: "label on the container", created: "app:v1", image: containerfixture.WithImageLabels(nil), want: original, wantLabel: true},
+		{
+			name:      "image with another value",
+			created:   "app:v1",
+			image:     containerfixture.WithImageLabels(map[string]string{labels.ZodiacOriginalImage: "other:v1"}),
+			want:      original,
+			wantLabel: true,
+		},
+		{
+			name:    "image with the same value",
+			created: "app:v1",
+			image:   containerfixture.WithImageLabels(map[string]string{labels.ZodiacOriginalImage: original}),
+			want:    "app:v1",
+		},
+		{name: "unknown image labels", created: "app:v1", image: unknownLabels, want: "app:v1"},
+		{name: "unknown image labels and created from the image ID", created: imageID, image: unknownLabels, want: original, wantLabel: true},
+		{name: "unknown image labels and created from the bare image ID", created: "running", image: unknownLabels, want: original, wantLabel: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := MockContainer(
+				containerfixture.WithImageID(imageID),
+				containerfixture.WithImageName(tt.created),
+				containerfixture.WithLabels(map[string]string{labels.ZodiacOriginalImage: original}),
+				tt.image,
+			)
+
+			assert.Equal(t, tt.want, c.ImageName())
+
+			config := c.GetCreateConfig(false)
+			assert.Equal(t, tt.want, config.Image)
+
+			_, hasLabel := config.Labels[labels.ZodiacOriginalImage]
+			assert.Equal(t, tt.wantLabel, hasLabel)
+		})
+	}
+}

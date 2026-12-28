@@ -91,13 +91,8 @@ func CanMoveImageName(name string) bool {
 //   - bool: True when the container is pinned to its build, false otherwise.
 func HasPinnedBuild(c *container.Container) bool {
 	commit, _ := LastStamp(c)
-	if commit == "" {
-		return false
-	}
 
-	info := c.ContainerInfo()
-
-	return info != nil && info.Config != nil && info.Config.Image == info.Image
+	return commit != "" && container.CreatedFromImageID(c.ContainerInfo())
 }
 
 // imageRevision returns a commit and tag inferred from the running image.

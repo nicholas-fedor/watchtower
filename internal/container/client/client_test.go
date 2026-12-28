@@ -3211,9 +3211,11 @@ func TestClient_StopAndRemoveContainer_keptVolumes(t *testing.T) {
 
 		client := &Client{log: log, api: api, RemoveVolumes: true}
 
-		err := client.StopAndRemoveContainer(t.Context(), modelfixture.ContainerWithoutImageInfo(keptVolumes...), time.Second)
+		info, _ := containerfixture.Inspect(keptVolumes...)
+
+		err := client.StopAndRemoveContainer(t.Context(), container.NewContainer(log, info, nil), time.Second)
 		require.NoError(t, err)
-		assert.Contains(t, logOutput.String(), "Leaving kept volumes, since the image's labels are unknown")
+		assert.Contains(t, logOutput.String(), "Ignoring record of kept volumes, since the image's labels are unknown")
 	})
 
 	t.Run("keeps them without remove-volumes", func(t *testing.T) {

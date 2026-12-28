@@ -73,6 +73,10 @@ const (
 	// container it replaces.
 	watchtowerOldPrefix = "watchtower-old-"
 
+	// orchestratorPrefix starts the name of the ephemeral orchestrator of a
+	// self-update.
+	orchestratorPrefix = "watchtower-orchestrator-"
+
 	// replacedInfix joins the name and short ID of a container that was
 	// running in the name it takes once it steps aside for its replacement.
 	replacedInfix = "-replaced-"
@@ -791,9 +795,7 @@ func (c *Container) imageNameLocked() string {
 //   - string: Image name with a tag (e.g., "alpine:latest").
 func (c *Container) resolveImageName() string {
 	// Prefer the Zodiac label for the image name.
-	// The caller holds c.mu or is constructing the container, so the label
-	// is read from the field rather than through ContainerInfo.
-	imageName, ok := labelValue(c.containerInfo, labels.ZodiacOriginalImage)
+	imageName, ok := c.originalImageName()
 	if !ok {
 		if c.containerInfo == nil || c.containerInfo.Config == nil {
 			c.Logger().Warn().
@@ -807,6 +809,26 @@ func (c *Container) resolveImageName() string {
 	}
 
 	return ensureImageTag(imageName)
+}
+
+// originalImageName returns the image name the Zodiac label records.
+//
+// The registry in this name receives the registry credentials, so a name the
+// image supplies counts as absent. When the image's labels are unknown, only a
+// container created from its image's ID keeps the recorded name, which is the
+// form Watchtower writes the label for. The caller must hold c.mu or be
+// constructing the container.
+//
+// Returns:
+//   - string: The recorded name, or empty if absent.
+//   - bool: True if the label records a name to use, false otherwise.
+func (c *Container) originalImageName() (string, bool) {
+	name, ok := c.recordedLabelValue(c.containerInfo, labels.ZodiacOriginalImage)
+	if !ok || (!c.imageLabelsKnown() && !CreatedFromImageID(c.containerInfo)) {
+		return "", false
+	}
+
+	return name, true
 }
 
 // ensureImageTag appends ":latest" when the reference has no tag.
@@ -886,6 +908,19 @@ func IsOldContainer(name string) bool {
 	return strings.HasPrefix(n, watchtowerOldPrefix)
 }
 
+// OrchestratorName returns the name of the ephemeral orchestrator that replaces
+// a Watchtower container.
+//
+// Parameters:
+//   - sourceID: ID of the Watchtower container to replace.
+//
+// Returns:
+//   - string: "watchtower-orchestrator-" followed by the full ID, which can't
+//     collide as a short ID could.
+func OrchestratorName(sourceID ContainerID) string {
+	return orchestratorPrefix + string(sourceID)
+}
+
 // StoppedStates returns the states that the include-stopped configuration
 // option and label add to updates.
 //
@@ -905,6 +940,24 @@ func StoppedStates() []dockerContainer.ContainerState {
 //   - bool: True for the removing and dead states, false otherwise.
 func IsRemovalState(state dockerContainer.ContainerState) bool {
 	return state == dockerContainer.StateRemoving || state == dockerContainer.StateDead
+}
+
+// CreatedFromImageID reports whether a container was created from the ID of its
+// image instead of a name.
+//
+// Parameters:
+//   - info: The container's inspect data, or nil.
+//
+// Returns:
+//   - bool: True when the container's config names the image by its ID.
+func CreatedFromImageID(info *dockerContainer.InspectResponse) bool {
+	if info == nil || info.Config == nil {
+		return false
+	}
+
+	// Podman names an untagged image by its bare ID in the container's config,
+	// while the inspect data has the ID with its "sha256:" prefix.
+	return strings.TrimPrefix(info.Config.Image, "sha256:") == strings.TrimPrefix(info.Image, "sha256:")
 }
 
 // HealthStatus returns a container's health status, with the same meaning on

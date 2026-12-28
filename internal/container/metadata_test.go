@@ -957,17 +957,20 @@ func TestContainer_IsWatchtowerInstance(t *testing.T) {
 
 	tests := []struct {
 		name            string
+		containerName   string
 		containerLabels map[string]string
 		want            bool
 	}{
 		{name: "Watchtower container", containerLabels: map[string]string{labels.Watchtower: "true"}, want: true},
 		{
 			name:            "ephemeral orchestrator",
+			containerName:   "/watchtower-orchestrator-source123",
 			containerLabels: map[string]string{labels.Watchtower: "true", labels.EphemeralOrchestrator: "true"},
 			want:            false,
 		},
 		{
 			name:            "orchestrator from an image without the Watchtower label",
+			containerName:   "/watchtower-orchestrator-source123",
 			containerLabels: map[string]string{labels.EphemeralOrchestrator: "true"},
 			want:            false,
 		},
@@ -978,9 +981,10 @@ func TestContainer_IsWatchtowerInstance(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			c := &Container{containerInfo: &dockerContainer.InspectResponse{
+			c := NewContainer(nil, &dockerContainer.InspectResponse{
+				Name:   tt.containerName,
 				Config: &dockerContainer.Config{Labels: tt.containerLabels},
-			}}
+			}, nil)
 
 			assert.Equal(t, tt.want, c.IsWatchtowerInstance())
 		})
@@ -1035,29 +1039,36 @@ func TestContainer_IsOneOff(t *testing.T) {
 }
 
 // TestContainer_IsEphemeralOrchestrator verifies that only the exact value
-// "true" marks an orchestrator, since cleanup removes the containers it marks.
+// "true" on a container with an orchestrator's name marks an orchestrator,
+// since cleanup removes the containers it marks and an image can supply the
+// label.
 func TestContainer_IsEphemeralOrchestrator(t *testing.T) {
 	t.Parallel()
 
+	const orchestrator = "/watchtower-orchestrator-source123"
+
 	tests := []struct {
 		name            string
+		containerName   string
 		containerLabels map[string]string
 		want            bool
 	}{
-		{name: "true", containerLabels: map[string]string{labels.EphemeralOrchestrator: "true"}, want: true},
-		{name: "false", containerLabels: map[string]string{labels.EphemeralOrchestrator: "false"}, want: false},
-		{name: "other spelling of true", containerLabels: map[string]string{labels.EphemeralOrchestrator: "TRUE"}, want: false},
-		{name: "label missing", containerLabels: map[string]string{labels.Watchtower: "true"}, want: false},
-		{name: "no labels", containerLabels: nil, want: false},
+		{name: "true", containerName: orchestrator, containerLabels: map[string]string{labels.EphemeralOrchestrator: "true"}, want: true},
+		{name: "false", containerName: orchestrator, containerLabels: map[string]string{labels.EphemeralOrchestrator: "false"}},
+		{name: "other spelling of true", containerName: orchestrator, containerLabels: map[string]string{labels.EphemeralOrchestrator: "TRUE"}},
+		{name: "label missing", containerName: orchestrator, containerLabels: map[string]string{labels.Watchtower: "true"}},
+		{name: "no labels", containerName: orchestrator},
+		{name: "another name", containerName: "/app", containerLabels: map[string]string{labels.EphemeralOrchestrator: "true"}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			c := &Container{containerInfo: &dockerContainer.InspectResponse{
+			c := NewContainer(nil, &dockerContainer.InspectResponse{
+				Name:   tt.containerName,
 				Config: &dockerContainer.Config{Labels: tt.containerLabels},
-			}}
+			}, nil)
 
 			assert.Equal(t, tt.want, c.IsEphemeralOrchestrator())
 		})
@@ -2023,6 +2034,64 @@ func TestContainer_KeptVolumes(t *testing.T) {
 			)
 
 			assert.Equal(t, tt.want, c.KeptVolumes())
+		})
+	}
+}
+
+// TestContainer_KeptVolumes_unknownImageLabels verifies that a record counts
+// as empty when the image's labels are unknown, since the image may supply it.
+func TestContainer_KeptVolumes_unknownImageLabels(t *testing.T) {
+	t.Parallel()
+
+	info, image := containerfixture.Inspect(
+		containerfixture.WithLabels(map[string]string{
+			labels.KeptVolumes: `[{"destination": "/data", "volume": "named-data", "form": "bind"}]`,
+		}),
+		containerfixture.WithInspectMounts([]dockerContainer.MountPoint{
+			{Type: dockerMount.TypeVolume, Name: "named-data", Destination: "/data"},
+		}),
+		containerfixture.WithBinds([]string{"named-data:/data"}),
+	)
+	image.Config = nil
+
+	assert.Empty(t, NewContainer(nil, info, image).KeptVolumes(), "without the image's config")
+	assert.Empty(t, NewContainer(nil, info, nil).KeptVolumes(), "without the image's inspect data")
+}
+
+// TestContainer_ChainIDs_imageSuppliedLabel verifies that a chain counts only
+// when its value differs from the one the image supplies.
+func TestContainer_ChainIDs_imageSuppliedLabel(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// imageLabels are the labels the image supplies.
+		imageLabels   map[string]string
+		want          []ContainerID
+		wantSuccessor string
+	}{
+		{name: "image without a chain", want: []ContainerID{"first-id"}, wantSuccessor: "first-id,current-id"},
+		{
+			name:          "image with another chain",
+			imageLabels:   map[string]string{labels.ContainerChain: "other-id"},
+			want:          []ContainerID{"first-id"},
+			wantSuccessor: "first-id,current-id",
+		},
+		{name: "image with the same chain", imageLabels: map[string]string{labels.ContainerChain: "first-id"}, wantSuccessor: "current-id"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := MockContainer(
+				containerfixture.WithID("current-id"),
+				containerfixture.WithLabels(map[string]string{labels.ContainerChain: "first-id"}),
+				containerfixture.WithImageLabels(tt.imageLabels),
+			)
+
+			assert.Equal(t, tt.want, c.ChainIDs())
+			assert.Equal(t, tt.wantSuccessor, c.SuccessorChain())
 		})
 	}
 }

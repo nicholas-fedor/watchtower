@@ -23,7 +23,9 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 	mockCleanup "github.com/nicholas-fedor/watchtower/internal/update/cleanup/mocks"
 	mockUpdate "github.com/nicholas-fedor/watchtower/internal/update/mocks"
 )
@@ -2497,8 +2499,9 @@ func newLeftoverClient(t *testing.T) *mockCleanup.MockClient {
 // TestRemoveOldWatchtowerContainers_Orchestrator verifies that the cleanup
 // leaves the containers of a running ephemeral self-update alone. Its
 // replacement stays in the created state until the old container has stopped. An
-// orchestrator that is not running doesn't hold the cleanup back. A failed
-// listing of the orchestrators fails the cleanup.
+// orchestrator that is not running doesn't hold the cleanup back. Neither does
+// a container whose image supplies the orchestrator label. A failed listing of
+// the orchestrators fails the cleanup.
 func TestRemoveOldWatchtowerContainers_Orchestrator(t *testing.T) {
 	t.Parallel()
 
@@ -2511,6 +2514,14 @@ func TestRemoveOldWatchtowerContainers_Orchestrator(t *testing.T) {
 			map[string]string{labels.EphemeralOrchestrator: "true"})
 	}
 
+	// labeledByImage is a running container whose image supplies the label.
+	labeledByImage := modelfixture.Container(
+		containerfixture.WithID("app-id"),
+		containerfixture.WithName("app"),
+		containerfixture.WithLabels(map[string]string{labels.EphemeralOrchestrator: "true"}),
+		containerfixture.WithContainerState(dockerContainer.State{Running: true}),
+	)
+
 	tests := []struct {
 		name          string
 		orchestrators []*container.Container
@@ -2521,6 +2532,7 @@ func TestRemoveOldWatchtowerContainers_Orchestrator(t *testing.T) {
 	}{
 		{name: "running", orchestrators: []*container.Container{orchestrator(true)}},
 		{name: "not running", orchestrators: []*container.Container{orchestrator(false)}, cleans: true, wantRemoved: 1},
+		{name: "label from the image", orchestrators: []*container.Container{labeledByImage}, cleans: true, wantRemoved: 1},
 		{name: "not listed", listErr: errDocker},
 	}
 

@@ -202,7 +202,10 @@ func RemoveOldWatchtowerContainers(log *zerolog.Logger, ctx context.Context,
 		return 0, err //nolint:wrapcheck // The client's error already names the failed listing.
 	}
 
-	if slices.ContainsFunc(orchestrators, (*container.Container).IsRunning) {
+	// The listing also returns other containers whose image supplies the label.
+	if slices.ContainsFunc(orchestrators, func(c *container.Container) bool {
+		return c.IsEphemeralOrchestrator() && c.IsRunning()
+	}) {
 		log.Debug().Msg("Skipping old container cleanup: an ephemeral self-update is running")
 
 		return 0, nil

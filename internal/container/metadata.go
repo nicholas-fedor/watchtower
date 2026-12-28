@@ -738,11 +738,13 @@ func (c *Container) NormalizedScope() string {
 
 // GetContainerChain returns the container chain label value.
 //
+// A chain the image supplies counts as absent.
+//
 // Returns:
 //   - string: The label value or empty if absent.
 //   - bool: True if the label is present, false otherwise.
 func (c *Container) GetContainerChain() (string, bool) {
-	return c.getLabelValue(labels.ContainerChain)
+	return c.recordedLabelValue(c.ContainerInfo(), labels.ContainerChain)
 }
 
 // ChainIDs returns the IDs in the container's chain label, which name the
@@ -789,22 +791,29 @@ func (c *Container) SuccessorChain() string {
 // name at that destination. It also leaves out a volume that the host config
 // of the container names somewhere else or in another form, since a
 // recreation that does not keep the volume would still mount it there by
-// name. A record the image supplies counts as empty, since only a recreation
-// writes one. An unreadable kept-volumes label also counts as empty, and the
-// method logs it at debug level.
+// name. A record the image supplies counts as empty. So does an unreadable
+// record and any record of a container whose image labels are unknown, and the
+// method logs both at debug level.
 //
 // Returns:
 //   - []KeptVolume: The volumes the kept-volumes label records, empty when it
 //     records none.
 func (c *Container) KeptVolumes() []KeptVolume {
-	value := c.getLabelValueOrEmpty(labels.KeptVolumes)
+	info := c.ContainerInfo()
+
+	value, _ := c.recordedLabelValue(info, labels.KeptVolumes)
 	if value == "" {
 		return nil
 	}
 
-	// No recreation writes a record equal to the image's, since a create
-	// config leaves out the labels the image supplies.
-	if c.imageInfo != nil && c.imageInfo.Config != nil && c.imageInfo.Config.Labels[labels.KeptVolumes] == value {
+	// A record from the image could release a named volume, whose data the
+	// removal of the container would then delete.
+	if !c.imageLabelsKnown() {
+		c.Logger().Debug().
+			Str("container", c.Name()).
+			Str("label", labels.KeptVolumes).
+			Msg("Ignoring record of kept volumes, since the image's labels are unknown")
+
 		return nil
 	}
 
@@ -821,8 +830,7 @@ func (c *Container) KeptVolumes() []KeptVolume {
 		return nil
 	}
 
-	info := c.ContainerInfo()
-	if info == nil || info.HostConfig == nil {
+	if info.HostConfig == nil {
 		return nil
 	}
 
@@ -909,14 +917,11 @@ func (c *Container) IsOneOff() bool {
 // orchestrator of a self-update.
 //
 // Returns:
-//   - bool: True when the ephemeral orchestrator label is "true".
+//   - bool: True when the ephemeral orchestrator label is "true" and the name
+//     is one a self-update gives an orchestrator.
 func (c *Container) IsEphemeralOrchestrator() bool {
-	info := c.ContainerInfo()
-	if info == nil || info.Config == nil {
-		return false
-	}
-
-	return info.Config.Labels[labels.EphemeralOrchestrator] == "true"
+	// An image can supply the label but can't choose the container's name.
+	return c.getLabelValueOrEmpty(labels.EphemeralOrchestrator) == "true" && strings.HasPrefix(c.Name(), orchestratorPrefix)
 }
 
 // StopSignal returns the custom stop signal from labels or HostConfig.
@@ -1113,6 +1118,47 @@ func labelValue(info *dockerContainer.InspectResponse, label string) (string, bo
 	val, ok := info.Config.Labels[label]
 
 	return val, ok
+}
+
+// recordedLabelValue returns the value of a label in which Watchtower records
+// something about a container it creates.
+//
+// A value the image supplies counts as absent. When the image's labels are
+// unknown, the value is returned and the caller decides whether to trust it.
+//
+// Parameters:
+//   - info: The container's inspect data, or nil. A caller that holds c.mu
+//     passes the field.
+//   - label: The label key to retrieve the value from.
+//
+// Returns:
+//   - string: Label value if present.
+//   - bool: True if the label is present and not from the image, false otherwise.
+func (c *Container) recordedLabelValue(info *dockerContainer.InspectResponse, label string) (string, bool) {
+	value, ok := labelValue(info, label)
+	if !ok {
+		return "", false
+	}
+
+	// A container inherits its image's labels, so an equal value says nothing
+	// about who wrote it.
+	if c.imageLabelsKnown() {
+		imageValue, supplied := c.imageInfo.Config.Labels[label]
+		if supplied && imageValue == value {
+			return "", false
+		}
+	}
+
+	return value, true
+}
+
+// imageLabelsKnown reports whether the image's labels were read.
+//
+// Returns:
+//   - bool: False when the image could not be inspected or Docker returned it
+//     without a config.
+func (c *Container) imageLabelsKnown() bool {
+	return c.imageInfo != nil && c.imageInfo.Config != nil
 }
 
 // getLabelValueOrEmpty retrieves a label's value or empty string.

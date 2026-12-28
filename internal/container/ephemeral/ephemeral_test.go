@@ -458,6 +458,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 			holder := func(containerLabels map[string]string, running bool) dockerClient.ContainerInspectResult {
 				info, _ := containerfixture.Inspect(
 					containerfixture.WithID("0dd0dd0000001234"),
+					containerfixture.WithName(orchestratorName),
 					containerfixture.WithLabels(containerLabels),
 					containerfixture.WithContainerState(dockerContainer.State{Running: running}),
 				)
