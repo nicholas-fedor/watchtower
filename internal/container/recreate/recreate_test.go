@@ -239,33 +239,38 @@ func TestCreateTargetContainer(t *testing.T) {
 			// label is the Zodiac original-image label, empty for none.
 			label string
 			// recorded reports whether an earlier recreation kept the
-			// volume by name.
+			// volume by name and recorded the image it had to use.
 			recorded bool
+			// required is the image the new container's label records.
+			required string
 			binds    []string
 		}{
 			{
 				name:      "rebound container",
 				rebinding: true,
 				keeps:     true,
+				required:  "sha256:running",
 				image:     "sha256:running",
 				label:     "example/app:latest",
 				binds:     []string{"anonymous-data:/data:nocopy"},
 			},
 			{
-				name:   "linked restart",
-				linked: true,
-				keeps:  true,
-				image:  "sha256:running",
-				label:  "example/app:latest",
-				binds:  []string{"anonymous-data:/data:nocopy"},
+				name:     "linked restart",
+				linked:   true,
+				keeps:    true,
+				required: "sha256:running",
+				image:    "sha256:running",
+				label:    "example/app:latest",
+				binds:    []string{"anonymous-data:/data:nocopy"},
 			},
 			{name: "other container", image: "example/app:latest", label: "", binds: nil},
 			{
-				name:  "Git rebuild whose image name refers to another container's build",
-				exact: "sha256:built",
-				image: "sha256:built",
-				label: "example/app:latest",
-				binds: nil,
+				name:     "Git rebuild whose image name refers to another container's build",
+				exact:    "sha256:built",
+				required: "sha256:built",
+				image:    "sha256:built",
+				label:    "example/app:latest",
+				binds:    nil,
 			},
 			{
 				name:     "container that kept its volumes earlier",
@@ -291,7 +296,8 @@ func TestCreateTargetContainer(t *testing.T) {
 					updates = append(updates,
 						containerfixture.WithBinds([]string{"anonymous-data:/data:nocopy"}),
 						containerfixture.WithLabels(map[string]string{
-							labels.KeptVolumes: `[{"destination": "/data", "volume": "anonymous-data", "form": "volume"}]`,
+							labels.KeptVolumes:      `[{"destination": "/data", "volume": "anonymous-data", "form": "volume"}]`,
+							labels.ReplacementImage: "sha256:running",
 						}),
 					)
 				}
@@ -330,6 +336,7 @@ func TestCreateTargetContainer(t *testing.T) {
 				assert.Equal(t, tt.label, created.Config.Labels[labels.ZodiacOriginalImage])
 				assert.Equal(t, tt.binds, created.HostConfig.Binds)
 				assert.Equal(t, tt.keeps, created.Config.Labels[labels.KeptVolumes] != "")
+				assert.Equal(t, tt.required, created.Config.Labels[labels.ReplacementImage])
 			})
 		}
 	})

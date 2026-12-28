@@ -25,6 +25,9 @@ type Container struct {
 	// containerInfo is the container's inspect data. A change replaces it with
 	// an updated copy, so inspect data a caller already holds never changes.
 	containerInfo *dockerContainer.InspectResponse
+	// scannedConfig is the container's own configuration, without the changes
+	// for its replacement. It is nil when the inspect data has none.
+	scannedConfig *dockerContainer.Config
 	// imageInfo is the image's inspect data, or nil when the image could not be
 	// inspected.
 	imageInfo *dockerImage.InspectResponse
@@ -147,6 +150,10 @@ func NewContainer(
 		imageInfo:          imageInfo,
 		log:                log,
 	}
+	if containerInfo != nil {
+		c.scannedConfig = containerInfo.Config
+	}
+
 	// Cache the resolved image name at construct time.
 	c.imageName = c.resolveImageName()
 
@@ -330,6 +337,29 @@ func (c *Container) SetReplacementImage(id ImageID) {
 	defer c.mu.Unlock()
 
 	c.replacementImage = id
+}
+
+// DiscardUpdate drops the image, image name and labels that an update set for
+// the container's replacement.
+//
+// A replacement created afterward has the container's own labels and image name.
+// Changes to the container's network are kept.
+func (c *Container) DiscardUpdate() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.replacementImage = ""
+
+	if c.scannedConfig == nil {
+		return
+	}
+
+	c.replaceInspectLocked(func(info *dockerContainer.InspectResponse) {
+		info.Config.Image = c.scannedConfig.Image
+		info.Config.Labels = c.scannedConfig.Labels
+	})
+
+	c.imageName = c.resolveImageName()
 }
 
 // ReplacementImage returns the ID of the image that the container's replacement
@@ -673,6 +703,22 @@ func (c *Container) RunsImageOf(other *Container) bool {
 	}
 
 	return info.Image == otherInfo.Image
+}
+
+// HasWrongImage reports whether the container uses a different image from the
+// one Watchtower had to create it from.
+//
+// Returns:
+//   - bool: True when the container's label names another image. False without
+//     that label.
+func (c *Container) HasWrongImage() bool {
+	info := c.ContainerInfo()
+
+	// The value counts even when the image has the same label. An image could
+	// otherwise hide the mismatch by supplying that label itself.
+	required, ok := labelValue(info, labels.ReplacementImage)
+
+	return ok && required != info.Image
 }
 
 // ImageName returns the cached name of the container's image.

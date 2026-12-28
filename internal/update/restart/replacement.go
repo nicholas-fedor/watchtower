@@ -12,6 +12,7 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
+	"github.com/nicholas-fedor/watchtower/internal/container/provenance"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/update/cleanup"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
@@ -508,6 +509,18 @@ func (r *containerReplacement) rebind(
 	linked := r.source.IsLinkedToRestarting()
 	r.source.SetLinkedToRestarting(true)
 
+	// The running image doesn't match the labels and image name that the
+	// update set for its new image.
+	commit, _ := provenance.LastStamp(r.source)
+	r.source.DiscardUpdate()
+
+	// An update to a registry image leaves the container without a Git commit
+	// label. With that label, a container created from an image ID counts as
+	// pinned to its Git build and gets no more registry updates.
+	if commit == "" {
+		provenance.ApplyGitStamp(r.source, "", "")
+	}
+
 	err = r.create(log, ctx, client, config, r.source.Name())
 	if err == nil && replacementStarts(r.source, config) {
 		startCtx, cancelStart := context.WithTimeout(context.WithoutCancel(ctx), config.CreateStartTimeout())
@@ -752,8 +765,9 @@ func recoverSource(
 	// no-restart option. It also leaves the replacement of a container that
 	// was not running stopped, unless revive-stopped applies to the container
 	// and the container had an update of its own. A replacement on the image
-	// the container ran was recreated because of another container.
-	if err == nil && holder != nil {
+	// the container ran was recreated because of another container. A
+	// replacement with the wrong image never took over.
+	if err == nil && holder != nil && !holder.HasWrongImage() {
 		revived := c.IsRevivedWhenStopped(config.ReviveStopped, config.LabelPrecedence) && !holder.RunsImageOf(c)
 
 		if config.NoRestart || (c.StoppedBeforeReplacement() && !revived) {

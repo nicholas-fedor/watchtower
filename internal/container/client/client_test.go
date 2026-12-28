@@ -2396,7 +2396,7 @@ func TestClientWrappers(t *testing.T) {
 
 		api := newDockerAPI(t)
 		api.EXPECT().ContainerCreate(mock.Anything, mock.MatchedBy(func(options dockerClient.ContainerCreateOptions) bool {
-			return options.Config != nil && options.Config.Image == "watchtower:v2" &&
+			return options.Config != nil && options.Config.Image == "watchtower:latest" &&
 				slices.Contains(options.Config.Env, "WATCHTOWER_REMOVE_VOLUMES=true") &&
 				slices.Contains(options.Config.Env, "WATCHTOWER_LOG_LEVEL=debug") &&
 				slices.Contains(options.Config.Env, "DOCKER_HOST=tcp://socket-proxy:2375")
@@ -2412,7 +2412,7 @@ func TestClientWrappers(t *testing.T) {
 			OrchestratorEnv: []string{"WATCHTOWER_REMOVE_VOLUMES=true", "WATCHTOWER_LOG_LEVEL=debug"},
 		}
 
-		id, err := client.CreateEphemeralOrchestrator(t.Context(), source, "watchtower:v2", "chain1", false)
+		id, err := client.CreateEphemeralOrchestrator(t.Context(), source, "chain1", false)
 		require.NoError(t, err)
 		assert.Equal(t, container.ContainerID("orchestrator-id"), id)
 	})
@@ -2427,7 +2427,7 @@ func TestClientWrappers(t *testing.T) {
 		source := modelfixture.Container(containerfixture.WithID("source123"), containerfixture.WithName("watchtower-source"), containerfixture.WithImageName("watchtower:latest"))
 
 		id, err := (&Client{log: newTestLogger(t), api: api}).
-			CreateEphemeralOrchestrator(t.Context(), source, "watchtower:v2", "chain1", false)
+			CreateEphemeralOrchestrator(t.Context(), source, "chain1", false)
 		require.EqualError(t, err, "failed to create ephemeral orchestrator container: Error response from daemon: no such image")
 		assert.Empty(t, id)
 	})

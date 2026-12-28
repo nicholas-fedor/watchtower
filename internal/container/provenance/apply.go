@@ -5,33 +5,26 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 )
 
-// ApplyGitStamp writes git-last-commit and git-last-tag onto container create labels.
+// ApplyGitStamp writes git-last-commit and git-last-tag onto container create
+// labels, or removes them for an image that isn't a Git build.
 //
 // Parameters:
 //   - c: Concrete container whose create labels will be mutated.
-//   - commit: SHA to stamp.
-//   - tag: Tag to stamp. Omitted when empty.
+//   - commit: SHA to stamp. Both labels are removed when it is empty.
+//   - tag: Tag to stamp. Its label is removed when it is empty.
 func ApplyGitStamp(c *container.Container, commit, tag string) {
-	if c == nil {
+	c.DeleteLabel(labels.GitLastCommit)
+	c.DeleteLabel(labels.GitLastTag)
+
+	if commit == "" {
 		return
 	}
 
 	c.SetLabel(labels.GitLastCommit, commit)
-	c.DeleteLabel(labels.GitLastTag)
 
 	if tag != "" {
 		c.SetLabel(labels.GitLastTag, tag)
 	}
-}
-
-// RemoveGitStamp removes git-last-commit and git-last-tag from container create
-// labels.
-//
-// Parameters:
-//   - c: Concrete container whose create labels will be mutated.
-func RemoveGitStamp(c *container.Container) {
-	c.DeleteLabel(labels.GitLastCommit)
-	c.DeleteLabel(labels.GitLastTag)
 }
 
 // ApplyGitAssociation writes the labels [Association.Labels] returns onto a

@@ -21,6 +21,7 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
+	"github.com/nicholas-fedor/watchtower/internal/container/provenance"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
@@ -598,6 +599,51 @@ func TestReplacement_restoreDependent(t *testing.T) {
 		})
 	}
 
+	// The recreated container runs the old image. That image was not built from
+	// the commit of a failed Git update. After a failed registry update, the
+	// container needs to stay without Git labels to get later registry updates.
+	stamps := []struct {
+		name string
+		// commit is the commit of the update, empty for a registry image.
+		commit string
+		want   map[string]string
+	}{
+		{name: "Git build", commit: "new-commit", want: map[string]string{labels.GitLastCommit: "old-commit"}},
+		{name: "registry image", commit: "", want: map[string]string{}},
+	}
+
+	for _, tt := range stamps {
+		t.Run("drops the labels and image name of a failed update to a "+tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dependency := func(inspect *dockerContainer.InspectResponse, image *dockerImage.InspectResponse) {
+				joinsVPN(inspect, image)
+				containerfixture.WithLabels(map[string]string{labels.GitLastCommit: "old-commit"})(inspect, image)
+				containerfixture.WithImageName("app:latest")(inspect, image)
+			}
+
+			client := mockRestart.NewMockClient(t)
+			r := setup(t, client, dependency, false, "new-vpn")
+			r.source.SetImageName("app:new")
+			r.source.SetReplacementImage("sha256:new")
+			provenance.ApplyGitStamp(r.source, tt.commit, "")
+
+			mock.InOrder(slices.Concat(expectReplacementRemoved(client, "new-app"), []*mock.Call{
+				client.EXPECT().SnapshotCopyFiles(liveContext, r.source).Return(nil).Once(),
+				client.EXPECT().CreateContainer(liveContext, r.source, "app").
+					Run(func(_ context.Context, target *container.Container, _ string) {
+						assert.Equal(t, tt.want, target.ContainerInfo().Config.Labels)
+						assert.Equal(t, "app:latest", target.ImageName())
+						assert.Equal(t, container.ImageID(target.ContainerInfo().Image), target.ReplacementImage())
+					}).
+					Return("rebound-app", nil).Once(),
+			})...)
+
+			err := r.restore(newTestLogger(t), t.Context(), client, updateParams.Params{}, cause)
+			require.ErrorIs(t, err, errRebound)
+		})
+	}
+
 	t.Run("failed snapshot restores the dependent", func(t *testing.T) {
 		t.Parallel()
 
@@ -959,17 +1005,23 @@ func TestRecoverReplaced(t *testing.T) {
 	// reviveLabel turns the container's revive-stopped label on.
 	reviveLabel := containerfixture.WithLabels(map[string]string{labels.ReviveStopped: "true"})
 
-	// takesNameBack expects recovery to remove the unstarted replacement that
-	// has the vpn name and to give the name back to the container.
-	takesNameBack := func(client *mockRestart.MockClient, c *container.Container) {
-		replacement := holder(created)
+	// takesNameBackFrom expects recovery to remove the unstarted replacement
+	// that has the vpn name and to give the name back to the container. The
+	// updates change the replacement.
+	takesNameBackFrom := func(updates ...containerfixture.Update) func(*mockRestart.MockClient, *container.Container) {
+		return func(client *mockRestart.MockClient, c *container.Container) {
+			replacement := holder(created, updates...)
 
-		mock.InOrder(
-			client.EXPECT().ListContainersNamed(mock.Anything, container.NamePattern("vpn")).Return([]*container.Container{replacement}, nil).Once(),
-			client.EXPECT().RemoveStoppedContainer(mock.Anything, replacement).Return(nil).Once(),
-			client.EXPECT().RenameContainer(mock.Anything, c.ID(), "vpn").Return(nil).Once(),
-		)
+			mock.InOrder(
+				client.EXPECT().ListContainersNamed(mock.Anything, container.NamePattern("vpn")).Return([]*container.Container{replacement}, nil).Once(),
+				client.EXPECT().RemoveStoppedContainer(mock.Anything, replacement).Return(nil).Once(),
+				client.EXPECT().RenameContainer(mock.Anything, c.ID(), "vpn").Return(nil).Once(),
+			)
+		}
 	}
+
+	// wrongImage records that the replacement had to run another image.
+	wrongImage := containerfixture.WithLabels(map[string]string{labels.ReplacementImage: "sha256:accepted"})
 
 	unplaced := func(state dockerContainer.State) *container.Container {
 		return modelfixture.Container(
@@ -1098,10 +1150,25 @@ func TestRecoverReplaced(t *testing.T) {
 			},
 		},
 		{
+			name:     "container stopped before the update takes its name back from a replacement with the wrong image",
+			leftover: stoppedAside,
+			expect:   takesNameBackFrom(wrongImage),
+			want:     true,
+			wantLog:  logging.ReplacedNameRestored,
+		},
+		{
+			name:      "container takes its name back from a replacement with the wrong image under no-restart",
+			leftover:  func() *container.Container { return aside(running) },
+			noRestart: true,
+			expect:    takesNameBackFrom(wrongImage),
+			want:      true,
+			wantLog:   logging.ReplacedNameRestored,
+		},
+		{
 			name:     "container stopped before the update takes its name back from an unstarted replacement under revive-stopped",
 			leftover: stoppedAside,
 			revive:   true,
-			expect:   takesNameBack,
+			expect:   takesNameBackFrom(),
 			want:     true,
 			wantLog:  logging.ReplacedNameRestored,
 		},
@@ -1110,7 +1177,7 @@ func TestRecoverReplaced(t *testing.T) {
 			leftover: func() *container.Container {
 				return aside(exited, containerfixture.WithName("/vpn-replaced-stopped-0123456789ab"), reviveLabel)
 			},
-			expect:  takesNameBack,
+			expect:  takesNameBackFrom(),
 			want:    true,
 			wantLog: logging.ReplacedNameRestored,
 		},

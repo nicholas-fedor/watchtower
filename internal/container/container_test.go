@@ -1982,6 +1982,70 @@ func TestContainer_ReplacementImage(t *testing.T) {
 	}
 }
 
+// TestContainer_DiscardUpdate verifies that a container loses the image, image
+// name and labels an update set for its replacement and keeps a change to its
+// network.
+func TestContainer_DiscardUpdate(t *testing.T) {
+	t.Parallel()
+
+	c := MockContainer(
+		containerfixture.WithImageName("app:v1"),
+		containerfixture.WithNetworkMode("container:vpn"),
+		containerfixture.WithLabels(map[string]string{labels.GitLastCommit: "old", labels.GitLastTag: "v1"}),
+	)
+
+	c.SetImageName("app:v2")
+	c.SetReplacementImage("sha256:new")
+	c.SetLabel(labels.GitLastCommit, "new")
+	c.DeleteLabel(labels.GitLastTag)
+	c.SetNetworkContainer("new-vpn")
+
+	c.DiscardUpdate()
+
+	assert.Equal(t, "app:v1", c.ImageName())
+	assert.Empty(t, c.ReplacementImage())
+	assert.Equal(t, map[string]string{labels.GitLastCommit: "old", labels.GitLastTag: "v1"}, c.ContainerInfo().Config.Labels)
+	assert.Equal(t, "new-vpn", c.NetworkContainer())
+	assert.NotPanics(t, func() { NewContainer(nil, nil, nil).DiscardUpdate() })
+}
+
+// TestContainer_HasWrongImage verifies that a container has the wrong image only
+// when its label names another image, including when its image supplies the same
+// label or could not be inspected.
+func TestContainer_HasWrongImage(t *testing.T) {
+	t.Parallel()
+
+	record := containerfixture.WithLabels(map[string]string{labels.ReplacementImage: "sha256:accepted"})
+	other := containerfixture.WithImageID("sha256:other")
+	mismatched := MockContainer(record, other)
+
+	tests := []struct {
+		name string
+		c    *Container
+		want bool
+	}{
+		{name: "no record", c: MockContainer(other), want: false},
+		{name: "recorded image", c: MockContainer(record, containerfixture.WithImageID("sha256:accepted")), want: false},
+		{name: "another image", c: mismatched, want: true},
+		{
+			name: "another image that supplies the label",
+			c: MockContainer(record, other,
+				containerfixture.WithImageLabels(map[string]string{labels.ReplacementImage: "sha256:accepted"})),
+			want: true,
+		},
+		{name: "another image without inspect data", c: NewContainer(nil, mismatched.ContainerInfo(), nil), want: true},
+		{name: "no inspect data", c: NewContainer(nil, nil, nil), want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, tt.c.HasWrongImage())
+		})
+	}
+}
+
 // TestContainer_IsPaused verifies that a paused container reports itself as
 // paused, while a running one and one without state data do not.
 func TestContainer_IsPaused(t *testing.T) {

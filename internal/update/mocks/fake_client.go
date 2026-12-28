@@ -629,7 +629,6 @@ func (client FakeClient) RemoveStoppedContainer(ctx context.Context, target *con
 func (client FakeClient) CreateEphemeralOrchestrator(
 	ctx context.Context,
 	_ *container.Container,
-	_ string,
 	containerChain string,
 	cleanup bool,
 ) (container.ContainerID, error) {

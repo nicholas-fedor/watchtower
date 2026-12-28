@@ -212,8 +212,8 @@ func (_c *MockClient_CreateContainer_Call) RunAndReturn(run func(ctx context.Con
 }
 
 // CreateEphemeralOrchestrator provides a mock function for the type MockClient
-func (_mock *MockClient) CreateEphemeralOrchestrator(ctx context.Context, sourceContainer *container.Container, newImage string, containerChain string, cleanup bool) (container.ContainerID, error) {
-	ret := _mock.Called(ctx, sourceContainer, newImage, containerChain, cleanup)
+func (_mock *MockClient) CreateEphemeralOrchestrator(ctx context.Context, sourceContainer *container.Container, containerChain string, cleanup bool) (container.ContainerID, error) {
+	ret := _mock.Called(ctx, sourceContainer, containerChain, cleanup)
 
 	if len(ret) == 0 {
 		panic("no return value specified for CreateEphemeralOrchestrator")
@@ -221,16 +221,16 @@ func (_mock *MockClient) CreateEphemeralOrchestrator(ctx context.Context, source
 
 	var r0 container.ContainerID
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, string, string, bool) (container.ContainerID, error)); ok {
-		return returnFunc(ctx, sourceContainer, newImage, containerChain, cleanup)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, string, bool) (container.ContainerID, error)); ok {
+		return returnFunc(ctx, sourceContainer, containerChain, cleanup)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, string, string, bool) container.ContainerID); ok {
-		r0 = returnFunc(ctx, sourceContainer, newImage, containerChain, cleanup)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, string, bool) container.ContainerID); ok {
+		r0 = returnFunc(ctx, sourceContainer, containerChain, cleanup)
 	} else {
 		r0 = ret.Get(0).(container.ContainerID)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, *container.Container, string, string, bool) error); ok {
-		r1 = returnFunc(ctx, sourceContainer, newImage, containerChain, cleanup)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, *container.Container, string, bool) error); ok {
+		r1 = returnFunc(ctx, sourceContainer, containerChain, cleanup)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -245,14 +245,13 @@ type MockClient_CreateEphemeralOrchestrator_Call struct {
 // CreateEphemeralOrchestrator is a helper method to define mock.On call
 //   - ctx context.Context
 //   - sourceContainer *container.Container
-//   - newImage string
 //   - containerChain string
 //   - cleanup bool
-func (_e *MockClient_Expecter) CreateEphemeralOrchestrator(ctx any, sourceContainer any, newImage any, containerChain any, cleanup any) *MockClient_CreateEphemeralOrchestrator_Call {
-	return &MockClient_CreateEphemeralOrchestrator_Call{Call: _e.mock.On("CreateEphemeralOrchestrator", ctx, sourceContainer, newImage, containerChain, cleanup)}
+func (_e *MockClient_Expecter) CreateEphemeralOrchestrator(ctx any, sourceContainer any, containerChain any, cleanup any) *MockClient_CreateEphemeralOrchestrator_Call {
+	return &MockClient_CreateEphemeralOrchestrator_Call{Call: _e.mock.On("CreateEphemeralOrchestrator", ctx, sourceContainer, containerChain, cleanup)}
 }
 
-func (_c *MockClient_CreateEphemeralOrchestrator_Call) Run(run func(ctx context.Context, sourceContainer *container.Container, newImage string, containerChain string, cleanup bool)) *MockClient_CreateEphemeralOrchestrator_Call {
+func (_c *MockClient_CreateEphemeralOrchestrator_Call) Run(run func(ctx context.Context, sourceContainer *container.Container, containerChain string, cleanup bool)) *MockClient_CreateEphemeralOrchestrator_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -266,20 +265,15 @@ func (_c *MockClient_CreateEphemeralOrchestrator_Call) Run(run func(ctx context.
 		if args[2] != nil {
 			arg2 = args[2].(string)
 		}
-		var arg3 string
+		var arg3 bool
 		if args[3] != nil {
-			arg3 = args[3].(string)
-		}
-		var arg4 bool
-		if args[4] != nil {
-			arg4 = args[4].(bool)
+			arg3 = args[3].(bool)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
 			arg3,
-			arg4,
 		)
 	})
 	return _c
@@ -290,7 +284,7 @@ func (_c *MockClient_CreateEphemeralOrchestrator_Call) Return(containerID contai
 	return _c
 }
 
-func (_c *MockClient_CreateEphemeralOrchestrator_Call) RunAndReturn(run func(ctx context.Context, sourceContainer *container.Container, newImage string, containerChain string, cleanup bool) (container.ContainerID, error)) *MockClient_CreateEphemeralOrchestrator_Call {
+func (_c *MockClient_CreateEphemeralOrchestrator_Call) RunAndReturn(run func(ctx context.Context, sourceContainer *container.Container, containerChain string, cleanup bool) (container.ContainerID, error)) *MockClient_CreateEphemeralOrchestrator_Call {
 	_c.Call.Return(run)
 	return _c
 }

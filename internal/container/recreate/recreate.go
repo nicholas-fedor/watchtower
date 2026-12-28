@@ -89,6 +89,9 @@ func CreateTarget(log *zerolog.Logger,
 	image := sourceContainer.ReplacementImage()
 	if image != "" {
 		pinImage(ctx, api, clog, config, image)
+		recordReplacementImage(config, image)
+	} else {
+		delete(config.Labels, labels.ReplacementImage)
 	}
 
 	// A container recreated because of another container is not updated, so
@@ -318,6 +321,23 @@ func useImageID(config *dockerContainer.Config, image container.ImageID) {
 
 	config.Labels[labels.ZodiacOriginalImage] = config.Image
 	config.Image = string(image)
+}
+
+// recordReplacementImage records in the new container's labels which image it
+// must run.
+//
+// If Watchtower stops before it checks the created container, recovery compares
+// the record with the container's image.
+//
+// Parameters:
+//   - config: Creation config for the new container, updated in place.
+//   - image: ID of the image the new container must run.
+func recordReplacementImage(config *dockerContainer.Config, image container.ImageID) {
+	if config.Labels == nil {
+		config.Labels = make(map[string]string, 1)
+	}
+
+	config.Labels[labels.ReplacementImage] = string(image)
 }
 
 // keepAnonymousVolumes mounts the source container's anonymous volumes in the

@@ -1219,7 +1219,7 @@ func TestRun_reboundWatchtower(t *testing.T) {
 
 				if tt.selfUpdates {
 					client.EXPECT().
-						CreateEphemeralOrchestrator(mock.Anything, watchtower, mock.Anything, mock.Anything, false).
+						CreateEphemeralOrchestrator(mock.Anything, watchtower, mock.Anything, false).
 						Return(container.ContainerID("orchestrator-id"), nil).Once()
 				}
 

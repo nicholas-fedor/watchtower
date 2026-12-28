@@ -158,20 +158,6 @@ func TestGitWrappers(t *testing.T) {
 		})
 	})
 
-	t.Run("RemoveGitStamp", func(t *testing.T) {
-		t.Parallel()
-
-		c := modelfixture.Container()
-		ApplyGitStamp(c, "abc123", "v1.2.3")
-		RemoveGitStamp(c)
-
-		_, ok := c.GetLabel(labels.GitLastCommit)
-		assert.False(t, ok)
-
-		_, ok = c.GetLabel(labels.GitLastTag)
-		assert.False(t, ok)
-	})
-
 	t.Run("ApplyGitStamp", func(t *testing.T) {
 		t.Parallel()
 
@@ -179,6 +165,20 @@ func TestGitWrappers(t *testing.T) {
 			t.Parallel()
 
 			ApplyGitStamp(nil, "abc", "v1.0.0")
+		})
+
+		t.Run("removes both labels without a commit", func(t *testing.T) {
+			t.Parallel()
+
+			c := modelfixture.Container()
+			ApplyGitStamp(c, "abc123", "v1.2.3")
+			ApplyGitStamp(c, "", "")
+
+			_, ok := c.GetLabel(labels.GitLastCommit)
+			assert.False(t, ok)
+
+			_, ok = c.GetLabel(labels.GitLastTag)
+			assert.False(t, ok)
 		})
 
 		t.Run("writes the commit and omits an empty tag", func(t *testing.T) {

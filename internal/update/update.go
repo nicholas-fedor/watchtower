@@ -1213,7 +1213,7 @@ func holdUnverifiedImages(
 			// A container created from an image ID counts as pinned to its Git
 			// build when it has a commit stamp, and is not updated again.
 			if accepted != "" {
-				provenance.RemoveGitStamp(c)
+				provenance.ApplyGitStamp(c, "", "")
 			}
 
 			continue

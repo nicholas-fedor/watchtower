@@ -119,7 +119,6 @@ func (c *Client) DiscardCopyFiles(containerID container.ContainerID) {
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
 //   - sourceContainer: Current Watchtower container being replaced.
-//   - newImage: Image reference for the new Watchtower container.
 //   - containerChain: Container chain label for lineage tracking.
 //   - cleanup: When true, the orchestrator removes the old image after handoff.
 //
@@ -129,12 +128,11 @@ func (c *Client) DiscardCopyFiles(containerID container.ContainerID) {
 func (c *Client) CreateEphemeralOrchestrator(
 	ctx context.Context,
 	sourceContainer *container.Container,
-	newImage string,
 	containerChain string,
 	cleanup bool,
 ) (container.ContainerID, error) {
 	//nolint:wrapcheck // The orchestrator's error already names the step that failed.
-	return ephemeral.CreateOrchestrator(c.log, ctx, c.api, sourceContainer, newImage, containerChain, cleanup, ephemeral.Settings{
+	return ephemeral.CreateOrchestrator(c.log, ctx, c.api, sourceContainer, containerChain, cleanup, ephemeral.Settings{
 		Docker: c.Docker,
 		Env:    c.OrchestratorEnv,
 	})

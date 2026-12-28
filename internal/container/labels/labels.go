@@ -45,6 +45,8 @@ const (
 	// KeptVolumes records as JSON the anonymous volumes that a recreation mounted by name, so a later recreation can
 	// mount them anonymously again.
 	KeptVolumes = "com.centurylinklabs.watchtower.kept-volumes"
+	// ReplacementImage records the ID of the image that an update or a recreation had to create the container from.
+	ReplacementImage = "com.centurylinklabs.watchtower.replacement-image"
 	// ZodiacOriginalImage stores the original image name for Zodiac compatibility.
 	ZodiacOriginalImage = "com.centurylinklabs.zodiac.original-image"
 	// Scope defines a unique monitoring scope for this Watchtower instance.
