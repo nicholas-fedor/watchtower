@@ -277,8 +277,8 @@ github.com/go-openapi/testify/enable/yaml/v2 v2.9.0 h1:lmv2n0blEITzQJs2LUffNaJud
 github.com/go-openapi/testify/enable/yaml/v2 v2.9.0/go.mod h1:GUsr41e47ALQEnvyqNFyBsl4ZET27sdu0/RGqEELpk4=
 github.com/go-openapi/testify/v2 v2.9.1 h1:sbhEDmel9hAIuGkjuXpxxbdpZvRzaLmpN1YFer5/NPw=
 github.com/go-openapi/testify/v2 v2.9.1/go.mod h1:4gUN8jC+RqOE2qjW/vDmfyTvl5BCht4qL7oca0odrak=
-github.com/go-openapi/validate v1.2.0 h1:3e6eQrdvQwB6Hw9+HkDySQ00WfT+Vnbw56R1pwbp77o=
-github.com/go-openapi/validate v1.2.0/go.mod h1:w++NVh2v5gwPkatobkrRjIUbzGnicmzwnu+nm2M+MJk=
+github.com/go-openapi/validate v1.2.1 h1:MFkwDM+3BFGRwwnXi7Y/3hgFssXt4v2hgbf7OHfFJlk=
+github.com/go-openapi/validate v1.2.1/go.mod h1:+yFGHf6VSh2xLNVrOFzdgc2t888PdNd9w8vSH5Pin9c=
 github.com/go-test/deep v1.1.2 h1:JUuyv17rKrqYfLFnP9A4Yh6hw0635ugB93bMg2bwuDQ=
 github.com/go-test/deep v1.1.2/go.mod h1:lwVFiFFWPjydTsV3xGJ/YTQsnWwi8zxBFM+gOVcwINE=
 github.com/go-viper/mapstructure/v2 v2.6.0 h1:UMNJPL8AWYJALWOsrdHf90VZIHi0WB1ICFrIlbUrtWs=
