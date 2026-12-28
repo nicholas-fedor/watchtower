@@ -247,9 +247,7 @@ Watchtower rebuilds a container when the hosted ref has moved past the commit th
 
 1. The label that Watchtower wrote after a rebuild.
 2. The image, from its `org.opencontainers.image.revision` or `org.opencontainers.image.version` label or a `git-SHORT_SHA` tag.
-3. The commit that the ref pointed to when this Watchtower first checked it.
-
-Without a semver policy, an image that sets `org.opencontainers.image.version` to a semantic version also needs its commit in `org.opencontainers.image.revision` or a `git-SHORT_SHA` tag. Watchtower takes the version as the running release but can't compare it with the commit of the ref, so it never rebuilds the container.
+3. The commit that the ref pointed to when this Watchtower first checked the container with its current image.
 
 {{< callout type="important" >}}
 **Run once needs a commit in the image**
