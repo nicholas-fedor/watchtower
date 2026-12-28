@@ -1,6 +1,7 @@
 package recreate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,9 +26,9 @@ import (
 )
 
 const (
-	// CleanupTimeout is the timeout for cleanup operations (e.g., container remove).
-	// Using a dedicated timeout ensures cleanup completes even if the parent context is canceled.
-	CleanupTimeout = 10 * time.Second
+	// removeCreatedTimeout bounds the removal of a created container that is not
+	// going to be used.
+	removeCreatedTimeout = 10 * time.Second
 
 	// manifestsMinAPIVersion is the first Docker API version whose image
 	// inspect reports the image's manifests.
@@ -46,8 +47,9 @@ var (
 // and network settings under the name passed in, without starting it. On API
 // versions before 1.44 it connects the networks beyond the first one after the
 // create. A container recreated because of another container keeps the image
-// it runs and its anonymous volumes. A container with an image from a Git
-// rebuild gets that image.
+// it runs and its anonymous volumes. A container whose update must use an exact
+// image gets that image, even when its image name moves to another image during
+// the creation.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -84,7 +86,8 @@ func CreateTarget(log *zerolog.Logger,
 	config := sourceContainer.GetCreateConfig(isPodman)
 	hostConfig := sourceContainer.GetCreateHostConfig()
 
-	if image := sourceContainer.ReplacementImage(); image != "" {
+	image := sourceContainer.ReplacementImage()
+	if image != "" {
 		pinImage(ctx, api, clog, config, image)
 	}
 
@@ -135,51 +138,32 @@ func CreateTarget(log *zerolog.Logger,
 	// Create container with the selected network config.
 	clog.Debug().Msg("Creating new container")
 
-	createdContainer, err := api.ContainerCreate(
-		ctx,
-		dockerClient.ContainerCreateOptions{
-			Config:           config,
-			HostConfig:       hostConfig,
-			NetworkingConfig: createNetworkConfig,
-			Name:             name,
-		},
-	)
+	createdContainerID, err := createFromImage(ctx, api, clog, dockerClient.ContainerCreateOptions{
+		Config:           config,
+		HostConfig:       hostConfig,
+		NetworkingConfig: createNetworkConfig,
+		Name:             name,
+	}, image)
 	if err != nil {
-		clog.Debug().
-			Err(err).
-			Msg("Failed to create new container")
-
-		return "", fmt.Errorf("%w: %w", errCreateContainerFailed, err)
+		return "", err
 	}
 
-	createdContainerID := container.ContainerID(createdContainer.ID)
 	clog.Debug().
 		Str("new_id", string(createdContainerID)).
 		Msg("Created container successfully")
 
 	// Attach additional networks for legacy API if needed.
 	if versions.LessThan(clientVersion, "1.44") && len(networkConfig.EndpointsConfig) > 1 {
-		err := attachNetworks(
+		err = attachNetworks(
 			ctx,
 			api,
-			createdContainer.ID,
+			string(createdContainerID),
 			networkConfig,
 			createNetworkConfig,
 			clog,
 		)
 		if err != nil {
-			// Clean up the created container to avoid orphaned resources.
-			cleanupCtx, cancel := context.WithTimeout(
-				context.WithoutCancel(ctx),
-				CleanupTimeout,
-			)
-			defer cancel()
-
-			_, rmErr := api.ContainerRemove(
-				cleanupCtx,
-				createdContainer.ID,
-				dockerClient.ContainerRemoveOptions{Force: true},
-			)
+			rmErr := RemoveCreated(ctx, api, createdContainerID)
 			if rmErr != nil {
 				clog.Warn().
 					Err(rmErr).
@@ -193,12 +177,100 @@ func CreateTarget(log *zerolog.Logger,
 	return createdContainerID, nil
 }
 
+// RemoveCreated removes a created container that has not started, together with
+// its anonymous volumes.
+//
+// The removal has 10 seconds and still runs after ctx ends. The source
+// container must still exist if the created one mounts its anonymous volumes by
+// name, since Podman otherwise removes those too.
+//
+// Parameters:
+//   - ctx: Context whose values the removal keeps.
+//   - api: Docker API client.
+//   - containerID: ID of the created container.
+//
+// Returns:
+//   - error: The Docker API's error when the removal fails.
+func RemoveCreated(ctx context.Context, api dockerClient.APIClient, containerID container.ContainerID) error {
+	removeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeCreatedTimeout)
+	defer cancel()
+
+	_, err := api.ContainerRemove(removeCtx, string(containerID), dockerClient.ContainerRemoveOptions{
+		RemoveVolumes: true,
+		Force:         true,
+	})
+
+	return err //nolint:wrapcheck // Each caller names the removal that failed.
+}
+
+// createFromImage creates a container and makes sure that it uses an exact
+// image.
+//
+// Another program can move the image reference in options to a different image
+// before Docker creates the container. A container that got another image, or
+// whose image cannot be read, is removed and created again from the image ID.
+//
+// Parameters:
+//   - ctx: Context for cancellation and timeout control.
+//   - api: Docker API client.
+//   - clog: Logger with container context fields.
+//   - options: Options for the new container, whose config is updated in place
+//     when the container is created again.
+//   - image: ID of the image the new container must run, or empty for the one
+//     that the image reference refers to.
+//
+// Returns:
+//   - container.ContainerID: ID of the new container.
+//   - error: Non-nil if a creation or the removal between them fails.
+func createFromImage(
+	ctx context.Context,
+	api dockerClient.APIClient,
+	clog *zerolog.Logger,
+	options dockerClient.ContainerCreateOptions,
+	image container.ImageID,
+) (container.ContainerID, error) {
+	created, err := api.ContainerCreate(ctx, options)
+	if err != nil {
+		clog.Debug().
+			Err(err).
+			Msg("Failed to create new container")
+
+		return "", fmt.Errorf("%w: %w", errCreateContainerFailed, err)
+	}
+
+	createdID := container.ContainerID(created.ID)
+
+	// An image ID always refers to the same image.
+	if image == "" || options.Config.Image == string(image) {
+		return createdID, nil
+	}
+
+	inspected, err := api.ContainerInspect(ctx, created.ID, dockerClient.ContainerInspectOptions{})
+	if err == nil && inspected.Container.Image == string(image) {
+		return createdID, nil
+	}
+
+	clog.Debug().
+		Err(err).
+		Str("image", options.Config.Image).
+		Str("image_id", string(image)).
+		Str("created_image_id", inspected.Container.Image).
+		Msg("New container does not use the expected image. Creating it again from the image ID")
+
+	err = RemoveCreated(ctx, api, createdID)
+	if err != nil {
+		return "", fmt.Errorf("failed to remove created container %s: %w", createdID.ShortID(), err)
+	}
+
+	useImageID(options.Config, image)
+
+	return createFromImage(ctx, api, clog, options, image)
+}
+
 // pinImage makes config create the new container from an exact image.
 //
 // When the image reference in config refers to another image or to none,
-// config gets the image ID instead. The Zodiac original-image label then keeps
-// the reference, so the new container still reports it as its image and later
-// updates follow it.
+// config gets the image ID instead.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -228,6 +300,18 @@ func pinImage(
 		Str("image_id", string(image)).
 		Msg("Image reference refers to another image. Creating the container from the image ID")
 
+	useImageID(config, image)
+}
+
+// useImageID replaces the image reference in config with an image ID.
+//
+// The Zodiac original-image label keeps the reference, so the new container
+// still reports it as its image and later updates follow it.
+//
+// Parameters:
+//   - config: Creation config for the new container, updated in place.
+//   - image: ID of the image the new container must run.
+func useImageID(config *dockerContainer.Config, image container.ImageID) {
 	if config.Labels == nil {
 		config.Labels = make(map[string]string, 1)
 	}
@@ -508,7 +592,9 @@ func syncComposeImageLabel(
 		return
 	}
 
-	value, ok, err := resolveComposeImageLabel(ctx, api, label, info.Image, config.Image, clientVersion)
+	newImage := cmp.Or(string(sourceContainer.ReplacementImage()), config.Image)
+
+	value, ok, err := resolveComposeImageLabel(ctx, api, label, info.Image, newImage, clientVersion)
 	if err != nil {
 		clog.Debug().
 			Err(err).

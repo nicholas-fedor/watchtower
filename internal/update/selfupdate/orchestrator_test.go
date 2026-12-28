@@ -95,6 +95,7 @@ func TestReadOrchestratorEnv(t *testing.T) {
 	complete := map[string]string{
 		"WT_ORCHESTRATOR_OLD_ID":            orchestratorOldID,
 		"WT_ORCHESTRATOR_NEW_IMAGE":         orchestratorNewImage,
+		"WT_ORCHESTRATOR_NEW_IMAGE_ID":      "sha256:accepted",
 		"WT_ORCHESTRATOR_ORIGINAL_NAME":     orchestratorOriginalName,
 		"WT_ORCHESTRATOR_CLEANUP":           "true",
 		"WT_ORCHESTRATOR_NETWORK_CONTAINER": "vpn",
@@ -215,6 +216,7 @@ func TestReadOrchestratorEnv(t *testing.T) {
 			assert.Equal(t, orchestratorEnv{
 				oldID:            tt.wantOldID,
 				newImage:         orchestratorNewImage,
+				newImageID:       "sha256:accepted",
 				originalName:     orchestratorOriginalName,
 				networkContainer: tt.wantNetwork,
 				cleanup:          tt.wantCleanup,

@@ -74,6 +74,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 				// Verify environment variables are correctly set.
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_OLD_ID=abc123def456")
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE=watchtower:v2")
+				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE_ID=")
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_ORIGINAL_NAME=watchtower-test")
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_CONTAINER_CHAIN=old1,old2")
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_CLEANUP=false")
@@ -82,6 +83,48 @@ func TestEphemeralOrchestrator(t *testing.T) {
 				// Verify the orchestrator label is set but the watchtower label is NOT set.
 				assert.Equal(t, "true", config.Labels[labels.EphemeralOrchestrator])
 				assert.NotContains(t, config.Labels, "com.centurylinklabs.watchtower")
+			})
+		})
+
+		t.Run("the update must use an exact image", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("should run that image and pass its ID along with the name", func(t *testing.T) {
+				t.Parallel()
+
+				source := modelfixture.Container(
+					containerfixture.WithID("abc123"),
+					containerfixture.WithName("watchtower"),
+					containerfixture.WithImageName("watchtower:latest"),
+				)
+				source.SetReplacementImage("sha256:accepted")
+
+				config := buildOrchestratorConfig(source, "watchtower:latest", "", false, Settings{})
+
+				assert.Equal(t, "sha256:accepted", config.Image)
+				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE=watchtower:latest")
+				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE_ID=sha256:accepted")
+			})
+		})
+
+		t.Run("another container caused the recreation", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("should run the source's image and pass its ID", func(t *testing.T) {
+				t.Parallel()
+
+				source := modelfixture.Container(
+					containerfixture.WithID("abc123"),
+					containerfixture.WithName("watchtower"),
+					containerfixture.WithImageName("watchtower:latest"),
+					containerfixture.WithImageID("sha256:running"),
+				)
+				source.SetLinkedToRestarting(true)
+
+				config := buildOrchestratorConfig(source, "watchtower:latest", "", false, Settings{})
+
+				assert.Equal(t, "sha256:running", config.Image)
+				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE_ID=sha256:running")
 			})
 		})
 
@@ -398,7 +441,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 						return ctx.Err() == nil && ctx.Value(callerKey{}) == "caller"
 					}),
 					"orchestrator-fail-start",
-					dockerClient.ContainerRemoveOptions{Force: true},
+					dockerClient.ContainerRemoveOptions{RemoveVolumes: true, Force: true},
 				).Return(dockerClient.ContainerRemoveResult{}, nil).Once()
 
 				log, buf := logcapture.NewJSON(zerolog.InfoLevel)
@@ -422,7 +465,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					Return(dockerClient.ContainerCreateResult{ID: "0dd0dd0000001234"}, nil).Once()
 				api.EXPECT().ContainerStart(mock.Anything, "0dd0dd0000001234", dockerClient.ContainerStartOptions{}).
 					Return(dockerClient.ContainerStartResult{}, serverError).Once()
-				api.EXPECT().ContainerRemove(mock.Anything, "0dd0dd0000001234", dockerClient.ContainerRemoveOptions{Force: true}).
+				api.EXPECT().ContainerRemove(mock.Anything, "0dd0dd0000001234", dockerClient.ContainerRemoveOptions{RemoveVolumes: true, Force: true}).
 					Return(dockerClient.ContainerRemoveResult{}, errors.New("removal in progress")).Once()
 
 				// cleanupEntry is the warning about the orchestrator left behind.
@@ -790,7 +833,7 @@ func TestCreateOrchestrator_connectsNetworks(t *testing.T) {
 					Return(dockerClient.ContainerStartResult{}, nil).Once())
 			} else {
 				calls = append(calls, api.EXPECT().
-					ContainerRemove(mock.Anything, orchestratorID, dockerClient.ContainerRemoveOptions{Force: true}).
+					ContainerRemove(mock.Anything, orchestratorID, dockerClient.ContainerRemoveOptions{RemoveVolumes: true, Force: true}).
 					Return(dockerClient.ContainerRemoveResult{}, nil).Once())
 			}
 

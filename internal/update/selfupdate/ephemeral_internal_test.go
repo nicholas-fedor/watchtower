@@ -28,6 +28,7 @@ func handoffEnv() orchestratorEnv {
 	return orchestratorEnv{
 		oldID:            orchestratorOldID,
 		newImage:         orchestratorNewImage,
+		newImageID:       "",
 		originalName:     orchestratorOriginalName,
 		networkContainer: "",
 		cleanup:          false,
@@ -56,10 +57,27 @@ func Test_orchestrateSelfUpdate(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	// A new image that is the ID of the image the old container runs means
+	t.Run("creates the replacement from the exact image under the new image reference", func(t *testing.T) {
+		t.Parallel()
+
+		old := orchestratorContainer(orchestratorOldID, orchestratorOldName, true)
+		client := mockSelfupdate.NewMockHandoffClient(t)
+		expectHandoffSuccess(client, old).Run(func(_ context.Context, created *container.Container, _ string) {
+			assert.Equal(t, orchestratorNewImage, created.ImageName())
+			assert.Equal(t, container.ImageID("sha256:accepted"), created.ReplacementImage())
+		})
+
+		env := handoffEnv()
+		env.newImageID = "sha256:accepted"
+
+		err := orchestrateSelfUpdate(newTestLogger(t), t.Context(), client, env)
+		require.NoError(t, err)
+	})
+
+	// A new image ID that is the ID of the image the old container runs means
 	// another container caused the recreation. The replacement then keeps
 	// that image under the old container's unchanged image reference.
-	t.Run("keeps the image the old container runs when the new image is its ID", func(t *testing.T) {
+	t.Run("keeps the image the old container runs when the new image ID is its ID", func(t *testing.T) {
 		t.Parallel()
 
 		old := orchestratorContainer(orchestratorOldID, orchestratorOldName, true)
@@ -70,7 +88,7 @@ func Test_orchestrateSelfUpdate(t *testing.T) {
 		})
 
 		env := handoffEnv()
-		env.newImage = old.ContainerInfo().Image
+		env.newImageID = container.ImageID(old.ContainerInfo().Image)
 
 		err := orchestrateSelfUpdate(newTestLogger(t), t.Context(), client, env)
 		require.NoError(t, err)

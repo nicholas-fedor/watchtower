@@ -1,13 +1,13 @@
 package ephemeral
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"path"
 	"slices"
-	"time"
 
 	"github.com/rs/zerolog"
 
@@ -19,6 +19,7 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
+	"github.com/nicholas-fedor/watchtower/internal/container/recreate"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	dockerConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
 )
@@ -32,6 +33,9 @@ const (
 	// OrchestratorNewImageEnv holds the image reference the replacement is
 	// created from.
 	OrchestratorNewImageEnv = "WT_ORCHESTRATOR_NEW_IMAGE"
+	// OrchestratorNewImageIDEnv holds the ID of the exact image the replacement
+	// must run, empty when it runs the one its image reference refers to.
+	OrchestratorNewImageIDEnv = "WT_ORCHESTRATOR_NEW_IMAGE_ID"
 	// OrchestratorOriginalNameEnv holds the name the replacement takes over.
 	OrchestratorOriginalNameEnv = "WT_ORCHESTRATOR_ORIGINAL_NAME"
 	// OrchestratorContainerChainEnv holds the container chain label. Only an
@@ -45,9 +49,6 @@ const (
 	// network of its own.
 	OrchestratorNetworkContainerEnv = "WT_ORCHESTRATOR_NETWORK_CONTAINER"
 )
-
-// orchestratorCleanupTimeout is the timeout for cleanup operations on failed orchestrator creation.
-const orchestratorCleanupTimeout = 5 * time.Second
 
 // Errors for ephemeral orchestrator operations.
 var (
@@ -307,17 +308,7 @@ func removeOrchestrator(
 	api dockerClient.APIClient,
 	orchestratorID container.ContainerID,
 ) {
-	ctxCleanup, cancelCleanup := context.WithTimeout(
-		context.WithoutCancel(ctx),
-		orchestratorCleanupTimeout,
-	)
-	defer cancelCleanup()
-
-	_, err := api.ContainerRemove(
-		ctxCleanup,
-		string(orchestratorID),
-		dockerClient.ContainerRemoveOptions{Force: true},
-	)
+	err := recreate.RemoveCreated(ctx, api, orchestratorID)
 	if err != nil {
 		clog.Warn().
 			Err(err).
@@ -330,9 +321,10 @@ func removeOrchestrator(
 // ephemeral orchestrator.
 //
 // The configuration:
-//   - Uses the same Watchtower image (no separate image pull needed)
+//   - Uses the new Watchtower image (no separate image pull needed), by its ID
+//     when the replacement must run an exact image
 //   - Runs with --self-update-orchestrator flag
-//   - Passes old container ID, new image, original name, and container chain via environment
+//   - Passes old container ID, new image and its ID, original name, and container chain via environment
 //   - Passes the old instance's settings for the orchestrator's client, including
 //     its Docker connection, and its logging settings
 //   - Sets the orchestrator label for identification
@@ -355,9 +347,12 @@ func buildOrchestratorConfig(
 	cleanup bool,
 	settings Settings,
 ) *dockerContainer.Config {
+	imageID := string(sourceContainer.ReplacementImage())
+
 	env := slices.Concat([]string{
 		fmt.Sprintf("%s=%s", OrchestratorOldIDEnv, sourceContainer.ID()),
 		fmt.Sprintf("%s=%s", OrchestratorNewImageEnv, newImage),
+		fmt.Sprintf("%s=%s", OrchestratorNewImageIDEnv, imageID),
 		fmt.Sprintf("%s=%s", OrchestratorOriginalNameEnv, sourceContainer.Name()),
 		fmt.Sprintf("%s=%s", OrchestratorContainerChainEnv, containerChain),
 		fmt.Sprintf("%s=%t", OrchestratorCleanupEnv, cleanup),
@@ -365,7 +360,7 @@ func buildOrchestratorConfig(
 	}, settings.environment())
 
 	return &dockerContainer.Config{
-		Image: newImage,
+		Image: cmp.Or(imageID, newImage),
 		Cmd:   []string{"--self-update-orchestrator"},
 		Env:   env,
 		Labels: map[string]string{

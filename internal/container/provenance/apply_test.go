@@ -158,6 +158,20 @@ func TestGitWrappers(t *testing.T) {
 		})
 	})
 
+	t.Run("RemoveGitStamp", func(t *testing.T) {
+		t.Parallel()
+
+		c := modelfixture.Container()
+		ApplyGitStamp(c, "abc123", "v1.2.3")
+		RemoveGitStamp(c)
+
+		_, ok := c.GetLabel(labels.GitLastCommit)
+		assert.False(t, ok)
+
+		_, ok = c.GetLabel(labels.GitLastTag)
+		assert.False(t, ok)
+	})
+
 	t.Run("ApplyGitStamp", func(t *testing.T) {
 		t.Parallel()
 

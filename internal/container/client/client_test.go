@@ -2214,9 +2214,11 @@ func TestClientWrappers(t *testing.T) {
 		running := runningImage("sha256:" + containerfixture.RandomID())
 		checked := container.ImageID("sha256:" + containerfixture.RandomID())
 
-		require.NoError(t, (&Client{log: newTestLogger(t), api: newImageAPI(t)}).VerifyUpdateImage(
+		accepted, err := (&Client{log: newTestLogger(t), api: newImageAPI(t)}).VerifyUpdateImage(
 			t.Context(), running, updateConfig.Policy{}, checked, session,
-		))
+		)
+		require.NoError(t, err)
+		assert.Empty(t, accepted)
 
 		path := filepath.Join(t.TempDir(), "policy.yaml")
 		require.NoError(t, os.WriteFile(path, []byte("rules:\n  - images: [ghcr.io/example/*]\n    authorities:\n"+
@@ -2232,9 +2234,10 @@ func TestClientWrappers(t *testing.T) {
 		client := &Client{log: newTestLogger(t), api: api, SignaturePolicy: policy}
 
 		// No rule covers the image, so another image under the tag passes.
-		require.NoError(t, client.VerifyUpdateImage(t.Context(), running, updateConfig.Policy{}, checked, session))
+		_, err = client.VerifyUpdateImage(t.Context(), running, updateConfig.Policy{}, checked, session)
+		require.NoError(t, err)
 
-		err = client.VerifyUpdateImage(t.Context(), running, updateConfig.Policy{RequireImageSignature: true}, checked, session)
+		_, err = client.VerifyUpdateImage(t.Context(), running, updateConfig.Policy{RequireImageSignature: true}, checked, session)
 
 		_, blocked := errors.AsType[*containerImage.SignatureError](err)
 		assert.True(t, blocked, "error %v", err)

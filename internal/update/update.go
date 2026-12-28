@@ -61,7 +61,8 @@ type Client interface {
 	) (bool, container.ImageID, string, error)
 	// VerifyUpdateImage checks the image the container is about to be
 	// recreated from against the image signature policy, given the ID of the
-	// image its staleness check accepted. It returns a
+	// image its staleness check accepted. It returns the ID of the accepted
+	// image, or none without a policy. It returns a
 	// [containerImage.SignatureError] when the container's tag points to
 	// another image that the policy does not accept.
 	VerifyUpdateImage(
@@ -70,7 +71,7 @@ type Client interface {
 		policy updateConfig.Policy,
 		checked container.ImageID,
 		session *auth.Session,
-	) error
+	) (container.ImageID, error)
 	// GetImageAnnotations returns the OCI annotations of an image, or none
 	// when they cannot be read.
 	GetImageAnnotations(ctx context.Context, imageRef string) oci.Annotations
@@ -1160,10 +1161,11 @@ func recordStalenessCheck(
 // holdUnverifiedImages takes out of the update each container whose image
 // tag no longer points to an image the signature policy accepts.
 //
-// A container that is held is reported as skipped and stays as it is. When ctx
-// ends during the checks, each stale container left unchecked is no longer
-// stale. A restart for another container then recreates it from the image it
-// runs.
+// A container that is held is reported as skipped and stays as it is. Any other
+// container is recreated from the image that was accepted, even when its tag
+// moves again. When ctx ends during the checks, each stale container left
+// unchecked is no longer stale. A restart for another container then recreates
+// it from the image it runs.
 //
 // Parameters:
 //   - log: Process logger.
@@ -1204,8 +1206,16 @@ func holdUnverifiedImages(
 			continue
 		}
 
-		err := client.VerifyUpdateImage(ctx, c, config.Policy, status.LatestImageID(), registrySession)
+		accepted, err := client.VerifyUpdateImage(ctx, c, config.Policy, status.LatestImageID(), registrySession)
 		if err == nil {
+			c.SetReplacementImage(accepted)
+
+			// A container created from an image ID counts as pinned to its Git
+			// build when it has a commit stamp, and is not updated again.
+			if accepted != "" {
+				provenance.RemoveGitStamp(c)
+			}
+
 			continue
 		}
 

@@ -1976,20 +1976,29 @@ func (_c *MockDockerClient_StopContainer_Call) RunAndReturn(run func(ctx context
 }
 
 // VerifyUpdateImage provides a mock function for the type MockDockerClient
-func (_mock *MockDockerClient) VerifyUpdateImage(ctx context.Context, target *container.Container, policy update.Policy, checked container.ImageID, session *auth.Session) error {
+func (_mock *MockDockerClient) VerifyUpdateImage(ctx context.Context, target *container.Container, policy update.Policy, checked container.ImageID, session *auth.Session) (container.ImageID, error) {
 	ret := _mock.Called(ctx, target, policy, checked, session)
 
 	if len(ret) == 0 {
 		panic("no return value specified for VerifyUpdateImage")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, update.Policy, container.ImageID, *auth.Session) error); ok {
+	var r0 container.ImageID
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, update.Policy, container.ImageID, *auth.Session) (container.ImageID, error)); ok {
+		return returnFunc(ctx, target, policy, checked, session)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *container.Container, update.Policy, container.ImageID, *auth.Session) container.ImageID); ok {
 		r0 = returnFunc(ctx, target, policy, checked, session)
 	} else {
-		r0 = ret.Error(0)
+		r0 = ret.Get(0).(container.ImageID)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(1).(func(context.Context, *container.Container, update.Policy, container.ImageID, *auth.Session) error); ok {
+		r1 = returnFunc(ctx, target, policy, checked, session)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
 // MockDockerClient_VerifyUpdateImage_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'VerifyUpdateImage'
@@ -2040,12 +2049,12 @@ func (_c *MockDockerClient_VerifyUpdateImage_Call) Run(run func(ctx context.Cont
 	return _c
 }
 
-func (_c *MockDockerClient_VerifyUpdateImage_Call) Return(err error) *MockDockerClient_VerifyUpdateImage_Call {
-	_c.Call.Return(err)
+func (_c *MockDockerClient_VerifyUpdateImage_Call) Return(imageID container.ImageID, err error) *MockDockerClient_VerifyUpdateImage_Call {
+	_c.Call.Return(imageID, err)
 	return _c
 }
 
-func (_c *MockDockerClient_VerifyUpdateImage_Call) RunAndReturn(run func(ctx context.Context, target *container.Container, policy update.Policy, checked container.ImageID, session *auth.Session) error) *MockDockerClient_VerifyUpdateImage_Call {
+func (_c *MockDockerClient_VerifyUpdateImage_Call) RunAndReturn(run func(ctx context.Context, target *container.Container, policy update.Policy, checked container.ImageID, session *auth.Session) (container.ImageID, error)) *MockDockerClient_VerifyUpdateImage_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -24,6 +24,16 @@ func ApplyGitStamp(c *container.Container, commit, tag string) {
 	}
 }
 
+// RemoveGitStamp removes git-last-commit and git-last-tag from container create
+// labels.
+//
+// Parameters:
+//   - c: Concrete container whose create labels will be mutated.
+func RemoveGitStamp(c *container.Container) {
+	c.DeleteLabel(labels.GitLastCommit)
+	c.DeleteLabel(labels.GitLastTag)
+}
+
 // ApplyGitAssociation writes the labels [Association.Labels] returns onto a
 // container that is about to be recreated.
 //

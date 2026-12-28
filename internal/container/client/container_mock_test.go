@@ -352,7 +352,7 @@ func expectForceRemove(api *mockContainer.MockAPIClient) {
 		ContainerRemove(
 			mock.MatchedBy(func(ctx context.Context) bool { return ctx.Err() == nil }),
 			testTargetID,
-			dockerClient.ContainerRemoveOptions{Force: true},
+			dockerClient.ContainerRemoveOptions{RemoveVolumes: true, Force: true},
 		).
 		Return(dockerClient.ContainerRemoveResult{}, nil).Once()
 }

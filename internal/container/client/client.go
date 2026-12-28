@@ -1145,12 +1145,7 @@ func (c *Client) CreateContainer(
 			Str("new_id", newID.ShortID()).
 			Msg("Failed to copy files into new container")
 
-		// The container never ran, so a forced removal on a detached context
-		// deletes it even after the caller's context ends.
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recreate.CleanupTimeout)
-		defer cancel()
-
-		_, rmErr := c.api.ContainerRemove(cleanupCtx, string(newID), dockerClient.ContainerRemoveOptions{Force: true})
+		rmErr := recreate.RemoveCreated(ctx, c.api, newID)
 		if rmErr != nil {
 			clog.Debug().
 				Err(rmErr).
@@ -1406,6 +1401,8 @@ func (c *Client) IsContainerStale(
 //   - session: The registry session the check's requests share.
 //
 // Returns:
+//   - container.ImageID: ID of the accepted image, which the container must be
+//     recreated from. Empty when the client has no policy.
 //   - error: A [containerImage.SignatureError] when the container's tag
 //     points to another image that the policy does not accept.
 func (c *Client) VerifyUpdateImage(
@@ -1414,7 +1411,7 @@ func (c *Client) VerifyUpdateImage(
 	policy updateConfig.Policy,
 	checked container.ImageID,
 	session *auth.Session,
-) error {
+) (container.ImageID, error) {
 	imgClient := containerImage.NewClient(c.api, c.logger(), session, c.SignaturePolicy)
 
 	return imgClient.VerifyUpdateImage(ctx, target, policy, checked) //nolint:wrapcheck // The image client's error already names its failure.

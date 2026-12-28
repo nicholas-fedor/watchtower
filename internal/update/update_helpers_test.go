@@ -101,7 +101,7 @@ func newMockClient(t *testing.T) *mockUpdate.MockClient {
 	client.EXPECT().ListAllContainersWithLabel(mock.Anything, labels.ReviveStopped).Return(nil, nil).Maybe()
 	client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).Return(nil, nil).Maybe()
 	client.EXPECT().VerifyUpdateImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Return(nil).Maybe()
+		Return("", nil).Maybe()
 
 	return client
 }

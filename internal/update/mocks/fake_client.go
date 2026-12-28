@@ -551,6 +551,7 @@ func (client FakeClient) IsContainerStale(
 // from.
 //
 // Returns:
+//   - container.ImageID: Always empty, as for a client without a policy.
 //   - error: Always nil.
 func (client FakeClient) VerifyUpdateImage(
 	context.Context,
@@ -558,8 +559,8 @@ func (client FakeClient) VerifyUpdateImage(
 	updateConfig.Policy,
 	container.ImageID,
 	*auth.Session,
-) error {
-	return nil
+) (container.ImageID, error) {
+	return "", nil
 }
 
 // CheckContainerUpdate reports update availability using the same staleness map as IsContainerStale.

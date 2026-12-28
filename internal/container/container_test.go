@@ -1950,19 +1950,19 @@ func TestContainer_ReplacementImage(t *testing.T) {
 	tests := []struct {
 		name      string
 		info      *dockerContainer.InspectResponse
-		built     ImageID
+		exact     ImageID
 		linked    bool
 		rebinding bool
 		want      ImageID
 	}{
-		{name: "update without a Git rebuild", info: running, want: ""},
-		{name: "Git rebuild", info: running, built: "sha256:built", want: "sha256:built"},
+		{name: "update to the image under the name", info: running, want: ""},
+		{name: "update to an exact image", info: running, exact: "sha256:exact", want: "sha256:exact"},
 		{name: "linked restart", info: running, linked: true, want: "sha256:running"},
 		{name: "rebound", info: running, rebinding: true, want: "sha256:running"},
 		{
-			name:   "restored after a Git rebuild that failed to start",
+			name:   "restored after an update to an exact image that failed to start",
 			info:   running,
-			built:  "sha256:built",
+			exact:  "sha256:exact",
 			linked: true,
 			want:   "sha256:running",
 		},
@@ -1974,7 +1974,7 @@ func TestContainer_ReplacementImage(t *testing.T) {
 			t.Parallel()
 
 			c := NewContainer(nil, tt.info, nil)
-			c.SetBuiltImage(tt.built)
+			c.SetReplacementImage(tt.exact)
 			c.SetLinkedToRestarting(tt.linked)
 			c.SetRebinding(tt.rebinding)
 			assert.Equal(t, tt.want, c.ReplacementImage())

@@ -271,9 +271,9 @@ func TestStartOrchestrator(t *testing.T) {
 		})
 	})
 
-	// A container recreated because of another container keeps the image it
-	// runs, which the image reference may no longer name after a pull.
-	t.Run("passes the running image ID of a linked restart", func(t *testing.T) {
+	// The orchestrator takes the ID of the image to keep from the source
+	// container.
+	t.Run("passes the image name of a linked restart", func(t *testing.T) {
 		t.Parallel()
 
 		source := mockUpdate.CreateMockContainerWithConfig(
@@ -289,8 +289,23 @@ func TestStartOrchestrator(t *testing.T) {
 
 		client := mockSelfupdate.NewMockOrchestratorCreator(t)
 		client.EXPECT().
-			CreateEphemeralOrchestrator(mock.Anything, source, "sha256:running", "source-linked", false).
+			CreateEphemeralOrchestrator(mock.Anything, source, "watchtower:latest", "source-linked", false).
 			Return(container.ContainerID("orchestrator-id"), nil).Once()
+
+		_, renamed, err := StartOrchestrator(newTestLogger(t), t.Context(), client, source, updateParams.Params{})
+		require.NoError(t, err)
+		assert.True(t, renamed)
+	})
+
+	// The replacement keeps its image name for later updates. The orchestrator
+	// takes the image's ID from the source container.
+	t.Run("passes the image name of an update to an exact image", func(t *testing.T) {
+		t.Parallel()
+
+		source := createDefaultMockContainer("source-exact", watchtowerLabels)
+		source.SetReplacementImage("sha256:accepted")
+
+		client := expectOrchestrator(t, source, "source-exact", false, nil)
 
 		_, renamed, err := StartOrchestrator(newTestLogger(t), t.Context(), client, source, updateParams.Params{})
 		require.NoError(t, err)
