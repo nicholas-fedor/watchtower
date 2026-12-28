@@ -287,8 +287,8 @@ func TestCheckContainer_RejectedApplyPolicy(t *testing.T) {
 			require.True(t, result.Stale)
 
 			// A session checks every container before it applies the first
-			// project. The client remembers the release of this one for
-			// containers without a revision.
+			// project. The release of this one must not become the baseline of
+			// a container without a revision.
 			other := composeContainer("other", "api", "1", patch)
 			other.SetLabel(labels.GitSemverPolicy, semver.PolicyPatch)
 
@@ -724,14 +724,18 @@ func TestClient_RejectApply_Ignored(t *testing.T) {
 // Returns:
 //   - *container.Container: The labeled container.
 func composeContainer(project, service, number, commit string) *container.Container {
-	return labeledContainer(map[string]string{
-		labels.GitRepo:                       "https://example.com/org/app.git",
-		labels.GitRef:                        "main",
-		labels.GitLastCommit:                 commit,
-		composeLabels.ComposeProjectLabel:    project,
-		composeLabels.ComposeServiceLabel:    service,
-		composeLabels.ComposeContainerNumber: number,
-	})
+	return modelfixture.ContainerWithoutImageInfo(
+		containerfixture.WithName("/"+project+"-"+service+"-"+number),
+		containerfixture.WithImageName("app:latest"),
+		containerfixture.WithLabels(map[string]string{
+			labels.GitRepo:                       "https://example.com/org/app.git",
+			labels.GitRef:                        "main",
+			labels.GitLastCommit:                 commit,
+			composeLabels.ComposeProjectLabel:    project,
+			composeLabels.ComposeServiceLabel:    service,
+			composeLabels.ComposeContainerNumber: number,
+		}),
+	)
 }
 
 // TestClient_UnrestartedBuild checks that a recorded no-restart build is found
@@ -1672,6 +1676,116 @@ func TestCheckContainer(t *testing.T) {
 		assert.True(t, stale.Stale)
 		assert.Equal(t, "bbb222cccc", stale.Commit)
 	})
+}
+
+// TestCheckContainer_Remembered checks containers whose commit is unknown. Each
+// one compares against the tip from the last check that found it up to date.
+func TestCheckContainer_Remembered(t *testing.T) {
+	t.Parallel()
+
+	const (
+		older = "aaa1111111"
+		newer = "bbb2222222"
+	)
+
+	// watcher returns a container that watches ref. Its image has a version
+	// label but no commit.
+	watcher := func(name, id, image, ref, version string) *container.Container {
+		return modelfixture.Container(
+			containerfixture.WithName(name),
+			containerfixture.WithID(id),
+			containerfixture.WithImageName("app:latest"),
+			containerfixture.WithImageID(image),
+			containerfixture.WithImageLabels(ociImageLabels("", version)),
+			containerfixture.WithLabels(map[string]string{
+				labels.GitRepo: "https://example.com/org/app.git",
+				labels.GitRef:  ref,
+			}),
+		)
+	}
+
+	tests := []struct {
+		name string
+		// before is the container that the first check sees at the older commit.
+		before *container.Container
+		// between is checked after the branches advance, or nil.
+		between *container.Container
+		// after is the container that the last check sees at the newer commit.
+		after *container.Container
+		want  bool
+	}{
+		{
+			name:    "another container already runs the newer commit",
+			before:  watcher("/api", "1", "sha256:old", "main", ""),
+			between: composeContainer("web", "worker", "1", newer),
+			after:   watcher("/api", "1", "sha256:old", "main", ""),
+			want:    true,
+		},
+		{
+			name:   "recreated container still needs the update",
+			before: watcher("/api", "1", "sha256:old", "main", ""),
+			after:  watcher("/api", "2", "sha256:old", "main", ""),
+			want:   true,
+		},
+		{
+			name:   "image has a version but no commit",
+			before: watcher("/api", "1", "sha256:old", "main", "1.2.0"),
+			after:  watcher("/api", "1", "sha256:old", "main", "1.2.0"),
+			want:   true,
+		},
+		{
+			name:   "container was recreated from another image",
+			before: watcher("/api", "1", "sha256:old", "main", ""),
+			after:  watcher("/api", "2", "sha256:new", "main", ""),
+			want:   false,
+		},
+		{
+			name:   "container changes to another branch",
+			before: watcher("/api", "1", "sha256:old", "main", ""),
+			after:  watcher("/api", "2", "sha256:old", "dev", ""),
+			want:   false,
+		},
+		{
+			name:   "first check of another container",
+			before: watcher("/api", "1", "sha256:old", "main", ""),
+			after:  watcher("/worker", "2", "sha256:old", "main", ""),
+			want:   false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			lister := &mutableLister{refs: nil}
+			client := testClient(t, nil)
+			client.lister = lister
+
+			// stale reports whether a container is stale while both branches are
+			// at the remote commit.
+			stale := func(c *container.Container, remote string) bool {
+				lister.refs = []RemoteRef{
+					{Name: "refs/heads/main", Hash: remote},
+					{Name: "refs/heads/dev", Hash: remote},
+				}
+
+				result, err := CheckContainer(t.Context(), client, c, gitConfig.Defaults{})
+				require.NoError(t, err)
+
+				return result.Stale
+			}
+
+			require.False(t, stale(tt.before, older))
+
+			if tt.between != nil {
+				require.False(t, stale(tt.between, newer))
+			}
+
+			assert.Equal(t, tt.want, stale(tt.after, newer))
+			// Finding a container stale must not move its baseline.
+			assert.Equal(t, tt.want, stale(tt.after, newer))
+		})
+	}
 }
 
 type mutableLister struct {

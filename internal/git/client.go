@@ -78,9 +78,9 @@ type Client struct {
 	log *zerolog.Logger
 	// http sends provider API requests, such as tag lists and host probes.
 	http *http.Client
-	// seen holds, per repository, ref, and policy, the remote tip last
-	// observed without a rebuild.
-	seen map[string]seenStamp
+	// seen holds, per watch, the remote tip last observed while the container
+	// was up to date.
+	seen map[watchKey]remoteTip
 	// rejected holds, per Compose container, the commits that failed applies
 	// wrote and the revision from before them.
 	rejected map[composeContainerKey]rejectedApply
@@ -93,10 +93,30 @@ type Client struct {
 	mu sync.Mutex
 }
 
-// seenStamp is a remote tip observed without rebuilding the running container.
-type seenStamp struct {
+// watchKey identifies what one container watches.
+//
+// A container recreated from the same image keeps its key and still gets a pending
+// update. One recreated from another image gets a new key, since that image can
+// already have the update.
+type watchKey struct {
+	// container is the container's name.
+	container string
+	// image is the ID of the container's image.
+	image container.ImageID
+	// repo is the watched repository.
+	repo string
+	// ref is the watched branch or tag.
+	ref string
+	// policy is the semver policy.
+	policy string
+}
+
+// remoteTip is the commit and tag that a watched ref or policy resolved to.
+type remoteTip struct {
+	// commit is the tip's commit.
 	commit string
-	tag    string
+	// tag is the tip's tag, or empty when there is none.
+	tag string
 }
 
 // composeContainerKey identifies a Compose container across recreations.
@@ -115,8 +135,6 @@ type composeContainerKey struct {
 // rejectedApply holds the failed Compose applies of one container since the
 // last revision that was accepted.
 type rejectedApply struct {
-	// containerID is the ID of the container before the latest of them.
-	containerID container.ContainerID
 	// previousCommit is the container's commit from before the first of them.
 	previousCommit string
 	// previousTag is the container's tag from before the first of them.
@@ -290,8 +308,26 @@ func CheckContainer(
 	lastCommit, lastTag, failedCommits := client.baseline(c, repo)
 	rejected := len(failedCommits) > 0
 
-	if lastCommit == "" && lastTag == "" {
-		lastCommit, lastTag = client.recall(assoc.Repo, assoc.Ref, assoc.Policy)
+	watch := watchKey{
+		container: c.Name(),
+		image:     "",
+		repo:      assoc.Repo,
+		ref:       assoc.Ref,
+		policy:    assoc.Policy,
+	}
+
+	// The container's inspect data has the image ID even when Docker no longer has
+	// the image.
+	if info := c.ContainerInfo(); info != nil {
+		watch.image = container.ImageID(info.Image)
+	}
+
+	// A semver policy can compare tags. Without one, a container that only has a
+	// tag still needs a commit to compare.
+	if lastCommit == "" && (lastTag == "" || assoc.Policy == semver.PolicyNone) {
+		tip := client.recall(watch)
+		lastCommit = tip.commit
+		lastTag = cmpOr(lastTag, tip.tag)
 	}
 
 	result, err := client.Check(ctx, CheckRequest{
@@ -318,10 +354,10 @@ func CheckContainer(
 		result.Stale = true
 	}
 
-	// Record an observed tip only when this session did not rebuild. A stale
-	// result must keep the previous baseline so a failed apply can retry.
+	// A stale container keeps its earlier baseline, so that it is still stale
+	// when its update fails or never runs.
 	if !result.Stale {
-		client.remember(assoc.Repo, assoc.Ref, assoc.Policy, result.Commit, result.Tag)
+		client.remember(watch, remoteTip{commit: result.Commit, tag: result.Tag})
 	}
 
 	return result, nil
@@ -370,7 +406,6 @@ func (c *Client) RejectApply(target *container.Container, result CheckResult) {
 	// The check of a container from a failed apply compares against the revision
 	// from before the first failure, so the record keeps that revision.
 	rejected := rejectedApply{
-		containerID:    target.ID(),
 		previousCommit: result.lastCommit,
 		previousTag:    result.lastTag,
 		repo:           result.repo,
@@ -756,8 +791,7 @@ func apiAttemptContext(ctx context.Context) (context.Context, context.CancelFunc
 // baseline returns the revision to compare a container against.
 //
 // For a container that a failed Compose apply created, it returns the revision
-// from before the first failure. It does the same for a container without a
-// known revision that a failed apply left in place.
+// from before the first failure.
 //
 // Parameters:
 //   - target: Container to look up.
@@ -792,50 +826,36 @@ func (c *Client) baseline(target *container.Container, repo string) (commit, tag
 		return failed.previousCommit, failed.previousTag, failed.commits
 	}
 
-	// The failed apply left this container in place.
-	if commit == "" && tag == "" && failed.containerID == target.ID() {
-		return failed.previousCommit, failed.previousTag, nil
-	}
-
 	return commit, tag, nil
 }
 
-// recall returns a remote tip observed earlier in this process.
+// recall returns the remote tip remembered for a watch.
 //
 // Parameters:
-//   - repo: Associated clone URL.
-//   - ref: Watched branch or tag.
-//   - policy: Update policy used for the watch key.
+//   - watch: The container and what it watches.
 //
 // Returns:
-//   - string: Last observed commit SHA, or empty.
-//   - string: Last observed tag, or empty.
-func (c *Client) recall(repo, ref, policy string) (string, string) {
+//   - remoteTip: The remembered tip, or a zero tip when there is none.
+func (c *Client) recall(watch watchKey) remoteTip {
 	if c == nil {
-		return "", ""
+		return remoteTip{}
 	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	seen, ok := c.seen[seenKey(repo, ref, policy)]
-	if !ok {
-		return "", ""
-	}
-
-	return seen.commit, seen.tag
+	return c.seen[watch]
 }
 
-// remember stores a remote tip observed without rebuilding.
+// remember stores the remote tip observed while a container was up to date.
+//
+// A tip without a commit and a tag is ignored.
 //
 // Parameters:
-//   - repo: Associated clone URL.
-//   - ref: Watched branch or tag.
-//   - policy: Update policy used for the watch key.
-//   - commit: Remote commit SHA to remember.
-//   - tag: Remote tag to remember, or empty.
-func (c *Client) remember(repo, ref, policy, commit, tag string) {
-	if c == nil || (commit == "" && tag == "") {
+//   - watch: The container and what it watches.
+//   - tip: The observed tip.
+func (c *Client) remember(watch watchKey, tip remoteTip) {
+	if c == nil || tip == (remoteTip{}) {
 		return
 	}
 
@@ -843,10 +863,10 @@ func (c *Client) remember(repo, ref, policy, commit, tag string) {
 	defer c.mu.Unlock()
 
 	if c.seen == nil {
-		c.seen = make(map[string]seenStamp)
+		c.seen = make(map[watchKey]remoteTip)
 	}
 
-	c.seen[seenKey(repo, ref, policy)] = seenStamp{commit: commit, tag: tag}
+	c.seen[watch] = tip
 }
 
 // contains reports whether a commit is among those that failed to apply.
@@ -973,19 +993,6 @@ func cmpOr(value, fallback string) string {
 	}
 
 	return value
-}
-
-// seenKey identifies one watched repo, ref, and policy in process memory.
-//
-// Parameters:
-//   - repo: Associated clone URL.
-//   - ref: Watched branch or tag.
-//   - policy: Update policy.
-//
-// Returns:
-//   - string: Map key unique to that watch target.
-func seenKey(repo, ref, policy string) string {
-	return repo + "\n" + ref + "\n" + policy
 }
 
 // sameRevision reports whether observed names the same Git object as remote.
