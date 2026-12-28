@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/rs/zerolog"
+	"golang.org/x/sync/semaphore"
 
 	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container"
@@ -81,6 +82,8 @@ type Client struct {
 	// seen holds, per watch, the remote tip last observed while the container
 	// was up to date.
 	seen map[watchKey]remoteTip
+	// checking holds, per watch, the lock that a running check holds.
+	checking map[watchKey]*semaphore.Weighted
 	// rejected holds, per Compose container, the commits that failed applies
 	// wrote and the revision from before them.
 	rejected map[composeContainerKey]rejectedApply
@@ -89,7 +92,7 @@ type Client struct {
 	unrestarted map[container.ContainerID]unrestartedBuild
 	// opts holds the credentials, timeout, and host mappings the client uses.
 	opts Options
-	// mu guards seen, rejected, and unrestarted.
+	// mu guards seen, checking, rejected, and unrestarted.
 	mu sync.Mutex
 }
 
@@ -99,8 +102,11 @@ type Client struct {
 // update. One recreated from another image gets a new key, since that image can
 // already have the update.
 type watchKey struct {
-	// container is the container's name.
-	container string
+	// name is the container's name, or empty for a Compose container.
+	name string
+	// compose identifies a Compose container, which a user can rename. It is empty
+	// for any other container.
+	compose composeContainerKey
 	// image is the ID of the container's image.
 	image container.ImageID
 	// repo is the watched repository.
@@ -309,11 +315,18 @@ func CheckContainer(
 	rejected := len(failedCommits) > 0
 
 	watch := watchKey{
-		container: c.Name(),
-		image:     "",
-		repo:      assoc.Repo,
-		ref:       assoc.Ref,
-		policy:    assoc.Policy,
+		name:    "",
+		compose: composeContainerKey{},
+		image:   "",
+		repo:    assoc.Repo,
+		ref:     assoc.Ref,
+		policy:  assoc.Policy,
+	}
+
+	if key, ok := composeContainerKeyOf(c); ok {
+		watch.compose = key
+	} else {
+		watch.name = c.Name()
 	}
 
 	// The container's inspect data has the image ID even when Docker no longer has
@@ -321,6 +334,15 @@ func CheckContainer(
 	if info := c.ContainerInfo(); info != nil {
 		watch.image = container.ImageID(info.Image)
 	}
+
+	// The HTTP API and an update session can check the same container at once. If
+	// both were its first check, a newer tip could replace the older one and hide
+	// the update between them.
+	unlock, err := client.lockWatch(ctx, watch)
+	if err != nil {
+		return CheckResult{}, err
+	}
+	defer unlock()
 
 	// A semver policy can compare tags. Without one, a container that only has a
 	// tag still needs a commit to compare.
@@ -827,6 +849,44 @@ func (c *Client) baseline(target *container.Container, repo string) (commit, tag
 	}
 
 	return commit, tag, nil
+}
+
+// lockWatch waits until no other check of a watch is running.
+//
+// The caller must call the returned function when its own check ends.
+//
+// Parameters:
+//   - ctx: Ends the wait early.
+//   - watch: The container and what it watches.
+//
+// Returns:
+//   - func(): Lets the next check of the watch start.
+//   - error: Non-nil when ctx ends during the wait.
+func (c *Client) lockWatch(ctx context.Context, watch watchKey) (func(), error) {
+	if c == nil {
+		return func() {}, nil
+	}
+
+	c.mu.Lock()
+
+	running, ok := c.checking[watch]
+	if !ok {
+		if c.checking == nil {
+			c.checking = make(map[watchKey]*semaphore.Weighted)
+		}
+
+		running = semaphore.NewWeighted(1)
+		c.checking[watch] = running
+	}
+
+	c.mu.Unlock()
+
+	err := running.Acquire(ctx, 1)
+	if err != nil {
+		return nil, fmt.Errorf("wait for another check of the container: %w", err)
+	}
+
+	return func() { running.Release(1) }, nil
 }
 
 // recall returns the remote tip remembered for a watch.

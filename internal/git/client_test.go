@@ -724,18 +724,14 @@ func TestClient_RejectApply_Ignored(t *testing.T) {
 // Returns:
 //   - *container.Container: The labeled container.
 func composeContainer(project, service, number, commit string) *container.Container {
-	return modelfixture.ContainerWithoutImageInfo(
-		containerfixture.WithName("/"+project+"-"+service+"-"+number),
-		containerfixture.WithImageName("app:latest"),
-		containerfixture.WithLabels(map[string]string{
-			labels.GitRepo:                       "https://example.com/org/app.git",
-			labels.GitRef:                        "main",
-			labels.GitLastCommit:                 commit,
-			composeLabels.ComposeProjectLabel:    project,
-			composeLabels.ComposeServiceLabel:    service,
-			composeLabels.ComposeContainerNumber: number,
-		}),
-	)
+	return labeledContainer(map[string]string{
+		labels.GitRepo:                       "https://example.com/org/app.git",
+		labels.GitRef:                        "main",
+		labels.GitLastCommit:                 commit,
+		composeLabels.ComposeProjectLabel:    project,
+		composeLabels.ComposeServiceLabel:    service,
+		composeLabels.ComposeContainerNumber: number,
+	})
 }
 
 // TestClient_UnrestartedBuild checks that a recorded no-restart build is found
@@ -1734,6 +1730,15 @@ func TestCheckContainer_Remembered(t *testing.T) {
 			want:   true,
 		},
 		{
+			name:   "Compose container was renamed",
+			before: composeContainer("web", "api", "1", ""),
+			after: modelfixture.ContainerWithoutImageInfo(
+				containerfixture.WithName("/renamed"),
+				containerfixture.WithLabels(composeContainer("web", "api", "1", "").ContainerInfo().Config.Labels),
+			),
+			want: true,
+		},
+		{
 			name:   "container was recreated from another image",
 			before: watcher("/api", "1", "sha256:old", "main", ""),
 			after:  watcher("/api", "2", "sha256:new", "main", ""),
@@ -1786,6 +1791,72 @@ func TestCheckContainer_Remembered(t *testing.T) {
 			assert.Equal(t, tt.want, stale(tt.after, newer))
 		})
 	}
+}
+
+// TestCheckContainer_ConcurrentFirstChecks checks two first checks of a container
+// that run at once while the branch advances. The second one waits for the first
+// and then finds the newer commit. A canceled one stops waiting.
+func TestCheckContainer_ConcurrentFirstChecks(t *testing.T) {
+	t.Parallel()
+
+	target := labeledContainer(map[string]string{
+		labels.GitRepo: "https://example.com/org/app.git",
+		labels.GitRef:  "main",
+	})
+
+	synctest.Test(t, func(t *testing.T) {
+		client := testClient(t, nil)
+		client.lister = &advancingLister{}
+
+		first := make(chan CheckResult, 1)
+
+		go func() {
+			result, err := CheckContainer(t.Context(), client, target, gitConfig.Defaults{})
+			assert.NoError(t, err)
+
+			first <- result
+		}()
+
+		// The first check is now waiting for the remote's slow answer.
+		synctest.Wait()
+
+		canceled, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		_, err := CheckContainer(canceled, client, target, gitConfig.Defaults{})
+		require.ErrorIs(t, err, context.Canceled)
+
+		second, err := CheckContainer(t.Context(), client, target, gitConfig.Defaults{})
+		require.NoError(t, err)
+		assert.False(t, (<-first).Stale)
+		assert.True(t, second.Stale)
+
+		next, err := CheckContainer(t.Context(), client, target, gitConfig.Defaults{})
+		require.NoError(t, err)
+		assert.True(t, next.Stale)
+	})
+}
+
+// advancingLister lists a main branch that advances after the first request. The
+// first request takes a second and returns the older commit. Later requests
+// return the newer commit at once.
+type advancingLister struct {
+	requests atomic.Int32
+}
+
+// List returns the main branch at its older or newer commit.
+//
+// Returns:
+//   - []RemoteRef: The main branch.
+//   - error: Always nil.
+func (l *advancingLister) List(context.Context, string) ([]RemoteRef, error) {
+	if l.requests.Add(1) == 1 {
+		time.Sleep(time.Second)
+
+		return []RemoteRef{{Name: "refs/heads/main", Hash: "aaa1111111"}}, nil
+	}
+
+	return []RemoteRef{{Name: "refs/heads/main", Hash: "bbb2222222"}}, nil
 }
 
 type mutableLister struct {
