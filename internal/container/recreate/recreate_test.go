@@ -947,6 +947,54 @@ func TestRestoreAnonymousVolumes(t *testing.T) {
 	})
 }
 
+// TestKeepAnonymousVolumes_unknownImageLabels verifies when a record is carried
+// over although the image's labels are unknown. On another image, the new
+// container would have a record from the old image as its own, and a later
+// recreation would release the named volume. On the same image, the record can
+// still be compared with the image once its labels are known.
+func TestKeepAnonymousVolumes_unknownImageLabels(t *testing.T) {
+	t.Parallel()
+
+	const (
+		imageID = "sha256:running"
+		record  = `[{"destination": "/data", "volume": "named-data", "form": "bind"}]`
+	)
+
+	tests := []struct {
+		name string
+		// created is the reference both containers are created from.
+		created    string
+		wantLabels map[string]string
+	}{
+		{name: "created from an image name", created: "app:v1", wantLabels: map[string]string{"kept": "true"}},
+		{name: "created from the image ID", created: imageID, wantLabels: map[string]string{"kept": "true", labels.KeptVolumes: record}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			log, _ := logcapture.New(zerolog.DebugLevel)
+			source := modelfixture.ContainerWithoutImageInfo(
+				containerfixture.WithImageID(imageID),
+				containerfixture.WithImageName(tt.created),
+				containerfixture.WithLabels(map[string]string{labels.KeptVolumes: record, "kept": "true"}),
+				containerfixture.WithBinds([]string{"named-data:/data"}),
+				containerfixture.WithInspectMounts([]dockerContainer.MountPoint{
+					{Type: dockerMount.TypeVolume, Name: "named-data", Destination: "/data"},
+				}),
+			)
+			config := source.GetCreateConfig(false)
+			hostConfig := &dockerContainer.HostConfig{Binds: []string{"named-data:/data"}}
+
+			keepAnonymousVolumes(log, source, config, hostConfig)
+
+			assert.Equal(t, []string{"named-data:/data"}, hostConfig.Binds)
+			assert.Equal(t, tt.wantLabels, config.Labels)
+		})
+	}
+}
+
 // TestKeepAnonymousVolumes_volumesFrom verifies that a volume the source
 // container got from a volumes-from container is not mounted by name. Docker
 // takes it from that container again, which may have a new volume there since

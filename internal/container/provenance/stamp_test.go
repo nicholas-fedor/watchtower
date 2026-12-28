@@ -120,6 +120,7 @@ func TestHasPinnedBuild(t *testing.T) {
 		want   bool
 	}{
 		{name: "build created from its image ID", image: imageID, labels: stamp, want: true},
+		{name: "build that Podman names by its bare image ID", image: strings.Repeat("a", 64), labels: stamp, want: true},
 		{name: "build created from its image name", image: "app:latest", labels: stamp, want: false},
 		{name: "other image created from its image ID", image: imageID, labels: nil, want: false},
 	}

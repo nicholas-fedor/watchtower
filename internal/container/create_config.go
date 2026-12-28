@@ -119,6 +119,15 @@ func (c *Container) GetCreateConfig(isPodman bool) *dockerContainer.Config {
 		// The labels are shared with the container's inspect data.
 		config.Labels = maps.Clone(config.Labels)
 
+		// An image name can refer to another image by now, and a value from the
+		// old image would then count as the new container's own. An image ID
+		// keeps the image, so the value can still be checked once the image's
+		// labels are known.
+		if config.Image != c.containerInfo.Image {
+			delete(config.Labels, labels.KeptVolumes)
+			delete(config.Labels, labels.ZodiacOriginalImage)
+		}
+
 		return &config
 	}
 

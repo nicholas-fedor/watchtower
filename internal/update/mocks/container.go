@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	dockerspec "github.com/moby/docker-image-spec/specs-go/v1"
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerImage "github.com/moby/moby/api/types/image"
 	dockerNetwork "github.com/moby/moby/api/types/network"
@@ -48,6 +49,8 @@ func CreateMockImageInfo(mockImage string) *dockerImage.InspectResponse {
 				strings.ReplaceAll(mockImage, ":", "_"),
 			), // Unique digest
 		},
+		// Labels count as the container's own only when the image's are known.
+		Config: &dockerspec.DockerOCIImageConfig{},
 	}
 }
 

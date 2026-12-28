@@ -3202,18 +3202,17 @@ func TestClient_StopAndRemoveContainer_keptVolumes(t *testing.T) {
 		assert.Contains(t, logOutput.String(), "Kept volume already removed")
 	})
 
+	// The mock fails the test on a volume removal it doesn't expect.
 	t.Run("leaves them when the image's labels are unknown", func(t *testing.T) {
 		t.Parallel()
 
-		log, logOutput := logcapture.New(zerolog.DebugLevel)
 		api := newDockerAPI(t)
 		expectRemove(api, true, nil)
 
-		client := &Client{log: log, api: api, RemoveVolumes: true}
+		client := &Client{log: newTestLogger(t), api: api, RemoveVolumes: true}
 
 		err := client.StopAndRemoveContainer(t.Context(), modelfixture.ContainerWithoutImageInfo(keptVolumes...), time.Second)
 		require.NoError(t, err)
-		assert.Contains(t, logOutput.String(), "Leaving kept volumes, since the image's labels are unknown")
 	})
 
 	t.Run("keeps them without remove-volumes", func(t *testing.T) {

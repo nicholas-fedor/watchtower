@@ -291,7 +291,7 @@ func TestRemoveOrphanedOrchestrators_SkipsInFlight(t *testing.T) {
 
 			orchestrator := modelfixture.Container(
 				containerfixture.WithID("orch123"),
-				containerfixture.WithName("watchtower-orchestrator"),
+				containerfixture.WithName("watchtower-orchestrator-abc"),
 				containerfixture.WithLabels(map[string]string{labels.EphemeralOrchestrator: "true"}),
 				containerfixture.WithContainerState(tt.state),
 				func(c *dockerContainer.InspectResponse, _ *dockerImage.InspectResponse) {
@@ -326,7 +326,7 @@ func TestRemoveOrphanedOrchestrators_AlreadyGone(t *testing.T) {
 
 	orchestrator := modelfixture.Container(
 		containerfixture.WithID("orch123"),
-		containerfixture.WithName("watchtower-orchestrator"),
+		containerfixture.WithName("watchtower-orchestrator-abc"),
 		containerfixture.WithLabels(map[string]string{labels.EphemeralOrchestrator: "true"}),
 		containerfixture.WithContainerState(dockerContainer.State{
 			Running:   true,
@@ -347,4 +347,29 @@ func TestRemoveOrphanedOrchestrators_AlreadyGone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, count)
 	assert.Empty(t, out.String(), "a missing orchestrator is not a warning")
+}
+
+// TestRemoveOrphanedOrchestrators_ImageSuppliedLabel verifies that a container
+// stays when its image supplies the orchestrator label, since the listing also
+// returns such a container. The image's own labels are unknown here.
+func TestRemoveOrphanedOrchestrators_ImageSuppliedLabel(t *testing.T) {
+	t.Parallel()
+
+	app := modelfixture.ContainerWithoutImageInfo(
+		containerfixture.WithID("app123"),
+		containerfixture.WithName("app"),
+		containerfixture.WithLabels(map[string]string{labels.EphemeralOrchestrator: "true"}),
+		containerfixture.WithContainerState(dockerContainer.State{
+			Running:   true,
+			StartedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano),
+		}),
+	)
+
+	// The mock fails the test on a removal it doesn't expect.
+	client := mockCleanup.NewMockClient(t)
+	client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).Return([]*container.Container{app}, nil).Once()
+
+	count, err := RemoveOrphanedOrchestrators(newTestLogger(t), t.Context(), client)
+	require.NoError(t, err)
+	assert.Equal(t, 0, count)
 }

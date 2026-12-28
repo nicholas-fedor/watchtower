@@ -97,13 +97,11 @@ func SettleOldInstance(
 			Msg("Failed to list containers for orphaned Watchtower recovery")
 	}
 
-	// An orphaned replacement couldn't start, so it doesn't count. An instance
-	// in another scope can take the free name without replacing the container.
+	// A stopped replacement couldn't start, so it doesn't count.
 	replaced := startOrphanedReplacement(log, recoverCtx, client, watchtowers, oldContainer, scope) ||
 		slices.ContainsFunc(watchtowers, func(c *container.Container) bool {
-			return !container.IsOrphanedReplacement(c, oldContainer.ID(), scope) &&
-				(slices.Contains(c.ChainIDs(), oldContainer.ID()) ||
-					(c.Name() == originalName && c.NormalizedScope() == labels.NormalizeScope(scope)))
+			return !isStoppedReplacement(c, oldContainer, scope) &&
+				(slices.Contains(c.ChainIDs(), oldContainer.ID()) || hasOriginalName(c, oldContainer, scope))
 		})
 
 	if restorable && !replaced {
@@ -142,8 +140,7 @@ func SettleOldInstance(
 // self-update left stopped. The self-update created it but never started it, or
 // Docker restarted and could not start it again.
 //
-// It tries each container that [container.IsOrphanedReplacement] reports as an
-// orphaned replacement in the scope or of the current container until one
+// It tries each stopped container that may be such a replacement until one
 // starts. The recovery logs at info while each failed start logs at error, since
 // no Watchtower may run once the old instance exits.
 //
@@ -166,7 +163,7 @@ func startOrphanedReplacement(
 	scope string,
 ) bool {
 	for _, c := range watchtowers {
-		if !container.IsOrphanedReplacement(c, currentContainer.ID(), scope) {
+		if !isStoppedReplacement(c, currentContainer, scope) {
 			continue
 		}
 
@@ -195,6 +192,45 @@ func startOrphanedReplacement(
 	}
 
 	return false
+}
+
+// isStoppedReplacement reports whether a stopped Watchtower container may be
+// the replacement of an old one and can be started.
+//
+// Besides an orphaned replacement, this is a container that took the old
+// container's original name and stopped despite its restart policy. Its chain
+// can't be read while its image's labels are unknown, so it may also be another
+// instance and must not be removed.
+//
+// Parameters:
+//   - candidate: The container to check.
+//   - oldContainer: The old Watchtower container.
+//   - scope: Scope the old instance runs in, empty for no scope.
+//
+// Returns:
+//   - bool: True when the candidate may be a stopped replacement.
+func isStoppedReplacement(candidate, oldContainer *container.Container, scope string) bool {
+	return container.IsOrphanedReplacement(candidate, oldContainer.ID(), scope) ||
+		(hasOriginalName(candidate, oldContainer, scope) && candidate.IsStopped() && candidate.RestartsAutomatically())
+}
+
+// hasOriginalName reports whether a container in the scope has the name an old
+// Watchtower container had before its self-update.
+//
+// An instance in another scope can take the free name without replacing the old
+// container.
+//
+// Parameters:
+//   - candidate: The container to check.
+//   - oldContainer: The old Watchtower container.
+//   - scope: Scope the old instance runs in, empty for no scope.
+//
+// Returns:
+//   - bool: True when the candidate has the name and is in the scope.
+func hasOriginalName(candidate, oldContainer *container.Container, scope string) bool {
+	originalName, recorded := oldContainer.NameBeforeSelfUpdate()
+
+	return recorded && candidate.Name() == originalName && candidate.NormalizedScope() == labels.NormalizeScope(scope)
 }
 
 // discardReplacements removes an old Watchtower container's own replacement

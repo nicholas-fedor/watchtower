@@ -62,6 +62,11 @@ func RemoveOrphanedOrchestrators(log *zerolog.Logger,
 	removed := 0
 
 	for _, c := range orchestrators {
+		// The listing also returns other containers whose image supplies the label.
+		if !c.IsEphemeralOrchestrator() {
+			continue
+		}
+
 		// Keep orchestrators that may still be running a self-update.
 		started, ok := orchestratorStartTime(c)
 		if !ok || time.Since(started) < orphanedOrchestratorAge {

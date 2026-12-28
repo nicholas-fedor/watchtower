@@ -96,8 +96,13 @@ func HasPinnedBuild(c *container.Container) bool {
 	}
 
 	info := c.ContainerInfo()
+	if info == nil || info.Config == nil {
+		return false
+	}
 
-	return info != nil && info.Config != nil && info.Config.Image == info.Image
+	// Podman names an untagged image by its bare ID in the container's config,
+	// while the inspect data has the ID with its "sha256:" prefix.
+	return strings.TrimPrefix(info.Config.Image, "sha256:") == strings.TrimPrefix(info.Image, "sha256:")
 }
 
 // imageRevision returns a commit and tag inferred from the running image.

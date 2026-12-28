@@ -1,6 +1,7 @@
 package cleanup
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -115,6 +116,12 @@ func RemoveExcessWatchtowerInstances(log *zerolog.Logger, ctx context.Context,
 		return 0, err //nolint:wrapcheck // The client's error already names the failed listing.
 	}
 
+	// The chain counts only when the image's labels are known, and the current
+	// container was inspected without its image. The listed one has it.
+	if currentContainer != nil {
+		currentContainer = cmp.Or(findByID(allContainers, currentContainer.ID()), currentContainer)
+	}
+
 	// Retrieve containers that are excess Watchtower containers within the same scope
 	excessWatchtowerContainers := getExcessContainers(log,
 		scope,
@@ -202,7 +209,10 @@ func RemoveOldWatchtowerContainers(log *zerolog.Logger, ctx context.Context,
 		return 0, err //nolint:wrapcheck // The client's error already names the failed listing.
 	}
 
-	if slices.ContainsFunc(orchestrators, (*container.Container).IsRunning) {
+	// The listing also returns other containers whose image supplies the label.
+	if slices.ContainsFunc(orchestrators, func(c *container.Container) bool {
+		return c.IsEphemeralOrchestrator() && c.IsRunning()
+	}) {
 		log.Debug().Msg("Skipping old container cleanup: an ephemeral self-update is running")
 
 		return 0, nil
@@ -215,16 +225,7 @@ func RemoveOldWatchtowerContainers(log *zerolog.Logger, ctx context.Context,
 
 	// The current container's chain names its predecessors, and the removal
 	// keeps its image.
-	var current *container.Container
-
-	for _, c := range watchtowers {
-		if c.ID() == currentContainerID {
-			current = c
-
-			break
-		}
-	}
-
+	current := findByID(watchtowers, currentContainerID)
 	if current == nil {
 		log.Debug().
 			Str("current_container_id", string(currentContainerID)).
@@ -296,6 +297,23 @@ func RemoveOldWatchtowerContainers(log *zerolog.Logger, ctx context.Context,
 	}
 
 	return removed, nil
+}
+
+// findByID returns the container with an ID.
+//
+// Parameters:
+//   - containers: The containers to search.
+//   - id: The full ID of the container.
+//
+// Returns:
+//   - *container.Container: The container, or nil when none has the ID.
+func findByID(containers []*container.Container, id container.ContainerID) *container.Container {
+	i := slices.IndexFunc(containers, func(c *container.Container) bool { return c.ID() == id })
+	if i < 0 {
+		return nil
+	}
+
+	return containers[i]
 }
 
 // getExcessContainers retrieves a list of excess Watchtower containers that should be removed.

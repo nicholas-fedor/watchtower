@@ -580,7 +580,7 @@ func TestRun_Continuous(t *testing.T) {
 	// handing off, and the other an hour earlier and is orphaned.
 	inFlight := runFixtureContainer("0c41", "/watchtower-orchestrator-new", "1999-12-31T23:59:00Z",
 		map[string]string{orchestratorLabelKey: "true", scopeLabelKey: "other"})
-	orchestrator := runFixtureContainer("0c40", "/watchtower-orchestrator", "1999-12-31T23:00:00Z",
+	orchestrator := runFixtureContainer("0c40", "/watchtower-orchestrator-old", "1999-12-31T23:00:00Z",
 		map[string]string{orchestratorLabelKey: "true", scopeLabelKey: "other"})
 
 	tests := []struct {
@@ -664,7 +664,7 @@ func TestRun_Continuous(t *testing.T) {
 			want: []string{
 				"ListContainers filtered",
 				"ListLabeledContainers",
-				"StopAndRemoveContainer watchtower-orchestrator 0s",
+				"StopAndRemoveContainer watchtower-orchestrator-old 0s",
 				"GetVersion",
 			},
 		},

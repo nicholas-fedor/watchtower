@@ -73,6 +73,10 @@ const (
 	// container it replaces.
 	watchtowerOldPrefix = "watchtower-old-"
 
+	// orchestratorPrefix starts the name of the ephemeral orchestrator of a
+	// self-update.
+	orchestratorPrefix = "watchtower-orchestrator-"
+
 	// replacedInfix joins the name and short ID of a container that was
 	// running in the name it takes once it steps aside for its replacement.
 	replacedInfix = "-replaced-"
@@ -790,10 +794,11 @@ func (c *Container) imageNameLocked() string {
 // Returns:
 //   - string: Image name with a tag (e.g., "alpine:latest").
 func (c *Container) resolveImageName() string {
-	// Prefer the Zodiac label for the image name.
+	// Prefer the Zodiac label for the image name. The registry in this name
+	// receives the registry credentials.
 	// The caller holds c.mu or is constructing the container, so the label
 	// is read from the field rather than through ContainerInfo.
-	imageName, ok := labelValue(c.containerInfo, labels.ZodiacOriginalImage)
+	imageName, ok := c.recordedLabelValue(c.containerInfo, labels.ZodiacOriginalImage)
 	if !ok {
 		if c.containerInfo == nil || c.containerInfo.Config == nil {
 			c.Logger().Warn().
@@ -804,6 +809,13 @@ func (c *Container) resolveImageName() string {
 		}
 
 		imageName = c.containerInfo.Config.Image
+
+		// Podman names an untagged image by its bare ID in the container's
+		// config. The ID with its "sha256:" prefix is not mistaken for a
+		// repository name, which would get a tag.
+		if imageName == strings.TrimPrefix(c.containerInfo.Image, "sha256:") {
+			imageName = c.containerInfo.Image
+		}
 	}
 
 	return ensureImageTag(imageName)
@@ -884,6 +896,19 @@ func IsOldContainer(name string) bool {
 	n := strings.TrimLeft(name, "/")
 
 	return strings.HasPrefix(n, watchtowerOldPrefix)
+}
+
+// OrchestratorName returns the name of the ephemeral orchestrator that replaces
+// a Watchtower container.
+//
+// Parameters:
+//   - sourceID: ID of the Watchtower container to replace.
+//
+// Returns:
+//   - string: "watchtower-orchestrator-" followed by the full ID, which can't
+//     collide as a short ID could.
+func OrchestratorName(sourceID ContainerID) string {
+	return orchestratorPrefix + string(sourceID)
 }
 
 // StoppedStates returns the states that the include-stopped configuration
