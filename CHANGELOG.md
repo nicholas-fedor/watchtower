@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Limit REPO_USER and REPO_PASS to one registry by @nicholas-fedor in [#4580](https://github.com/nicholas-fedor/watchtower/pull/4580)
+
 ### Fixed
 
 - Create replacements from the verified image by @nicholas-fedor in [#4575](https://github.com/nicholas-fedor/watchtower/pull/4575)
