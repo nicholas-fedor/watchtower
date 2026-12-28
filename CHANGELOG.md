@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/go-openapi/go-yaml to v0.1.0 by @renovate[bot] in [#4574](https://github.com/nicholas-fedor/watchtower/pull/4574)
 - Update module github.com/huandu/xstrings to v1.7.2 by @renovate[bot] in [#4568](https://github.com/nicholas-fedor/watchtower/pull/4568)
 - Update go-openapi packages by @renovate[bot] in [#4566](https://github.com/nicholas-fedor/watchtower/pull/4566)
 - Update github.com/digitorus/timestamp digest to e02b325 by @renovate[bot] in [#4565](https://github.com/nicholas-fedor/watchtower/pull/4565)
