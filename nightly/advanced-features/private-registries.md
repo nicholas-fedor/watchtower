@@ -5,7 +5,7 @@ When a registry denies access to an image that a container already runs, Watchto
 
 ## Environment variables
 
-For one registry, set the [`REPO_USER`](../../configuration/registry-and-authentication/#repo_user) and [`REPO_PASS`](../../configuration/registry-and-authentication/#repo_pass) environment variables:
+For one registry, set the [`REPO_USER`](../../configuration/registry-and-authentication/#repo_user), [`REPO_PASS`](../../configuration/registry-and-authentication/#repo_pass), and [`REPO_REGISTRY`](../../configuration/registry-and-authentication/#repo_registry) environment variables:
 
 ```yaml
 services:
@@ -14,11 +14,21 @@ services:
     environment:
       REPO_USER: USERNAME
       REPO_PASS: PASSWORD
+      REPO_REGISTRY: REGISTRY_NAME
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
 ```
 
-Replace *`USERNAME`* and *`PASSWORD`* with your user name and password for the registry. An account with two-factor authentication needs an access token as the password.
+Replace the following:
+
+- *`USERNAME`*: your user name for the registry.
+- *`PASSWORD`*: your password for the registry. An account with two-factor authentication needs an access token instead.
+- *`REGISTRY_NAME`*: the registry's host as it appears in the image name, such as `ghcr.io` or `registry.example.com:5000`. For Docker Hub, use `docker.io`.
+
+{{< callout type="warning" >}}
+Without `REPO_REGISTRY`, any registry that one of your images comes from can ask for these credentials and get them.
+
+{{< /callout >}}
 
 ## Docker configuration file
 
