@@ -916,7 +916,7 @@ func TestPlanRestarts_protectsRunningDependents(t *testing.T) {
 				client := mockUpdate.NewMockClient(t)
 				client.EXPECT().ListDependents(mock.Anything, all).Return(dependents, nil).Once()
 				client.EXPECT().VerifyUpdateImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-					Return(nil).Maybe()
+					Return("", nil).Maybe()
 
 				restarts, _, err := planRestarts(log, t.Context(), client, config, nil,
 					rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), progress,
@@ -982,7 +982,7 @@ func TestPlanRestarts_keepsHeldContainers(t *testing.T) {
 			client := mockUpdate.NewMockClient(t)
 			client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
 			client.EXPECT().VerifyUpdateImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-				Return(nil).Maybe()
+				Return("", nil).Maybe()
 
 			restarts, _, err := planRestarts(log, t.Context(), client, config, nil,
 				rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), progress,
@@ -1059,7 +1059,7 @@ func TestPlanRestarts_checksImagesAfterRebuilds(t *testing.T) {
 	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
 	client.EXPECT().GetContainer(mock.Anything, rebuilt.ID()).Return(rebuilt, nil).Maybe()
 	client.EXPECT().VerifyUpdateImage(mock.Anything, app, mock.Anything, container.ImageID("sha256:new"), mock.Anything).
-		Return(refused).Once().NotBefore(apply)
+		Return("", refused).Once().NotBefore(apply)
 
 	monitored := append([]*container.Container{app}, members...)
 
@@ -1906,8 +1906,8 @@ func TestPlanRestarts_canceledAfterComposeApply(t *testing.T) {
 			return proxy, ctx.Err()
 		}).Once()
 	client.EXPECT().VerifyUpdateImage(mock.Anything, staleJoiner, mock.Anything, container.ImageID("sha256:new"), mock.Anything).
-		RunAndReturn(func(ctx context.Context, _ *container.Container, _ updateConfig.Policy, _ container.ImageID, _ *auth.Session) error {
-			return ctx.Err()
+		RunAndReturn(func(ctx context.Context, _ *container.Container, _ updateConfig.Policy, _ container.ImageID, _ *auth.Session) (container.ImageID, error) {
+			return "", ctx.Err()
 		}).Once()
 
 	monitored := append([]*container.Container{staleJoiner}, members...)

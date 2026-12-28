@@ -480,7 +480,8 @@ func TestImageClient_IsContainerStale_signatureUnknownDigest(t *testing.T) {
 
 // TestImageClient_VerifyUpdateImage verifies that the image a container is
 // about to be recreated from is accepted when it is the checked one or
-// passes the policy, and is refused when another image took over the tag.
+// passes the policy, and is refused when another image took over the tag. An
+// accepted image is returned by its ID, and none without a policy.
 func TestImageClient_VerifyUpdateImage(t *testing.T) {
 	t.Parallel()
 
@@ -496,14 +497,20 @@ func TestImageClient_VerifyUpdateImage(t *testing.T) {
 		taggedID string
 		// taggedDigests are the registry digests of that image.
 		taggedDigests []string
+		// want is the ID of the accepted image.
+		want container.ImageID
 		// wantDigest is the digest of the refused image when wantErr is set.
 		wantDigest string
 		wantErr    bool
 	}{
-		"tag still points to the checked image": {taggedID: checked, taggedDigests: []string{unsignedDigest}},
-		"tag points to another signed image":    {taggedID: other, taggedDigests: []string{signedDigest}},
+		"tag still points to the checked image": {
+			taggedID: checked, taggedDigests: []string{unsignedDigest}, want: container.ImageID(checked),
+		},
+		"tag points to another signed image": {
+			taggedID: other, taggedDigests: []string{signedDigest}, want: container.ImageID(other),
+		},
 		"tag points to an image whose second digest is signed": {
-			taggedID: other, taggedDigests: []string{unsignedDigest, signedDigest},
+			taggedID: other, taggedDigests: []string{unsignedDigest, signedDigest}, want: container.ImageID(other),
 		},
 		"tag points to an unsigned image": {
 			taggedID: other, taggedDigests: []string{unsignedDigest}, wantDigest: unsignedDigest, wantErr: true,
@@ -543,7 +550,9 @@ func TestImageClient_VerifyUpdateImage(t *testing.T) {
 			client := verifyingClient(api, newTestLogger(t), policy)
 			running := runningImage(image, "sha256:"+containerfixture.RandomID())
 
-			err := client.VerifyUpdateImage(t.Context(), running, updateConfig.Policy{}, container.ImageID(checked))
+			accepted, err := client.VerifyUpdateImage(t.Context(), running, updateConfig.Policy{}, container.ImageID(checked))
+			assert.Equal(t, test.want, accepted)
+
 			if !test.wantErr {
 				require.NoError(t, err)
 

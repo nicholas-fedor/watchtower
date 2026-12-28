@@ -96,6 +96,8 @@ func (s *signatureSource) Signatures(_ context.Context, repository string) (trus
 //   - checked: ID of the image the container's staleness check accepted.
 //
 // Returns:
+//   - container.ImageID: ID of the accepted image, which the container must be
+//     recreated from. Empty when the client has no policy.
 //   - error: A [SignatureError] when the container's tag points to another
 //     image in the local store that the policy does not accept, or that
 //     cannot be inspected.
@@ -104,23 +106,24 @@ func (c Client) VerifyUpdateImage(
 	sourceContainer *container.Container,
 	policy updateConfig.Policy,
 	checked container.ImageID,
-) error {
-	// A client without a policy accepts every image, as it accepted the
-	// checked one.
+) (container.ImageID, error) {
+	// A client without a policy accepts every image, so the container follows
+	// its tag.
 	if c.signatures == nil {
-		return nil
+		return "", nil
 	}
 
 	info, err := c.api.ImageInspect(ctx, sourceContainer.ImageName())
 	if err != nil {
-		return &SignatureError{
+		return "", &SignatureError{
 			Err:    fmt.Errorf("%w: %s: %w", errInspectImageFailed, sourceContainer.ImageName(), err),
 			Digest: "",
 		}
 	}
 
-	if container.ImageID(info.ID) == checked {
-		return nil
+	tagged := container.ImageID(info.ID)
+	if tagged == checked {
+		return tagged, nil
 	}
 
 	clogVal := c.logger().With().
@@ -128,13 +131,18 @@ func (c Client) VerifyUpdateImage(
 		Str("image", sourceContainer.ImageName()).
 		Logger()
 
-	return c.verifySignature(
+	err = c.verifySignature(
 		ctx,
 		sourceContainer,
 		policy,
 		digestsOf(info.RepoDigests, ExtractImageDigest(info.RepoDigests, sourceContainer.ImageName())),
 		&clogVal,
 	)
+	if err != nil {
+		return "", err
+	}
+
+	return tagged, nil
 }
 
 // verifySignature checks an image the container would be updated to against

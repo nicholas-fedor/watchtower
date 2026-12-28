@@ -122,7 +122,7 @@ func (s *Session) build(
 
 	provenance.ApplyGitAssociation(c, assoc)
 	c.SetImageName(name)
-	c.SetBuiltImage(imageID)
+	c.SetReplacementImage(imageID)
 	provenance.ApplyGitStamp(c, result.Commit, result.Tag)
 
 	s.mu.Lock()

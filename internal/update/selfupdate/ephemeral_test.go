@@ -85,7 +85,7 @@ func expectOrchestrator(t *testing.T, source *container.Container, chain string,
 
 	client := mockSelfupdate.NewMockOrchestratorCreator(t)
 	client.EXPECT().
-		CreateEphemeralOrchestrator(mock.Anything, source, "watchtower:latest", chain, cleanup).
+		CreateEphemeralOrchestrator(mock.Anything, source, chain, cleanup).
 		Return(container.ContainerID("orchestrator-id"), err).Once()
 
 	return client
@@ -271,32 +271,6 @@ func TestStartOrchestrator(t *testing.T) {
 		})
 	})
 
-	// A container recreated because of another container keeps the image it
-	// runs, which the image reference may no longer name after a pull.
-	t.Run("passes the running image ID of a linked restart", func(t *testing.T) {
-		t.Parallel()
-
-		source := mockUpdate.CreateMockContainerWithConfig(
-			"source-linked",
-			"watchtower",
-			"sha256:running",
-			true,
-			false,
-			time.Now(),
-			&dockerContainer.Config{Image: "watchtower:latest", Labels: watchtowerLabels},
-		)
-		source.SetLinkedToRestarting(true)
-
-		client := mockSelfupdate.NewMockOrchestratorCreator(t)
-		client.EXPECT().
-			CreateEphemeralOrchestrator(mock.Anything, source, "sha256:running", "source-linked", false).
-			Return(container.ContainerID("orchestrator-id"), nil).Once()
-
-		_, renamed, err := StartOrchestrator(newTestLogger(t), t.Context(), client, source, updateParams.Params{})
-		require.NoError(t, err)
-		assert.True(t, renamed)
-	})
-
 	// The self-update only starts the orchestrator. Replacement is asynchronous.
 	t.Run("the orchestrator launches successfully", func(t *testing.T) {
 		t.Parallel()
@@ -399,7 +373,7 @@ func TestEphemeralSelfUpdate_OutlivesCanceledUpdate(t *testing.T) {
 
 				return created.Err() == nil && hasDeadline && created.Value(parentKey{}) == "parent-value"
 			}),
-			source, "watchtower:latest", "source-canceled", false,
+			source, "source-canceled", false,
 		).
 		Return(container.ContainerID("orchestrator-id"), nil).Once()
 

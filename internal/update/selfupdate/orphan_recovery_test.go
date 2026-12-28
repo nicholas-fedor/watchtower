@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	cerrdefs "github.com/containerd/errdefs"
 	dockerContainer "github.com/moby/moby/api/types/container"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
@@ -59,11 +60,12 @@ func recoveryContainer(id, name string, running bool, scope string) *container.C
 
 // TestSettleOldInstance verifies which old Watchtower containers take their
 // original name back and which retire. A container without a started replacement
-// takes it back when its old name includes it and its restart policy starts the
-// container again. Its own replacement that can't start is removed first, once
-// the container has that replacement's restart policy. Each step gets a live
-// context with a deadline even when the caller's context is already canceled.
-// The strict client mock fails the test on any other call.
+// takes it back when its old name includes it. Its restart policy must also
+// start the container again, or its replacement must have the wrong image. Its
+// own replacement that can't start is removed first, once the container has that
+// replacement's restart policy. Each step gets a live context with a deadline
+// even when the caller's context is already canceled. The strict client mock
+// fails the test on any other call.
 func TestSettleOldInstance(t *testing.T) {
 	t.Parallel()
 
@@ -92,6 +94,27 @@ func TestSettleOldInstance(t *testing.T) {
 		return c
 	}
 
+	// wrongImage is the old container's replacement that Docker created from
+	// another image than the update required.
+	wrongImage := ownReplacement(dockerContainer.StateCreated, always)
+	wrongImage.SetLabel(labels.ReplacementImage, "sha256:accepted")
+
+	disabled := dockerContainer.RestartPolicy{Name: dockerContainer.RestartPolicyDisabled}
+	wrongImageNoRestarts := ownReplacement(dockerContainer.StateCreated, disabled)
+	wrongImageNoRestarts.SetLabel(labels.ReplacementImage, "sha256:accepted")
+
+	// setAside is that replacement after an attempt that failed to give the old
+	// container its name back.
+	setAsideInfo := *wrongImageNoRestarts.ContainerInfo()
+	setAsideInfo.Name = "/" + wrongImageNoRestarts.OldWatchtowerName()
+	setAside := container.NewContainer(nil, &setAsideInfo, wrongImageNoRestarts.ImageInfo())
+
+	// laterWrongImage would have replaced a newer instance than the old
+	// container.
+	laterWrongImage := ownReplacement(dockerContainer.StateCreated, disabled)
+	laterWrongImage.SetLabel(labels.ContainerChain, oldID+",newer-id")
+	laterWrongImage.SetLabel(labels.ReplacementImage, "sha256:accepted")
+
 	ownOrphan := ownReplacement(dockerContainer.StateCreated, always)
 	unknownChain := container.NewContainer(nil, ownReplacement(dockerContainer.StateExited, unlessStopped).ContainerInfo(), nil)
 
@@ -118,6 +141,10 @@ func TestSettleOldInstance(t *testing.T) {
 		// restart policy, which returns policyErr.
 		setsPolicy bool
 		policyErr  error
+		// setsOrphanAside expects the first other container to get an old name,
+		// which returns setAsideErr.
+		setsOrphanAside bool
+		setAsideErr     error
 		// removesOrphan expects the removal of the first other container, which
 		// returns removeErr.
 		removesOrphan bool
@@ -279,6 +306,70 @@ func TestSettleOldInstance(t *testing.T) {
 			wantLog:      []recoveryEntry{{Message: logging.OrphanStartFailed, Container: "watchtower"}},
 		},
 		{
+			name:            "replacement with the wrong image is renamed without a start",
+			oldName:         oldName,
+			policy:          dockerContainer.RestartPolicyAlways,
+			others:          []*container.Container{wrongImage},
+			setsOrphanAside: true,
+			wantRestored:    true,
+			wantLog:         []recoveryEntry{{Message: logging.ReplacedNameRestored, Container: "watchtower"}},
+		},
+		{
+			name:            "replacement with the wrong image shows that a container without restarts is not retired",
+			oldName:         oldName,
+			policy:          dockerContainer.RestartPolicyDisabled,
+			others:          []*container.Container{wrongImageNoRestarts},
+			setsOrphanAside: true,
+			wantRestored:    true,
+			wantLog:         []recoveryEntry{{Message: logging.ReplacedNameRestored, Container: "watchtower"}},
+		},
+		{
+			name:            "replacement with the wrong image that cannot be renamed",
+			oldName:         oldName,
+			policy:          dockerContainer.RestartPolicyDisabled,
+			others:          []*container.Container{wrongImageNoRestarts},
+			setsOrphanAside: true,
+			setAsideErr:     errDocker,
+			wantErr:         errDocker,
+		},
+		{
+			// Only this attempt knows that the container without restarts isn't
+			// retired, so it still restores the container.
+			name:            "replacement with the wrong image that is already gone",
+			oldName:         oldName,
+			policy:          dockerContainer.RestartPolicyDisabled,
+			others:          []*container.Container{wrongImageNoRestarts},
+			setsOrphanAside: true,
+			setAsideErr:     cerrdefs.ErrNotFound,
+			wantRestored:    true,
+			wantLog:         []recoveryEntry{{Message: logging.ReplacedNameRestored, Container: "watchtower"}},
+		},
+		{
+			// The replacement stays, since only it shows the next attempt that
+			// the container without restarts isn't retired.
+			name:            "failed rename of a container without restarts",
+			oldName:         oldName,
+			policy:          dockerContainer.RestartPolicyDisabled,
+			others:          []*container.Container{wrongImageNoRestarts},
+			setsOrphanAside: true,
+			renameErr:       errDocker,
+			wantErr:         errDocker,
+		},
+		{
+			name:         "next attempt after a failed rename of a container without restarts",
+			oldName:      oldName,
+			policy:       dockerContainer.RestartPolicyDisabled,
+			others:       []*container.Container{setAside},
+			wantRestored: true,
+			wantLog:      []recoveryEntry{{Message: logging.ReplacedNameRestored, Container: "watchtower"}},
+		},
+		{
+			name:    "retired container stays retired when a later replacement has the wrong image",
+			oldName: oldName,
+			policy:  dockerContainer.RestartPolicyDisabled,
+			others:  []*container.Container{laterWrongImage},
+		},
+		{
 			name:         "replacement that cannot start with restarts already disabled",
 			oldName:      oldName,
 			policy:       dockerContainer.RestartPolicyDisabled,
@@ -360,6 +451,11 @@ func TestSettleOldInstance(t *testing.T) {
 
 			if tt.setsPolicy {
 				client.EXPECT().SetRestartPolicy(boundedLiveContext, old.ID(), unlessStopped).Return(tt.policyErr).Once()
+			}
+
+			if tt.setsOrphanAside {
+				client.EXPECT().RenameContainer(boundedLiveContext, tt.others[0].ID(), tt.others[0].OldWatchtowerName()).
+					Return(tt.setAsideErr).Once()
 			}
 
 			if tt.removesOrphan {

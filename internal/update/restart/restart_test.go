@@ -2379,7 +2379,7 @@ func TestClientErrorsNamedOnce(t *testing.T) {
 		source := newWatchtowerContainer()
 		client := mockRestart.NewMockClient(t)
 		client.EXPECT().
-			CreateEphemeralOrchestrator(mock.Anything, source, mock.Anything, mock.Anything, mock.Anything).
+			CreateEphemeralOrchestrator(mock.Anything, source, mock.Anything, mock.Anything).
 			Return("", clientErr)
 
 		_, _, err := restartStaleContainer(

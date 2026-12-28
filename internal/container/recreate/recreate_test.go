@@ -230,8 +230,8 @@ func TestCreateTargetContainer(t *testing.T) {
 			name      string
 			rebinding bool
 			linked    bool
-			// built is the image a Git rebuild built, empty for none.
-			built container.ImageID
+			// exact is the image the update must use, empty for none.
+			exact container.ImageID
 			// keeps reports whether the recreation keeps the image and the
 			// anonymous volumes.
 			keeps bool
@@ -239,33 +239,38 @@ func TestCreateTargetContainer(t *testing.T) {
 			// label is the Zodiac original-image label, empty for none.
 			label string
 			// recorded reports whether an earlier recreation kept the
-			// volume by name.
+			// volume by name and recorded the image it had to use.
 			recorded bool
+			// required is the image the new container's label records.
+			required string
 			binds    []string
 		}{
 			{
 				name:      "rebound container",
 				rebinding: true,
 				keeps:     true,
+				required:  "sha256:running",
 				image:     "sha256:running",
 				label:     "example/app:latest",
 				binds:     []string{"anonymous-data:/data:nocopy"},
 			},
 			{
-				name:   "linked restart",
-				linked: true,
-				keeps:  true,
-				image:  "sha256:running",
-				label:  "example/app:latest",
-				binds:  []string{"anonymous-data:/data:nocopy"},
+				name:     "linked restart",
+				linked:   true,
+				keeps:    true,
+				required: "sha256:running",
+				image:    "sha256:running",
+				label:    "example/app:latest",
+				binds:    []string{"anonymous-data:/data:nocopy"},
 			},
 			{name: "other container", image: "example/app:latest", label: "", binds: nil},
 			{
-				name:  "Git rebuild whose image name refers to another container's build",
-				built: "sha256:built",
-				image: "sha256:built",
-				label: "example/app:latest",
-				binds: nil,
+				name:     "Git rebuild whose image name refers to another container's build",
+				exact:    "sha256:built",
+				required: "sha256:built",
+				image:    "sha256:built",
+				label:    "example/app:latest",
+				binds:    nil,
 			},
 			{
 				name:     "container that kept its volumes earlier",
@@ -291,7 +296,8 @@ func TestCreateTargetContainer(t *testing.T) {
 					updates = append(updates,
 						containerfixture.WithBinds([]string{"anonymous-data:/data:nocopy"}),
 						containerfixture.WithLabels(map[string]string{
-							labels.KeptVolumes: `[{"destination": "/data", "volume": "anonymous-data", "form": "volume"}]`,
+							labels.KeptVolumes:      `[{"destination": "/data", "volume": "anonymous-data", "form": "volume"}]`,
+							labels.ReplacementImage: "sha256:running",
 						}),
 					)
 				}
@@ -300,7 +306,7 @@ func TestCreateTargetContainer(t *testing.T) {
 				source := modelfixture.Container(updates...)
 				source.SetRebinding(tt.rebinding)
 				source.SetLinkedToRestarting(tt.linked)
-				source.SetBuiltImage(tt.built)
+				source.SetReplacementImage(tt.exact)
 
 				// The strict mock fails when a container without a pinned
 				// image inspects its image reference.
@@ -330,6 +336,7 @@ func TestCreateTargetContainer(t *testing.T) {
 				assert.Equal(t, tt.label, created.Config.Labels[labels.ZodiacOriginalImage])
 				assert.Equal(t, tt.binds, created.HostConfig.Binds)
 				assert.Equal(t, tt.keeps, created.Config.Labels[labels.KeptVolumes] != "")
+				assert.Equal(t, tt.required, created.Config.Labels[labels.ReplacementImage])
 			})
 		}
 	})
@@ -584,6 +591,10 @@ func TestSyncComposeImageLabel(t *testing.T) {
 				ID:        newImageID,
 				Manifests: []dockerImage.ManifestSummary{amd64Manifest(newAmd64)},
 			},
+			newImageID: {
+				ID:        newImageID,
+				Manifests: []dockerImage.ManifestSummary{amd64Manifest(newAmd64)},
+			},
 			oldImageID: {
 				ID:        oldImageID,
 				Manifests: []dockerImage.ManifestSummary{amd64Manifest(oldAmd64)},
@@ -657,6 +668,26 @@ func TestSyncComposeImageLabel(t *testing.T) {
 		assert.Contains(t, logOutput.String(), "Updated Compose image label")
 	})
 
+	// The image reference can move to another image after it was read, so the
+	// label follows the ID.
+	t.Run("should read the label's value from the exact image of the update", func(t *testing.T) {
+		t.Parallel()
+
+		log, _ := logcapture.New(zerolog.DebugLevel)
+		api := newLabelAPI(t, nil)
+		api.EXPECT().ContainerInspect(mock.Anything, testTargetID, dockerClient.ContainerInspectOptions{}).
+			Return(dockerClient.ContainerInspectResult{
+				Container: dockerContainer.InspectResponse{Image: newImageID},
+			}, nil).Once()
+
+		source := composeContainer(oldImageID)
+		source.SetReplacementImage(newImageID)
+
+		assert.Equal(t, newImageID, create(t, log, api, source, "1.44"))
+		assert.Equal(t, imageRef, api.created.Image)
+		assert.Equal(t, []string{imageRef, oldImageID, newImageID}, api.inspected)
+	})
+
 	t.Run("should pass the client API version through for manifest digest labels", func(t *testing.T) {
 		t.Parallel()
 
@@ -711,7 +742,7 @@ func expectForceRemove(api *mockContainer.MockAPIClient) {
 		ContainerRemove(
 			mock.MatchedBy(func(ctx context.Context) bool { return ctx.Err() == nil }),
 			testTargetID,
-			dockerClient.ContainerRemoveOptions{Force: true},
+			dockerClient.ContainerRemoveOptions{RemoveVolumes: true, Force: true},
 		).
 		Return(dockerClient.ContainerRemoveResult{}, nil).Once()
 }
@@ -796,6 +827,108 @@ func TestPinImage(t *testing.T) {
 
 			assert.Equal(t, tt.want, config.Image)
 			assert.Equal(t, tt.wantLabel, config.Labels[labels.ZodiacOriginalImage])
+		})
+	}
+}
+
+// TestCreateFromImage verifies that a container ends up with an exact image when
+// another program moves its image reference before Docker creates it. A
+// container with another image is removed with its anonymous volumes and created
+// again from the image ID, and never returned when that fails.
+func TestCreateFromImage(t *testing.T) {
+	t.Parallel()
+
+	const (
+		accepted = "sha256:accepted"
+		imageRef = "example/app:latest"
+		firstID  = "first-container"
+	)
+
+	tests := []struct {
+		name string
+		// reference is the image the container is created from.
+		reference string
+		image     container.ImageID
+		// createdImage is the image of the first container. The container is
+		// not inspected when it is empty and inspectErr is nil.
+		createdImage string
+		inspectErr   error
+		removeErr    error
+		// recreated reports whether the container is created again.
+		recreated bool
+	}{
+		{name: "reference to the image", reference: imageRef, image: accepted, createdImage: accepted},
+		{name: "reference moved to another image", reference: imageRef, image: accepted, createdImage: "sha256:other", recreated: true},
+		{name: "unreadable image", reference: imageRef, image: accepted, inspectErr: errors.New("inspect failed"), recreated: true},
+		{
+			name: "failed removal", reference: imageRef, image: accepted, createdImage: "sha256:other",
+			removeErr: errors.New("remove failed"),
+		},
+		{name: "image ID", reference: accepted, image: accepted},
+		{name: "no exact image", reference: imageRef},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var createdFrom, originalImages []string
+
+			api := mockContainer.NewMockAPIClient(t)
+			api.EXPECT().ContainerCreate(mock.Anything, mock.Anything).RunAndReturn(
+				func(_ context.Context, options dockerClient.ContainerCreateOptions) (dockerClient.ContainerCreateResult, error) {
+					assert.Equal(t, "app", options.Name)
+
+					createdFrom = append(createdFrom, options.Config.Image)
+					originalImages = append(originalImages, options.Config.Labels[labels.ZodiacOriginalImage])
+
+					if len(createdFrom) == 1 {
+						return dockerClient.ContainerCreateResult{ID: firstID}, nil
+					}
+
+					return dockerClient.ContainerCreateResult{ID: testTargetID}, nil
+				},
+			)
+
+			if tt.createdImage != "" || tt.inspectErr != nil {
+				api.EXPECT().ContainerInspect(mock.Anything, firstID, dockerClient.ContainerInspectOptions{}).
+					Return(dockerClient.ContainerInspectResult{
+						Container: dockerContainer.InspectResponse{Image: tt.createdImage},
+					}, tt.inspectErr).Once()
+			}
+
+			if tt.recreated || tt.removeErr != nil {
+				api.EXPECT().ContainerRemove(mock.Anything, firstID, dockerClient.ContainerRemoveOptions{RemoveVolumes: true, Force: true}).
+					Return(dockerClient.ContainerRemoveResult{}, tt.removeErr).Once()
+			}
+
+			log, _ := logcapture.New(zerolog.DebugLevel)
+
+			id, err := createFromImage(t.Context(), api, log, dockerClient.ContainerCreateOptions{
+				Config: &dockerContainer.Config{Image: tt.reference},
+				Name:   "app",
+			}, tt.image)
+
+			if tt.removeErr != nil {
+				require.ErrorIs(t, err, tt.removeErr)
+				assert.Empty(t, id)
+				assert.Equal(t, []string{imageRef}, createdFrom)
+
+				return
+			}
+
+			require.NoError(t, err)
+
+			if tt.recreated {
+				assert.Equal(t, container.ContainerID(testTargetID), id)
+				assert.Equal(t, []string{imageRef, accepted}, createdFrom)
+				assert.Equal(t, []string{"", imageRef}, originalImages)
+
+				return
+			}
+
+			assert.Equal(t, container.ContainerID(firstID), id)
+			assert.Equal(t, []string{tt.reference}, createdFrom)
 		})
 	}
 }

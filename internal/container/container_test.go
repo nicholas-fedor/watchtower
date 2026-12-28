@@ -1950,19 +1950,19 @@ func TestContainer_ReplacementImage(t *testing.T) {
 	tests := []struct {
 		name      string
 		info      *dockerContainer.InspectResponse
-		built     ImageID
+		exact     ImageID
 		linked    bool
 		rebinding bool
 		want      ImageID
 	}{
-		{name: "update without a Git rebuild", info: running, want: ""},
-		{name: "Git rebuild", info: running, built: "sha256:built", want: "sha256:built"},
+		{name: "update to the image under the name", info: running, want: ""},
+		{name: "update to an exact image", info: running, exact: "sha256:exact", want: "sha256:exact"},
 		{name: "linked restart", info: running, linked: true, want: "sha256:running"},
 		{name: "rebound", info: running, rebinding: true, want: "sha256:running"},
 		{
-			name:   "restored after a Git rebuild that failed to start",
+			name:   "restored after an update to an exact image that failed to start",
 			info:   running,
-			built:  "sha256:built",
+			exact:  "sha256:exact",
 			linked: true,
 			want:   "sha256:running",
 		},
@@ -1974,10 +1974,74 @@ func TestContainer_ReplacementImage(t *testing.T) {
 			t.Parallel()
 
 			c := NewContainer(nil, tt.info, nil)
-			c.SetBuiltImage(tt.built)
+			c.SetReplacementImage(tt.exact)
 			c.SetLinkedToRestarting(tt.linked)
 			c.SetRebinding(tt.rebinding)
 			assert.Equal(t, tt.want, c.ReplacementImage())
+		})
+	}
+}
+
+// TestContainer_DiscardUpdate verifies that a container loses the image, image
+// name and labels an update set for its replacement and keeps a change to its
+// network.
+func TestContainer_DiscardUpdate(t *testing.T) {
+	t.Parallel()
+
+	c := MockContainer(
+		containerfixture.WithImageName("app:v1"),
+		containerfixture.WithNetworkMode("container:vpn"),
+		containerfixture.WithLabels(map[string]string{labels.GitLastCommit: "old", labels.GitLastTag: "v1"}),
+	)
+
+	c.SetImageName("app:v2")
+	c.SetReplacementImage("sha256:new")
+	c.SetLabel(labels.GitLastCommit, "new")
+	c.DeleteLabel(labels.GitLastTag)
+	c.SetNetworkContainer("new-vpn")
+
+	c.DiscardUpdate()
+
+	assert.Equal(t, "app:v1", c.ImageName())
+	assert.Empty(t, c.ReplacementImage())
+	assert.Equal(t, map[string]string{labels.GitLastCommit: "old", labels.GitLastTag: "v1"}, c.ContainerInfo().Config.Labels)
+	assert.Equal(t, "new-vpn", c.NetworkContainer())
+	assert.NotPanics(t, func() { NewContainer(nil, nil, nil).DiscardUpdate() })
+}
+
+// TestContainer_HasWrongImage verifies that a container has the wrong image only
+// when its label names another image, including when its image supplies the same
+// label or could not be inspected.
+func TestContainer_HasWrongImage(t *testing.T) {
+	t.Parallel()
+
+	record := containerfixture.WithLabels(map[string]string{labels.ReplacementImage: "sha256:accepted"})
+	other := containerfixture.WithImageID("sha256:other")
+	mismatched := MockContainer(record, other)
+
+	tests := []struct {
+		name string
+		c    *Container
+		want bool
+	}{
+		{name: "no record", c: MockContainer(other), want: false},
+		{name: "recorded image", c: MockContainer(record, containerfixture.WithImageID("sha256:accepted")), want: false},
+		{name: "another image", c: mismatched, want: true},
+		{
+			name: "another image that supplies the label",
+			c: MockContainer(record, other,
+				containerfixture.WithImageLabels(map[string]string{labels.ReplacementImage: "sha256:accepted"})),
+			want: true,
+		},
+		{name: "another image without inspect data", c: NewContainer(nil, mismatched.ContainerInfo(), nil), want: true},
+		{name: "no inspect data", c: NewContainer(nil, nil, nil), want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, tt.c.HasWrongImage())
 		})
 	}
 }

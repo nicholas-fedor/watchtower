@@ -15,6 +15,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	containerImage "github.com/nicholas-fedor/watchtower/internal/container/image"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
+	"github.com/nicholas-fedor/watchtower/internal/container/provenance"
 	mockSelfupdate "github.com/nicholas-fedor/watchtower/internal/update/selfupdate/mocks"
 )
 
@@ -28,6 +29,9 @@ func handoffEnv() orchestratorEnv {
 	return orchestratorEnv{
 		oldID:            orchestratorOldID,
 		newImage:         orchestratorNewImage,
+		newImageID:       "",
+		gitCommit:        "",
+		gitTag:           "",
 		originalName:     orchestratorOriginalName,
 		networkContainer: "",
 		cleanup:          false,
@@ -43,23 +47,59 @@ func handoffEnv() orchestratorEnv {
 func Test_orchestrateSelfUpdate(t *testing.T) {
 	t.Parallel()
 
-	t.Run("pins Config.Image to the new image reference before create", func(t *testing.T) {
-		t.Parallel()
+	// The orchestrator inspects the old container again, so the labels it finds
+	// still have the commit from before the update.
+	stamps := []struct {
+		name       string
+		newImageID container.ImageID
+		commit     string
+		tag        string
+		// wantCommit and wantTag are the replacement's Git labels.
+		wantCommit string
+		wantTag    string
+	}{
+		{
+			name: "registry image removes the Git labels", newImageID: "sha256:accepted",
+		},
+		{
+			name: "Git build under its own name", newImageID: "sha256:built",
+			commit: "new-commit", tag: "v2", wantCommit: "new-commit", wantTag: "v2",
+		},
+		{
+			name:       "update without an exact image keeps the Git labels",
+			wantCommit: "old-commit", wantTag: "v1",
+		},
+	}
 
-		old := orchestratorContainer(orchestratorOldID, orchestratorOldName, true)
-		client := mockSelfupdate.NewMockHandoffClient(t)
-		expectHandoffSuccess(client, old).Run(func(_ context.Context, created *container.Container, _ string) {
-			assert.Equal(t, orchestratorNewImage, created.ImageName())
+	for _, tt := range stamps {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			old := orchestratorContainer(orchestratorOldID, orchestratorOldName, true)
+			provenance.ApplyGitStamp(old, "old-commit", "v1")
+
+			client := mockSelfupdate.NewMockHandoffClient(t)
+			expectHandoffSuccess(client, old).Run(func(_ context.Context, created *container.Container, _ string) {
+				commit, tag := provenance.LastStamp(created)
+				assert.Equal(t, tt.wantCommit, commit)
+				assert.Equal(t, tt.wantTag, tag)
+				assert.Equal(t, orchestratorNewImage, created.ImageName())
+				assert.Equal(t, tt.newImageID, created.ReplacementImage())
+			})
+
+			env := handoffEnv()
+			env.newImageID = tt.newImageID
+			env.gitCommit, env.gitTag = tt.commit, tt.tag
+
+			err := orchestrateSelfUpdate(newTestLogger(t), t.Context(), client, env)
+			require.NoError(t, err)
 		})
+	}
 
-		err := orchestrateSelfUpdate(newTestLogger(t), t.Context(), client, handoffEnv())
-		require.NoError(t, err)
-	})
-
-	// A new image that is the ID of the image the old container runs means
+	// A new image ID that is the ID of the image the old container runs means
 	// another container caused the recreation. The replacement then keeps
 	// that image under the old container's unchanged image reference.
-	t.Run("keeps the image the old container runs when the new image is its ID", func(t *testing.T) {
+	t.Run("keeps the image the old container runs when the new image ID is its ID", func(t *testing.T) {
 		t.Parallel()
 
 		old := orchestratorContainer(orchestratorOldID, orchestratorOldName, true)
@@ -70,7 +110,7 @@ func Test_orchestrateSelfUpdate(t *testing.T) {
 		})
 
 		env := handoffEnv()
-		env.newImage = old.ContainerInfo().Image
+		env.newImageID = container.ImageID(old.ContainerInfo().Image)
 
 		err := orchestrateSelfUpdate(newTestLogger(t), t.Context(), client, env)
 		require.NoError(t, err)

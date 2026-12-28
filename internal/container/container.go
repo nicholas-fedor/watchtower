@@ -25,6 +25,9 @@ type Container struct {
 	// containerInfo is the container's inspect data. A change replaces it with
 	// an updated copy, so inspect data a caller already holds never changes.
 	containerInfo *dockerContainer.InspectResponse
+	// scannedConfig is the container's own configuration, without the changes
+	// for its replacement. It is nil when the inspect data has none.
+	scannedConfig *dockerContainer.Config
 	// imageInfo is the image's inspect data, or nil when the image could not be
 	// inspected.
 	imageInfo *dockerImage.InspectResponse
@@ -36,14 +39,14 @@ type Container struct {
 	// imageName is the image reference with its tag. It is resolved when the
 	// container is built and replaced by SetImageName.
 	imageName string
-	// builtImage is the ID of the image that a Git rebuild built for the
-	// container, or empty when none did.
-	builtImage ImageID
+	// replacementImage is the ID of the image that an update of the container
+	// must use, or empty when it uses the one its image name refers to.
+	replacementImage ImageID
 	// volumesFromDestinations holds the cleaned mount destinations of the
 	// containers its volumes-from names, as they were when it was listed.
 	volumesFromDestinations []string
-	// mu guards containerInfo, imageName, builtImage, volumesFromDestinations,
-	// LinkedToRestarting, Rebinding and Stale.
+	// mu guards containerInfo, imageName, replacementImage,
+	// volumesFromDestinations, LinkedToRestarting, Rebinding and Stale.
 	mu sync.RWMutex
 	// LinkedToRestarting reports whether the container restarts because a
 	// container it depends on restarts.
@@ -147,6 +150,10 @@ func NewContainer(
 		imageInfo:          imageInfo,
 		log:                log,
 	}
+	if containerInfo != nil {
+		c.scannedConfig = containerInfo.Config
+	}
+
 	// Cache the resolved image name at construct time.
 	c.imageName = c.resolveImageName()
 
@@ -319,24 +326,49 @@ func (c *Container) RestartsForAnother() bool {
 	return c.LinkedToRestarting || c.Rebinding
 }
 
-// SetBuiltImage records the image that a Git rebuild built for the container.
+// SetReplacementImage records the image that an update of the container must
+// use.
 //
 // Parameters:
-//   - id: ID of the built image.
-func (c *Container) SetBuiltImage(id ImageID) {
+//   - id: ID of the image, or empty to use the one that the image name refers
+//     to.
+func (c *Container) SetReplacementImage(id ImageID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.builtImage = id
+	c.replacementImage = id
+}
+
+// DiscardUpdate drops the image, image name and labels that an update set for
+// the container's replacement.
+//
+// A replacement created afterward has the container's own labels and image name.
+// Changes to the container's network are kept.
+func (c *Container) DiscardUpdate() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.replacementImage = ""
+
+	if c.scannedConfig == nil {
+		return
+	}
+
+	c.replaceInspectLocked(func(info *dockerContainer.InspectResponse) {
+		info.Config.Image = c.scannedConfig.Image
+		info.Config.Labels = c.scannedConfig.Labels
+	})
+
+	c.imageName = c.resolveImageName()
 }
 
 // ReplacementImage returns the ID of the image that the container's replacement
 // must run, whatever image its image name refers to by then.
 //
 // A container recreated because of another container keeps the image it runs.
-// One that a Git rebuild built an image for gets that image. Containers that
-// share an image name can follow different branches, so the name alone can refer
-// to another container's build.
+// An updated one gets the image a Git rebuild built for it or the image that
+// the image signature policy accepted. Another build or pull can move the image
+// name to a different image before the replacement is created.
 //
 // Returns:
 //   - ImageID: The image ID, or empty when the replacement runs the image that
@@ -351,7 +383,7 @@ func (c *Container) ReplacementImage() ImageID {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
-	return c.builtImage
+	return c.replacementImage
 }
 
 // ContainerInfo returns the full Docker container metadata.
@@ -671,6 +703,22 @@ func (c *Container) RunsImageOf(other *Container) bool {
 	}
 
 	return info.Image == otherInfo.Image
+}
+
+// HasWrongImage reports whether the container uses a different image from the
+// one Watchtower had to create it from.
+//
+// Returns:
+//   - bool: True when the container's label names another image. False without
+//     that label.
+func (c *Container) HasWrongImage() bool {
+	info := c.ContainerInfo()
+
+	// The value counts even when the image has the same label. An image could
+	// otherwise hide the mismatch by supplying that label itself.
+	required, ok := labelValue(info, labels.ReplacementImage)
+
+	return ok && required != info.Image
 }
 
 // ImageName returns the cached name of the container's image.

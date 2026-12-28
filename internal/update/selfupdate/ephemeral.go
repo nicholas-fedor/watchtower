@@ -19,6 +19,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/ephemeral"
 	containerImage "github.com/nicholas-fedor/watchtower/internal/container/image"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
+	"github.com/nicholas-fedor/watchtower/internal/container/provenance"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 )
@@ -30,7 +31,6 @@ type OrchestratorCreator interface {
 	CreateEphemeralOrchestrator(
 		ctx context.Context,
 		sourceContainer *container.Container,
-		newImage string,
 		containerChain string,
 		cleanup bool,
 	) (container.ContainerID, error)
@@ -69,6 +69,14 @@ type orchestratorEnv struct {
 	oldID string
 	// newImage is the image reference the replacement is created from.
 	newImage string
+	// newImageID is the ID of the exact image the replacement must run, empty
+	// when it runs the one newImage refers to.
+	newImageID container.ImageID
+	// gitCommit is the commit for the Git labels of a replacement that runs the
+	// image with newImageID, empty when it gets none.
+	gitCommit string
+	// gitTag is the Git tag of gitCommit, empty when it has none.
+	gitTag string
 	// originalName is the name the replacement takes over.
 	originalName string
 	// networkContainer is the name or ID of the container whose network
@@ -167,11 +175,6 @@ func StartOrchestrator(log *zerolog.Logger, ctx context.Context,
 	)
 	defer cancelDetached()
 
-	// The image name refers to the image pulled last. A container recreated
-	// because of another container keeps the image it runs, so the orchestrator
-	// receives that image's ID instead.
-	newImage := cmp.Or(string(sourceContainer.ReplacementImage()), sourceContainer.ImageName())
-
 	// An orchestrator from v1.26.0 or older sets this chain on the replacement's
 	// label. A later one computes the same chain itself.
 	newChain := sourceContainer.SuccessorChain()
@@ -183,7 +186,6 @@ func StartOrchestrator(log *zerolog.Logger, ctx context.Context,
 	orchestratorID, err := client.CreateEphemeralOrchestrator(
 		detachedCtx,
 		sourceContainer,
-		newImage,
 		newChain,
 		config.Cleanup,
 	)
@@ -339,7 +341,8 @@ func RunOrchestrator(log *zerolog.Logger, ctx context.Context, client HandoffCli
 // readOrchestratorEnv reads and validates the environment variables required
 // by the orchestrator.
 //
-// The network container is optional. An empty cleanup value means false.
+// The new image's name and ID, its Git commit and tag, and the network container
+// are optional. An empty cleanup value means false.
 //
 // Returns:
 //   - orchestratorEnv: The values the old instance passed.
@@ -394,7 +397,10 @@ func readOrchestratorEnv() (orchestratorEnv, error) {
 
 	return orchestratorEnv{
 		oldID:            oldID,
-		newImage:         newImage,
+		newImage:         cmp.Or(os.Getenv(ephemeral.OrchestratorNewImageNameEnv), newImage),
+		newImageID:       container.ImageID(os.Getenv(ephemeral.OrchestratorNewImageIDEnv)),
+		gitCommit:        os.Getenv(ephemeral.OrchestratorGitCommitEnv),
+		gitTag:           os.Getenv(ephemeral.OrchestratorGitTagEnv),
 		originalName:     originalName,
 		networkContainer: networkContainer,
 		cleanup:          cleanup,
@@ -406,9 +412,11 @@ func readOrchestratorEnv() (orchestratorEnv, error) {
 //
 // Sequence:
 //  1. Inspect the old container.
-//  2. Pin Config.Image to newImage for create, or keep the image the old
-//     container runs when newImage is its ID. Point the replacement at
-//     the network container by name when its ID names a removed container.
+//  2. Pin Config.Image to newImage and its exact image, when one is given, for
+//     create, or keep the image the old container runs when newImageID is its
+//     ID. Give a replacement on an exact image that image's Git labels. Point
+//     the replacement at the network container by name when its ID names a
+//     removed container.
 //  3. Rename the running old container off the original name and add it to
 //     the replacement's container chain.
 //  4. Create the new container under the original name.
@@ -459,13 +467,20 @@ func orchestrateSelfUpdate(log *zerolog.Logger, ctx context.Context,
 	oldImageID := oldContainer.ImageID()
 	oldImageName := oldContainer.ImageName()
 
-	// A new image that is the ID of the image the old container runs means
-	// another container caused the recreation. Marking the old container as
-	// linked to a restarting container makes its replacement keep that image.
-	if info := oldContainer.ContainerInfo(); info != nil && env.newImage == info.Image {
+	// A new image that is the one the old container runs means another container
+	// caused the recreation. Marking the old container as linked to a restarting
+	// container makes its replacement keep that image.
+	if info := oldContainer.ContainerInfo(); info != nil && string(env.newImageID) == info.Image {
 		oldContainer.SetLinkedToRestarting(true)
 	} else {
 		pinContainerCreateImage(oldContainer, env.newImage, clog)
+		oldContainer.SetReplacementImage(env.newImageID)
+
+		// The old container was inspected again, so its labels don't have the
+		// changes that the old instance made for the exact image.
+		if env.newImageID != "" {
+			provenance.ApplyGitStamp(oldContainer, env.gitCommit, env.gitTag)
+		}
 	}
 
 	// Inspecting the old container replaces the network container's ID with

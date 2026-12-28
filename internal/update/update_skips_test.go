@@ -911,8 +911,10 @@ func TestUpdate_UnverifiedImageWarnsOnce(t *testing.T) {
 
 // Test_holdUnverifiedImages verifies that a stale container stays in the
 // update only when the image its tag points to after the checks is accepted.
-// A container whose image is refused or cannot be checked is reported as
-// skipped, and a fresh container is not checked.
+// The container is then recreated from that exact image without the commit
+// stamp of an earlier Git build, which would pin it to the image. A container
+// whose image is refused or cannot be checked is reported as skipped, and a
+// fresh container is not checked.
 func Test_holdUnverifiedImages(t *testing.T) {
 	t.Parallel()
 
@@ -926,13 +928,16 @@ func Test_holdUnverifiedImages(t *testing.T) {
 	tests := map[string]struct {
 		// fresh leaves the container out of the update before the check.
 		fresh bool
+		// accepted is the ID of the image the check accepts.
+		accepted container.ImageID
 		// verifyErr is the outcome of checking the image under the tag.
 		verifyErr error
 		// wantSkipped is the reason the container is skipped for, or empty
 		// when it stays in the update.
 		wantSkipped string
 	}{
-		"accepted image":                {},
+		"accepted image":                {accepted: "sha256:accepted"},
+		"no policy":                     {},
 		"refused image":                 {verifyErr: refused, wantSkipped: refused.Error()},
 		"image that cannot be checked":  {verifyErr: errors.New("inspect failed"), wantSkipped: "inspect failed"},
 		"container that is not updated": {fresh: true},
@@ -945,7 +950,7 @@ func Test_holdUnverifiedImages(t *testing.T) {
 			log := newTestLogger(t)
 			config := updateParams.Params{}
 
-			app := skipTestContainer(containerfixture.RandomID(), "app", nil)
+			app := skipTestContainer(containerfixture.RandomID(), "app", map[string]string{labels.GitLastCommit: "abc123"})
 			app.SetStale(!test.fresh)
 
 			progress := &state.Progress{}
@@ -954,11 +959,15 @@ func Test_holdUnverifiedImages(t *testing.T) {
 			client := mockUpdate.NewMockClient(t)
 			if !test.fresh {
 				client.EXPECT().VerifyUpdateImage(mock.Anything, app, config.Policy, checked, mock.Anything).
-					Return(test.verifyErr).Once()
+					Return(test.accepted, test.verifyErr).Once()
 			}
 
 			err := holdUnverifiedImages(log, t.Context(), client, config, nil, nil, progress, []*container.Container{app})
 			require.NoError(t, err)
+			assert.Equal(t, test.accepted, app.ReplacementImage())
+
+			_, stamped := app.GetLabel(labels.GitLastCommit)
+			assert.Equal(t, test.accepted == "", stamped)
 
 			skipped := reportErrors(progress.Report(log).Skipped())
 
@@ -1019,10 +1028,10 @@ func TestUpdate_StopDuringImageRecheckKeepsTheChecks(t *testing.T) {
 	client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Once()
 	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
 	client.EXPECT().VerifyUpdateImage(mock.Anything, app, mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
-		func(ctx context.Context, _ *container.Container, _ updateConfig.Policy, _ container.ImageID, _ *auth.Session) error {
+		func(ctx context.Context, _ *container.Container, _ updateConfig.Policy, _ container.ImageID, _ *auth.Session) (container.ImageID, error) {
 			cancel(errStop)
 
-			return fmt.Errorf("inspect image: %w", context.Cause(ctx))
+			return "", fmt.Errorf("inspect image: %w", context.Cause(ctx))
 		},
 	).Once()
 
@@ -1075,7 +1084,7 @@ func Test_holdUnverifiedImages_canceled(t *testing.T) {
 	// The strict mock fails on a check of the later container.
 	client := mockUpdate.NewMockClient(t)
 	client.EXPECT().VerifyUpdateImage(mock.Anything, app, mock.Anything, mock.Anything, mock.Anything).
-		Return(&containerImage.SignatureError{Err: ctx.Err(), Digest: ""}).Once()
+		Return("", &containerImage.SignatureError{Err: ctx.Err(), Digest: ""}).Once()
 
 	err := holdUnverifiedImages(log, ctx, client, config, nil, nil, progress, []*container.Container{app, later})
 

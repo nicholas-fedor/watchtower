@@ -121,8 +121,12 @@ environment variables:
   WATCHTOWER_WARN_ON_HEAD_FAILURE
   WT_ORCHESTRATOR_CLEANUP
   WT_ORCHESTRATOR_CONTAINER_CHAIN
+  WT_ORCHESTRATOR_GIT_COMMIT
+  WT_ORCHESTRATOR_GIT_TAG
   WT_ORCHESTRATOR_NETWORK_CONTAINER
   WT_ORCHESTRATOR_NEW_IMAGE
+  WT_ORCHESTRATOR_NEW_IMAGE_ID
+  WT_ORCHESTRATOR_NEW_IMAGE_NAME
   WT_ORCHESTRATOR_OLD_ID
   WT_ORCHESTRATOR_ORIGINAL_NAME
 container labels:
@@ -162,6 +166,7 @@ container labels:
   com.centurylinklabs.watchtower.no-pull
   com.centurylinklabs.watchtower.notifications-level
   com.centurylinklabs.watchtower.notify
+  com.centurylinklabs.watchtower.replacement-image
   com.centurylinklabs.watchtower.require-image-signature
   com.centurylinklabs.watchtower.revive-stopped
   com.centurylinklabs.watchtower.schedule

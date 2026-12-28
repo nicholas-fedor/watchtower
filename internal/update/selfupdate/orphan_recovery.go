@@ -7,6 +7,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	cerrdefs "github.com/containerd/errdefs"
 	dockerContainer "github.com/moby/moby/api/types/container"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
@@ -49,9 +50,10 @@ type OldInstanceClient interface {
 // Without a replacement that runs, the container takes its original name and
 // restart policy back, so it can keep running.
 //
-// Taking the name back needs an old name that includes the original one and a
-// restart policy that still starts the container again. Every other container
-// retires with "no" as its restart policy.
+// Taking the name back needs an old name that includes the original one. It also
+// needs a restart policy that still starts the container again or a replacement
+// with the wrong image, which never took over. Every other container retires with
+// "no" as its restart policy.
 //
 // Each step has its own timeout and keeps ctx's values but not its
 // cancellation.
@@ -68,7 +70,7 @@ type OldInstanceClient interface {
 //   - bool: True when the container took its original name back and should keep
 //     running. The caller inspects it again to read that name.
 //   - error: The client's error when a container that could take its name back
-//     didn't get it. Docker still starts such a container again.
+//     didn't get it. The next start of the container tries again.
 func SettleOldInstance(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -97,10 +99,18 @@ func SettleOldInstance(
 			Msg("Failed to list containers for orphaned Watchtower recovery")
 	}
 
-	// A stopped replacement couldn't start, so it doesn't count.
+	// A container that always had the "no" restart policy looks retired. A
+	// replacement that never passed its image check shows that the container's
+	// self-update didn't complete.
+	restorable = restorable || (recorded && slices.ContainsFunc(watchtowers, func(c *container.Container) bool {
+		return isRejectedReplacement(c, oldContainer)
+	}))
+
+	// A stopped replacement couldn't start and one with the wrong image never
+	// took over, so neither counts.
 	replaced := startOrphanedReplacement(log, recoverCtx, client, watchtowers, oldContainer, scope) ||
 		slices.ContainsFunc(watchtowers, func(c *container.Container) bool {
-			return !isStoppedReplacement(c, oldContainer, scope) &&
+			return !isStoppedReplacement(c, oldContainer, scope) && !isRejectedReplacement(c, oldContainer) &&
 				(slices.Contains(c.ChainIDs(), oldContainer.ID()) || hasOriginalName(c, oldContainer, scope))
 		})
 
@@ -140,9 +150,10 @@ func SettleOldInstance(
 // self-update left stopped. The self-update created it but never started it, or
 // Docker restarted and could not start it again.
 //
-// It tries each stopped container that may be such a replacement until one
-// starts. The recovery logs at info while each failed start logs at error, since
-// no Watchtower may run once the old instance exits.
+// It tries each stopped container that may be such a replacement, except one
+// with the wrong image, until one starts. The recovery logs at info while each
+// failed start logs at error, since no Watchtower may run once the old instance
+// exits.
 //
 // Parameters:
 //   - log: Process logger. Required and must be non-nil. A nil logger panics on the first log call.
@@ -164,6 +175,15 @@ func startOrphanedReplacement(
 ) bool {
 	for _, c := range watchtowers {
 		if !isStoppedReplacement(c, currentContainer, scope) {
+			continue
+		}
+
+		if c.HasWrongImage() {
+			log.Debug().
+				Str("container", c.Name()).
+				Str("id", c.ID().ShortID()).
+				Msg("Not starting an orphaned Watchtower container with the wrong image")
+
 			continue
 		}
 
@@ -214,6 +234,24 @@ func isStoppedReplacement(candidate, oldContainer *container.Container, scope st
 		(hasOriginalName(candidate, oldContainer, scope) && candidate.IsStopped() && candidate.RestartsAutomatically())
 }
 
+// isRejectedReplacement reports whether a container is the direct replacement of
+// an old Watchtower container and was created from the wrong image without ever
+// starting.
+//
+// Parameters:
+//   - candidate: The container to check.
+//   - oldContainer: The old Watchtower container.
+//
+// Returns:
+//   - bool: True when the candidate never took over from the old container.
+func isRejectedReplacement(candidate, oldContainer *container.Container) bool {
+	// The chain also names older instances, which did complete their self-update.
+	chain := candidate.ChainIDs()
+
+	return len(chain) > 0 && chain[len(chain)-1] == oldContainer.ID() &&
+		candidate.IsCreated() && candidate.HasWrongImage()
+}
+
 // hasOriginalName reports whether a container in the scope has the name an old
 // Watchtower container had before its self-update.
 //
@@ -237,6 +275,11 @@ func hasOriginalName(candidate, oldContainer *container.Container, scope string)
 // that couldn't start, which frees its original name. A self-update creates the
 // replacement under that name, so a container has at most one.
 //
+// A replacement with the wrong image only gets an old name instead. It can be
+// the only sign that the container's self-update didn't complete, so it must
+// stay until the container has its original name. The next update session then
+// removes it.
+//
 // The container first gets the restart policy of the replacement. An
 // interrupted self-update may have changed the container's own policy, while the
 // replacement still has the original one.
@@ -247,14 +290,14 @@ func hasOriginalName(candidate, oldContainer *container.Container, scope string)
 //
 // Parameters:
 //   - ctx: The caller's context.
-//   - client: Container client for the policy changes and the removals.
+//   - client: Container client for the policy changes, renames and removals.
 //   - watchtowers: Every Watchtower container, including the stopped ones.
 //   - oldContainer: The old Watchtower container.
 //   - timeout: The bound of each step.
 //
 // Returns:
-//   - error: The client's error when a policy change or a removal fails, as for
-//     a replacement that runs by now.
+//   - error: The client's error when a policy change, a rename or a removal
+//     fails, as for a replacement that runs by now.
 func discardReplacements(
 	ctx context.Context,
 	client OldInstanceClient,
@@ -282,13 +325,26 @@ func discardReplacements(
 			}
 		}
 
-		removeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
-		err := client.RemoveStoppedContainer(removeCtx, c)
+		// An earlier attempt already renamed a replacement with an old name.
+		rejected := isRejectedReplacement(c, oldContainer)
+		if rejected && container.IsOldContainer(c.Name()) {
+			continue
+		}
+
+		stepCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+
+		var err error
+		if rejected {
+			err = client.RenameContainer(stepCtx, c.ID(), c.OldWatchtowerName())
+		} else {
+			err = client.RemoveStoppedContainer(stepCtx, c)
+		}
 
 		cancel()
 
-		if err != nil {
-			return err //nolint:wrapcheck // The client's error already names the failed removal.
+		// A replacement already gone doesn't hold the original name.
+		if err != nil && !cerrdefs.IsNotFound(err) {
+			return err //nolint:wrapcheck // The client's error already names the failed step.
 		}
 	}
 

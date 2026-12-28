@@ -1237,6 +1237,7 @@ func preRunExitHelper(t *testing.T, helperCase string) {
 	for _, key := range []string{
 		ephemeral.OrchestratorOldIDEnv,
 		ephemeral.OrchestratorNewImageEnv,
+		ephemeral.OrchestratorNewImageIDEnv,
 		ephemeral.OrchestratorOriginalNameEnv,
 		ephemeral.OrchestratorCleanupEnv,
 		ephemeral.OrchestratorNetworkContainerEnv,

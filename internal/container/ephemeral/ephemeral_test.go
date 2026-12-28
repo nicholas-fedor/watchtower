@@ -23,6 +23,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	mockContainer "github.com/nicholas-fedor/watchtower/internal/container/mocks"
+	"github.com/nicholas-fedor/watchtower/internal/container/provenance"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	dockerConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
@@ -52,7 +53,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 	t.Run("buildOrchestratorConfig", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("given a source container, new image, container chain, and connConfig", func(t *testing.T) {
+		t.Run("given a source container and container chain", func(t *testing.T) {
 			t.Parallel()
 
 			t.Run("should return a config with correct image, command, environment, and labels", func(t *testing.T) {
@@ -64,16 +65,17 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					containerfixture.WithImageName("watchtower:latest"),
 				)
 
-				config := buildOrchestratorConfig(source, "watchtower:v2", "old1,old2", false, Settings{})
+				config := buildOrchestratorConfig(source, "old1,old2", false, Settings{})
 
 				require.NotNil(t, config)
-				assert.Equal(t, "watchtower:v2", config.Image)
+				assert.Equal(t, "watchtower:latest", config.Image)
 				require.Len(t, config.Cmd, 1)
 				assert.Contains(t, config.Cmd, "--self-update-orchestrator")
 
 				// Verify environment variables are correctly set.
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_OLD_ID=abc123def456")
-				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE=watchtower:v2")
+				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE=watchtower:latest")
+				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE_ID=")
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_ORIGINAL_NAME=watchtower-test")
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_CONTAINER_CHAIN=old1,old2")
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_CLEANUP=false")
@@ -82,6 +84,87 @@ func TestEphemeralOrchestrator(t *testing.T) {
 				// Verify the orchestrator label is set but the watchtower label is NOT set.
 				assert.Equal(t, "true", config.Labels[labels.EphemeralOrchestrator])
 				assert.NotContains(t, config.Labels, "com.centurylinklabs.watchtower")
+			})
+		})
+
+		t.Run("the update must use an exact image", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("should run that image and pass its ID along with the name", func(t *testing.T) {
+				t.Parallel()
+
+				source := modelfixture.Container(
+					containerfixture.WithID("abc123"),
+					containerfixture.WithName("watchtower"),
+					containerfixture.WithImageName("watchtower:latest"),
+				)
+				source.SetReplacementImage("sha256:accepted")
+
+				config := buildOrchestratorConfig(source, "", false, Settings{})
+
+				assert.Equal(t, "sha256:accepted", config.Image)
+				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE=watchtower:latest")
+				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE_ID=sha256:accepted")
+				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_GIT_COMMIT=")
+				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_GIT_TAG=")
+			})
+
+			t.Run("should pass the Git commit and tag of a Git build", func(t *testing.T) {
+				t.Parallel()
+
+				source := modelfixture.Container(
+					containerfixture.WithID("abc123"),
+					containerfixture.WithName("watchtower"),
+					containerfixture.WithImageName("watchtower:latest"),
+				)
+				source.SetReplacementImage("sha256:built")
+				provenance.ApplyGitStamp(source, "abc1234", "v1.2.3")
+
+				config := buildOrchestratorConfig(source, "", false, Settings{})
+
+				assert.Equal(t, "sha256:built", config.Image)
+				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE_ID=sha256:built")
+				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_GIT_COMMIT=abc1234")
+				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_GIT_TAG=v1.2.3")
+			})
+
+			// An orchestrator from v1.26.0 or older creates the replacement from
+			// the first value alone. A git- tag can refer to another build of the
+			// same commit.
+			for _, imageName := range []string{"watchtower:latest", "watchtower:git-0123456"} {
+				t.Run("should pass the Git build's ID and the name "+imageName, func(t *testing.T) {
+					t.Parallel()
+
+					source := modelfixture.Container(containerfixture.WithImageName(imageName))
+					source.SetReplacementImage("sha256:built")
+					provenance.ApplyGitStamp(source, "0123456789", "")
+
+					config := buildOrchestratorConfig(source, "", false, Settings{})
+
+					assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE=sha256:built")
+					assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE_NAME="+imageName)
+				})
+			}
+		})
+
+		t.Run("another container caused the recreation", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("should run the source's image and pass its ID", func(t *testing.T) {
+				t.Parallel()
+
+				source := modelfixture.Container(
+					containerfixture.WithID("abc123"),
+					containerfixture.WithName("watchtower"),
+					containerfixture.WithImageName("watchtower:latest"),
+					containerfixture.WithImageID("sha256:running"),
+				)
+				source.SetLinkedToRestarting(true)
+
+				config := buildOrchestratorConfig(source, "", false, Settings{})
+
+				assert.Equal(t, "sha256:running", config.Image)
+				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE_ID=sha256:running")
 			})
 		})
 
@@ -98,7 +181,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					containerfixture.WithNetworkMode("container:vpn"),
 				)
 
-				config := buildOrchestratorConfig(source, "watchtower:v2", "", false, Settings{})
+				config := buildOrchestratorConfig(source, "", false, Settings{})
 
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NETWORK_CONTAINER=vpn")
 			})
@@ -116,7 +199,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					containerfixture.WithImageName("watchtower:latest"),
 				)
 
-				config := buildOrchestratorConfig(source, "watchtower:v2", "", true, Settings{})
+				config := buildOrchestratorConfig(source, "", true, Settings{})
 
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_CLEANUP=true")
 			})
@@ -134,7 +217,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					containerfixture.WithImageName("watchtower:latest"),
 				)
 
-				config := buildOrchestratorConfig(source, "watchtower:v2", "", false, Settings{
+				config := buildOrchestratorConfig(source, "", false, Settings{
 					Env: []string{"WATCHTOWER_REMOVE_VOLUMES=true", "WATCHTOWER_LOG_LEVEL=debug", "NO_COLOR=1"},
 				})
 
@@ -156,7 +239,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					containerfixture.WithImageName("watchtower:latest"),
 				)
 
-				config := buildOrchestratorConfig(source, "watchtower:v2", "", false, Settings{})
+				config := buildOrchestratorConfig(source, "", false, Settings{})
 
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_CONTAINER_CHAIN=")
 			})
@@ -174,7 +257,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					containerfixture.WithImageName("watchtower:latest"),
 				)
 
-				config := buildOrchestratorConfig(source, "watchtower:v2", "chain1", false, Settings{
+				config := buildOrchestratorConfig(source, "chain1", false, Settings{
 					Docker: dockerConfig.Docker{
 						Host:       "tcp://remote:2376",
 						APIVersion: "1.41",
@@ -202,7 +285,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					containerfixture.WithImageName("watchtower:latest"),
 				)
 
-				config := buildOrchestratorConfig(source, "watchtower:v2", "chain1", false, Settings{})
+				config := buildOrchestratorConfig(source, "chain1", false, Settings{})
 
 				// The orchestrator variables are still set.
 				assert.Contains(t, config.Env, "WT_ORCHESTRATOR_OLD_ID=abc123")
@@ -315,7 +398,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 
 		// createOptions matches the create options of the orchestrator for source.
 		createOptions := mock.MatchedBy(func(options dockerClient.ContainerCreateOptions) bool {
-			return options.Name == orchestratorName && options.Config != nil && options.Config.Image == "watchtower:v2"
+			return options.Name == orchestratorName && options.Config != nil && options.Config.Image == "watchtower:latest"
 		})
 
 		// newSource returns the Watchtower container being replaced.
@@ -342,7 +425,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					Return(dockerClient.ContainerStartResult{}, nil).Once()
 
 				orchestratorID, err := CreateOrchestrator(
-					newTestLogger(t), t.Context(), api, newSource(), "watchtower:v2", "chain1", false, Settings{},
+					newTestLogger(t), t.Context(), api, newSource(), "chain1", false, Settings{},
 				)
 
 				require.NoError(t, err)
@@ -364,7 +447,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 				log, buf := logcapture.NewJSON(zerolog.InfoLevel)
 
 				orchestratorID, err := CreateOrchestrator(
-					log, t.Context(), api, newSource(), "watchtower:v2", "chain1", false, Settings{},
+					log, t.Context(), api, newSource(), "chain1", false, Settings{},
 				)
 
 				require.ErrorIs(t, err, errEphemeralCreateFailed)
@@ -398,13 +481,13 @@ func TestEphemeralOrchestrator(t *testing.T) {
 						return ctx.Err() == nil && ctx.Value(callerKey{}) == "caller"
 					}),
 					"orchestrator-fail-start",
-					dockerClient.ContainerRemoveOptions{Force: true},
+					dockerClient.ContainerRemoveOptions{RemoveVolumes: true, Force: true},
 				).Return(dockerClient.ContainerRemoveResult{}, nil).Once()
 
 				log, buf := logcapture.NewJSON(zerolog.InfoLevel)
 
 				orchestratorID, err := CreateOrchestrator(
-					log, ctx, api, newSource(), "watchtower:v2", "chain1", false, Settings{},
+					log, ctx, api, newSource(), "chain1", false, Settings{},
 				)
 
 				require.ErrorIs(t, err, errEphemeralStartFailed)
@@ -422,7 +505,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					Return(dockerClient.ContainerCreateResult{ID: "0dd0dd0000001234"}, nil).Once()
 				api.EXPECT().ContainerStart(mock.Anything, "0dd0dd0000001234", dockerClient.ContainerStartOptions{}).
 					Return(dockerClient.ContainerStartResult{}, serverError).Once()
-				api.EXPECT().ContainerRemove(mock.Anything, "0dd0dd0000001234", dockerClient.ContainerRemoveOptions{Force: true}).
+				api.EXPECT().ContainerRemove(mock.Anything, "0dd0dd0000001234", dockerClient.ContainerRemoveOptions{RemoveVolumes: true, Force: true}).
 					Return(dockerClient.ContainerRemoveResult{}, errors.New("removal in progress")).Once()
 
 				// cleanupEntry is the warning about the orchestrator left behind.
@@ -435,7 +518,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 
 				log, buf := logcapture.NewJSON(zerolog.InfoLevel)
 
-				_, err := CreateOrchestrator(log, t.Context(), api, newSource(), "watchtower:v2", "chain1", false, Settings{})
+				_, err := CreateOrchestrator(log, t.Context(), api, newSource(), "chain1", false, Settings{})
 				require.ErrorIs(t, err, errEphemeralStartFailed)
 
 				assert.Equal(t, []cleanupEntry{{
@@ -558,7 +641,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 					log, buf := logcapture.NewJSON(zerolog.InfoLevel)
 
 					orchestratorID, err := CreateOrchestrator(
-						log, t.Context(), api, newSource(), "watchtower:v2", "chain1", false, Settings{},
+						log, t.Context(), api, newSource(), "chain1", false, Settings{},
 					)
 
 					// The caller reports the outcome, so nothing is logged above
@@ -790,14 +873,14 @@ func TestCreateOrchestrator_connectsNetworks(t *testing.T) {
 					Return(dockerClient.ContainerStartResult{}, nil).Once())
 			} else {
 				calls = append(calls, api.EXPECT().
-					ContainerRemove(mock.Anything, orchestratorID, dockerClient.ContainerRemoveOptions{Force: true}).
+					ContainerRemove(mock.Anything, orchestratorID, dockerClient.ContainerRemoveOptions{RemoveVolumes: true, Force: true}).
 					Return(dockerClient.ContainerRemoveResult{}, nil).Once())
 			}
 
 			mock.InOrder(calls...)
 
 			gotID, err := CreateOrchestrator(
-				newTestLogger(t), t.Context(), api, source, "watchtower:v2", "chain1", false, Settings{},
+				newTestLogger(t), t.Context(), api, source, "chain1", false, Settings{},
 			)
 
 			if tt.wantErr != nil {
@@ -890,7 +973,7 @@ func TestCreateOrchestrator_forwardsDockerSettings(t *testing.T) {
 				containerfixture.WithBinds(tt.binds),
 			)
 
-			_, err := CreateOrchestrator(newTestLogger(t), t.Context(), api, source, "watchtower:v2", "chain1", false,
+			_, err := CreateOrchestrator(newTestLogger(t), t.Context(), api, source, "chain1", false,
 				Settings{Docker: tt.docker})
 			require.NoError(t, err)
 
