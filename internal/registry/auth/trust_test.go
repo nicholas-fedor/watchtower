@@ -26,6 +26,7 @@ func TestEncodedEnvAuth_ReturnsCredentialsWhenSet(t *testing.T) {
 
 	t.Setenv("REPO_USER", "watchtower-user")
 	t.Setenv("REPO_PASS", "watchtower-pass")
+	t.Setenv("REPO_REGISTRY", "")
 
 	config, err := encodedEnvAuth(newTestLogger(t), "ghcr.io/owner/image")
 	require.NoError(t, err)
@@ -86,7 +87,7 @@ func TestEncodedAuth_LimitsEnvironmentCredentialsToRegistry(t *testing.T) {
 		want     bool
 	}{
 		{name: "no registry set", image: "registry.example.com/app", want: true},
-		{name: "blank registry", registry: " ", image: "registry.example.com/app", want: true},
+		{name: "blank registry", registry: " ", image: "registry.example.com/app"},
 		{name: "same registry", registry: "registry.example.com", image: "registry.example.com/team/app:1", want: true},
 		{name: "same registry in another case", registry: "Registry.Example.com", image: "registry.example.com/app", want: true},
 		{name: "uppercase host without a dot or port", registry: "MYNAS", image: "MYNAS/app", want: true},
@@ -141,7 +142,12 @@ func TestCheckEnvironment(t *testing.T) {
 		{name: "localhost", registry: "localhost", password: "watchtower-pass"},
 		{name: "IPv6 address", registry: "[::1]:5000", password: "watchtower-pass"},
 		{name: "uppercase host without a dot or port", registry: "MYNAS", password: "watchtower-pass"},
+		{name: "highest port", registry: "registry.example.com:65535", password: "watchtower-pass"},
 		{name: "host without a password", registry: "ghcr.io", wantWarn: true},
+		{name: "blank", registry: " ", password: "watchtower-pass", wantErr: true},
+		{name: "malformed IPv6 address", registry: "[:::::]:5000", password: "watchtower-pass", wantErr: true},
+		{name: "port above the highest one", registry: "registry.example.com:65536", password: "watchtower-pass", wantErr: true},
+		{name: "port zero", registry: "registry.example.com:0", password: "watchtower-pass", wantErr: true},
 		{name: "name without a dot or port", registry: "ghcr", password: "watchtower-pass", wantErr: true},
 		{name: "URL", registry: "https://ghcr.io", password: "watchtower-pass", wantErr: true},
 		{name: "URL with credentials", registry: "https://user:SECRET@ghcr.io", password: "watchtower-pass", wantErr: true},
@@ -544,6 +550,7 @@ func TestEncodedAuth_EnvUsedWhenConfigHasNoRegistryEntry(t *testing.T) {
 
 	t.Setenv("REPO_USER", "env-user")
 	t.Setenv("REPO_PASS", "env-pass")
+	t.Setenv("REPO_REGISTRY", "")
 
 	credentials, err := EncodedAuth(newTestLogger(t), "quay.io/org/app:latest")
 	require.NoError(t, err)
@@ -692,6 +699,7 @@ func TestEncodedAuth_TraceLogsOmitSecrets(t *testing.T) {
 
 		t.Setenv("REPO_USER", "env-user")
 		t.Setenv("REPO_PASS", secretPass)
+		t.Setenv("REPO_REGISTRY", "")
 
 		_, err := encodedEnvAuth(log, "ghcr.io/owner/image")
 		require.NoError(t, err)

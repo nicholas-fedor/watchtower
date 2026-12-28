@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -159,7 +161,9 @@ func configFileModTime(configDir string) int64 {
 //
 // Returns:
 //   - string: Base64-encoded credentials string if successful, empty if none found.
-//   - error: Non-nil if both methods fail, nil on success or if no credentials are available.
+//   - error: Non-nil when the Docker config file or its credential helper fails
+//     and the environment credentials don't apply to the image. A missing file
+//     isn't a failure.
 func EncodedAuth(log *zerolog.Logger, imageName string) (string, error) {
 	// Set up logging fields for tracking.
 	fields := map[string]any{
@@ -245,10 +249,12 @@ func CheckEnvironment(log *zerolog.Logger) error {
 //     registry's images. Empty when the variable is unset.
 //   - error: Non-nil when the value isn't a registry host.
 func envRegistry(log *zerolog.Logger) (string, error) {
-	host := strings.TrimSpace(os.Getenv(registryEnv))
-	if host == "" {
+	value := os.Getenv(registryEnv)
+	if value == "" {
 		return "", nil
 	}
+
+	host := strings.TrimSpace(value)
 
 	// A name without a dot or port, such as "ghcr", would count as a Docker Hub
 	// user. It then ends up in the repository path, and so does any path after
@@ -262,6 +268,19 @@ func envRegistry(log *zerolog.Logger) (string, error) {
 	named, err := reference.ParseNormalizedNamed(image)
 	if err != nil || reference.Path(named) != repository {
 		return "", errInvalidEnvRegistry
+	}
+
+	// Image references allow malformed IPv6 addresses and any port number.
+	parsed, err := url.Parse("//" + host)
+	if err != nil {
+		return "", errInvalidEnvRegistry
+	}
+
+	if port := parsed.Port(); port != "" {
+		number, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || number == 0 {
+			return "", errInvalidEnvRegistry
+		}
 	}
 
 	return GetRegistryAddress(log, image)
