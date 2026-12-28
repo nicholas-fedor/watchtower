@@ -214,6 +214,18 @@ func TestSettleOldInstance(t *testing.T) {
 			},
 		},
 		{
+			// The chain is unknown when the replacement's image can't be
+			// inspected. Retiring could leave no Watchtower running.
+			name:    "exited replacement with an unknown chain",
+			oldName: oldName,
+			policy:  dockerContainer.RestartPolicyAlways,
+			others: []*container.Container{
+				container.NewContainer(nil, ownReplacement(dockerContainer.StateExited, unlessStopped).ContainerInfo(), nil),
+			},
+			renameErr: errDocker,
+			wantErr:   errDocker,
+		},
+		{
 			name:    "exited replacement that disabled its own restarts",
 			oldName: oldName,
 			policy:  dockerContainer.RestartPolicyAlways,

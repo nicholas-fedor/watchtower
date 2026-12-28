@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	cerrdefs "github.com/containerd/errdefs"
+	dockerspec "github.com/moby/docker-image-spec/specs-go/v1"
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerImage "github.com/moby/moby/api/types/image"
 	dockerNetwork "github.com/moby/moby/api/types/network"
@@ -1620,6 +1621,56 @@ func TestRemoveExcessWatchtowerInstances_ListingFailure(t *testing.T) {
 	assert.Empty(t, cleanupImageInfo)
 }
 
+// TestRemoveExcessWatchtowerInstances_CurrentWithoutImage verifies that the
+// chain of a current container inspected without its image is checked against
+// the image of the listed one. A genuine chain removes the predecessor in
+// another scope. A chain the image supplies removes nothing.
+func TestRemoveExcessWatchtowerInstances_CurrentWithoutImage(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// imageLabels are the labels the current container's image supplies.
+		imageLabels map[string]string
+		wantRemoved int
+	}{
+		{name: "chain of the container", wantRemoved: 1},
+		{name: "chain from the image", imageLabels: map[string]string{labels.ContainerChain: chainOldAID}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			current := []containerfixture.Update{
+				containerfixture.WithID(chainCurrentID),
+				containerfixture.WithName("/watchtower"),
+				containerfixture.WithLabels(map[string]string{labels.Watchtower: "true", labels.ContainerChain: chainOldAID}),
+				containerfixture.WithImageLabels(tt.imageLabels),
+			}
+			other := modelfixture.Container(
+				containerfixture.WithID(chainOldAID),
+				containerfixture.WithName("/watchtower-other"),
+				containerfixture.WithLabels(map[string]string{labels.Watchtower: "true", labels.Scope: "other"}),
+			)
+
+			// The mock fails the test on a removal it doesn't expect.
+			client := mockCleanup.NewMockClient(t)
+			client.EXPECT().ListContainers(mock.Anything, mock.Anything).
+				RunAndReturn(listContainers(modelfixture.Container(current...), other))
+
+			if tt.wantRemoved > 0 {
+				client.EXPECT().StopAndRemoveContainer(mock.Anything, other, mock.Anything).Return(nil).Once()
+			}
+
+			removed, err := RemoveExcessWatchtowerInstances(newTestLogger(t), t.Context(), client, false, "", nil,
+				modelfixture.ContainerWithoutImageInfo(current...))
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantRemoved, removed)
+		})
+	}
+}
+
 // TestRemoveExcessWatchtowerInstances_LeavesOrchestratorsRunning verifies that
 // startup cleanup leaves an ephemeral orchestrator running. The orchestrator
 // carries the Watchtower image's label and no scope label, and after starting
@@ -2434,6 +2485,7 @@ func createMockContainer(
 		RepoDigests: []string{
 			image + "@sha256:" + strings.ReplaceAll(image, ":", "_"),
 		},
+		Config: &dockerspec.DockerOCIImageConfig{},
 	}
 
 	return container.NewContainer(nil, &content, imageInfo)

@@ -99,11 +99,14 @@ func SettleOldInstance(
 
 	// An orphaned replacement couldn't start, so it doesn't count. An instance
 	// in another scope can take the free name without replacing the container.
+	// One that has the name but stopped despite its restart policy may be an
+	// orphaned replacement whose chain can't be read.
 	replaced := startOrphanedReplacement(log, recoverCtx, client, watchtowers, oldContainer, scope) ||
 		slices.ContainsFunc(watchtowers, func(c *container.Container) bool {
 			return !container.IsOrphanedReplacement(c, oldContainer.ID(), scope) &&
 				(slices.Contains(c.ChainIDs(), oldContainer.ID()) ||
-					(c.Name() == originalName && c.NormalizedScope() == labels.NormalizeScope(scope)))
+					(c.Name() == originalName && c.NormalizedScope() == labels.NormalizeScope(scope) &&
+						(!c.IsStopped() || !c.RestartsAutomatically())))
 		})
 
 	if restorable && !replaced {

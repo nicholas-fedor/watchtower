@@ -2234,8 +2234,8 @@ func TestContainer_ImageName_originalImageLabel(t *testing.T) {
 			want:    "app:v1",
 		},
 		{name: "unknown image labels", created: "app:v1", image: unknownLabels, want: "app:v1"},
-		{name: "unknown image labels and created from the image ID", created: imageID, image: unknownLabels, want: original, wantLabel: true},
-		{name: "unknown image labels and created from the bare image ID", created: "running", image: unknownLabels, want: original, wantLabel: true},
+		{name: "unknown image labels and created from the image ID", created: imageID, image: unknownLabels, want: imageID},
+		{name: "unknown image labels and created from the bare image ID", created: "running", image: unknownLabels, want: imageID},
 	}
 
 	for _, tt := range tests {

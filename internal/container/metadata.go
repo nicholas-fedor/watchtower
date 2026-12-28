@@ -738,7 +738,8 @@ func (c *Container) NormalizedScope() string {
 
 // GetContainerChain returns the container chain label value.
 //
-// A chain the image supplies counts as absent.
+// A chain the image supplies counts as absent. So does any chain when the
+// image's labels are unknown.
 //
 // Returns:
 //   - string: The label value or empty if absent.
@@ -791,9 +792,9 @@ func (c *Container) SuccessorChain() string {
 // name at that destination. It also leaves out a volume that the host config
 // of the container names somewhere else or in another form, since a
 // recreation that does not keep the volume would still mount it there by
-// name. A record the image supplies counts as empty. So does an unreadable
-// record and any record of a container whose image labels are unknown, and the
-// method logs both at debug level.
+// name. A record that may come from the image counts as empty, since it could
+// name a volume whose data must be kept. An unreadable kept-volumes label also
+// counts as empty, and the method logs it at debug level.
 //
 // Returns:
 //   - []KeptVolume: The volumes the kept-volumes label records, empty when it
@@ -803,17 +804,6 @@ func (c *Container) KeptVolumes() []KeptVolume {
 
 	value, _ := c.recordedLabelValue(info, labels.KeptVolumes)
 	if value == "" {
-		return nil
-	}
-
-	// A record from the image could release a named volume, whose data the
-	// removal of the container would then delete.
-	if !c.imageLabelsKnown() {
-		c.Logger().Debug().
-			Str("container", c.Name()).
-			Str("label", labels.KeptVolumes).
-			Msg("Ignoring record of kept volumes, since the image's labels are unknown")
-
 		return nil
 	}
 
@@ -1123,8 +1113,8 @@ func labelValue(info *dockerContainer.InspectResponse, label string) (string, bo
 // recordedLabelValue returns the value of a label in which Watchtower records
 // something about a container it creates.
 //
-// A value the image supplies counts as absent. When the image's labels are
-// unknown, the value is returned and the caller decides whether to trust it.
+// A container inherits its image's labels, so a value the image supplies counts
+// as absent. So does any value when the image's labels are unknown.
 //
 // Parameters:
 //   - info: The container's inspect data, or nil. A caller that holds c.mu
@@ -1136,29 +1126,16 @@ func labelValue(info *dockerContainer.InspectResponse, label string) (string, bo
 //   - bool: True if the label is present and not from the image, false otherwise.
 func (c *Container) recordedLabelValue(info *dockerContainer.InspectResponse, label string) (string, bool) {
 	value, ok := labelValue(info, label)
-	if !ok {
+	if !ok || c.imageInfo == nil || c.imageInfo.Config == nil {
 		return "", false
 	}
 
-	// A container inherits its image's labels, so an equal value says nothing
-	// about who wrote it.
-	if c.imageLabelsKnown() {
-		imageValue, supplied := c.imageInfo.Config.Labels[label]
-		if supplied && imageValue == value {
-			return "", false
-		}
+	imageValue, supplied := c.imageInfo.Config.Labels[label]
+	if supplied && imageValue == value {
+		return "", false
 	}
 
 	return value, true
-}
-
-// imageLabelsKnown reports whether the image's labels were read.
-//
-// Returns:
-//   - bool: False when the image could not be inspected or Docker returned it
-//     without a config.
-func (c *Container) imageLabelsKnown() bool {
-	return c.imageInfo != nil && c.imageInfo.Config != nil
 }
 
 // getLabelValueOrEmpty retrieves a label's value or empty string.

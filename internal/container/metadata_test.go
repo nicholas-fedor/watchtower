@@ -1805,30 +1805,14 @@ func TestContainer_GetContainerChain(t *testing.T) {
 		want1 bool
 	}{
 		{
-			name: "ContainerChainSet",
-			c: &Container{
-				containerInfo: &dockerContainer.InspectResponse{
-					Name: "/test-container",
-					Config: &dockerContainer.Config{
-						Labels: map[string]string{
-							labels.ContainerChain: "chain-value",
-						},
-					},
-				},
-			},
+			name:  "ContainerChainSet",
+			c:     MockContainer(containerfixture.WithLabels(map[string]string{labels.ContainerChain: "chain-value"})),
 			want:  "chain-value",
 			want1: true,
 		},
 		{
-			name: "ContainerChainNotSet",
-			c: &Container{
-				containerInfo: &dockerContainer.InspectResponse{
-					Name: "/test-container",
-					Config: &dockerContainer.Config{
-						Labels: map[string]string{},
-					},
-				},
-			},
+			name:  "ContainerChainNotSet",
+			c:     MockContainer(),
 			want:  "",
 			want1: false,
 		},
@@ -1878,13 +1862,7 @@ func TestContainer_ChainIDs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			c := &Container{
-				containerInfo: &dockerContainer.InspectResponse{
-					ID:     "current-id",
-					Name:   "/watchtower",
-					Config: &dockerContainer.Config{Labels: tt.labels},
-				},
-			}
+			c := MockContainer(containerfixture.WithID("current-id"), containerfixture.WithLabels(tt.labels))
 
 			assert.Equal(t, tt.want, c.ChainIDs())
 		})
@@ -1915,13 +1893,7 @@ func TestContainer_SuccessorChain(t *testing.T) {
 				containerLabels[labels.ContainerChain] = tt.chain
 			}
 
-			c := &Container{
-				containerInfo: &dockerContainer.InspectResponse{
-					ID:     "current-id",
-					Name:   "/watchtower",
-					Config: &dockerContainer.Config{Labels: containerLabels},
-				},
-			}
+			c := MockContainer(containerfixture.WithID("current-id"), containerfixture.WithLabels(containerLabels))
 
 			assert.Equal(t, tt.want, c.SuccessorChain())
 		})
@@ -2059,25 +2031,31 @@ func TestContainer_KeptVolumes_unknownImageLabels(t *testing.T) {
 }
 
 // TestContainer_ChainIDs_imageSuppliedLabel verifies that a chain counts only
-// when its value differs from the one the image supplies.
+// when the image's labels are known and don't supply the same value.
 func TestContainer_ChainIDs_imageSuppliedLabel(t *testing.T) {
 	t.Parallel()
 
+	// unknownLabels leaves the image without a config.
+	unknownLabels := func(_ *dockerContainer.InspectResponse, image *dockerImage.InspectResponse) {
+		image.Config = nil
+	}
+
 	tests := []struct {
 		name string
-		// imageLabels are the labels the image supplies.
-		imageLabels   map[string]string
+		// image sets what is known about the image's labels.
+		image         containerfixture.Update
 		want          []ContainerID
 		wantSuccessor string
 	}{
-		{name: "image without a chain", want: []ContainerID{"first-id"}, wantSuccessor: "first-id,current-id"},
+		{name: "image without a chain", image: containerfixture.WithImageLabels(nil), want: []ContainerID{"first-id"}, wantSuccessor: "first-id,current-id"},
 		{
 			name:          "image with another chain",
-			imageLabels:   map[string]string{labels.ContainerChain: "other-id"},
+			image:         containerfixture.WithImageLabels(map[string]string{labels.ContainerChain: "other-id"}),
 			want:          []ContainerID{"first-id"},
 			wantSuccessor: "first-id,current-id",
 		},
-		{name: "image with the same chain", imageLabels: map[string]string{labels.ContainerChain: "first-id"}, wantSuccessor: "current-id"},
+		{name: "image with the same chain", image: containerfixture.WithImageLabels(map[string]string{labels.ContainerChain: "first-id"}), wantSuccessor: "current-id"},
+		{name: "unknown image labels", image: unknownLabels, wantSuccessor: "current-id"},
 	}
 
 	for _, tt := range tests {
@@ -2087,7 +2065,7 @@ func TestContainer_ChainIDs_imageSuppliedLabel(t *testing.T) {
 			c := MockContainer(
 				containerfixture.WithID("current-id"),
 				containerfixture.WithLabels(map[string]string{labels.ContainerChain: "first-id"}),
-				containerfixture.WithImageLabels(tt.imageLabels),
+				tt.image,
 			)
 
 			assert.Equal(t, tt.want, c.ChainIDs())
