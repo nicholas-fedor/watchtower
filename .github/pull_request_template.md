@@ -1,5 +1,6 @@
 <!--
-Open an issue and wait for a maintainer to agree to the approach before you open a pull request.
+Before you open a pull request, open an issue or comment on one that already covers the change.
+Then wait for a maintainer to agree to the approach.
 Fixes for typos and broken links don't need an issue.
 See https://github.com/nicholas-fedor/watchtower/blob/main/CONTRIBUTING.md#before-you-start
 -->
