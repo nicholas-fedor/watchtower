@@ -204,7 +204,8 @@ func extractChallengeHost(log *zerolog.Logger, realm string) string {
 //
 // It returns the domain part of the reference, mapping Docker Hub's default
 // domain to its canonical host if needed. [hosts.LSCRRegistryDomain] is mapped
-// to [hosts.GitHubRegistryDomain] since those images are hosted on GHCR.
+// to [hosts.GitHubRegistryDomain] since those images are hosted on GHCR. Both
+// domains match in any case.
 //
 // Parameters:
 //   - log: Logger for diagnostics.
@@ -237,7 +238,7 @@ func GetRegistryAddress(log *zerolog.Logger, imageRef string) (string, error) {
 	}
 
 	// Map Docker Hub's default domain to its canonical host for registry requests.
-	if domain == hosts.DockerRegistryDomain {
+	if strings.EqualFold(domain, hosts.DockerRegistryDomain) {
 		domain = hosts.DockerRegistryHost
 
 		log.Debug().
@@ -248,7 +249,7 @@ func GetRegistryAddress(log *zerolog.Logger, imageRef string) (string, error) {
 
 	// lscr.io images are hosted on GitHub Container Registry (ghcr.io).
 	// Map here so all callers benefit, including getChallengeURL and getAuthURL.
-	if domain == hosts.LSCRRegistryDomain {
+	if strings.EqualFold(domain, hosts.LSCRRegistryDomain) {
 		domain = hosts.GitHubRegistryDomain
 
 		log.Debug().

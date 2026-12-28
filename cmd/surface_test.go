@@ -21,7 +21,7 @@ import (
 
 // envKeyPattern matches environment variable names that form part of the
 // user-facing configuration surface.
-var envKeyPattern = regexp.MustCompile(`^((WATCHTOWER|WT_ORCHESTRATOR|DOCKER)_[A-Z0-9_]+|REPO_USER|REPO_PASS|NO_COLOR)$`)
+var envKeyPattern = regexp.MustCompile(`^((WATCHTOWER|WT_ORCHESTRATOR|DOCKER)_[A-Z0-9_]+|REPO_(USER|PASS|REGISTRY)|NO_COLOR)$`)
 
 // labelPattern matches Watchtower container label keys.
 var labelPattern = regexp.MustCompile(`^com\.centurylinklabs\.watchtower\.[a-z0-9.-]+$`)

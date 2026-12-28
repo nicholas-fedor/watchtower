@@ -26,8 +26,9 @@ func TestEncodedEnvAuth_ReturnsCredentialsWhenSet(t *testing.T) {
 
 	t.Setenv("REPO_USER", "watchtower-user")
 	t.Setenv("REPO_PASS", "watchtower-pass")
+	t.Setenv("REPO_REGISTRY", "")
 
-	config, err := encodedEnvAuth(newTestLogger(t))
+	config, err := encodedEnvAuth(newTestLogger(t), "ghcr.io/owner/image")
 	require.NoError(t, err)
 	assert.Equal(t, expected, config)
 }
@@ -38,7 +39,7 @@ func TestEncodedEnvAuth_ReturnsErrorWhenUnset(t *testing.T) {
 	t.Setenv("REPO_USER", "")
 	t.Setenv("REPO_PASS", "")
 
-	_, err := encodedEnvAuth(newTestLogger(t))
+	_, err := encodedEnvAuth(newTestLogger(t), "ghcr.io/owner/image")
 	require.Error(t, err)
 }
 
@@ -67,9 +68,115 @@ func TestEncodedEnvAuth_PartialCredentials(t *testing.T) {
 			t.Setenv("REPO_USER", tt.repoUser)
 			t.Setenv("REPO_PASS", tt.repoPass)
 
-			credentials, err := encodedEnvAuth(newTestLogger(t))
+			credentials, err := encodedEnvAuth(newTestLogger(t), "ghcr.io/owner/image")
 			require.Error(t, err)
 			assert.Empty(t, credentials)
+		})
+	}
+}
+
+// TestEncodedAuth_LimitsEnvironmentCredentialsToRegistry verifies which images
+// get the credentials of the environment. Without REPO_REGISTRY, every image
+// does. With it, only images from that registry do, whichever of the registry's
+// names the value or the image uses. An invalid value withholds the credentials.
+func TestEncodedAuth_LimitsEnvironmentCredentialsToRegistry(t *testing.T) {
+	tests := []struct {
+		name     string
+		registry string
+		image    string
+		want     bool
+	}{
+		{name: "no registry set", image: "registry.example.com/app", want: true},
+		{name: "blank registry", registry: " ", image: "registry.example.com/app"},
+		{name: "same registry", registry: "registry.example.com", image: "registry.example.com/team/app:1", want: true},
+		{name: "same registry in another case", registry: "Registry.Example.com", image: "registry.example.com/app", want: true},
+		{name: "uppercase host without a dot or port", registry: "MYNAS", image: "MYNAS/app", want: true},
+		{name: "Docker Hub user named like an uppercase host", registry: "MYNAS", image: "mynas/app"},
+		{name: "Docker Hub in another case", registry: "Docker.io", image: "nginx", want: true},
+		{name: "Docker Hub image in another case", registry: "docker.io", image: "Docker.io/owner/app", want: true},
+		{name: "Docker Hub by its API host in another case", registry: "Index.Docker.io", image: "nginx", want: true},
+		{name: "lscr.io image in another case", registry: "ghcr.io", image: "LSCR.io/linuxserver/app", want: true},
+		{name: "other registry", registry: "registry.example.com", image: "evil.example/app"},
+		{name: "registry as a prefix of another host", registry: "registry.example.com", image: "registry.example.com.evil.example/app"},
+		{name: "registry in the path of another one", registry: "ghcr.io", image: "evil.example/ghcr.io/app"},
+		{name: "subdomain", registry: "example.com", image: "registry.example.com/app"},
+		{name: "same registry and port", registry: "localhost:5000", image: "localhost:5000/app", want: true},
+		{name: "other port", registry: "localhost:5000", image: "localhost:5001/app"},
+		{name: "Docker Hub for a short image name", registry: "docker.io", image: "nginx", want: true},
+		{name: "Docker Hub by its API host", registry: "index.docker.io", image: "docker.io/owner/app", want: true},
+		{name: "Docker Hub image with another registry", registry: "ghcr.io", image: "nginx"},
+		{name: "lscr.io image with ghcr.io", registry: "ghcr.io", image: "lscr.io/linuxserver/app", want: true},
+		{name: "image without a registry host", registry: "ghcr.io", image: "a_b.example.com/repo:tag"},
+		{name: "invalid registry", registry: "https://ghcr.io", image: "ghcr.io/owner/app"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DOCKER_CONFIG", t.TempDir())
+			t.Setenv("REPO_USER", "watchtower-user")
+			t.Setenv("REPO_PASS", "watchtower-pass")
+			t.Setenv("REPO_REGISTRY", tt.registry)
+
+			credentials, err := EncodedAuth(newTestLogger(t), tt.image)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, credentials != "")
+		})
+	}
+}
+
+// TestCheckEnvironment verifies which REPO_REGISTRY values are accepted, and
+// that a valid one warns when the credentials it limits are incomplete. The
+// credentials of a URL reach neither the error nor the log.
+func TestCheckEnvironment(t *testing.T) {
+	tests := []struct {
+		name     string
+		registry string
+		password string
+		wantErr  bool
+		wantWarn bool
+	}{
+		{name: "unset", password: "watchtower-pass"},
+		{name: "unset without credentials"},
+		{name: "host", registry: "ghcr.io", password: "watchtower-pass"},
+		{name: "host and port", registry: "registry.example.com:5000", password: "watchtower-pass"},
+		{name: "localhost", registry: "localhost", password: "watchtower-pass"},
+		{name: "IPv6 address", registry: "[::1]:5000", password: "watchtower-pass"},
+		{name: "uppercase host without a dot or port", registry: "MYNAS", password: "watchtower-pass"},
+		{name: "highest port", registry: "registry.example.com:65535", password: "watchtower-pass"},
+		{name: "host without a password", registry: "ghcr.io", wantWarn: true},
+		{name: "blank", registry: " ", password: "watchtower-pass", wantErr: true},
+		{name: "malformed IPv6 address", registry: "[:::::]:5000", password: "watchtower-pass", wantErr: true},
+		{name: "port above the highest one", registry: "registry.example.com:65536", password: "watchtower-pass", wantErr: true},
+		{name: "port zero", registry: "registry.example.com:0", password: "watchtower-pass", wantErr: true},
+		{name: "name without a dot or port", registry: "ghcr", password: "watchtower-pass", wantErr: true},
+		{name: "URL", registry: "https://ghcr.io", password: "watchtower-pass", wantErr: true},
+		{name: "URL with credentials", registry: "https://user:SECRET@ghcr.io", password: "watchtower-pass", wantErr: true},
+		{name: "host with credentials", registry: "user:SECRET@ghcr.io", password: "watchtower-pass", wantErr: true},
+		{name: "Docker Hub key of a Docker config file", registry: "https://index.docker.io/v1/", password: "watchtower-pass", wantErr: true},
+		{name: "path after the host", registry: "ghcr.io/owner", password: "watchtower-pass", wantErr: true},
+		{name: "trailing slash", registry: "ghcr.io/", password: "watchtower-pass", wantErr: true},
+		{name: "two hosts", registry: "ghcr.io,docker.io", password: "watchtower-pass", wantErr: true},
+		{name: "host with an underscore", registry: "a_b.example.com", password: "watchtower-pass", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("REPO_USER", "watchtower-user")
+			t.Setenv("REPO_PASS", tt.password)
+			t.Setenv("REPO_REGISTRY", tt.registry)
+
+			logBuf := &bytes.Buffer{}
+
+			err := CheckEnvironment(logging.New(logging.LogfmtWriter(logBuf), logging.DebugLevel))
+			if tt.wantErr {
+				require.ErrorIs(t, err, errInvalidEnvRegistry)
+				assert.NotContains(t, strings.ToLower(err.Error()), "secret")
+			} else {
+				require.NoError(t, err)
+			}
+
+			assert.Equal(t, tt.wantWarn, strings.Contains(logBuf.String(), "REPO_REGISTRY has no effect"))
+			assert.NotContains(t, strings.ToLower(logBuf.String()), "secret")
 		})
 	}
 }
@@ -443,6 +550,7 @@ func TestEncodedAuth_EnvUsedWhenConfigHasNoRegistryEntry(t *testing.T) {
 
 	t.Setenv("REPO_USER", "env-user")
 	t.Setenv("REPO_PASS", "env-pass")
+	t.Setenv("REPO_REGISTRY", "")
 
 	credentials, err := EncodedAuth(newTestLogger(t), "quay.io/org/app:latest")
 	require.NoError(t, err)
@@ -591,8 +699,9 @@ func TestEncodedAuth_TraceLogsOmitSecrets(t *testing.T) {
 
 		t.Setenv("REPO_USER", "env-user")
 		t.Setenv("REPO_PASS", secretPass)
+		t.Setenv("REPO_REGISTRY", "")
 
-		_, err := encodedEnvAuth(log)
+		_, err := encodedEnvAuth(log, "ghcr.io/owner/image")
 		require.NoError(t, err)
 
 		out := logBuf.String()

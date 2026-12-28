@@ -7,5 +7,6 @@
 // and lscr.io images authenticate against ghcr.io, which hosts them.
 //
 // It also finds the credentials for an image's registry in the Docker config
-// file or the REPO_USER and REPO_PASS environment variables.
+// file or the REPO_USER and REPO_PASS environment variables, which REPO_REGISTRY
+// can limit to one registry.
 package auth

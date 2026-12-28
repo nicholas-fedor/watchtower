@@ -335,6 +335,16 @@ func TestGetRegistryAddress(t *testing.T) {
 			want:     "ghcr.io",
 		},
 		{
+			name:     "Docker Hub in another case maps to index.docker.io",
+			imageRef: "Docker.io/owner/app",
+			want:     "index.docker.io",
+		},
+		{
+			name:     "lscr.io in another case maps to ghcr.io",
+			imageRef: "LSCR.io/linuxserver/nginx",
+			want:     "ghcr.io",
+		},
+		{
 			name:     "plain host passes through",
 			imageRef: "ghcr.io/example/app:latest",
 			want:     "ghcr.io",

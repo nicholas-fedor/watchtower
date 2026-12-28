@@ -109,6 +109,7 @@ func TestGetPullOptions_TraceLogsOmitCredentials(t *testing.T) {
 
 	t.Setenv("REPO_USER", "pull-user")
 	t.Setenv("REPO_PASS", secretPass)
+	t.Setenv("REPO_REGISTRY", "")
 
 	opts, err := GetPullOptions(log, "docker.io/library/alpine:latest")
 	require.NoError(t, err)
