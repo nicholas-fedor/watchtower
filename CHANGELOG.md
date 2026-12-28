@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Create replacements from the verified image by @nicholas-fedor in [#4575](https://github.com/nicholas-fedor/watchtower/pull/4575)
 - Remember the last seen commit per container by @nicholas-fedor in [#4571](https://github.com/nicholas-fedor/watchtower/pull/4571)
 - Ignore internal labels that an image supplies by @nicholas-fedor in [#4559](https://github.com/nicholas-fedor/watchtower/pull/4559)
 - Keep credentials from following redirects off the registry by @nicholas-fedor in [#4557](https://github.com/nicholas-fedor/watchtower/pull/4557)
@@ -33,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/gofiber/utils/v2 to v2.7.0 by @renovate[bot] in [#4578](https://github.com/nicholas-fedor/watchtower/pull/4578)
+- Update module github.com/go-openapi/validate to v1.2.1 by @renovate[bot] in [#4577](https://github.com/nicholas-fedor/watchtower/pull/4577)
 - Update module github.com/go-openapi/go-yaml to v0.1.0 by @renovate[bot] in [#4574](https://github.com/nicholas-fedor/watchtower/pull/4574)
 - Update module github.com/huandu/xstrings to v1.7.2 by @renovate[bot] in [#4568](https://github.com/nicholas-fedor/watchtower/pull/4568)
 - Update go-openapi packages by @renovate[bot] in [#4566](https://github.com/nicholas-fedor/watchtower/pull/4566)
