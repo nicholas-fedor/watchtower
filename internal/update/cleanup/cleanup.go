@@ -240,14 +240,21 @@ func RemoveOldWatchtowerContainers(log *zerolog.Logger, ctx context.Context,
 		Bool("cleanup_images", cleanupImages).
 		Msg("Checking for old Watchtower containers")
 
-	// Find old Watchtower containers in the scope or in the current container's chain.
+	// Find old Watchtower containers in the scope or linked to the current
+	// container by a chain.
 	inScope := filters.FilterByScope(log, scope, filters.NoFilter)
 	predecessors := current.ChainIDs()
 
 	var oldContainers []*container.Container
 
 	for _, c := range watchtowers {
-		if !container.IsOldContainer(c.Name()) || (!slices.Contains(predecessors, c.ID()) && !inScope(c)) {
+		if !container.IsOldContainer(c.Name()) {
+			continue
+		}
+
+		// A replacement with the wrong image also has an old name, and its chain
+		// names the current container.
+		if !slices.Contains(predecessors, c.ID()) && !slices.Contains(c.ChainIDs(), currentContainerID) && !inScope(c) {
 			continue
 		}
 

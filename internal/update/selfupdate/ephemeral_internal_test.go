@@ -51,31 +51,23 @@ func Test_orchestrateSelfUpdate(t *testing.T) {
 	// still have the commit from before the update.
 	stamps := []struct {
 		name       string
-		newImage   string
 		newImageID container.ImageID
 		commit     string
 		tag        string
-		// wantImage is the replacement's image name.
-		wantImage string
 		// wantCommit and wantTag are the replacement's Git labels.
 		wantCommit string
 		wantTag    string
 	}{
 		{
-			name: "registry image removes the Git labels", newImage: orchestratorNewImage, newImageID: "sha256:accepted",
-			wantImage: orchestratorNewImage,
+			name: "registry image removes the Git labels", newImageID: "sha256:accepted",
 		},
 		{
-			name: "Git build under its own name", newImage: orchestratorNewImage, newImageID: "sha256:built",
-			commit: "new-commit", tag: "v2", wantImage: orchestratorNewImage, wantCommit: "new-commit", wantTag: "v2",
+			name: "Git build under its own name", newImageID: "sha256:built",
+			commit: "new-commit", tag: "v2", wantCommit: "new-commit", wantTag: "v2",
 		},
 		{
-			name: "Git build given by ID keeps the old image name", newImage: "sha256:built", newImageID: "sha256:built",
-			commit: "new-commit", wantImage: orchestratorOldImage, wantCommit: "new-commit",
-		},
-		{
-			name: "update without an exact image keeps the Git labels", newImage: orchestratorNewImage,
-			wantImage: orchestratorNewImage, wantCommit: "old-commit", wantTag: "v1",
+			name:       "update without an exact image keeps the Git labels",
+			wantCommit: "old-commit", wantTag: "v1",
 		},
 	}
 
@@ -91,12 +83,12 @@ func Test_orchestrateSelfUpdate(t *testing.T) {
 				commit, tag := provenance.LastStamp(created)
 				assert.Equal(t, tt.wantCommit, commit)
 				assert.Equal(t, tt.wantTag, tag)
-				assert.Equal(t, tt.wantImage, created.ImageName())
+				assert.Equal(t, orchestratorNewImage, created.ImageName())
 				assert.Equal(t, tt.newImageID, created.ReplacementImage())
 			})
 
 			env := handoffEnv()
-			env.newImage, env.newImageID = tt.newImage, tt.newImageID
+			env.newImageID = tt.newImageID
 			env.gitCommit, env.gitTag = tt.commit, tt.tag
 
 			err := orchestrateSelfUpdate(newTestLogger(t), t.Context(), client, env)

@@ -58,9 +58,9 @@ func Baseline(c *container.Container) (string, string) {
 // CanMoveImageName reports whether a Git rebuild can move an image name to its
 // new image.
 //
-// An image ID, a digest or a name:git-<shortsha> tag always refers to the same
-// image, so none of them moves. A name that isn't a valid reference can't be a
-// tag.
+// An image ID and a digest always refer to the same image. A
+// name:git-<shortsha> tag names one commit, so a rebuild from another commit
+// gets its own tag. A name that isn't a valid reference can't be a tag.
 //
 // Parameters:
 //   - name: Image name to check.

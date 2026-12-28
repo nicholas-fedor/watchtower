@@ -32,9 +32,11 @@ const (
 	// OrchestratorOldIDEnv holds the old container's full ID.
 	OrchestratorOldIDEnv = "WT_ORCHESTRATOR_OLD_ID"
 	// OrchestratorNewImageEnv holds the image reference the replacement is
-	// created from, or the image's ID when that reference can refer to another
-	// image than a Git build.
+	// created from, or the image's ID for a Git build.
 	OrchestratorNewImageEnv = "WT_ORCHESTRATOR_NEW_IMAGE"
+	// OrchestratorNewImageNameEnv holds the replacement's image name, which
+	// later updates follow.
+	OrchestratorNewImageNameEnv = "WT_ORCHESTRATOR_NEW_IMAGE_NAME"
 	// OrchestratorNewImageIDEnv holds the ID of the exact image the replacement
 	// must run, empty when it runs the one its image reference refers to.
 	OrchestratorNewImageIDEnv = "WT_ORCHESTRATOR_NEW_IMAGE_ID"
@@ -354,17 +356,20 @@ func buildOrchestratorConfig(
 	imageID := string(sourceContainer.ReplacementImage())
 	commit, tag := provenance.LastStamp(sourceContainer)
 
-	// The image name of a Git build can belong to another container's image. An
+	// The image name of a Git build can refer to another build, even with a commit
+	// tag, since builds of one commit from different Dockerfiles share it. An
 	// orchestrator from v1.26.0 or older doesn't read the separate image ID, so it
-	// gets the ID here instead of a name that can move.
+	// gets the ID here instead of the name. A registry image keeps its name, which
+	// that orchestrator's later updates follow.
 	newImage := sourceContainer.ImageName()
-	if imageID != "" && commit != "" && provenance.CanMoveImageName(newImage) {
+	if imageID != "" && commit != "" {
 		newImage = imageID
 	}
 
 	env := slices.Concat([]string{
 		fmt.Sprintf("%s=%s", OrchestratorOldIDEnv, sourceContainer.ID()),
 		fmt.Sprintf("%s=%s", OrchestratorNewImageEnv, newImage),
+		fmt.Sprintf("%s=%s", OrchestratorNewImageNameEnv, sourceContainer.ImageName()),
 		fmt.Sprintf("%s=%s", OrchestratorNewImageIDEnv, imageID),
 		fmt.Sprintf("%s=%s", OrchestratorGitCommitEnv, commit),
 		fmt.Sprintf("%s=%s", OrchestratorGitTagEnv, tag),

@@ -129,12 +129,10 @@ func TestEphemeralOrchestrator(t *testing.T) {
 			})
 
 			// An orchestrator from v1.26.0 or older creates the replacement from
-			// this value alone. A git- tag always refers to its build.
-			for imageName, want := range map[string]string{
-				"watchtower:latest":      "sha256:built",
-				"watchtower:git-0123456": "watchtower:git-0123456",
-			} {
-				t.Run("should pass a value that refers to the Git build for "+imageName, func(t *testing.T) {
+			// the first value alone. A git- tag can refer to another build of the
+			// same commit.
+			for _, imageName := range []string{"watchtower:latest", "watchtower:git-0123456"} {
+				t.Run("should pass the Git build's ID and the name "+imageName, func(t *testing.T) {
 					t.Parallel()
 
 					source := modelfixture.Container(containerfixture.WithImageName(imageName))
@@ -143,7 +141,8 @@ func TestEphemeralOrchestrator(t *testing.T) {
 
 					config := buildOrchestratorConfig(source, "", false, Settings{})
 
-					assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE="+want)
+					assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE=sha256:built")
+					assert.Contains(t, config.Env, "WT_ORCHESTRATOR_NEW_IMAGE_NAME="+imageName)
 				})
 			}
 		})

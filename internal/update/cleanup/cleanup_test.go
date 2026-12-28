@@ -2874,14 +2874,14 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 			assert.Equal(t, 2, removed)
 		})
 
-		t.Run("should clean the current container's own predecessor and replacement", func(t *testing.T) {
+		t.Run("should clean the current container's own predecessor and replacements", func(t *testing.T) {
 			t.Parallel()
 
 			mockClient := newLeftoverClient(t)
 
 			// The current container's chain names its predecessor, and the
-			// replacement's chain names the current container. Both carry the
-			// current container's missing scope label.
+			// chains of its replacements name the current container. All of them
+			// carry the current container's missing scope label.
 			current := currentWatchtowerContainer("")
 			current.SetLabel(labels.ContainerChain, "own-old-id")
 
@@ -2890,6 +2890,8 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 			ownReplacementLabels := watchtowerLabels("")
 			ownReplacementLabels[labels.ContainerChain] = "own-old-id,current-id"
 			ownReplacement := createMockCreatedContainer("own-new-id", "watchtower-own", time.Now(), ownReplacementLabels)
+			// A replacement with the wrong image gets an old name.
+			ownRejected := createMockCreatedContainer("own-rejected-id", "watchtower-old-rejected", time.Now(), ownReplacementLabels)
 
 			// Another, unscoped instance's predecessor stays.
 			otherOld := createMockContainer("other-old-id", "watchtower-old-other", "watchtower:old", true, false,
@@ -2897,12 +2899,15 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 
 			mockClient.EXPECT().
 				ListLabeledContainers(mock.Anything, labels.Watchtower).
-				Return([]*container.Container{current, ownOld, ownReplacement, otherOld}, nil)
+				Return([]*container.Container{current, ownOld, ownReplacement, ownRejected, otherOld}, nil)
 			mockClient.EXPECT().
 				StopAndRemoveContainer(mock.Anything, ownOld, 10*time.Minute).
 				Return(nil).Once()
 			mockClient.EXPECT().
 				StopAndRemoveContainer(mock.Anything, ownReplacement, 10*time.Minute).
+				Return(nil).Once()
+			mockClient.EXPECT().
+				StopAndRemoveContainer(mock.Anything, ownRejected, 10*time.Minute).
 				Return(nil).Once()
 
 			removed, err := RemoveOldWatchtowerContainers(newTestLogger(t),
@@ -2915,7 +2920,7 @@ func TestRemoveOldWatchtowerContainers(t *testing.T) {
 			)
 
 			require.NoError(t, err)
-			assert.Equal(t, 2, removed)
+			assert.Equal(t, 3, removed)
 		})
 	})
 

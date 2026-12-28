@@ -1,6 +1,7 @@
 package selfupdate
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -95,6 +96,7 @@ func TestReadOrchestratorEnv(t *testing.T) {
 	complete := map[string]string{
 		"WT_ORCHESTRATOR_OLD_ID":            orchestratorOldID,
 		"WT_ORCHESTRATOR_NEW_IMAGE":         orchestratorNewImage,
+		"WT_ORCHESTRATOR_NEW_IMAGE_NAME":    "watchtower:git-0123456",
 		"WT_ORCHESTRATOR_NEW_IMAGE_ID":      "sha256:accepted",
 		"WT_ORCHESTRATOR_GIT_COMMIT":        "abc1234",
 		"WT_ORCHESTRATOR_GIT_TAG":           "v1.2.3",
@@ -108,15 +110,25 @@ func TestReadOrchestratorEnv(t *testing.T) {
 		override map[string]string
 		// wantErr is the sentinel the read fails with, and wantVar the variable
 		// its message names.
-		wantErr     error
-		wantVar     string
-		wantOldID   string
+		wantErr   error
+		wantVar   string
+		wantOldID string
+		// wantImage is the new image. Empty means the separate image name.
+		wantImage   string
 		wantNetwork string
 		wantCleanup bool
 	}{
 		{
 			name:        "all variables set",
 			wantOldID:   orchestratorOldID,
+			wantNetwork: "vpn",
+			wantCleanup: true,
+		},
+		{
+			name:        "an older instance passes no separate image name",
+			override:    map[string]string{"WT_ORCHESTRATOR_NEW_IMAGE_NAME": ""},
+			wantOldID:   orchestratorOldID,
+			wantImage:   orchestratorNewImage,
 			wantNetwork: "vpn",
 			wantCleanup: true,
 		},
@@ -217,7 +229,7 @@ func TestReadOrchestratorEnv(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, orchestratorEnv{
 				oldID:            tt.wantOldID,
-				newImage:         orchestratorNewImage,
+				newImage:         cmp.Or(tt.wantImage, "watchtower:git-0123456"),
 				newImageID:       "sha256:accepted",
 				gitCommit:        "abc1234",
 				gitTag:           "v1.2.3",
