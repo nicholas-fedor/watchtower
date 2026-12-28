@@ -93,6 +93,11 @@ func TestSettleOldInstance(t *testing.T) {
 	}
 
 	ownOrphan := ownReplacement(dockerContainer.StateCreated, always)
+	unknownChain := container.NewContainer(nil, ownReplacement(dockerContainer.StateExited, unlessStopped).ContainerInfo(), nil)
+
+	exitedOther := recoveryContainer("other-id", "/watchtower", false, "prod")
+	exitedOther.ContainerInfo().State.Status = dockerContainer.StateExited
+	exitedOther.ContainerInfo().HostConfig.RestartPolicy = always
 
 	errDocker := errors.New("daemon unavailable")
 
@@ -215,13 +220,32 @@ func TestSettleOldInstance(t *testing.T) {
 		},
 		{
 			// The chain is unknown when the replacement's image can't be
-			// inspected. Retiring could leave no Watchtower running.
-			name:    "exited replacement with an unknown chain",
-			oldName: oldName,
-			policy:  dockerContainer.RestartPolicyAlways,
-			others: []*container.Container{
-				container.NewContainer(nil, ownReplacement(dockerContainer.StateExited, unlessStopped).ContainerInfo(), nil),
-			},
+			// inspected.
+			name:         "exited replacement with an unknown chain",
+			oldName:      oldName,
+			policy:       dockerContainer.RestartPolicyAlways,
+			others:       []*container.Container{unknownChain},
+			startsOrphan: true,
+			wantLog:      []recoveryEntry{{Message: logging.OrphanRecovered, Container: "watchtower"}},
+		},
+		{
+			// The replacement stays, since it may be another instance. Retiring
+			// the old container could stop the last running one.
+			name:         "exited replacement with an unknown chain that cannot start",
+			oldName:      oldName,
+			policy:       dockerContainer.RestartPolicyAlways,
+			others:       []*container.Container{unknownChain},
+			startsOrphan: true,
+			startErr:     errDocker,
+			renameErr:    errDocker,
+			wantErr:      errDocker,
+			wantLog:      []recoveryEntry{{Message: logging.OrphanStartFailed, Container: "watchtower"}},
+		},
+		{
+			name:      "exited instance in another scope under the original name",
+			oldName:   oldName,
+			policy:    dockerContainer.RestartPolicyAlways,
+			others:    []*container.Container{exitedOther},
 			renameErr: errDocker,
 			wantErr:   errDocker,
 		},

@@ -1623,8 +1623,8 @@ func TestRemoveExcessWatchtowerInstances_ListingFailure(t *testing.T) {
 
 // TestRemoveExcessWatchtowerInstances_CurrentWithoutImage verifies that the
 // chain of a current container inspected without its image is checked against
-// the image of the listed one. A genuine chain removes the predecessor in
-// another scope. A chain the image supplies removes nothing.
+// the image of the listed one. The predecessor in another scope is removed only
+// when the chain that names it doesn't come from the image.
 func TestRemoveExcessWatchtowerInstances_CurrentWithoutImage(t *testing.T) {
 	t.Parallel()
 

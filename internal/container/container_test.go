@@ -2196,6 +2196,7 @@ func TestContainer_IsBeingRemoved(t *testing.T) {
 // TestContainer_ImageName_originalImageLabel verifies when the Zodiac
 // original-image label names the container's image. An image that supplies the
 // label could otherwise send the registry credentials to a registry it chose.
+// A recreation that runs the same image keeps a label it can't check yet.
 func TestContainer_ImageName_originalImageLabel(t *testing.T) {
 	t.Parallel()
 
@@ -2234,8 +2235,8 @@ func TestContainer_ImageName_originalImageLabel(t *testing.T) {
 			want:    "app:v1",
 		},
 		{name: "unknown image labels", created: "app:v1", image: unknownLabels, want: "app:v1"},
-		{name: "unknown image labels and created from the image ID", created: imageID, image: unknownLabels, want: imageID},
-		{name: "unknown image labels and created from the bare image ID", created: "running", image: unknownLabels, want: imageID},
+		{name: "unknown image labels and created from the image ID", created: imageID, image: unknownLabels, want: imageID, wantLabel: true},
+		{name: "unknown image labels and created from the bare image ID", created: "running", image: unknownLabels, want: imageID, wantLabel: true},
 	}
 
 	for _, tt := range tests {
