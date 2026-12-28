@@ -1,5 +1,16 @@
 # Contributing
 
+## Before you start
+
+Outside contributors need an agreed issue before they open a pull request.
+
+Open an [issue](https://github.com/nicholas-fedor/watchtower/issues/new/choose) before you write any code, or comment on one that already covers the problem.
+Describe the change you have in mind and wait for a maintainer to agree to it.
+Maintainers may close a pull request without review if it has no agreed issue.
+
+Fixes for typos and broken links don't need an issue.
+Report vulnerabilities as the [security policy](SECURITY.md) describes.
+
 ## Tools
 
 Install the following tools to work on the code:
@@ -146,7 +157,7 @@ Examples follow the rules for [placeholders](https://developers.google.com/style
 
 * Run `task fmt`, `task lint`, and `task test:race` first. CI runs the linter and the race detector on pull requests that change Go code.
 * Write commit messages as [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
-* Link the issue that the pull request addresses, even when it belongs to another fork or the upstream repository.
+* Link the [agreed issue](#before-you-start) and any related issue in another fork or the upstream repository.
 
 ## Releases
 
