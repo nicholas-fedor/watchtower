@@ -79,10 +79,10 @@ type Client struct {
 	log *zerolog.Logger
 	// http sends provider API requests, such as tag lists and host probes.
 	http *http.Client
-	// seen holds, per watch, the remote tip last observed while the container
-	// was up to date.
+	// seen holds, per watch, the remote tip that the container was last known to
+	// run.
 	seen map[watchKey]remoteTip
-	// checking holds the lock of each watch that has a running check.
+	// checking holds the lock of each watch whose first check is running.
 	checking map[watchKey]*watchLock
 	// rejected holds, per Compose container, the commits that failed applies
 	// wrote and the revision from before them.
@@ -117,7 +117,7 @@ type watchKey struct {
 	policy string
 }
 
-// watchLock lets one check of a watch run at a time.
+// watchLock lets one first check of a watch run at a time.
 type watchLock struct {
 	// sem is held by the running check.
 	sem *semaphore.Weighted
@@ -343,19 +343,28 @@ func CheckContainer(
 		watch.image = container.ImageID(info.Image)
 	}
 
-	// The HTTP API and an update session can check the same container at once. If
-	// both were its first check, a newer tip could replace the older one and hide
-	// the update between them.
-	unlock, err := client.lockWatch(ctx, watch)
-	if err != nil {
-		return CheckResult{}, err
-	}
-	defer unlock()
+	// The time spent waiting for another check counts toward the Git timeout.
+	ctx, cancel := client.WithTimeout(ctx)
+	defer cancel()
 
 	// A semver policy can compare tags. Without one, a container that only has a
 	// tag still needs a commit to compare.
 	if lastCommit == "" && (lastTag == "" || assoc.Policy == semver.PolicyNone) {
 		tip := client.recall(watch)
+
+		// The HTTP API and an update session can both run the first check of a
+		// container. A newer tip could then replace the older one and hide the
+		// update between them.
+		if tip == (remoteTip{}) {
+			unlock, err := client.lockWatch(ctx, watch)
+			if err != nil {
+				return CheckResult{}, err
+			}
+			defer unlock()
+
+			tip = client.recall(watch)
+		}
+
 		lastCommit = tip.commit
 		lastTag = cmpOr(lastTag, tip.tag)
 	}
@@ -384,10 +393,19 @@ func CheckContainer(
 		result.Stale = true
 	}
 
-	// A stale container keeps its earlier baseline, so that it is still stale
-	// when its update fails or never runs.
 	if !result.Stale {
 		client.remember(watch, remoteTip{commit: result.Commit, tag: result.Tag})
+
+		return result, nil
+	}
+
+	// A stale container keeps its baseline, so that it is still stale when its
+	// update fails and its image no longer shows the commit. The commit in a
+	// container's label isn't saved, since it's wrong for a container that the user
+	// deploys later from the same image.
+	stamp, stampTag := provenance.LastStamp(c)
+	if stamp == "" && stampTag == "" {
+		client.remember(watch, remoteTip{commit: lastCommit, tag: lastTag})
 	}
 
 	return result, nil
@@ -859,7 +877,7 @@ func (c *Client) baseline(target *container.Container, repo string) (commit, tag
 	return commit, tag, nil
 }
 
-// lockWatch waits until no other check of a watch is running.
+// lockWatch waits until no other first check of a watch is running.
 //
 // The caller must call the returned function when its own check ends.
 //
@@ -933,13 +951,13 @@ func (c *Client) recall(watch watchKey) remoteTip {
 	return c.seen[watch]
 }
 
-// remember stores the remote tip observed while a container was up to date.
+// remember stores the remote tip that a container is known to run.
 //
 // A tip without a commit and a tag is ignored.
 //
 // Parameters:
 //   - watch: The container and what it watches.
-//   - tip: The observed tip.
+//   - tip: The tip to store.
 func (c *Client) remember(watch watchKey, tip remoteTip) {
 	if c == nil || tip == (remoteTip{}) {
 		return

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -1837,6 +1838,92 @@ func TestCheckContainer_ConcurrentFirstChecks(t *testing.T) {
 		assert.True(t, next.Stale)
 		assert.Empty(t, client.checking)
 	})
+}
+
+// TestCheckContainer_FirstCheckWait checks what happens to other checks of a
+// container while its first check waits for a slow remote.
+func TestCheckContainer_FirstCheckWait(t *testing.T) {
+	t.Parallel()
+
+	const timeout = 100 * time.Millisecond
+
+	// watcher returns the container with a commit label, or without one when the
+	// commit is empty.
+	watcher := func(commit string) *container.Container {
+		return labeledContainer(map[string]string{
+			labels.GitRepo:       "https://example.com/org/app.git",
+			labels.GitRef:        "main",
+			labels.GitLastCommit: commit,
+		})
+	}
+
+	tests := []struct {
+		name   string
+		commit string
+		// wait is how long the other check takes.
+		wait    time.Duration
+		wantErr error
+	}{
+		{name: "known commit does not wait", commit: "bbb2222222", wait: 0, wantErr: nil},
+		{name: "wait ends at the Git timeout", commit: "", wait: timeout, wantErr: context.DeadlineExceeded},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				client := testClient(t, nil)
+				client.opts.Timeout = timeout
+				client.lister = &advancingLister{}
+
+				var first sync.WaitGroup
+
+				first.Go(func() {
+					_, err := CheckContainer(t.Context(), client, watcher(""), gitConfig.Defaults{})
+					assert.NoError(t, err)
+				})
+
+				synctest.Wait()
+
+				start := time.Now()
+				_, err := CheckContainer(t.Context(), client, watcher(tt.commit), gitConfig.Defaults{})
+				require.ErrorIs(t, err, tt.wantErr)
+				assert.Equal(t, tt.wait, time.Since(start))
+
+				first.Wait()
+			})
+		})
+	}
+}
+
+// TestCheckContainer_LostRevision checks a stale container whose image no longer
+// shows its commit, for example after its git-SHORT_SHA tag was removed. The
+// container is still stale.
+func TestCheckContainer_LostRevision(t *testing.T) {
+	t.Parallel()
+
+	// watcher returns the container whose image has a revision label, or no commit
+	// when the revision is empty.
+	watcher := func(revision string) *container.Container {
+		return modelfixture.Container(
+			containerfixture.WithImageName("app:latest"),
+			containerfixture.WithImageID("sha256:old"),
+			containerfixture.WithImageLabels(ociImageLabels(revision, "")),
+			containerfixture.WithLabels(map[string]string{
+				labels.GitRepo: "https://example.com/org/app.git",
+				labels.GitRef:  "main",
+			}),
+		)
+	}
+
+	client := testClient(t, []RemoteRef{{Name: "refs/heads/main", Hash: "bbb2222222"}})
+
+	for _, revision := range []string{"aaa1111111", ""} {
+		result, err := CheckContainer(t.Context(), client, watcher(revision), gitConfig.Defaults{})
+		require.NoError(t, err)
+		assert.True(t, result.Stale)
+	}
 }
 
 // advancingLister lists a main branch that advances after the first request. The
