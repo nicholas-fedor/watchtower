@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/huandu/xstrings to v1.7.2 by @renovate[bot] in [#4568](https://github.com/nicholas-fedor/watchtower/pull/4568)
+- Update go-openapi packages by @renovate[bot] in [#4566](https://github.com/nicholas-fedor/watchtower/pull/4566)
+- Update github.com/digitorus/timestamp digest to e02b325 by @renovate[bot] in [#4565](https://github.com/nicholas-fedor/watchtower/pull/4565)
 - Update nicholas-fedor/actionlint-action action to v1.0.21 by @renovate[bot] in [#4562](https://github.com/nicholas-fedor/watchtower/pull/4562)
 - Update module github.com/valyala/fasthttp to v1.85.0 by @renovate[bot] in [#4561](https://github.com/nicholas-fedor/watchtower/pull/4561)
 - Update module github.com/cenkalti/backoff/v7 to v7.1.5 by @renovate[bot] in [#4554](https://github.com/nicholas-fedor/watchtower/pull/4554)
