@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -296,8 +297,102 @@ func TestMiddlewareLogsFailedAttempts(t *testing.T) {
 	}
 }
 
+// TestNewAPIMiddleware_CrossOrigin verifies that a browser's cross-origin POST
+// request is answered with 403 when its token comes from the cookie. Requests
+// with the token in the header, requests that can't change state and requests
+// from outside a browser pass. A wrong token stays a 401 from any origin.
+func TestNewAPIMiddleware_CrossOrigin(t *testing.T) {
+	t.Parallel()
+
+	const (
+		testToken = "csrf-token"
+		cookie    = "access_token=" + testToken
+	)
+
+	tests := []struct {
+		name       string
+		method     string
+		headers    map[string]string
+		wantStatus int
+	}{
+		{
+			name:       "cross-site",
+			method:     http.MethodPost,
+			headers:    map[string]string{"Cookie": cookie, "Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"},
+			wantStatus: fiber.StatusForbidden,
+		},
+		{
+			name:       "same site on another port or subdomain",
+			method:     http.MethodPost,
+			headers:    map[string]string{"Cookie": cookie, "Sec-Fetch-Site": "same-site", "Origin": "http://example.com:3000"},
+			wantStatus: fiber.StatusForbidden,
+		},
+		{name: "other origin over plain HTTP", method: http.MethodPost, headers: map[string]string{"Cookie": cookie, "Origin": "http://evil.example"}, wantStatus: fiber.StatusForbidden},
+		{name: "opaque origin", method: http.MethodPost, headers: map[string]string{"Cookie": cookie, "Origin": "null"}, wantStatus: fiber.StatusForbidden},
+		{
+			name:       "forwarded host of an untrusted proxy",
+			method:     http.MethodPost,
+			headers:    map[string]string{"Cookie": cookie, "Origin": "http://evil.example", "X-Forwarded-Host": "evil.example"},
+			wantStatus: fiber.StatusForbidden,
+		},
+		{
+			name:       "same origin",
+			method:     http.MethodPost,
+			headers:    map[string]string{"Cookie": cookie, "Sec-Fetch-Site": "same-origin", "Origin": "https://watchtower.example"},
+			wantStatus: fiber.StatusOK,
+		},
+		{name: "same origin over plain HTTP", method: http.MethodPost, headers: map[string]string{"Cookie": cookie, "Origin": "http://example.com"}, wantStatus: fiber.StatusOK},
+		{name: "outside a browser", method: http.MethodPost, headers: map[string]string{"Cookie": cookie}, wantStatus: fiber.StatusOK},
+		{name: "cross-site GET", method: http.MethodGet, headers: map[string]string{"Cookie": cookie, "Sec-Fetch-Site": "cross-site"}, wantStatus: fiber.StatusOK},
+		{
+			name:       "cross-site with the header and the cookie",
+			method:     http.MethodPost,
+			headers:    map[string]string{"Authorization": "Bearer " + testToken, "Cookie": cookie, "Sec-Fetch-Site": "cross-site"},
+			wantStatus: fiber.StatusOK,
+		},
+		{
+			name:       "cross-site with a wrong cookie",
+			method:     http.MethodPost,
+			headers:    map[string]string{"Cookie": "access_token=wrong", "Sec-Fetch-Site": "cross-site"},
+			wantStatus: fiber.StatusUnauthorized,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+
+			handled := false
+			app := fiber.New()
+			app.All("/test", NewAPIMiddleware(new(zerolog.New(&buf)), testToken), func(c fiber.Ctx) error {
+				handled = true
+
+				return c.SendStatus(fiber.StatusOK)
+			})
+
+			req := httptest.NewRequestWithContext(t.Context(), tt.method, "/test", nil)
+			for name, value := range tt.headers {
+				req.Header.Set(name, value)
+			}
+
+			resp, err := app.Test(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			assert.Equal(t, tt.wantStatus, resp.StatusCode)
+			assert.Equal(t, tt.wantStatus == fiber.StatusOK, handled)
+			assert.Equal(t, tt.wantStatus == fiber.StatusForbidden,
+				strings.Contains(buf.String(), "Rejected cross-origin request with a token cookie"))
+			assert.NotContains(t, buf.String(), testToken)
+		})
+	}
+}
+
 // TestExtractToken verifies the extraction order: the Bearer scheme, then the
-// raw Authorization value, then the fallback source.
+// raw Authorization value, then the fallback source. The returned source tells
+// them apart.
 func TestExtractToken(t *testing.T) {
 	t.Parallel()
 
@@ -307,36 +402,36 @@ func TestExtractToken(t *testing.T) {
 		authHeader string
 		query      string
 		wantToken  string
-		wantOK     bool
+		wantSource extractors.Source
 	}{
-		{name: "missing", fallback: extractors.FromQuery(accessTokenKey), wantOK: false},
+		{name: "missing", fallback: extractors.FromQuery(accessTokenKey), wantSource: extractors.SourceQuery},
 		{
 			name:       "bearer",
 			fallback:   extractors.FromQuery(accessTokenKey),
 			authHeader: "Bearer events-secret",
 			wantToken:  "events-secret",
-			wantOK:     true,
+			wantSource: extractors.SourceAuthHeader,
 		},
 		{
 			name:       "raw authorization swagger style",
 			fallback:   extractors.FromQuery(accessTokenKey),
 			authHeader: "events-secret",
 			wantToken:  "events-secret",
-			wantOK:     true,
+			wantSource: extractors.SourceAuthHeader,
 		},
 		{
 			name:       "lowercase bearer prefix stripped from raw value",
 			fallback:   extractors.FromQuery(accessTokenKey),
 			authHeader: "bearer  events-secret",
 			wantToken:  "events-secret",
-			wantOK:     true,
+			wantSource: extractors.SourceAuthHeader,
 		},
 		{
-			name:      "query fallback",
-			fallback:  extractors.FromQuery(accessTokenKey),
-			query:     "access_token=events-secret",
-			wantToken: "events-secret",
-			wantOK:    true,
+			name:       "query fallback",
+			fallback:   extractors.FromQuery(accessTokenKey),
+			query:      "access_token=events-secret",
+			wantToken:  "events-secret",
+			wantSource: extractors.SourceQuery,
 		},
 		{
 			name:       "header wins over fallback",
@@ -344,7 +439,7 @@ func TestExtractToken(t *testing.T) {
 			authHeader: "Bearer header-secret",
 			query:      "access_token=query-secret",
 			wantToken:  "header-secret",
-			wantOK:     true,
+			wantSource: extractors.SourceAuthHeader,
 		},
 	}
 
@@ -356,10 +451,10 @@ func TestExtractToken(t *testing.T) {
 
 			var got string
 
-			var ok bool
+			var source extractors.Source
 
 			app.Get("/test", func(c fiber.Ctx) error {
-				got, ok = extractToken(c, tt.fallback)
+				got, source = extractToken(c, tt.fallback)
 
 				return c.SendStatus(fiber.StatusOK)
 			})
@@ -379,7 +474,7 @@ func TestExtractToken(t *testing.T) {
 
 			require.NoError(t, resp.Body.Close())
 
-			assert.Equal(t, tt.wantOK, ok)
+			assert.Equal(t, tt.wantSource, source)
 			assert.Equal(t, tt.wantToken, got)
 		})
 	}

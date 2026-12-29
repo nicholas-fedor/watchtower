@@ -55,6 +55,7 @@ Every endpoint can answer with these status codes:
 |-------------|---------|
 | 400 | A parameter isn't valid |
 | 401 | The token is missing or wrong |
+| 403 | Another website sent the request with the [token cookie](../configuration/authentication/#token-cookie) |
 | 405 | The endpoint doesn't support the HTTP method |
 | 429 | The client is over the [rate limit](../../configuration/http-api/#http-api-rate-limit) or requested an update without an `image` or `container` parameter [while another one ran](../endpoints/update/#concurrent-updates). The `Retry-After` header gives the seconds to wait |
 | 500 | Watchtower failed to process the request |

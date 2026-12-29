@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nicholas-fedor/watchtower/internal/api/auth"
 	"github.com/nicholas-fedor/watchtower/internal/api/routes"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
 )
@@ -187,6 +188,52 @@ func TestNew_NoCORSWhenNoOrigins(t *testing.T) {
 
 	allowOrigin := resp.Header.Get("Access-Control-Allow-Origin")
 	assert.Empty(t, allowOrigin, "no CORS header should be set when no origins configured")
+}
+
+// TestNew_CookieRequestsFollowConfig verifies which origins may send a POST
+// request with the token in a cookie. Origins that the CORS configuration
+// names may, but a wildcard for every origin allows none. Behind a trusted
+// proxy, the forwarded host is the API's own.
+func TestNew_CookieRequestsFollowConfig(t *testing.T) {
+	tests := []struct {
+		name          string
+		origins       []string
+		proxies       []string
+		origin        string
+		forwardedHost string
+		wantStatus    int
+	}{
+		{name: "no origins", origin: "https://app.example", wantStatus: http.StatusForbidden},
+		{name: "listed origin", origins: []string{"https://app.example"}, origin: "https://app.example", wantStatus: http.StatusOK},
+		{name: "listed subdomains", origins: []string{"https://*.example.org"}, origin: "https://app.example.org", wantStatus: http.StatusOK},
+		{name: "other origin", origins: []string{"https://app.example"}, origin: "https://evil.example", wantStatus: http.StatusForbidden},
+		{name: "every origin", origins: []string{"*"}, origin: "https://app.example", wantStatus: http.StatusForbidden},
+		{name: "own host behind a trusted proxy", proxies: []string{"0.0.0.0"}, origin: "http://watchtower.example", forwardedHost: "watchtower.example", wantStatus: http.StatusOK},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			log := newTestLogger(t)
+			app := newApp(log, 60, proxyConfig{TrustedProxies: tt.proxies}, corsConfig{AllowedOrigins: tt.origins}, true)
+			app.Post("/test", auth.NewAPIMiddleware(log, "token"), func(c fiber.Ctx) error {
+				return c.SendStatus(fiber.StatusOK)
+			})
+
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/test", nil)
+			req.Header.Set("Cookie", "access_token=token")
+			req.Header.Set("Origin", tt.origin)
+
+			if tt.forwardedHost != "" {
+				req.Header.Set("X-Forwarded-Host", tt.forwardedHost)
+			}
+
+			resp, err := app.Test(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			assert.Equal(t, tt.wantStatus, resp.StatusCode)
+		})
+	}
 }
 
 func TestNew(t *testing.T) {

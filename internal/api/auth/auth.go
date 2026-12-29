@@ -3,6 +3,7 @@ package auth
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"net/http"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
@@ -14,6 +15,14 @@ import (
 // accessTokenKey names the cookie and query parameter that carry a token.
 const accessTokenKey = "access_token"
 
+// Answers to rejected requests.
+var (
+	// errUnauthorized answers a request without a valid token.
+	errUnauthorized = fiber.NewError(fiber.StatusUnauthorized, keyauth.ErrMissingOrMalformedAPIKey.Error())
+	// errCrossOriginCookie answers another website's request with the token in a cookie.
+	errCrossOriginCookie = fiber.NewError(fiber.StatusForbidden, "cross-origin request with a token cookie")
+)
+
 // NewAPIMiddleware returns a Fiber middleware that validates the HTTP API
 // token.
 //
@@ -21,6 +30,9 @@ const accessTokenKey = "access_token"
 //   - Authorization: Bearer <token>
 //   - Authorization: <token> (raw value. Swagger UI apiKey style)
 //   - Cookie access_token=<token>
+//
+// A cross-origin request that can change state is answered with 403 when its
+// token comes from the cookie, unless its origin is an allowed CORS origin.
 //
 // Parameters:
 //   - log: Logger for failed attempts. Nil discards them.
@@ -83,35 +95,86 @@ func newMiddleware(
 			return fiber.NewError(fiber.StatusUnauthorized, notConfigured)
 		}
 
-		if !tokenMatches(&authLog, c, expectedHash, fallback) {
-			return fiber.NewError(fiber.StatusUnauthorized, keyauth.ErrMissingOrMalformedAPIKey.Error())
+		rejection := authenticate(&authLog, c, expectedHash, fallback)
+		if rejection != nil {
+			return rejection
 		}
 
 		return c.Next()
 	}
 }
 
-// tokenMatches reports whether the request carries a valid token.
-func tokenMatches(
+// authenticate checks the token of a request and logs a rejected one.
+//
+// Parameters:
+//   - log: Logger for failed attempts.
+//   - c: The request's context.
+//   - expectedHash: SHA-256 hash of the configured token.
+//   - fallback: Token source read after the Authorization header.
+//
+// Returns:
+//   - *fiber.Error: A 401 error for a missing or wrong token, a 403 error for
+//     a cross-origin request with the token in a cookie, or nil.
+func authenticate(
 	log *zerolog.Logger,
 	c fiber.Ctx,
 	expectedHash [sha256.Size]byte,
 	fallback extractors.Extractor,
-) bool {
-	provided, ok := extractToken(c, fallback)
-	if !ok {
+) *fiber.Error {
+	provided, source := extractToken(c, fallback)
+	if provided == "" {
 		log.Warn().Str("ip", c.IP()).Msg("Missing or malformed API key")
 
-		return false
+		return errUnauthorized
 	}
 
 	if !tokenHashMatches(expectedHash, provided) {
 		log.Warn().Str("ip", c.IP()).Msg("Invalid token attempt")
 
+		return errUnauthorized
+	}
+
+	// A browser adds the cookie to requests from any website, while the other
+	// sources need a sender that knows the token.
+	if source == extractors.SourceCookie && isForgeable(c) {
+		log.Warn().
+			Str("ip", c.IP()).
+			Str("origin", c.Get(fiber.HeaderOrigin)).
+			Msg("Rejected cross-origin request with a token cookie")
+
+		return errCrossOriginCookie
+	}
+
+	return nil
+}
+
+// isForgeable reports whether a request that can change state may come from a
+// website that isn't allowed to use the visitor's cookies.
+//
+// Parameters:
+//   - c: The request's context.
+//
+// Returns:
+//   - bool: False for GET, HEAD and OPTIONS requests, for requests from the
+//     API's own origin or from outside a browser, and for allowed CORS origins.
+func isForgeable(c fiber.Ctx) bool {
+	// The CORS middleware runs first and sets this header only for an origin
+	// that is allowed to send cookies.
+	if c.GetRespHeader(fiber.HeaderAccessControlAllowCredentials) == "true" {
 		return false
 	}
 
-	return true
+	// The check reads only these parts of a request.
+	request := &http.Request{
+		Method: c.Method(),
+		Host:   c.Host(),
+		Header: http.Header{
+			fiber.HeaderSecFetchSite: {c.Get(fiber.HeaderSecFetchSite)},
+			fiber.HeaderOrigin:       {c.Get(fiber.HeaderOrigin)},
+		},
+	}
+
+	return http.NewCrossOriginProtection().Check(request) != nil
 }
 
 // extractToken returns the token from the request.
@@ -121,10 +184,18 @@ func tokenMatches(
 //  2. Raw Authorization header value (optional "Bearer " prefix stripped), for
 //     Swagger UI apiKey security which places the typed value into Authorization
 //  3. The fallback source
-func extractToken(c fiber.Ctx, fallback extractors.Extractor) (string, bool) {
+//
+// Parameters:
+//   - c: The request's context.
+//   - fallback: Token source read after the Authorization header.
+//
+// Returns:
+//   - string: The token, or empty when the request has none.
+//   - extractors.Source: Where the token was found.
+func extractToken(c fiber.Ctx, fallback extractors.Extractor) (string, extractors.Source) {
 	token, err := extractors.FromAuthHeader("Bearer").Extract(c)
 	if err == nil && token != "" {
-		return token, true
+		return token, extractors.SourceAuthHeader
 	}
 
 	raw := strings.TrimSpace(c.Get(fiber.HeaderAuthorization))
@@ -136,16 +207,16 @@ func extractToken(c fiber.Ctx, fallback extractors.Extractor) (string, bool) {
 		}
 
 		if raw != "" {
-			return raw, true
+			return raw, extractors.SourceAuthHeader
 		}
 	}
 
-	token, err = fallback.Extract(c)
-	if err == nil && token != "" {
-		return token, true
+	result, err := extractors.Resolve(fallback, c)
+	if err != nil {
+		return "", fallback.Source
 	}
 
-	return "", false
+	return result.Value, result.Source
 }
 
 // tokenHashMatches compares a provided secret to the precomputed SHA-256 of the

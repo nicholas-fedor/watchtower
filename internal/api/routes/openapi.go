@@ -193,21 +193,28 @@ func requireToken(op huma.Operation, scheme string) huma.Operation {
 // handler after a time limit.
 //
 // The operation runs the authentication and timeout middleware before its
-// handler and documents the 503 of a handler that runs past the limit.
+// handler and documents the 503 of a handler that runs past the limit. For a
+// POST operation it also documents the 403 of a cross-origin request with the
+// token in a cookie.
 //
 // Parameters:
-//   - op: The operation as its handler describes it.
+//   - operation: The operation as its handler describes it.
 //   - auth: Middleware that checks the HTTP API token.
 //   - limit: How long the handler may run.
 //
 // Returns:
 //   - huma.Operation: The operation to register.
-func secured(op huma.Operation, auth fiber.Handler, limit time.Duration) huma.Operation {
-	op = requireToken(op, apiTokenScheme)
-	op.Errors = append(op.Errors, http.StatusServiceUnavailable)
-	op.Metadata = map[string]any{middlewareKey: []fiber.Handler{auth, TimeoutMiddleware(limit)}}
+func secured(operation huma.Operation, auth fiber.Handler, limit time.Duration) huma.Operation {
+	operation = requireToken(operation, apiTokenScheme)
+	operation.Errors = append(operation.Errors, http.StatusServiceUnavailable)
 
-	return op
+	if operation.Method == http.MethodPost {
+		operation.Errors = append(operation.Errors, http.StatusForbidden)
+	}
+
+	operation.Metadata = map[string]any{middlewareKey: []fiber.Handler{auth, TimeoutMiddleware(limit)}}
+
+	return operation
 }
 
 // describe adds operations that Fiber handlers serve to the OpenAPI document.
