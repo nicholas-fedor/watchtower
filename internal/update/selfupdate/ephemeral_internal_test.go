@@ -66,8 +66,7 @@ func Test_orchestrateSelfUpdate(t *testing.T) {
 			commit: "new-commit", tag: "v2", wantCommit: "new-commit", wantTag: "v2",
 		},
 		{
-			name:       "update without an exact image keeps the Git labels",
-			wantCommit: "old-commit", wantTag: "v1",
+			name: "update without an exact image removes the Git labels",
 		},
 	}
 

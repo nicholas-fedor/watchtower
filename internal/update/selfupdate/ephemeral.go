@@ -72,8 +72,8 @@ type orchestratorEnv struct {
 	// newImageID is the ID of the exact image the replacement must run, empty
 	// when it runs the one newImage refers to.
 	newImageID container.ImageID
-	// gitCommit is the commit for the Git labels of a replacement that runs the
-	// image with newImageID, empty when it gets none.
+	// gitCommit is the commit for the Git labels of a replacement that runs a
+	// new image, empty when it gets none.
 	gitCommit string
 	// gitTag is the Git tag of gitCommit, empty when it has none.
 	gitTag string
@@ -414,7 +414,7 @@ func readOrchestratorEnv() (orchestratorEnv, error) {
 //  1. Inspect the old container.
 //  2. Pin Config.Image to newImage and its exact image, when one is given, for
 //     create, or keep the image the old container runs when newImageID is its
-//     ID. Give a replacement on an exact image that image's Git labels. Point
+//     ID. Give a replacement on a new image that image's Git labels. Point
 //     the replacement at the network container by name when its ID names a
 //     removed container.
 //  3. Rename the running old container off the original name and add it to
@@ -477,10 +477,8 @@ func orchestrateSelfUpdate(log *zerolog.Logger, ctx context.Context,
 		oldContainer.SetReplacementImage(env.newImageID)
 
 		// The old container was inspected again, so its labels don't have the
-		// changes that the old instance made for the exact image.
-		if env.newImageID != "" {
-			provenance.ApplyGitStamp(oldContainer, env.gitCommit, env.gitTag)
-		}
+		// changes that the old instance made for the new image.
+		provenance.ApplyGitStamp(oldContainer, env.gitCommit, env.gitTag)
 	}
 
 	// Inspecting the old container replaces the network container's ID with

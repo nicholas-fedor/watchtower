@@ -911,8 +911,8 @@ func TestUpdate_UnverifiedImageWarnsOnce(t *testing.T) {
 
 // Test_holdUnverifiedImages verifies that a stale container stays in the
 // update only when the image its tag points to after the checks is accepted.
-// The container is then recreated from that exact image without the commit
-// stamp of an earlier Git build, which would pin it to the image. A container
+// The container is then recreated without the commit stamp of an earlier Git
+// build, and from that exact image when a policy accepted it. A container
 // whose image is refused or cannot be checked is reported as skipped, and a
 // fresh container is not checked.
 func Test_holdUnverifiedImages(t *testing.T) {
@@ -967,7 +967,7 @@ func Test_holdUnverifiedImages(t *testing.T) {
 			assert.Equal(t, test.accepted, app.ReplacementImage())
 
 			_, stamped := app.GetLabel(labels.GitLastCommit)
-			assert.Equal(t, test.accepted == "", stamped)
+			assert.Equal(t, test.fresh || test.verifyErr != nil, stamped)
 
 			skipped := reportErrors(progress.Report(log).Skipped())
 

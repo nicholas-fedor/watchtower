@@ -1163,9 +1163,9 @@ func recordStalenessCheck(
 //
 // A container that is held is reported as skipped and stays as it is. Any other
 // container is recreated from the image that was accepted, even when its tag
-// moves again. When ctx ends during the checks, each stale container left
-// unchecked is no longer stale. A restart for another container then recreates
-// it from the image it runs.
+// moves again. It loses the commit stamp of an earlier Git build. When ctx ends
+// during the checks, each stale container left unchecked is no longer stale. A
+// restart for another container then recreates it from the image it runs.
 //
 // Parameters:
 //   - log: Process logger.
@@ -1210,11 +1210,9 @@ func holdUnverifiedImages(
 		if err == nil {
 			c.SetReplacementImage(accepted)
 
-			// A container created from an image ID counts as pinned to its Git
-			// build when it has a commit stamp, and is not updated again.
-			if accepted != "" {
-				provenance.ApplyGitStamp(c, "", "")
-			}
+			// A container with a commit stamp counts as pinned to its Git build
+			// once it is recreated from an image ID, and is not updated again.
+			provenance.ApplyGitStamp(c, "", "")
 
 			continue
 		}
