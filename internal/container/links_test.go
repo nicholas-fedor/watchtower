@@ -479,6 +479,7 @@ func TestContainer_CanStartWith(t *testing.T) {
 	assert.True(t, app.CanStartWith([]*Container{vpn, db}))
 	assert.False(t, app.CanStartWith([]*Container{vpn}))
 	assert.False(t, app.CanStartWith(nil))
+	assert.True(t, app.CanStartWith([]*Container{vpn}, named("db", dockerContainer.State{})))
 	assert.False(t, app.CanStartWith([]*Container{vpn, named("db", dockerContainer.State{})}))
 	assert.False(t, app.CanStartWith([]*Container{vpn, named("db", dockerContainer.State{Running: true, Restarting: true})}))
 }

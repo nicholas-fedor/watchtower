@@ -591,6 +591,65 @@ func TestRebind_leftStopped(t *testing.T) {
 	}
 }
 
+// TestRebind_leftStoppedChain verifies that a container left stopped waits
+// until every container it needs runs or starts before it. agent joins the
+// network of app and has a legacy link to db.
+func TestRebind_leftStoppedChain(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// planned puts app in the plan with an update of its own.
+		planned bool
+		// vpnPlanned puts vpn in the plan with an update of its own.
+		vpnPlanned bool
+		// dbLeftStopped also marks db as left stopped, which joins vpn.
+		dbLeftStopped bool
+		// dbRuns makes db run.
+		dbRuns bool
+		// want lists the plan with the rebound containers.
+		want []string
+	}{
+		{name: "link target is down", want: []string{"app"}},
+		{name: "link target is down and the network container has an update", planned: true, want: []string{"app"}},
+		{name: "link target runs", dbRuns: true, want: []string{"app", "agent"}},
+		{name: "link target starts in the same session", dbLeftStopped: true, want: []string{"app", "db", "agent"}},
+		{name: "link target is rebound but stays stopped", vpnPlanned: true, want: []string{"vpn", "db", "app"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			state := func(running bool) containerfixture.Update {
+				return containerfixture.WithContainerState(dockerContainer.State{Running: running})
+			}
+
+			vpn := namedContainer("vpn", "bridge", state(true))
+			vpn.SetStale(tt.vpnPlanned)
+
+			app := namedContainer("app", "container:vpn", state(tt.planned))
+			app.SetLeftStopped(!tt.planned)
+			app.SetStale(tt.planned)
+
+			db := namedContainer("db", "container:vpn", state(tt.dbRuns))
+			db.SetLeftStopped(tt.dbLeftStopped)
+
+			agent := namedContainer("agent", "container:app", state(false), containerfixture.WithLinks([]string{"/db:/agent/db"}))
+			agent.SetLeftStopped(true)
+
+			candidates := []*container.Container{agent, app, db, vpn}
+			graph := testGraph(t, candidates, nil)
+
+			plan := Reconcile(newTestLogger(t), graph, candidates, candidates, updateParams.Params{}, nil)
+			got := Rebind(newTestLogger(t), graph, plan, candidates, updateParams.Params{}, nil)
+
+			assert.Equal(t, tt.want, containerNames(got))
+			assert.Equal(t, slices.Contains(tt.want, "agent"), agent.IsRebinding())
+		})
+	}
+}
+
 // TestRebind verifies which containers Watchtower rebinds to a recreated
 // container whose network namespace they join or that they have a legacy
 // link to, and where it places them in the restart order.

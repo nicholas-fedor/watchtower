@@ -17,6 +17,7 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container/oci"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
@@ -1595,6 +1596,7 @@ func TestUpdate_restartsContainerLeftStopped(t *testing.T) {
 	client.EXPECT().StartContainerByID(mock.Anything, newVPN).Return(nil).Once()
 	client.EXPECT().StartContainerByID(mock.Anything, badApp).Return(startErr)
 	client.EXPECT().StartContainerByID(mock.Anything, oldApp).Return(startErr)
+	client.EXPECT().GetContainer(mock.Anything, oldApp).Return(app(oldApp, "vpn-id", false), nil).Once()
 
 	running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
 	vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"), running)
@@ -1656,7 +1658,7 @@ func TestUpdate_ordersContainerLeftStopped(t *testing.T) {
 			return nil
 		})
 
-	_, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New(), torrentLeftStopped())
+	_, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New(), torrentLeftStopped(t))
 	require.NoError(t, err)
 	assert.Equal(t, []container.ContainerID{"new-gluetun-id", "new-torrent-id"}, started)
 }
@@ -1674,10 +1676,35 @@ func TestUpdate_leavesContainerLeftStopped(t *testing.T) {
 		return c.Name() == "gluetun"
 	}), mock.Anything, mock.Anything).Return(false, "", "", nil).Once()
 
-	report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New(), torrentLeftStopped())
+	report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New(), torrentLeftStopped(t))
 	require.NoError(t, err)
 	assert.Empty(t, report.Failed())
 	client.AssertNotCalled(t, "ListDependents", mock.Anything, mock.Anything)
+}
+
+// TestUpdate_reportsSkippedContainerLeftStopped verifies that the report gives
+// a dependency on itself as the reason for skipping a container left stopped,
+// although the container whose network it joins is down.
+func TestUpdate_reportsSkippedContainerLeftStopped(t *testing.T) {
+	t.Parallel()
+
+	torrent := modelfixture.Container(
+		containerfixture.WithName("/torrent"),
+		containerfixture.WithID("torrent-id"),
+		containerfixture.WithNetworkMode("container:removed-id"),
+		containerfixture.WithLabels(map[string]string{labels.DependsOn: "torrent"}),
+		containerfixture.WithContainerState(dockerContainer.State{}),
+	)
+
+	client := newMockClient(t)
+	client.EXPECT().ListContainers(mock.Anything, mock.Anything).
+		RunAndReturn(listContainers(torrent, joiningContainer("gluetun", "bridge", false)))
+	client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(false, "", "", nil).Once()
+
+	report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New(), torrentLeftStopped(t))
+	require.NoError(t, err)
+	require.Len(t, report.Skipped(), 1)
+	assert.Contains(t, report.Skipped()[0].Error(), errSelfDependency.Error())
 }
 
 // joiningContainer returns a container as Docker lists it.
@@ -1701,14 +1728,23 @@ func joiningContainer(name, network string, running bool) *container.Container {
 // torrentLeftStopped returns the record of a session that left `torrent`
 // stopped, which joined the network of `gluetun`.
 //
+// Parameters:
+//   - t: The test.
+//
 // Returns:
 //   - *restart.LeftStopped: The record.
-func torrentLeftStopped() *restart.LeftStopped {
+func torrentLeftStopped(t *testing.T) *restart.LeftStopped {
+	t.Helper()
+
 	torrent := joiningContainer("torrent", "container:gluetun", true)
 	torrent.SetLeftStopped(true)
 
+	client := newMockClient(t)
+	client.EXPECT().GetContainer(mock.Anything, torrent.ID()).
+		Return(joiningContainer("torrent", "container:removed-id", false), nil).Once()
+
 	record := &restart.LeftStopped{}
-	record.Record([]*container.Container{torrent})
+	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{torrent})
 
 	return record
 }

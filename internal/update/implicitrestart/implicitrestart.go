@@ -25,7 +25,9 @@ type Held struct {
 //
 // Dependencies are the links of the scan's dependency graph, so a link names
 // the same container here as when the containers are sorted. A container that
-// is already restarting is not marked again.
+// is already restarting is not marked again. A container that an earlier session
+// left stopped is not marked either. [Rebind] starts it once every container it
+// needs runs.
 //
 // Parameters:
 //   - log: Process logger.
@@ -62,7 +64,7 @@ func markImplicitRestarts(
 		queue = queue[1:]
 
 		for _, dependent := range graph.Dependents(restarting) {
-			if !eligible[dependent.ID()] || dependent.ToRestart() {
+			if !eligible[dependent.ID()] || dependent.ToRestart() || dependent.IsLeftStopped() {
 				continue
 			}
 
@@ -130,7 +132,8 @@ func Reconcile(
 // container too.
 //
 // Rebind also marks a container that an earlier session left stopped once every
-// container that it needs runs, even when none of them is in plan.
+// container that it needs runs, even when none of them is in plan. It leaves the
+// container alone until then, even when plan has one of them.
 //
 // A container is rebound whether it is running or stopped, including one that
 // is monitor-only or not monitored. So is a container that needs a rebound
@@ -423,7 +426,8 @@ func Hold(
 // markRebound marks the candidates that can't start without a container in
 // plan, directly or through other marked candidates, as rebinding. It also marks
 // the candidates that an earlier session left stopped when every container that
-// they need runs.
+// they need runs. A container in plan or an earlier marked candidate counts as
+// running, unless its replacement doesn't start.
 //
 // Every container of plan and every marked candidate that joins one of these
 // containers names it by name in its network mode afterwards.
@@ -492,6 +496,18 @@ func markRebound(
 		for _, c := range candidates {
 			if seen[c.ID()] || !c.NeedsRunning(provider) || !canRebind(c, params, excluded) {
 				continue
+			}
+
+			// Recreating a stopped container because of another one doesn't start
+			// it. The loop returns to this container when another one that it needs
+			// joins the queue.
+			if c.IsLeftStopped() {
+				starting := slices.DeleteFunc(slices.Clone(providers), func(p *container.Container) bool {
+					return p.RestartsForAnother() && !p.IsRunning() && !p.IsLeftStopped()
+				})
+				if !c.CanStartWith(others, starting...) {
+					continue
+				}
 			}
 
 			seen[c.ID()] = true

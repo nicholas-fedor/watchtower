@@ -12,6 +12,7 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/hooks"
+	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 )
 
 // LeftStopped remembers the containers that update sessions stopped and
@@ -31,22 +32,33 @@ type LeftStopped struct {
 
 // stoppedContainer holds what the record keeps about one container.
 type stoppedContainer struct {
-	// recorded is when the session recorded the container. A later start means
-	// that someone started it since. The listed start time doesn't show that,
-	// because a Compose apply can start the container after the listing.
-	recorded time.Time
+	// started is the container's last start by the Docker daemon's clock, which
+	// can differ from Watchtower's. A failed start doesn't change it, so another
+	// time means that someone started the container since.
+	started time.Time
 	// bindings bind the container to the ones it needs.
 	bindings container.StartBindings
 }
 
 // Record updates the record after a session's restart phase.
 //
-// It leaves out a container that can start on its own, because a change to
-// another container wouldn't let it run again.
+// It leaves out a container that runs again and one that can start on its own,
+// because a change to another container wouldn't let that one run again.
+//
+// It inspects each container that it keeps, also after ctx ends, for up to the
+// stop timeout plus 30 seconds.
 //
 // Parameters:
+//   - ctx: The session's context.
+//   - client: Container client for the inspections.
+//   - config: Update parameters holding the stop timeout.
 //   - containers: The containers that went through the restart phase.
-func (l *LeftStopped) Record(containers []*container.Container) {
+func (l *LeftStopped) Record(
+	ctx context.Context,
+	client hooks.Client,
+	config updateParams.Params,
+	containers []*container.Container,
+) {
 	if l == nil {
 		return
 	}
@@ -65,7 +77,23 @@ func (l *LeftStopped) Record(containers []*container.Container) {
 			l.containers = make(map[container.ContainerID]stoppedContainer)
 		}
 
-		l.containers[c.ID()] = stoppedContainer{recorded: time.Now(), bindings: c.StartBindings()}
+		// A Compose apply can start the container after the session listed it, so
+		// the listed start time is a fallback for a failed inspection.
+		latest := c
+
+		current, err := inspectDetached(ctx, client, config, c.ID())
+		if err == nil {
+			if current.IsRunning() {
+				delete(l.containers, c.ID())
+
+				continue
+			}
+
+			latest = current
+		}
+
+		started, _ := latest.StartedAt()
+		l.containers[c.ID()] = stoppedContainer{started: started, bindings: c.StartBindings()}
 	}
 }
 
@@ -127,8 +155,8 @@ func (l *LeftStopped) Restore(
 		stopped := l.containers[containerID]
 
 		// Someone who started the container since also stopped it on purpose.
-		started, known := c.StartedAt()
-		if c.IsRunning() || c.IsRestarting() || (known && started.After(stopped.recorded)) {
+		started, _ := c.StartedAt()
+		if c.IsRunning() || c.IsRestarting() || !started.Equal(stopped.started) {
 			delete(l.containers, containerID)
 
 			continue

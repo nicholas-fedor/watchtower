@@ -260,14 +260,17 @@ func (c *Container) NeedsOthersRunning() bool {
 //
 // Parameters:
 //   - others: The containers to look in.
+//   - starting: Containers that count as running whatever their state, because
+//     they start before this one.
 //
 // Returns:
 //   - bool: True when the network container and all legacy link targets run.
-func (c *Container) CanStartWith(others []*Container) bool {
+func (c *Container) CanStartWith(others []*Container, starting ...*Container) bool {
 	return !slices.ContainsFunc(startReferences(c), func(reference string) bool {
-		return !slices.ContainsFunc(others, func(other *Container) bool {
-			return other.isNamed(reference) && other.IsRunning() && !other.IsRestarting()
-		})
+		return !slices.ContainsFunc(starting, func(other *Container) bool { return other.isNamed(reference) }) &&
+			!slices.ContainsFunc(others, func(other *Container) bool {
+				return other.isNamed(reference) && other.IsRunning() && !other.IsRestarting()
+			})
 	})
 }
 

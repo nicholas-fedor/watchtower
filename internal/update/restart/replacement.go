@@ -11,6 +11,7 @@ import (
 	cerrdefs "github.com/containerd/errdefs"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/hooks"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container/provenance"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
@@ -612,7 +613,7 @@ func (r *containerReplacement) stopAndRemove(
 
 	joining := joiningNetworkOf(r.source, r.containers, steppedAside)
 	if len(joining) > 0 {
-		_, err := r.inspect(ctx, client, config)
+		_, err := inspectDetached(ctx, client, config, r.source.ID())
 		if err != nil {
 			return err
 		}
@@ -640,7 +641,7 @@ func (r *containerReplacement) stopAndRemove(
 
 	// Docker may delete the source although its stop failed, or still be
 	// removing it.
-	current, inspectErr := r.inspect(ctx, client, config)
+	current, inspectErr := inspectDetached(ctx, client, config, r.source.ID())
 
 	switch {
 	case cerrdefs.IsNotFound(inspectErr):
@@ -654,7 +655,7 @@ func (r *containerReplacement) stopAndRemove(
 	}
 }
 
-// inspect reads the source's current state.
+// inspectDetached reads a container's current state.
 //
 // The inspect keeps the values of the update's context but not its
 // cancellation and gets the stop timeout plus 30 seconds, since a stop that
@@ -664,19 +665,21 @@ func (r *containerReplacement) stopAndRemove(
 //   - ctx: The update's context.
 //   - client: Container client for Docker operations.
 //   - config: Update options holding the stop timeout.
+//   - containerID: ID of the container.
 //
 // Returns:
-//   - *container.Container: The source as the daemon reports it.
+//   - *container.Container: The container as the daemon reports it.
 //   - error: The client's error when the inspect fails.
-func (r *containerReplacement) inspect(
+func inspectDetached(
 	ctx context.Context,
-	client Client,
+	client hooks.Client,
 	config updateParams.Params,
+	containerID container.ContainerID,
 ) (*container.Container, error) {
 	inspectCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DetachedTimeout())
 	defer cancel()
 
-	return client.GetContainer(inspectCtx, r.source.ID()) //nolint:wrapcheck // The client's error already names the failed inspect.
+	return client.GetContainer(inspectCtx, containerID) //nolint:wrapcheck // The client's error already names the failed inspect.
 }
 
 // createsEarly reports whether Watchtower can create a container's

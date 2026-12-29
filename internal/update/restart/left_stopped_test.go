@@ -1,9 +1,9 @@
 package restart
 
 import (
+	"cmp"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -18,6 +18,10 @@ import (
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 	mockRestart "github.com/nicholas-fedor/watchtower/internal/update/restart/mocks"
 )
+
+// startedAt is the daemon's start time of the container that the tests record,
+// far from the time of the test run.
+const startedAt = "2026-01-01T00:00:00Z"
 
 // joined returns a container that joins the network of another one.
 //
@@ -34,6 +38,31 @@ func joined(network string, state dockerContainer.State) *container.Container {
 		containerfixture.WithNetworkMode("container:"+network),
 		containerfixture.WithContainerState(state),
 	)
+}
+
+// recordLeftStopped returns the record of a session that left the container
+// named app stopped, which joined the network of vpn. The listing still has an
+// older start time than the inspection.
+//
+// Parameters:
+//   - t: The test.
+//   - client: Client that the record inspects the container with.
+//
+// Returns:
+//   - *LeftStopped: The record.
+func recordLeftStopped(t *testing.T, client *mockRestart.MockClient) *LeftStopped {
+	t.Helper()
+
+	c := joined("vpn", dockerContainer.State{Running: true, StartedAt: "2025-12-31T00:00:00Z"})
+	c.SetLeftStopped(true)
+
+	client.EXPECT().GetContainer(mock.Anything, c.ID()).
+		Return(joined("removed-id", dockerContainer.State{StartedAt: startedAt}), nil).Once()
+
+	record := &LeftStopped{}
+	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{c})
+
+	return record
 }
 
 // Test_startAgain_leftStopped verifies that a failed start marks a container as
@@ -95,14 +124,8 @@ func TestLeftStopped_Restore(t *testing.T) {
 		{name: "runs again", state: dockerContainer.State{Running: true}, listed: true, wantForgotten: true},
 		{name: "restarts", state: dockerContainer.State{Restarting: true}, listed: true, wantForgotten: true},
 		{
-			name:   "last started before the record",
-			state:  dockerContainer.State{StartedAt: time.Now().Add(-time.Hour).Format(time.RFC3339Nano)},
-			listed: true,
-			want:   true,
-		},
-		{
 			name:          "started and stopped since",
-			state:         dockerContainer.State{StartedAt: time.Now().Add(time.Hour).Format(time.RFC3339Nano)},
+			state:         dockerContainer.State{StartedAt: "2026-01-01T00:00:01Z"},
 			listed:        true,
 			wantForgotten: true,
 		},
@@ -115,13 +138,10 @@ func TestLeftStopped_Restore(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			var record LeftStopped
-
-			stopped := joined("vpn", dockerContainer.State{Running: true})
-			stopped.SetLeftStopped(true)
-			record.Record([]*container.Container{stopped})
+			tt.state.StartedAt = cmp.Or(tt.state.StartedAt, startedAt)
 
 			client := mockRestart.NewMockClient(t)
+			record := recordLeftStopped(t, client)
 			web := modelfixture.Container(containerfixture.WithName("/web"), containerfixture.WithID("web-id"))
 			c := joined("removed-id", tt.state)
 			listed := []*container.Container{web}
@@ -157,28 +177,25 @@ func TestLeftStopped_Restore(t *testing.T) {
 func TestLeftStopped_Restore_temporaryName(t *testing.T) {
 	t.Parallel()
 
-	var record LeftStopped
-
-	stopped := joined("vpn", dockerContainer.State{Running: true})
-	stopped.SetLeftStopped(true)
-	record.Record([]*container.Container{stopped})
+	client := mockRestart.NewMockClient(t)
+	record := recordLeftStopped(t, client)
 
 	c := modelfixture.Container(
-		containerfixture.WithName("/"+stopped.ReplacedName()),
-		containerfixture.WithID(string(stopped.ID())),
+		containerfixture.WithName("/"+joined("vpn", dockerContainer.State{}).ReplacedName()),
+		containerfixture.WithID("app-id"),
 		containerfixture.WithNetworkMode("container:removed-id"),
-		containerfixture.WithContainerState(dockerContainer.State{}),
+		containerfixture.WithContainerState(dockerContainer.State{StartedAt: startedAt}),
 	)
 
-	_, err := record.Restore(t.Context(), mockRestart.NewMockClient(t), []*container.Container{c})
+	_, err := record.Restore(t.Context(), client, []*container.Container{c})
 	require.NoError(t, err)
 	assert.False(t, c.IsLeftStopped())
 	assert.Len(t, record.containers, 1)
 }
 
 // TestLeftStopped_Record verifies that the record keeps a container while it
-// counts as left stopped and needs another one to start. A nil record doesn't
-// keep any.
+// counts as left stopped and needs another one to start. It drops one that
+// someone started by then. A nil record doesn't keep any.
 func TestLeftStopped_Record(t *testing.T) {
 	t.Parallel()
 
@@ -188,19 +205,30 @@ func TestLeftStopped_Record(t *testing.T) {
 	web := modelfixture.Container(containerfixture.WithName("/web"), containerfixture.WithID("web-id"))
 	web.SetLeftStopped(true)
 
+	client := mockRestart.NewMockClient(t)
+	client.EXPECT().GetContainer(mock.Anything, app.ID()).Return(joined("removed-id", dockerContainer.State{}), nil).Once()
+
 	var record LeftStopped
 
-	record.Record([]*container.Container{app, web})
+	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{app, web})
 	require.Len(t, record.containers, 1)
 	assert.Equal(t, app.StartBindings(), record.containers[app.ID()].bindings)
 
+	client.EXPECT().GetContainer(mock.Anything, app.ID()).Return(joined("vpn", dockerContainer.State{Running: true}), nil).Once()
+	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{app})
+	assert.Empty(t, record.containers)
+
+	client.EXPECT().GetContainer(mock.Anything, app.ID()).Return(nil, errors.New("inspect failed")).Once()
+	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{app})
+	assert.Len(t, record.containers, 1)
+
 	app.SetLeftStopped(false)
-	record.Record([]*container.Container{app})
+	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{app})
 	assert.Empty(t, record.containers)
 
 	var none *LeftStopped
 
-	none.Record([]*container.Container{web})
+	none.Record(t.Context(), nil, updateParams.Params{}, []*container.Container{web})
 
 	unlisted, err := none.Restore(t.Context(), nil, []*container.Container{web})
 	require.NoError(t, err)

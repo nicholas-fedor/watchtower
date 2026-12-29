@@ -281,11 +281,15 @@ func update(
 	// monitored, which lets them restart with a container they depend on, and
 	// their status lets the report show such an outcome. The session
 	// also doesn't check a container left stopped while one that it needs is
-	// down, since the replacement couldn't start.
+	// down, since the replacement couldn't start. One that the dependency phase
+	// skipped keeps that status.
 	targets := make([]*container.Container, 0, len(filteredContainers))
 
 	for _, c := range filteredContainers {
-		if config.Targets(c) && (!c.IsLeftStopped() || c.CanStartWith(allContainers)) {
+		_, isSkipped := skipped[c.ID()]
+		waits := !isSkipped && c.IsLeftStopped() && !c.CanStartWith(allContainers)
+
+		if config.Targets(c) && !waits {
 			targets = append(targets, c)
 		} else {
 			progress.AddUnchecked(log, c, config)
@@ -350,7 +354,7 @@ func update(
 		progress,
 	)
 
-	leftStopped.Record(allContainersToRestart)
+	leftStopped.Record(ctx, client, config, allContainersToRestart)
 	gitSession.AcceptReplaced(allContainersToRestart, progress)
 
 	// A replaced container without image cleanup keeps the image it ran, also
