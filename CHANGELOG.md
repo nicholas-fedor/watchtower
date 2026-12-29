@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject cross-origin requests that use the token cookie by @nicholas-fedor in [#4584](https://github.com/nicholas-fedor/watchtower/pull/4584)
 - Create replacements from the verified image by @nicholas-fedor in [#4575](https://github.com/nicholas-fedor/watchtower/pull/4575)
 - Remember the last seen commit per container by @nicholas-fedor in [#4571](https://github.com/nicholas-fedor/watchtower/pull/4571)
 - Ignore internal labels that an image supplies by @nicholas-fedor in [#4559](https://github.com/nicholas-fedor/watchtower/pull/4559)
