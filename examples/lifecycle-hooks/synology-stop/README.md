@@ -156,7 +156,7 @@ services:
      "${SYNO_URL}/webapi/auth.cgi"
    ```
 
-   Expect a response with `"success":true` that contains a `sid` and a `synotoken`. Add `-k` to the `curl` command only if the hook runs with `CLIENT_SSL_VERIFY=0`.
+   Expect a response with `"success":true` that contains a `sid` and a `synotoken`. Add `-k` to the `curl` command if the hook runs with `CLIENT_SSL_VERIFY=0`.
 
 2. **Hook logs**: `docker logs watchtower` (look for API responses).
 

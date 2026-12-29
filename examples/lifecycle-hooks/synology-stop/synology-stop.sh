@@ -99,6 +99,11 @@ authenticate() {
     SYNOTOKEN=$(printf '%s\n' "$resp" | sed -n 's/.*"synotoken"[ \t]*:[ \t]*"\([^"]*\)".*/\1/p')
 
     [ -n "$SID" ] && [ -n "$SYNOTOKEN" ] || abort "Failed to extract SID or SynoToken"
+
+    # These characters could add options to the curl config in session_config
+    case "$SID$SYNOTOKEN" in
+    *[[:cntrl:]\"\\]*) abort "SID or SynoToken contains invalid characters" ;;
+    esac
 }
 
 # ------------------------------------------------------------------
