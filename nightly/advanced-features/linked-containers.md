@@ -87,6 +87,7 @@ services:
 
 When `main-app` has an update, Watchtower recreates `sidecar` so that it joins the network of the new `main-app` container.
 If Watchtower can't create the new `main-app` container, the old one keeps running, and so does `sidecar` unless it has an update of its own.
+If the new `main-app` container exits before Watchtower starts `sidecar` again, `sidecar` can't start. Watchtower starts it in the first session that finds `main-app` running or repairs it and doesn't check it for updates until then. This recovery covers neither a `sidecar` that started and lost its network when `main-app` exited later nor one that was down when Watchtower itself restarted.
 [Replacements](../../configuration/update-behavior/#replacements) describes how an update recovers after a failure or an interruption.
 
 ### Watchtower in another container's network
