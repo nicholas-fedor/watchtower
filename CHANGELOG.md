@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Limit the size of provider API responses by @nicholas-fedor in [#4606](https://github.com/nicholas-fedor/watchtower/pull/4606)
 - Restart containers that a failed update left stopped by @nicholas-fedor in [#4602](https://github.com/nicholas-fedor/watchtower/pull/4602)
 
 ### Chores
