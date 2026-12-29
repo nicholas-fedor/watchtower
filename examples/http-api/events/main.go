@@ -17,7 +17,13 @@ import (
 	"syscall"
 )
 
-const readBufSize = 4096
+const (
+	// readBufSize is the size of the buffer for reading the event stream.
+	readBufSize = 4096
+
+	// maxErrorBodySize is how much of an error response is read, in bytes.
+	maxErrorBodySize = 4096
+)
 
 // ErrUnexpectedStatus indicates the SSE endpoint returned a non-200 response.
 var ErrUnexpectedStatus = errors.New("unexpected SSE endpoint status")
@@ -88,7 +94,7 @@ func (s *streamer) validateStatus(resp *http.Response) error {
 		return nil
 	}
 
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
 
 	return fmt.Errorf(
 		"%w: %d %s",
