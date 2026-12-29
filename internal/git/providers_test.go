@@ -1197,6 +1197,52 @@ func TestGetJSONPageLimitsResponse(t *testing.T) {
 	}
 }
 
+// TestGetJSONPageDrainsErrorResponse checks that getJSONPage reads a small
+// error response to its end and stops at 64 KiB in a large one. Reading to the end
+// lets the next request reuse the connection.
+func TestGetJSONPageDrainsErrorResponse(t *testing.T) {
+	t.Parallel()
+
+	const limit = 64 << 10
+
+	tests := []struct {
+		name     string
+		status   int
+		size     int
+		wantErr  error
+		wantRead int
+	}{
+		{name: "small not found", status: http.StatusNotFound, size: 100, wantErr: errAPINotFound, wantRead: 100},
+		{name: "small status error", status: http.StatusBadGateway, size: 100, wantErr: errAPIStatus, wantRead: 100},
+		{name: "large not found", status: http.StatusNotFound, size: 2 * limit, wantErr: errAPINotFound, wantRead: limit},
+		{name: "large status error", status: http.StatusBadGateway, size: 2 * limit, wantErr: errAPIStatus, wantRead: limit},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			unread := strings.NewReader(strings.Repeat("a", tt.size))
+			nop := zerolog.Nop()
+			client := New(&nop, Options{})
+			client.http = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: tt.status,
+					Header:     http.Header{},
+					Body:       io.NopCloser(unread),
+					Request:    req,
+				}, nil
+			})}
+
+			var dest any
+
+			_, err := client.getJSONPage(t.Context(), "https://git.example.com/api", &dest, "")
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, tt.wantRead, tt.size-unread.Len())
+		})
+	}
+}
+
 // TestListTagsFallsBackOnOversizedResponse checks that tags come from
 // ls-remote when the provider API sends more than the limit.
 func TestListTagsFallsBackOnOversizedResponse(t *testing.T) {

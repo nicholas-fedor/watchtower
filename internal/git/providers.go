@@ -24,6 +24,8 @@ const (
 	maxTagPeels      = 10
 	// maxAPIResponseBytes is the size limit for one response from a provider API.
 	maxAPIResponseBytes = 4 << 20
+	// maxErrorDrainBytes is the size limit for reading an error response.
+	maxErrorDrainBytes = 64 << 10
 )
 
 // resolveViaAPI resolves ref using the classified host's REST API.
@@ -655,11 +657,15 @@ func (c *Client) getJSONPage(ctx context.Context, endpoint string, dest any, clo
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == http.StatusNotFound {
-		return "", errAPINotFound
-	}
-
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// A lookup often sends another request right after a 404. Reading this
+		// body to its end lets that request reuse the connection.
+		_, _ = io.CopyN(io.Discard, resp.Body, maxErrorDrainBytes)
+
+		if resp.StatusCode == http.StatusNotFound {
+			return "", errAPINotFound
+		}
+
 		return "", fmt.Errorf("%w: %s %s", errAPIStatus, resp.Status, endpoint)
 	}
 
