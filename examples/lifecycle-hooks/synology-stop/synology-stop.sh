@@ -71,14 +71,23 @@ printf 'Stopping container: %s\n' "$CONTAINER_NAME"
 # Build curl options
 # ------------------------------------------------------------------
 CURL_BASE="curl --silent --show-error --max-time $CLIENT_TIMEOUT"
-[ "$CLIENT_SSL_VERIFY" = "1" ] || CURL_BASE="$CURL_BASE --insecure"
+case "$CLIENT_SSL_VERIFY" in
+1 | t | T | true | True | TRUE) ;;
+0 | f | F | false | False | FALSE) CURL_BASE="$CURL_BASE --insecure" ;;
+*) abort "CLIENT_SSL_VERIFY must be 1 or 0" ;;
+esac
 
 # ------------------------------------------------------------------
 # Authenticate with Synology DSM
 # ------------------------------------------------------------------
 authenticate() {
     auth_url="${SYNO_URL}/webapi/auth.cgi"
-    resp=$($CURL_BASE "$auth_url?api=SYNO.API.Auth&version=6&method=login&account=$SYNO_USER&passwd=$SYNO_PASS&enable_syno_token=yes&format=sid")
+    # curl reads the password from stdin to keep it out of the process list
+    resp=$(printf '%s' "$SYNO_PASS" | $CURL_BASE \
+        -d "api=SYNO.API.Auth&version=6&method=login&enable_syno_token=yes&format=sid" \
+        --data-urlencode "account=$SYNO_USER" \
+        --data-urlencode "passwd@-" \
+        "$auth_url")
 
     # Extract success
     if ! printf '%s\n' "$resp" | grep -q '"success"[ \t]*:[ \t]*true'; then
@@ -90,17 +99,28 @@ authenticate() {
     SYNOTOKEN=$(printf '%s\n' "$resp" | sed -n 's/.*"synotoken"[ \t]*:[ \t]*"\([^"]*\)".*/\1/p')
 
     [ -n "$SID" ] && [ -n "$SYNOTOKEN" ] || abort "Failed to extract SID or SynoToken"
+
+    # These characters could add options to the curl config in session_config
+    case "$SID$SYNOTOKEN" in
+    *[[:cntrl:]\"\\]*) abort "SID or SynoToken contains invalid characters" ;;
+    esac
+}
+
+# ------------------------------------------------------------------
+# Print the session credentials as a curl config. curl reads it from
+# stdin to keep them out of the process list.
+# ------------------------------------------------------------------
+session_config() {
+    printf 'header = "X-SYNO-TOKEN: %s"\ncookie = "id=%s"\n' "$SYNOTOKEN" "$SID"
 }
 
 # ------------------------------------------------------------------
 # Perform container stop action
 # ------------------------------------------------------------------
 stop_container() {
-    resp=$($CURL_BASE -X POST \
+    resp=$(session_config | $CURL_BASE --config - -X POST \
         -H "Content-Type: application/x-www-form-urlencoded; charset=UTF-8" \
-        -H "X-SYNO-TOKEN: $SYNOTOKEN" \
         -d "name=$CONTAINER_NAME&api=SYNO.Docker.Container&method=stop&version=1" \
-        -b "id=$SID" \
         "${SYNO_URL}/webapi/entry.cgi")
 
     if printf '%s\n' "$resp" | grep -q '"success":true'; then
@@ -116,8 +136,9 @@ stop_container() {
 # Logout to clean up session
 # ------------------------------------------------------------------
 perform_logout() {
-    $CURL_BASE "${SYNO_URL}/webapi/auth.cgi?api=SYNO.API.Auth&version=3&method=logout&session=Docker" \
-        -b "id=$SID" >/dev/null 2>&1 || true
+    session_config | $CURL_BASE --config - \
+        "${SYNO_URL}/webapi/auth.cgi?api=SYNO.API.Auth&version=3&method=logout&session=Docker" \
+        >/dev/null 2>&1 || true
 }
 
 # ------------------------------------------------------------------

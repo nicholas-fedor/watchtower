@@ -146,13 +146,17 @@ services:
 
 ### Debug Steps
 
-1. **Test login manually**:
+1. **Test login manually** with the `SYNO_*` environment variables set:
 
    ```bash
-   curl -k -d "account=youruser&pass=yourpass&session=Web" "${SYNO_URL}/webapi/auth.cgi?api=SYNO.API.Auth&method=login&version=6"
+   printf '%s' "$SYNO_PASS" | curl \
+     -d "api=SYNO.API.Auth&version=6&method=login&enable_syno_token=yes&format=sid" \
+     --data-urlencode "account=$SYNO_USER" \
+     --data-urlencode "passwd@-" \
+     "${SYNO_URL}/webapi/auth.cgi"
    ```
 
-   Expect `{"success":true,"data":{"sid":"abc","session":"Web"}}`.
+   Expect a response with `"success":true` that contains a `sid` and a `synotoken`. Add `-k` to the `curl` command if the hook runs with `CLIENT_SSL_VERIFY=0`.
 
 2. **Hook logs**: `docker logs watchtower` (look for API responses).
 

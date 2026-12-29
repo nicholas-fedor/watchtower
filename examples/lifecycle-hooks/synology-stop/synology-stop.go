@@ -31,7 +31,6 @@ References are to "DSM Login Web API Guide" (Last updated Apr 19, 2023):
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -51,6 +50,9 @@ import (
 const (
 	// apiAuthPath is the fixed authentication endpoint – never changes [DSM API Guide §3.2].
 	apiAuthPath = "/webapi/auth.cgi"
+
+	// entryPath is the endpoint for all other API requests [DSM API Guide §2.3].
+	entryPath = "/webapi/entry.cgi"
 
 	// authAPI is the name of the authentication API.
 	authAPI = "SYNO.API.Auth"
@@ -315,17 +317,8 @@ func authenticate(client *http.Client, config *Config) (string, string, error) {
 	) // Required for CSRF protection [DSM API Guide §3.2]
 	params.Set("format", formatSID)
 
-	authURL := config.SynoURL + apiAuthPath + "?" + params.Encode()
-
-	body, err := doHTTPRequest(
-		client,
-		config,
-		authURL,
-		http.MethodGet,
-		nil,
-		"",
-		"",
-	)
+	// Request errors include the URL, so the credentials are sent in the body.
+	body, err := postForm(client, config, apiAuthPath, params, "", "")
 	if err != nil {
 		return "", "", err
 	}
@@ -357,42 +350,15 @@ func stopContainer(
 	config *Config,
 	containerName, sid, synoToken string,
 ) error {
-	stopURL := config.SynoURL + "/webapi/entry.cgi"
-
 	stopParams := url.Values{}
 	stopParams.Set("name", containerName)
 	stopParams.Set("api", "SYNO.Docker.Container")
 	stopParams.Set("method", "stop")
 	stopParams.Set("version", strconv.Itoa(dockerStopVersion))
-	data := stopParams.Encode()
 
-	req, err := http.NewRequestWithContext(
-		context.Background(),
-		http.MethodPost,
-		stopURL,
-		bytes.NewBufferString(data),
-	)
+	body, err := postForm(client, config, entryPath, stopParams, sid, synoToken)
 	if err != nil {
-		return fmt.Errorf("failed to create stop request: %w", err)
-	}
-
-	// Headers required by DSM API [DSM API Guide §2.3]
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-	req.Header.Set("X-Syno-Token", synoToken) // CSRF protection [DSM API Guide §3.2]
-	req.AddCookie(buildCookie("id", sid, config.IsHTTPS))
-
-	resp, err := client.Do(req)
-	// Network or timeout error
-	if err != nil {
-		return fmt.Errorf("stop container request failed: %w", err)
-	}
-
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	// Failed to read response body
-	if err != nil {
-		return fmt.Errorf("failed to read stop response: %w", err)
+		return err
 	}
 
 	var apiResp SynoAPIResponse
@@ -453,36 +419,34 @@ func logout(client *http.Client, config *Config, sid string) error {
 	return nil
 }
 
-// doHTTPRequest centralises common DSM API request logic
-// (sid cookie, SynoToken, Content-Type) [DSM API Guide §2.3].
-func doHTTPRequest(
+// postForm sends a DSM API request as a form and returns the response body [DSM API Guide §2.3].
+// The session cookie and the SynoToken header are left out when sid and synoToken are empty.
+func postForm(
 	client *http.Client,
 	config *Config,
-	urlStr, method string,
-	body io.Reader,
+	path string,
+	params url.Values,
 	sid, synoToken string,
 ) ([]byte, error) {
 	req, err := http.NewRequestWithContext(
 		context.Background(),
-		method,
-		urlStr,
-		body,
+		http.MethodPost,
+		config.SynoURL+path,
+		strings.NewReader(params.Encode()),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
-	// Attach session cookie if provided
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+
 	if sid != "" {
 		req.AddCookie(buildCookie("id", sid, config.IsHTTPS))
 	}
-	// Attach CSRF token if provided
+
+	// CSRF protection [DSM API Guide §3.2]
 	if synoToken != "" {
 		req.Header.Set("X-Syno-Token", synoToken)
-	}
-	// Form-encoded body is the standard for entry.cgi requests
-	if body != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
 	}
 
 	resp, err := client.Do(req)
@@ -491,10 +455,10 @@ func doHTTPRequest(
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response body: %w", err)
 	}
 
-	return respBody, nil
+	return body, nil
 }
