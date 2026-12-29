@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- Remove the edit link workaround for Hextra by @nicholas-fedor in [#4588](https://github.com/nicholas-fedor/watchtower/pull/4588)
 - Require an agreed issue before a pull request by @nicholas-fedor in [#4569](https://github.com/nicholas-fedor/watchtower/pull/4569)
 - Remove repeated and unnecessary text by @nicholas-fedor in [#4533](https://github.com/nicholas-fedor/watchtower/pull/4533)
 
