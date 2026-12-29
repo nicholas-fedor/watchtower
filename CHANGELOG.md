@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/nicholas-fedor/shoutrrr to v0.29.0 by @renovate[bot] in [#4583](https://github.com/nicholas-fedor/watchtower/pull/4583)
 - Update module github.com/gofiber/utils/v2 to v2.7.0 by @renovate[bot] in [#4578](https://github.com/nicholas-fedor/watchtower/pull/4578)
 - Update module github.com/go-openapi/validate to v1.2.1 by @renovate[bot] in [#4577](https://github.com/nicholas-fedor/watchtower/pull/4577)
 - Update module github.com/go-openapi/go-yaml to v0.1.0 by @renovate[bot] in [#4574](https://github.com/nicholas-fedor/watchtower/pull/4574)
