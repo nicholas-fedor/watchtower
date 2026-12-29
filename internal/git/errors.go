@@ -33,4 +33,6 @@ var (
 	errAPINotFound = fmt.Errorf("%w", errRefNotFound)
 	// errAPIStatus indicates a non-success HTTP status from a Git provider.
 	errAPIStatus = errors.New("git provider http error")
+	// errAPIResponseTooLarge indicates a Git provider sent a response over the size limit.
+	errAPIResponseTooLarge = errors.New("git provider response too large")
 )

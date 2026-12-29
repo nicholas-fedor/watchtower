@@ -22,6 +22,8 @@ const (
 	giteaTagsPerPage = 50
 	maxTagPages      = 50
 	maxTagPeels      = 10
+	// maxAPIResponseBytes is the size limit for one response from a provider API.
+	maxAPIResponseBytes = 4 << 20
 )
 
 // resolveViaAPI resolves ref using the classified host's REST API.
@@ -637,7 +639,7 @@ func (c *Client) giteaTags(ctx context.Context, host string, origin url.URL, own
 //
 // Returns:
 //   - string: Next page URL, or empty.
-//   - error: Non-nil on HTTP or decode failure.
+//   - error: Non-nil on HTTP, read or decode failure, or for a response over 4 MiB.
 func (c *Client) getJSONPage(ctx context.Context, endpoint string, dest any, cloneHost string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -654,20 +656,27 @@ func (c *Client) getJSONPage(ctx context.Context, endpoint string, dest any, clo
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
-		_, _ = io.Copy(io.Discard, resp.Body)
-
 		return "", errAPINotFound
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, resp.Body)
-
 		return "", fmt.Errorf("%w: %s %s", errAPIStatus, resp.Status, endpoint)
 	}
 
-	decodeErr := json.NewDecoder(resp.Body).Decode(dest)
-	if decodeErr != nil {
-		return "", fmt.Errorf("decode json: %w", decodeErr)
+	// The limit leaves room for GitLab, which includes release notes in its tag
+	// list. A page of 100 tags can take more than 400 KB there.
+	body, err := io.ReadAll(http.MaxBytesReader(nil, resp.Body, maxAPIResponseBytes))
+	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+		return "", fmt.Errorf("%w: limit is %d bytes", errAPIResponseTooLarge, maxAPIResponseBytes)
+	}
+
+	if err != nil {
+		return "", fmt.Errorf("read body: %w", err)
+	}
+
+	err = json.Unmarshal(body, dest)
+	if err != nil {
+		return "", fmt.Errorf("decode json: %w", err)
 	}
 
 	return sameOriginNext(endpoint, nextLink(resp.Header.Get("Link"))), nil

@@ -3,6 +3,7 @@ package git
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -1136,6 +1137,82 @@ func TestGetJSONPage(t *testing.T) {
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "new request:")
 	})
+}
+
+// TestGetJSONPageLimitsResponse checks that a 4 MiB response decodes and that a
+// larger one returns an error after one byte over the limit.
+func TestGetJSONPageLimitsResponse(t *testing.T) {
+	t.Parallel()
+
+	const limit = 4 << 20
+
+	tests := []struct {
+		name     string
+		body     string
+		wantErr  error
+		wantRead int
+	}{
+		{
+			name:     "at the limit",
+			body:     `"` + strings.Repeat("a", limit-2) + `"`,
+			wantErr:  nil,
+			wantRead: limit,
+		},
+		{
+			name:     "over the limit",
+			body:     `"` + strings.Repeat("a", 2*limit) + `"`,
+			wantErr:  errAPIResponseTooLarge,
+			wantRead: limit + 1,
+		},
+		{
+			name:     "short value with whitespace over the limit",
+			body:     `"a"` + strings.Repeat(" ", limit),
+			wantErr:  errAPIResponseTooLarge,
+			wantRead: limit + 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			unread := strings.NewReader(tt.body)
+			nop := zerolog.Nop()
+			client := New(&nop, Options{})
+			client.http = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{},
+					Body:       io.NopCloser(unread),
+					Request:    req,
+				}, nil
+			})}
+
+			var dest string
+
+			_, err := client.getJSONPage(t.Context(), "https://git.example.com/api", &dest, "")
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, tt.wantRead, len(tt.body)-unread.Len())
+		})
+	}
+}
+
+// TestListTagsFallsBackOnOversizedResponse checks that tags come from
+// ls-remote when the provider API sends more than the limit.
+func TestListTagsFallsBackOnOversizedResponse(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/org/app/tags", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, []map[string]string{{"name": strings.Repeat("a", 5<<20)}})
+	})
+
+	client := newDetectClient(t, mux)
+	client.lister = stubLister{refs: []RemoteRef{{Name: "refs/tags/v1.0.0", Hash: "abc123"}}}
+
+	tags, err := client.listTags(t.Context(), "https://github.com/org/app.git", "")
+	require.NoError(t, err)
+	assert.Equal(t, []RemoteRef{{Name: "v1.0.0", Hash: "abc123"}}, tags)
 }
 
 func TestSameOriginNext(t *testing.T) {
