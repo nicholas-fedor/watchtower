@@ -22,8 +22,8 @@ var userinfoInError = regexp.MustCompile(`://[^/?#\s]+@`)
 //
 // The schemes that Git supports match with or without a slash after the colon.
 // Any other name must have one, since it can also be a host with a port or an
-// image name with a tag.
-var malformedURLUserinfo = regexp.MustCompile(`(?is)^(?:(?:https?|ssh|git|ftps?):|[a-z][a-z0-9+.-]*:/).*@`)
+// image name with a tag. A one-letter name is a Windows drive.
+var malformedURLUserinfo = regexp.MustCompile(`(?is)^(?:(?:https?|ssh|git|ftps?):|[a-z][a-z0-9+.-]+:/).*@`)
 
 // GitURL removes credentials and sensitive query values from a Git URL.
 //

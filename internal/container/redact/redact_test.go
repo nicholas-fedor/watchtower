@@ -222,6 +222,8 @@ func TestMetadataURL(t *testing.T) {
 		{name: "path with an email address in the fragment", raw: "docs/guide#contact:help@example.com", want: "docs/guide#contact:help@example.com"},
 		{name: "host and port with an at sign in the path", raw: "example.com:8080/@team/app", want: "example.com:8080/@team/app"},
 		{name: "Windows path with an at sign", raw: "C:/docs/app@v1", want: "C:/docs/app@v1"},
+		{name: "Windows path on another drive", raw: "D:/docs/app@v1", want: "D:/docs/app@v1"},
+		{name: "Windows path with a lowercase drive", raw: "d:/docs/app@v1", want: "d:/docs/app@v1"},
 	}
 
 	for _, tt := range tests {
