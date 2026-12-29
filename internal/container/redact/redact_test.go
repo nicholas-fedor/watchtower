@@ -217,6 +217,10 @@ func TestMetadataURL(t *testing.T) {
 		{name: "single slash without credentials", raw: "https:/example.com/docs", want: "https:/example.com/docs"},
 		{name: "absolute path", raw: "/usr/share/doc/app", want: "/usr/share/doc/app"},
 		{name: "path with an at sign", raw: "team/app@v1", want: "team/app@v1"},
+		{name: "path with a colon and an at sign", raw: "docs/v1:release@stable", want: "docs/v1:release@stable"},
+		{name: "path with an email address in the fragment", raw: "docs/guide#contact:help@example.com", want: "docs/guide#contact:help@example.com"},
+		{name: "host and port with an at sign in the path", raw: "example.com:8080/@team/app", want: "example.com:8080/@team/app"},
+		{name: "Windows path with an at sign", raw: "C:/docs/app@v1", want: "C:/docs/app@v1"},
 	}
 
 	for _, tt := range tests {

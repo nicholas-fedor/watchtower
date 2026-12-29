@@ -17,6 +17,10 @@ const redactedUserinfo = "://xxxxx:xxxxx@"
 // password that contains @ is matched whole.
 var userinfoInError = regexp.MustCompile(`://[^/?#\s]+@`)
 
+// malformedURLUserinfo matches a value with an @ that starts with http:,
+// https: or another scheme and a slash, such as https:/user:password@host.
+var malformedURLUserinfo = regexp.MustCompile(`(?is)^(?:https?:|[a-z][a-z0-9+.-]*:/).*@`)
+
 // GitURL removes credentials and sensitive query values from a Git URL.
 //
 // The host, port, path, non-sensitive query, and fragment remain available for identity. An
@@ -356,14 +360,13 @@ func isHexString(value string) bool {
 }
 
 // MetadataURL sanitizes URL-like report metadata while preserving plain
-// annotation values.
+// annotation values. It rejects a malformed URL that may contain credentials.
 //
 // Parameters:
 //   - raw: Metadata value.
 //
 // Returns:
-//   - string: Sanitized URL, the original plain value, or empty for a malformed
-//     URL that may contain credentials.
+//   - string: Sanitized URL or the original plain value. Empty when rejected.
 func MetadataURL(raw string) string {
 	value := strings.TrimSpace(raw)
 	if value == "" {
@@ -376,7 +379,12 @@ func MetadataURL(raw string) string {
 		return strings.TrimPrefix(GitURL("https:"+value), "https:")
 	}
 
-	if strings.Contains(value, "://") || strings.ContainsAny(value, "?@") {
+	if strings.Contains(value, "://") || strings.Contains(value, "?") || malformedURLUserinfo.MatchString(value) {
+		return GitURL(value)
+	}
+
+	authority, _, _ := strings.Cut(value, "/")
+	if strings.Contains(authority, "@") {
 		return GitURL(value)
 	}
 
