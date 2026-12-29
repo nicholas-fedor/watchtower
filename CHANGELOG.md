@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update github.com/youmark/pkcs8 digest to 9cfb1fd by @renovate[bot] in [#4596](https://github.com/nicholas-fedor/watchtower/pull/4596)
+- Update module github.com/huandu/xstrings to v1.8.1 by @renovate[bot] in [#4597](https://github.com/nicholas-fedor/watchtower/pull/4597)
 - Update module github.com/imfing/hextra to v0.13.1 by @renovate[bot] in [#4582](https://github.com/nicholas-fedor/watchtower/pull/4582)
 - Update module github.com/nicholas-fedor/shoutrrr to v0.29.0 by @renovate[bot] in [#4583](https://github.com/nicholas-fedor/watchtower/pull/4583)
 - Update module github.com/gofiber/utils/v2 to v2.7.0 by @renovate[bot] in [#4578](https://github.com/nicholas-fedor/watchtower/pull/4578)
