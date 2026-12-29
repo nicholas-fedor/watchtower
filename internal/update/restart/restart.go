@@ -312,6 +312,8 @@ func performRollingRestart(
 
 			err := replaceContainer(log, spanCtx, c, replacement, client, config, cleanupImageInfos, progress)
 			if replacementRuns(c, config, err) {
+				c.SetLeftStopped(false)
+
 				restarted = append(restarted, c)
 				maps.Copy(repairs, needingReplaced(containers, []*container.Container{c}))
 			}
@@ -904,6 +906,8 @@ func restartContainersInSortedOrder(
 		// Each step of the restart ignores the end of ctx.
 		newContainerID, renamed, err := restartStaleContainer(log, ctx, c, replacement, client, config)
 		if replacementRuns(c, config, err) {
+			c.SetLeftStopped(false)
+
 			restarted = append(restarted, c)
 			maps.Copy(repairs, needingReplaced(containers, []*container.Container{c}))
 		}
@@ -1151,12 +1155,12 @@ func runsUpdateHooks(c *container.Container, config updateParams.Params) bool {
 
 // replacementStarts reports whether a container's replacement is started.
 //
-// A replacement starts when its container was running or when the
-// revive-stopped configuration option or label applies to the container. A
-// container recreated because of another container keeps its state, since
-// revive-stopped applies to containers with an update of their own. The
-// no-restart configuration option leaves every replacement stopped except
-// Watchtower's own.
+// A replacement starts when its container was running, when an earlier session
+// left the container stopped, or when the revive-stopped configuration option
+// or label applies to the container. A container recreated because of another
+// container keeps its state, since revive-stopped applies to containers with an
+// update of their own. The no-restart configuration option leaves every
+// replacement stopped except Watchtower's own.
 //
 // Parameters:
 //   - c: The container the replacement is created from.
@@ -1169,7 +1173,7 @@ func replacementStarts(c *container.Container, config updateParams.Params) bool 
 		return false
 	}
 
-	return c.IsRunning() ||
+	return c.IsRunning() || c.IsLeftStopped() ||
 		(!c.RestartsForAnother() && c.IsRevivedWhenStopped(config.ReviveStopped, config.LabelPrecedence))
 }
 

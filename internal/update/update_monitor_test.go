@@ -66,7 +66,7 @@ func TestUpdateAction_MonitorOnly(t *testing.T) {
 					"test-container-01": true,
 					"test-container-02": true,
 				}
-				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				require.Len(t, report.Updated(), 1)
@@ -106,7 +106,7 @@ func TestUpdateAction_MonitorOnly(t *testing.T) {
 					"test-container-01": true,
 					"test-container-02": true,
 				}
-				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true, MonitorOnly: true}, ratelimit.New())
+				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true, MonitorOnly: true}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				assert.Empty(t, report.Updated())
@@ -149,7 +149,7 @@ func TestUpdateAction_MonitorOnly(t *testing.T) {
 						Cleanup:         true,
 						MonitorOnly:     true,
 						LabelPrecedence: true,
-					}, ratelimit.New())
+					}, ratelimit.New(), nil)
 
 					require.NoError(t, err)
 					require.Len(t, report.Updated(), 1)
@@ -189,7 +189,7 @@ func TestUpdateAction_MonitorOnly(t *testing.T) {
 						Cleanup:         true,
 						MonitorOnly:     true,
 						LabelPrecedence: true,
-					}, ratelimit.New())
+					}, ratelimit.New(), nil)
 
 					require.NoError(t, err)
 					assert.Empty(t, report.Updated())
@@ -221,7 +221,7 @@ func TestUpdateAction_MonitorOnly(t *testing.T) {
 						Cleanup:         true,
 						MonitorOnly:     true,
 						LabelPrecedence: true,
-					}, ratelimit.New())
+					}, ratelimit.New(), nil)
 
 					require.NoError(t, err)
 					assert.Empty(t, report.Updated())
@@ -266,7 +266,7 @@ func TestUpdate_GitWatchedNoPullIsNotRebuilt(t *testing.T) {
 
 			report, _, err := update(newTestLogger(t), t.Context(), client,
 				updateParams.Params{Git: gitConfig.Defaults{Enable: true}, Policy: tt.policy},
-				ratelimit.New(), gitClient)
+				ratelimit.New(), nil, gitClient)
 			require.NoError(t, err)
 
 			require.Len(t, report.Stale(), 1)
@@ -312,7 +312,7 @@ func TestUpdate_GitWatchedRequiringSignatureIsNotRebuilt(t *testing.T) {
 
 			report, _, err := update(newTestLogger(t), t.Context(), client,
 				updateParams.Params{Git: gitConfig.Defaults{Enable: true}, Policy: tt.policy},
-				ratelimit.New(), gitClient)
+				ratelimit.New(), nil, gitClient)
 			require.NoError(t, err)
 
 			assert.Equal(t, map[string]string{app.Name(): errGitImageUnsigned.Error()}, reportErrors(report.Skipped()))

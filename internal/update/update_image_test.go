@@ -55,7 +55,7 @@ func TestUpdateAction_ImageReferences(t *testing.T) {
 				},
 				Stopped: make(map[string]bool),
 			}
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Scanned(), 1, "Tagged container should be scanned")
@@ -83,7 +83,7 @@ func TestUpdateAction_ImageReferences(t *testing.T) {
 				},
 				Stopped: make(map[string]bool),
 			}
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Scanned(), 1, "Untagged container should be scanned")
@@ -111,7 +111,7 @@ func TestUpdateAction_ImageReferences(t *testing.T) {
 				},
 				Stopped: make(map[string]bool),
 			}
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Scanned(), 1, "Pinned container should be scanned")
@@ -140,7 +140,7 @@ func TestUpdateAction_ImageReferences(t *testing.T) {
 				},
 				Stopped: make(map[string]bool),
 			}
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Scanned(), 1, "Bare digest container should be scanned")
@@ -168,7 +168,7 @@ func TestUpdateAction_ImageReferences(t *testing.T) {
 				},
 				Stopped: make(map[string]bool),
 			}
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Scanned(), 1, "Pinned container should be scanned")
@@ -197,7 +197,7 @@ func TestUpdateAction_ImageReferences(t *testing.T) {
 				},
 				Stopped: make(map[string]bool),
 			}
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Scanned(), 1, "Invalid container should be scanned with fallback")
@@ -226,7 +226,7 @@ func TestUpdateAction_ImageReferences(t *testing.T) {
 				},
 				Stopped: make(map[string]bool),
 			}
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Skipped(), 1, "Container with missing image info should be skipped")
@@ -260,7 +260,7 @@ func TestUpdateAction_ImageReferences(t *testing.T) {
 				},
 				Stopped: make(map[string]bool),
 			}
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Skipped(), 1, "Container with invalid fallback image should be skipped")
@@ -309,7 +309,7 @@ func TestUpdateAction_ImageReferences(t *testing.T) {
 			}
 			client.TestData.IsContainerStaleError = errors.New("stale check failed")
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Skipped(), 3, "All three containers should be skipped when IsContainerStale fails")
@@ -345,7 +345,7 @@ func TestUpdateAction_ImageReferences(t *testing.T) {
 				Host:          "ghcr.io",
 			}
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Failed(), 1, "Rate-limited staleness checks should be failed")
@@ -384,7 +384,7 @@ func TestUpdateAction_ImageReferences(t *testing.T) {
 
 			log := zerolog.New(&logs)
 
-			report, _, err := update(&log, t.Context(), client, config, ratelimit.New())
+			report, _, err := update(&log, t.Context(), client, config, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Failed(), 1)
@@ -432,7 +432,7 @@ func TestUpdateAction_ImageReferences(t *testing.T) {
 
 			log := zerolog.New(&logs)
 
-			report, _, err := update(&log, t.Context(), client, config, ratelimit.New())
+			report, _, err := update(&log, t.Context(), client, config, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Failed(), 1)

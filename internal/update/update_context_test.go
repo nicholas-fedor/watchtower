@@ -44,7 +44,7 @@ func TestUpdateAction_Context(t *testing.T) {
 			canceledCtx, cancel := context.WithCancel(t.Context())
 			cancel() // Cancel the context immediately
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), canceledCtx, client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), canceledCtx, client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.ErrorIs(t, err, context.Canceled)
 			assert.Nil(t, report)
@@ -59,7 +59,7 @@ func TestUpdateAction_Context(t *testing.T) {
 			// context stays live.
 			client.TestData.IsContainerStaleError = context.Canceled
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			// Only the session's own cancellation ends the scan, so each
 			// container is skipped with its check error instead.
@@ -90,7 +90,7 @@ func TestUpdateAction_Context(t *testing.T) {
 			client.TestData.StopContainerError = context.Canceled
 			client.TestData.StopContainerFailCount = 1 // Fail the first stop attempt
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			// Should still attempt to process and return a report
 			require.NoError(t, err)
@@ -130,7 +130,7 @@ func TestUpdateAction_Context(t *testing.T) {
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 				Cleanup:            true,
 				CurrentContainerID: "old-container-id",
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "old Watchtower container")
@@ -162,7 +162,7 @@ func TestUpdateAction_Context(t *testing.T) {
 			_, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 				Cleanup:            true,
 				CurrentContainerID: "old-container-id",
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.Error(t, err)
 			assert.Equal(t, int32(1), client.TestData.SetRestartPolicyCount.Load())
@@ -186,7 +186,7 @@ func TestUpdateAction_Context(t *testing.T) {
 			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 				Cleanup:            true,
 				CurrentContainerID: "current-id",
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.NotNil(t, report)
@@ -202,7 +202,7 @@ func TestUpdateAction_Context(t *testing.T) {
 
 			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 				Cleanup: true,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.NotNil(t, report)
@@ -220,7 +220,7 @@ func TestUpdateAction_HandleTimeout(t *testing.T) {
 		ctx, cancel := context.WithDeadline(t.Context(), pastDeadline)
 		defer cancel()
 
-		report, cleanupImageInfos, err := update(newTestLogger(t), ctx, client, updateParams.Params{Cleanup: true}, ratelimit.New())
+		report, cleanupImageInfos, err := update(newTestLogger(t), ctx, client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 		synctest.Wait()
 
@@ -250,7 +250,7 @@ func TestUpdateAction_EarlyCancellationCheck(t *testing.T) {
 		canceledCtx, cancel := context.WithCancel(t.Context())
 		cancel() // Cancel the context immediately
 
-		report, cleanupImageInfos, err := update(newTestLogger(t), canceledCtx, client, updateParams.Params{Cleanup: true}, ratelimit.New())
+		report, cleanupImageInfos, err := update(newTestLogger(t), canceledCtx, client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 		synctest.Wait()
 
@@ -293,7 +293,7 @@ func TestUpdateAction_MidOperationCancellationCheck(t *testing.T) {
 		go func() {
 			defer close(done)
 
-			report, _, err = update(newTestLogger(t), ctx, client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, _, err = update(newTestLogger(t), ctx, client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 		}()
 
 		// Let the goroutine reach its first blocking point (SimulatedLatency timer
@@ -343,7 +343,7 @@ func TestUpdateAction_ContextCancellationStartContainer(t *testing.T) {
 
 		client := mockUpdate.CreateFakeClientWithContext(canceledCtx, testData, false, false)
 
-		_, _, err := update(newTestLogger(t), canceledCtx, client, updateParams.Params{Cleanup: true}, ratelimit.New())
+		_, _, err := update(newTestLogger(t), canceledCtx, client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 		synctest.Wait()
 
@@ -375,7 +375,7 @@ func TestUpdateAction_ContextTimeoutDuringProcessing(t *testing.T) {
 		// Capture start time to verify the call completes within a reasonable bound
 		start := time.Now()
 
-		report, _, err := update(newTestLogger(t), shortCtx, client, updateParams.Params{Cleanup: true}, ratelimit.New())
+		report, _, err := update(newTestLogger(t), shortCtx, client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 		synctest.Wait()
 
@@ -419,7 +419,7 @@ func runErrorPropagationTest(
 		client.TestData.StartContainerByIDError = errorToReturn
 	}
 
-	report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+	report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 	return report, cleanupImageInfos, err
 }
@@ -601,7 +601,7 @@ func TestUpdateAction_ContextEdgeCases(t *testing.T) {
 
 				client := mockUpdate.CreateFakeClientWithContext(ctx, testData, false, false)
 
-				report, cleanupImageInfos, err := update(newTestLogger(t), ctx, client, updateParams.Params{Cleanup: true}, ratelimit.New())
+				report, cleanupImageInfos, err := update(newTestLogger(t), ctx, client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 				synctest.Wait()
 
@@ -663,7 +663,7 @@ func TestUpdateAction_ParallelStalenessCheckCancellationPropagation(t *testing.T
 		go func() {
 			defer close(done)
 
-			_, _, err = update(newTestLogger(t), ctx, client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			_, _, err = update(newTestLogger(t), ctx, client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 		}()
 
 		synctest.Wait()
@@ -733,7 +733,7 @@ func TestUpdate_CanceledStalenessPhaseEndsWithOneError(t *testing.T) {
 			client := newMockClient(t)
 			tt.expect(client, app, cancel)
 
-			report, _, err := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New())
+			report, _, err := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New(), nil)
 
 			require.ErrorIs(t, err, context.Canceled)
 			require.EqualError(t, err, "update canceled: context canceled")
@@ -800,7 +800,7 @@ func TestUpdate_StalenessCheckErrorsWhenTheSessionEnds(t *testing.T) {
 					},
 				).Once()
 
-				report, _, err := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New())
+				report, _, err := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New(), nil)
 
 				require.EqualError(t, err, tt.wantErr)
 				require.NotNil(t, report)
@@ -841,7 +841,7 @@ func TestUpdate_StopDuringRestartPlanKeepsTheChecks(t *testing.T) {
 		},
 	).Once()
 
-	report, _, err := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New())
+	report, _, err := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New(), nil)
 
 	require.ErrorIs(t, err, errStop)
 	require.NotNil(t, report, "a session stopped while planning its restarts returned no report")
@@ -881,7 +881,7 @@ func TestEarlyCancellationStopContainers(t *testing.T) {
 		go func() {
 			defer close(done)
 
-			report, cleanupImageInfos, err = update(newTestLogger(t), ctx, client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err = update(newTestLogger(t), ctx, client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 		}()
 
 		// Let the goroutine reach its first blocking point (SimulatedLatency timer
@@ -942,7 +942,7 @@ func TestEarlyCancellationRestartContainers(t *testing.T) {
 		go func() {
 			defer close(done)
 
-			report, cleanupImageInfos, err = update(newTestLogger(t), ctx, client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err = update(newTestLogger(t), ctx, client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 		}()
 
 		// Let the goroutine reach its first blocking point (SimulatedLatency timer

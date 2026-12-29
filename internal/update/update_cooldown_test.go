@@ -81,7 +81,7 @@ func TestUpdateAction_Cooldown(t *testing.T) {
 
 			log, buf := logcapture.NewJSON(zerolog.DebugLevel)
 
-			report, _, err := update(log, t.Context(), client, cooldownConfig(1*time.Hour), ratelimit.New())
+			report, _, err := update(log, t.Context(), client, cooldownConfig(1*time.Hour), ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			assert.Equal(t, 0, staleCheckFailures(t, buf.String()), "a deferral is not a failed check")
@@ -117,7 +117,7 @@ func TestUpdateAction_Cooldown(t *testing.T) {
 				Stopped: make(map[string]bool),
 			}
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, cooldownConfig(1*time.Hour), ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, cooldownConfig(1*time.Hour), ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			assert.Empty(t, report.Skipped(), "Container should not be skipped when cooldown has elapsed")
@@ -145,7 +145,7 @@ func TestUpdateAction_Cooldown(t *testing.T) {
 				Stopped: make(map[string]bool),
 			}
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, cooldownConfig(0), ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, cooldownConfig(0), ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			assert.Empty(t, report.Skipped(), "Container should not be skipped when cooldown is disabled")
@@ -177,7 +177,7 @@ func TestUpdateAction_Cooldown(t *testing.T) {
 			config := cooldownConfig(1 * time.Hour)
 			config.NoPull = true
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			assert.Empty(t, report.Skipped(), "Container should not be skipped when NoPull is set")
@@ -208,7 +208,7 @@ func TestUpdateAction_Cooldown(t *testing.T) {
 
 			log, buf := logcapture.NewJSON(zerolog.DebugLevel)
 
-			report, _, err := update(log, t.Context(), client, cooldownConfig(1*time.Hour), ratelimit.New())
+			report, _, err := update(log, t.Context(), client, cooldownConfig(1*time.Hour), ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			assert.Equal(t, 1, staleCheckFailures(t, buf.String()), "a failed age lookup is a failed check")
@@ -245,7 +245,7 @@ func TestUpdateAction_Cooldown(t *testing.T) {
 			config := cooldownConfig(1 * time.Hour)
 			config.MonitorOnly = true
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			assert.Empty(t, report.Skipped(), "Container should not be skipped when MonitorOnly is set")

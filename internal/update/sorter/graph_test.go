@@ -614,6 +614,25 @@ func TestDependencyGraph_PlaceRebound(t *testing.T) {
 		})
 	}
 
+	// The container that vpn-client joins keeps running, so nothing in the
+	// plan leads to it.
+	t.Run("places a rebound container whose network container is not in the plan", func(t *testing.T) {
+		t.Parallel()
+
+		containers := deploy(
+			deployed{name: "db"},
+			deployed{name: "vpn-client", networkMode: "container:vpn"},
+			deployed{name: "browser", networkMode: "container:vpn-client"},
+		)
+		plan := pick(containers, "db")
+
+		graph, err := NewDependencyGraph(newTestLogger(t), plan, containers[1:], false)
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"db", "vpn-client", "browser"},
+			containerNames(graph.PlaceRebound(plan, rebound(containers[2], containers[1]))))
+	})
+
 	t.Run("returns the plan when nothing is rebound", func(t *testing.T) {
 		t.Parallel()
 

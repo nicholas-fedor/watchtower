@@ -129,6 +129,9 @@ func Reconcile(
 // container of the plan that joins another's namespace moves behind that
 // container too.
 //
+// Rebind also marks a container that an earlier session left stopped once every
+// container that it needs runs, even when none of them is in plan.
+//
 // A container is rebound whether it is running or stopped, including one that
 // is monitor-only or not monitored. So is a container that needs a rebound
 // container. One-off containers, excluded containers, and containers already in
@@ -418,7 +421,9 @@ func Hold(
 }
 
 // markRebound marks the candidates that can't start without a container in
-// plan, directly or through other marked candidates, as rebinding.
+// plan, directly or through other marked candidates, as rebinding. It also marks
+// the candidates that an earlier session left stopped when every container that
+// they need runs.
 //
 // Every container of plan and every marked candidate that joins one of these
 // containers names it by name in its network mode afterwards.
@@ -455,6 +460,22 @@ func markRebound(
 	// ID with the name, unless it could not inspect the container.
 	// The queue holds the plan, followed by each marked candidate in turn.
 	providers := slices.Clone(plan)
+
+	// A container that needs Watchtower's own container is never rebound.
+	others := slices.DeleteFunc(slices.Clone(candidates), (*container.Container).IsWatchtower)
+
+	for _, c := range candidates {
+		if !seen[c.ID()] && c.IsLeftStopped() && c.CanStartWith(others) && canRebind(c, params, excluded) {
+			seen[c.ID()] = true
+			c.SetRebinding(true)
+
+			providers = append(providers, c)
+
+			log.Debug().
+				Str("container", c.Name()).
+				Msg("Marked container left stopped for rebinding, since the containers it needs run")
+		}
+	}
 
 	for i := 0; i < len(providers); i++ {
 		provider := providers[i]

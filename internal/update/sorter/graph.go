@@ -473,7 +473,9 @@ func (g *DependencyGraph) PlaceRebound(plan, rebound []*container.Container) []*
 		}
 	}
 
-	for _, c := range ordered {
+	// The rebound containers come last. One that needs a running container
+	// outside the plan doesn't wait for anything, so no other container places it.
+	for _, c := range members {
 		if placed[c.ID()] {
 			continue
 		}

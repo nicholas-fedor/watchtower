@@ -46,8 +46,12 @@ type Container struct {
 	// containers its volumes-from names, as they were when it was listed.
 	volumesFromDestinations []string
 	// mu guards containerInfo, imageName, replacementImage,
-	// volumesFromDestinations, LinkedToRestarting, Rebinding and Stale.
+	// volumesFromDestinations, leftStopped, LinkedToRestarting, Rebinding, and
+	// Stale.
 	mu sync.RWMutex
+	// leftStopped reports whether Watchtower stopped the container while it ran
+	// and then failed to start it again.
+	leftStopped bool
 	// LinkedToRestarting reports whether the container restarts because a
 	// container it depends on restarts.
 	LinkedToRestarting bool
@@ -223,6 +227,30 @@ func (c *Container) SetRebinding(value bool) {
 	defer c.mu.Unlock()
 
 	c.Rebinding = value
+}
+
+// IsLeftStopped reports whether Watchtower stopped the container while it ran
+// and then failed to start it again.
+//
+// Returns:
+//   - bool: True when the container should run but doesn't.
+func (c *Container) IsLeftStopped() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	return c.leftStopped
+}
+
+// SetLeftStopped sets whether Watchtower stopped the container while it ran and
+// then failed to start it again.
+//
+// Parameters:
+//   - value: New state value.
+func (c *Container) SetLeftStopped(value bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.leftStopped = value
 }
 
 // KeepsAnonymousVolumes reports whether the container's replacement mounts its

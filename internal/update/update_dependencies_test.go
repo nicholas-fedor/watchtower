@@ -100,7 +100,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 3)
@@ -469,7 +469,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 				false,
 			)
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -706,7 +706,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 				false,
 			)
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 3)
@@ -776,7 +776,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 				false,
 			)
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -839,7 +839,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err, "Circular dependencies should not cause an error")
 			require.Len(t, report.Skipped(), 2, "Both containers should be skipped due to circular dependency")
@@ -882,7 +882,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err, "Non-existent dependencies should not cause errors")
 			require.Len(t, report.Updated(), 1, "Dependent container should still be updated")
@@ -977,7 +977,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1) // Only base container D is stale and updated
@@ -1023,7 +1023,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err, "Self-dependency should not cause an error")
 			require.Len(t, report.Skipped(), 1, "Self-dependent container should be skipped")
@@ -1066,7 +1066,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err, "Malformed names should not cause errors")
 			require.Len(t, report.Updated(), 1, "Dependent container should still be updated")
@@ -1178,7 +1178,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1) // Only base container E is stale and updated
@@ -1239,7 +1239,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err, "Mixed valid/invalid dependencies should not cause errors")
 			require.Len(t, report.Updated(), 1, "Only stale container should be updated")
@@ -1367,7 +1367,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 				Cleanup:        true,
 				RollingRestart: true,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 3)
@@ -1428,7 +1428,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -1484,7 +1484,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -1580,7 +1580,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -1683,7 +1683,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -1842,7 +1842,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1) // Only database is stale
@@ -1943,7 +1943,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true, RollingRestart: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true, RollingRestart: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 4)
@@ -2037,7 +2037,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 3)
@@ -2066,7 +2066,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 			testData := getNetworkModeTestData()
 			client := mockUpdate.CreateFakeClient(testData, false, false)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -2089,7 +2089,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 			testData := getComposeDependsOnWithNetworkModeTestData()
 			client := mockUpdate.CreateFakeClient(testData, false, false)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -2172,7 +2172,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -2237,7 +2237,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -2302,7 +2302,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -2371,7 +2371,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -2455,7 +2455,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -2525,7 +2525,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -2601,7 +2601,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 2)
@@ -2679,7 +2679,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -2758,7 +2758,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -2834,7 +2834,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -2917,7 +2917,7 @@ func TestUpdateAction_Dependencies(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -2970,7 +2970,7 @@ func TestUpdate_WarnsOnUnresolvedDependsOn(t *testing.T) {
 
 	log := zerolog.New(zerolog.SyncWriter(&output))
 
-	_, _, err := update(&log, t.Context(), client, updateParams.Params{}, ratelimit.New())
+	_, _, err := update(&log, t.Context(), client, updateParams.Params{}, ratelimit.New(), nil)
 	require.NoError(t, err)
 
 	assert.Contains(t, output.String(),
@@ -3058,7 +3058,7 @@ func TestUpdate_GraphFailureEndsBeforeChecksAndHooks(t *testing.T) {
 	}, nil).Once()
 
 	report, _, err := update(newTestLogger(t), t.Context(), client,
-		updateParams.Params{LifecycleHooks: true}, ratelimit.New())
+		updateParams.Params{LifecycleHooks: true}, ratelimit.New(), nil)
 
 	require.ErrorIs(t, err, errSortDependenciesFailed)
 	assert.Nil(t, report)

@@ -65,7 +65,7 @@ func TestUpdateAction_LifecycleHooks(t *testing.T) {
 				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 					Cleanup:        true,
 					LifecycleHooks: true,
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				assert.Empty(t, report.Updated())
@@ -110,7 +110,7 @@ func TestUpdateAction_LifecycleHooks(t *testing.T) {
 					LifecycleHooks: true,
 					LifecycleUID:   1000,
 					LifecycleGID:   1001,
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				require.Len(t, report.Updated(), 1)
@@ -158,7 +158,7 @@ func TestUpdateAction_LifecycleHooks(t *testing.T) {
 				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 					Cleanup:        true,
 					LifecycleHooks: true,
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				assert.Empty(t, report.Updated())
@@ -204,7 +204,7 @@ func TestUpdateAction_LifecycleHooks(t *testing.T) {
 				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 					Cleanup:        true,
 					LifecycleHooks: true,
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				require.Len(t, report.Updated(), 1)
@@ -251,7 +251,7 @@ func TestUpdateAction_LifecycleHooks(t *testing.T) {
 				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 					Cleanup:        true,
 					LifecycleHooks: true,
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				require.Len(t, report.Updated(), 1)
@@ -298,7 +298,7 @@ func TestUpdateAction_LifecycleHooks(t *testing.T) {
 				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 					Cleanup:        true,
 					LifecycleHooks: true,
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				require.Len(t, report.Updated(), 1)
@@ -342,7 +342,7 @@ func TestUpdate_PreUpdateFailureNamesItOnce(t *testing.T) {
 			client.EXPECT().StartContainerByID(mock.Anything, app.ID()).Return(nil).Once()
 
 			report, _, err := update(newTestLogger(t), t.Context(), client,
-				updateParams.Params{LifecycleHooks: true, RollingRestart: rolling}, ratelimit.New())
+				updateParams.Params{LifecycleHooks: true, RollingRestart: rolling}, ratelimit.New(), nil)
 			require.NoError(t, err)
 
 			assert.Equal(t, map[string]string{

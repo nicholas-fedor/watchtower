@@ -19,6 +19,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	"github.com/nicholas-fedor/watchtower/internal/update/cleanup"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
+	"github.com/nicholas-fedor/watchtower/internal/update/restart"
 	"github.com/nicholas-fedor/watchtower/internal/update/state"
 )
 
@@ -55,6 +56,9 @@ type RunUpdatesWithNotificationsParams struct {
 	// RateLimiter paces the session's registry requests. It must be the limiter
 	// the check API uses, so both share the process's registry budget.
 	RateLimiter *ratelimit.Limiter
+	// LeftStopped remembers the containers that a session stopped and couldn't
+	// start again. All sessions of the process share one. Nil remembers none.
+	LeftStopped *restart.LeftStopped
 	// EventBroadcaster publishes SSE events during the update session.
 	EventBroadcaster *events.Broadcaster
 	// OnOldSelfDetected is called when Watchtower finds that it runs in an old
@@ -222,6 +226,7 @@ func RunUpdatesWithNotifications(
 		client,
 		updateConfig,
 		params.RateLimiter,
+		params.LeftStopped,
 		params.GitClient,
 	)
 	// An old instance stops instead of reporting a failed update, since nothing failed.
@@ -523,6 +528,7 @@ func (r creationReporter) CreateContainer(
 //   - client: Docker client used for container operations.
 //   - config: Update parameters.
 //   - rateLimiter: Rate limiter shared by registry requests.
+//   - leftStopped: The containers that earlier sessions left stopped.
 //   - gitClient: Git monitor client. Nil when Git monitoring is unused.
 //
 // Returns:
@@ -535,12 +541,13 @@ func executeUpdate(
 	client Client,
 	config updateParams.Params,
 	rateLimiter *ratelimit.Limiter,
+	leftStopped *restart.LeftStopped,
 	gitClient *git.Client,
 ) (*state.Report, []cleanup.RemovedImageInfo, error) {
 	// Log before calling the Update function
 	log.Debug().Msg("About to call Update function")
 
-	result, cleanupImageInfos, err := update(log, ctx, client, config, rateLimiter, gitClient)
+	result, cleanupImageInfos, err := update(log, ctx, client, config, rateLimiter, leftStopped, gitClient)
 
 	// Log after Update function returns
 	log.Debug().Msg("Update function returned, about to check cleanup")

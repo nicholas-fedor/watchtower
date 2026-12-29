@@ -32,7 +32,7 @@ func TestImageDiskSpaceGate(t *testing.T) {
 			t.Context(),
 			client,
 			defaultTestUpdateParams(filters.NoFilter),
-			ratelimit.New(),
+			ratelimit.New(), nil,
 		)
 		require.NoError(t, err)
 		assert.Equal(t, int32(0), client.TestData.GetImageDiskUsageCount.Load())
@@ -50,7 +50,7 @@ func TestImageDiskSpaceGate(t *testing.T) {
 		params.DiskSpaceMax = 10_000
 		params.DiskSpaceWarn = 8_000
 
-		_, _, err := update(newTestLogger(t), t.Context(), client, params, ratelimit.New())
+		_, _, err := update(newTestLogger(t), t.Context(), client, params, ratelimit.New(), nil)
 		require.NoError(t, err)
 		assert.Equal(t, int32(1), client.TestData.GetImageDiskUsageCount.Load())
 		assert.Positive(t, client.TestData.ListContainersCount.Load())
@@ -69,7 +69,7 @@ func TestImageDiskSpaceGate(t *testing.T) {
 
 		log, buf := logcapture.NewJSON(zerolog.DebugLevel)
 
-		_, _, err := update(log, t.Context(), client, params, ratelimit.New())
+		_, _, err := update(log, t.Context(), client, params, ratelimit.New(), nil)
 		require.NoError(t, err)
 		assert.Contains(t, logcapture.Messages(t, buf.String(), "warn"), logging.ImageUsageExceedsWarning)
 		assert.Positive(t, client.TestData.ListContainersCount.Load())
@@ -87,7 +87,7 @@ func TestImageDiskSpaceGate(t *testing.T) {
 
 		log, buf := logcapture.NewJSON(zerolog.DebugLevel)
 
-		_, _, err := update(log, t.Context(), client, params, ratelimit.New())
+		_, _, err := update(log, t.Context(), client, params, ratelimit.New(), nil)
 		require.NoError(t, err)
 		assert.Contains(t, logcapture.Messages(t, buf.String(), "warn"), logging.ImageUsageExceedsWarning)
 		assert.Positive(t, client.TestData.ListContainersCount.Load())
@@ -108,7 +108,7 @@ func TestImageDiskSpaceGate(t *testing.T) {
 		params.DiskSpaceMax = 10_000
 		params.DiskSpaceWarn = 8_000
 
-		_, _, err := update(newTestLogger(t), t.Context(), client, params, ratelimit.New())
+		_, _, err := update(newTestLogger(t), t.Context(), client, params, ratelimit.New(), nil)
 		require.ErrorIs(t, err, errImageDiskSpaceExceeded)
 		assert.Equal(t, int32(0), client.TestData.ListContainersCount.Load())
 	})
@@ -123,7 +123,7 @@ func TestImageDiskSpaceGate(t *testing.T) {
 		params := defaultTestUpdateParams(filters.NoFilter)
 		params.DiskSpaceMax = 10_000
 
-		_, _, err := update(newTestLogger(t), t.Context(), client, params, ratelimit.New())
+		_, _, err := update(newTestLogger(t), t.Context(), client, params, ratelimit.New(), nil)
 		require.ErrorIs(t, err, errImageDiskUsageFailed)
 		assert.Equal(t, int32(0), client.TestData.ListContainersCount.Load())
 	})

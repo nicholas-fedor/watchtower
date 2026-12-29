@@ -689,7 +689,7 @@ func TestRunUpdates(t *testing.T) {
 				t.Context(),
 				client,
 				config,
-				ratelimit.New(),
+				ratelimit.New(), nil,
 				nil,
 			)
 

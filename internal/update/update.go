@@ -172,19 +172,23 @@ var scanProblems logging.ReportedProblems
 //   - client: Container client for interacting with Docker API.
 //   - config: updateParams.Params specifying behavior like cleanup, restart, and filtering.
 //   - rateLimiter: Rate limiter shared by registry requests. Must not be nil.
+//   - leftStopped: The containers that the process's sessions stopped and
+//     couldn't start again. Nil to remember none.
 //   - gitClient: Git monitor client. Nil when Git monitoring is unused.
 //
 // Returns:
 //   - *state.Report: Session report summarizing scanned, updated, and failed containers.
 //   - []cleanup.RemovedImageInfo: Slice of cleaned image info to clean up after updates.
-//   - error: Non-nil if listing or sorting fails, or when the end of ctx cut
-//     the image checks or the restarts short. Nil on success.
+//   - error: Non-nil if listing, sorting, or the inspection of a container left
+//     stopped fails, or when the end of ctx cut the image checks or the
+//     restarts short. Nil on success.
 func update(
 	log *zerolog.Logger,
 	ctx context.Context,
 	client Client,
 	config updateParams.Params,
 	rateLimiter *ratelimit.Limiter,
+	leftStopped *restart.LeftStopped,
 	gitClient ...*git.Client,
 ) (*state.Report, []cleanup.RemovedImageInfo, error) {
 	// Check for context cancellation early
@@ -238,6 +242,13 @@ func update(
 			Msg("Failed to clean up old Watchtower containers, continuing update cycle")
 	}
 
+	// Restoring comes before the dependency graph, which reads the containers
+	// that each one needs.
+	unlistedStopped, err := leftStopped.Restore(ctx, client, allContainers)
+	if err != nil {
+		return nil, cleanupImageInfos, err //nolint:wrapcheck // The error already names the failed inspection.
+	}
+
 	// Create a progress tracker for reporting scanned, updated, and skipped containers.
 	progress := &state.Progress{}
 
@@ -268,11 +279,13 @@ func update(
 
 	// The session checks its targets alone. The other containers are still
 	// monitored, which lets them restart with a container they depend on, and
-	// their status lets the report show such an outcome.
+	// their status lets the report show such an outcome. The session
+	// also doesn't check a container left stopped while one that it needs is
+	// down, since the replacement couldn't start.
 	targets := make([]*container.Container, 0, len(filteredContainers))
 
 	for _, c := range filteredContainers {
-		if config.Targets(c) {
+		if config.Targets(c) && (!c.IsLeftStopped() || c.CanStartWith(allContainers)) {
 			targets = append(targets, c)
 		} else {
 			progress.AddUnchecked(log, c, config)
@@ -313,6 +326,7 @@ func update(
 		config,
 		registrySession,
 		gitSession,
+		unlistedStopped,
 		progress,
 		graph,
 		allContainers,
@@ -336,6 +350,7 @@ func update(
 		progress,
 	)
 
+	leftStopped.Record(allContainersToRestart)
 	gitSession.AcceptReplaced(allContainersToRestart, progress)
 
 	// A replaced container without image cleanup keeps the image it ran, also
@@ -1302,7 +1317,8 @@ func skipFailedUpdateCheck(
 // the network namespace of a container on the list or has a legacy link to it
 // and places it after that container, whatever the container's state and
 // selection. That includes a container that Compose created in the
-// rebuilds.
+// rebuilds. A container that an earlier session left stopped is rebound once
+// every container that it needs runs again.
 //
 // When ctx ends during the Git rebuilds or the image checks, planRestarts
 // still returns the plan with the error. The containers it didn't check keep
@@ -1318,6 +1334,8 @@ func skipFailedUpdateCheck(
 //   - config: Update parameters.
 //   - registrySession: The scan's registry session.
 //   - gitSession: The session's Git monitor.
+//   - unlistedStopped: The containers that earlier sessions left stopped and
+//     that the session didn't list.
 //   - progress: Session progress that receives the rebuild results.
 //   - graph: The session's dependency graph.
 //   - allContainers: Every listed container.
@@ -1343,6 +1361,7 @@ func planRestarts(
 	config updateParams.Params,
 	registrySession *auth.Session,
 	gitSession *rebuild.Session,
+	unlistedStopped []*container.Container,
 	progress *state.Progress,
 	graph *sorter.DependencyGraph,
 	allContainers, filteredContainers []*container.Container,
@@ -1399,17 +1418,19 @@ func planRestarts(
 	// containers outside the session's listing that may need rebinding are
 	// listed first. A failed listing then leaves every container as it was.
 	// The rebuilds never add a container to the plan. An empty plan can skip the
-	// listing, except when an earlier session left containers to rebind.
-	var unlistedDependents []*container.Container
+	// listing, except when an earlier session left containers to rebind or start.
+	listed := slices.Concat(allContainers, unlistedStopped)
+	startable := func(c *container.Container) bool { return c.IsLeftStopped() && c.CanStartWith(listed) }
 
-	if len(allContainersToRestart) > 0 || len(gitSession.IncludeApplied(nil, allContainers, config)) > 0 {
-		unlistedDependents, err = client.ListDependents(ctx, allContainers)
+	if len(allContainersToRestart) > 0 || slices.ContainsFunc(listed, startable) ||
+		len(gitSession.IncludeApplied(nil, allContainers, config)) > 0 {
+		unlistedDependents, err := client.ListDependents(ctx, listed)
 		if err != nil {
 			return nil, nil, err //nolint:wrapcheck // The client's error already names the failed listing.
 		}
-	}
 
-	listed := slices.Concat(allContainers, unlistedDependents)
+		listed = slices.Concat(listed, unlistedDependents)
+	}
 
 	// A container stays in place while a dependent that is not recreated, such
 	// as a job run in its network namespace, depends on it. Recreating it would

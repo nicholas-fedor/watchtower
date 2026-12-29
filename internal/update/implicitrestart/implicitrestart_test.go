@@ -522,6 +522,75 @@ func TestReconcileImplicitRestarts(t *testing.T) {
 	})
 }
 
+// TestRebind_leftStopped verifies that a container an earlier session left
+// stopped is rebound once a container it needs runs, although the plan is
+// empty. The containers that need it follow. Another stopped container that
+// joins the same network keeps its state.
+func TestRebind_leftStopped(t *testing.T) {
+	t.Parallel()
+
+	running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
+
+	tests := []struct {
+		name string
+		// provider is the state of the container that the others need.
+		provider dockerContainer.State
+		// leftStopped marks app as left stopped.
+		leftStopped bool
+		// excluded keeps app from being rebound.
+		excluded bool
+		// want lists the rebound containers in restart order.
+		want []string
+	}{
+		{
+			name:        "network container runs",
+			provider:    dockerContainer.State{Running: true},
+			leftStopped: true,
+			want:        []string{"app", "agent"},
+		},
+		{name: "network container is stopped", leftStopped: true, want: []string{}},
+		{
+			name:        "network container keeps restarting",
+			provider:    dockerContainer.State{Running: true, Restarting: true},
+			leftStopped: true,
+			want:        []string{},
+		},
+		{name: "container was stopped before", provider: dockerContainer.State{Running: true}, want: []string{}},
+		{
+			name:        "excluded container",
+			provider:    dockerContainer.State{Running: true},
+			leftStopped: true,
+			excluded:    true,
+			want:        []string{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			vpn := namedContainer("vpn", "bridge", containerfixture.WithContainerState(tt.provider))
+			app := namedContainer("app", "container:vpn")
+			app.SetLeftStopped(tt.leftStopped)
+
+			agent := namedContainer("agent", "container:app")
+			idle := namedContainer("idle", "container:vpn")
+			candidates := []*container.Container{agent, idle, app, vpn, namedContainer("web", "bridge", running)}
+
+			var excluded map[container.ContainerID]struct{}
+			if tt.excluded {
+				excluded = map[container.ContainerID]struct{}{app.ID(): {}}
+			}
+
+			got := Rebind(newTestLogger(t), testGraph(t, nil, candidates), nil, candidates, updateParams.Params{}, excluded)
+
+			assert.Equal(t, tt.want, containerNames(got))
+			assert.False(t, idle.IsRebinding())
+			assert.False(t, vpn.IsRebinding())
+		})
+	}
+}
+
 // TestRebind verifies which containers Watchtower rebinds to a recreated
 // container whose network namespace they join or that they have a legacy
 // link to, and where it places them in the restart order.

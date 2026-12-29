@@ -128,7 +128,7 @@ func TestUpdate_cleanupLabel(t *testing.T) {
 		false,
 	)
 
-	report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New())
+	report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New(), nil)
 	require.NoError(t, err)
 	require.Len(t, report.Updated(), 2)
 
@@ -173,7 +173,7 @@ func TestUpdate_cleanupLabelOfRecoveredContainer(t *testing.T) {
 				replacement: replacement,
 			}
 
-			report, images, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New())
+			report, images, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New(), nil)
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
 
@@ -227,7 +227,7 @@ func TestUpdateAction_Cleanup(t *testing.T) {
 					"test-container-02": true,
 					"test-container-03": true,
 				}
-				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				require.Len(t, report.Updated(), 3)
@@ -266,7 +266,7 @@ func TestUpdateAction_Cleanup(t *testing.T) {
 					"test-container-03":     true,
 					"unique-test-container": true,
 				}
-				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				require.Len(t, report.Updated(), 4)
@@ -286,7 +286,7 @@ func TestUpdateAction_Cleanup(t *testing.T) {
 
 				client := mockUpdate.CreateFakeClient(getLinkedTestData(true), false, false)
 				client.TestData.Staleness["test-container-01"] = true
-				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				require.Len(t, report.Updated(), 1)
@@ -317,7 +317,7 @@ func TestUpdateAction_Cleanup(t *testing.T) {
 					"test-container-02": true,
 					"test-container-03": true,
 				}
-				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true, RollingRestart: true}, ratelimit.New())
+				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true, RollingRestart: true}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				require.Len(t, report.Updated(), 3)
@@ -337,7 +337,7 @@ func TestUpdateAction_Cleanup(t *testing.T) {
 
 				client := mockUpdate.CreateFakeClient(getLinkedTestData(false), false, false)
 				client.TestData.Staleness["test-container-01"] = true
-				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				require.Len(t, report.Updated(), 1)
@@ -375,7 +375,7 @@ func TestUpdate_OldInstanceImageJoinsSessionCleanup(t *testing.T) {
 		}).Maybe()
 
 	_, cleanup, err := update(newTestLogger(t), t.Context(), client,
-		updateParams.Params{Cleanup: true, CurrentContainerID: currentID}, ratelimit.New())
+		updateParams.Params{Cleanup: true, CurrentContainerID: currentID}, ratelimit.New(), nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"org/watchtower:1 watchtower-old-a"}, imageEntries(cleanup))
@@ -406,7 +406,7 @@ func TestUpdate_SortFailureKeepsOldInstanceImage(t *testing.T) {
 	client.EXPECT().StopAndRemoveContainer(mock.Anything, old, mock.Anything).Return(nil).Once()
 
 	_, cleanup, err := update(newTestLogger(t), t.Context(), client,
-		updateParams.Params{Cleanup: true, CurrentContainerID: currentID}, ratelimit.New())
+		updateParams.Params{Cleanup: true, CurrentContainerID: currentID}, ratelimit.New(), nil)
 	require.ErrorIs(t, err, errSortDependenciesFailed)
 
 	assert.Equal(t, []string{"org/watchtower:1 watchtower-old-a"}, imageEntries(cleanup))

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	dockerContainer "github.com/moby/moby/api/types/container"
@@ -16,9 +17,14 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
+	"github.com/nicholas-fedor/watchtower/internal/container/oci"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/modelfixture"
 	mockUpdate "github.com/nicholas-fedor/watchtower/internal/update/mocks"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
+	"github.com/nicholas-fedor/watchtower/internal/update/restart"
+	"github.com/nicholas-fedor/watchtower/internal/update/state"
 )
 
 // createNetworkModeContainer builds a container that joins another container's
@@ -135,7 +141,7 @@ func TestUpdateAction_Restarts(t *testing.T) {
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 				Cleanup: true,
 				Filter:  filters.WatchtowerContainersFilter,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -215,7 +221,7 @@ func TestUpdateAction_Restarts(t *testing.T) {
 				false,
 			)
 
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -298,7 +304,7 @@ func TestUpdateAction_Restarts(t *testing.T) {
 				false,
 			)
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -364,7 +370,7 @@ func TestUpdateAction_Restarts(t *testing.T) {
 				false,
 			)
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -422,7 +428,7 @@ func TestUpdateAction_Restarts(t *testing.T) {
 				false,
 			)
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 
@@ -481,7 +487,7 @@ func TestUpdateAction_Restarts(t *testing.T) {
 				false,
 			)
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			// Both should be updated since both are stale
@@ -549,7 +555,7 @@ func TestUpdateAction_Restarts(t *testing.T) {
 				false,
 			)
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 2)   // A and C
@@ -587,7 +593,7 @@ func TestUpdateAction_Restarts(t *testing.T) {
 				false,
 			)
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			assert.Empty(t, report.Updated())
@@ -1227,7 +1233,7 @@ func TestUpdateAction_Restarts(t *testing.T) {
 				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 					Cleanup:        true,
 					RollingRestart: true,
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				// Verify successful execution
 				require.NoError(t, err)
@@ -1292,7 +1298,7 @@ func TestUpdateAction_Restarts(t *testing.T) {
 				report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 					Cleanup:        true,
 					RollingRestart: true,
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				require.Len(t, report.Updated(), numContainers)
@@ -1323,7 +1329,7 @@ func TestUpdateAction_Restarts(t *testing.T) {
 				_, _, err := update(newTestLogger(t), ctx, client, updateParams.Params{
 					Cleanup:        true,
 					RollingRestart: true,
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				// The error wraps the context cancellation.
 				require.ErrorIs(t, err, context.Canceled)
@@ -1352,7 +1358,7 @@ func TestUpdateAction_Restarts(t *testing.T) {
 				_, _, err := update(newTestLogger(t), ctx, client, updateParams.Params{
 					Cleanup:        true,
 					RollingRestart: true,
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				// Verify that an error is returned
 				require.Error(t, err)
@@ -1432,7 +1438,7 @@ func TestUpdateAction_Restarts(t *testing.T) {
 				// Run Update to test restart ordering
 				report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 					Cleanup: true,
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				// Verify successful execution and correct categorization
 				require.NoError(t, err)
@@ -1511,7 +1517,7 @@ func TestUpdateAction_Restarts(t *testing.T) {
 				// Run Update
 				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 					Cleanup: true,
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				// Verify successful execution
 				require.NoError(t, err)
@@ -1524,4 +1530,185 @@ func TestUpdateAction_Restarts(t *testing.T) {
 			})
 		})
 	})
+}
+
+// TestUpdate_restartsContainerLeftStopped verifies that a container which lost
+// its network to a failed update starts again in a later session.
+//
+// The replacement of `vpn` exits at once, so neither the replacement of `app`
+// nor `app` itself can start in its network. The next session finds `vpn` still
+// stopped and leaves `app` alone. The session after it finds `vpn`
+// running under another ID and doesn't list the stopped `app`. It creates the
+// replacement of `app` against `vpn` by name and starts it. The last session
+// has nothing left to do.
+func TestUpdate_restartsContainerLeftStopped(t *testing.T) {
+	t.Parallel()
+
+	const (
+		oldApp = container.ContainerID("app-id")
+		newVPN = container.ContainerID("vpn-new-id")
+		badApp = container.ContainerID("app-bad-id")
+		newApp = container.ContainerID("app-new-id")
+	)
+
+	// app returns the container as Docker shows it with the network mode and
+	// state passed in.
+	app := func(id container.ContainerID, network string, running bool) *container.Container {
+		return modelfixture.Container(
+			containerfixture.WithName("/app"),
+			containerfixture.WithID(string(id)),
+			containerfixture.WithNetworkMode("container:"+network),
+			containerfixture.WithContainerState(dockerContainer.State{Running: running}),
+		)
+	}
+
+	startErr := errors.New("cannot join network namespace of a non running container")
+	record := &restart.LeftStopped{}
+	params := updateParams.Params{Filter: func(c filters.FilterableContainer) bool { return c.Name() == "vpn" }}
+
+	// session runs one update that lists the containers passed in.
+	session := func(client *mockUpdate.MockClient, stale bool, listed ...*container.Container) *state.Report {
+		client.EXPECT().ListContainers(mock.Anything, mock.Anything).RunAndReturn(listContainers(listed...))
+		client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			Return(stale, "", "", nil).Once()
+
+		report, _, err := update(newTestLogger(t), t.Context(), client, params, ratelimit.New(), record)
+		require.NoError(t, err)
+
+		return report
+	}
+
+	client := newMockClient(t)
+	client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
+	client.EXPECT().StopContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	client.EXPECT().RenameContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	client.EXPECT().StopAndRemoveContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
+	client.EXPECT().RemoveContainer(mock.Anything, mock.Anything).Return(nil).Maybe()
+	client.EXPECT().RemoveStoppedContainer(mock.Anything, mock.Anything).Return(nil).Maybe()
+	client.EXPECT().GetContainer(mock.Anything, badApp).Return(app(badApp, "vpn", false), nil).Maybe()
+	client.EXPECT().CreateContainer(mock.Anything, mock.MatchedBy(func(c *container.Container) bool {
+		return c.Name() == "vpn"
+	}), mock.Anything).Return(newVPN, nil).Once()
+	client.EXPECT().CreateContainer(mock.Anything, mock.MatchedBy(func(c *container.Container) bool {
+		return c.ID() == oldApp
+	}), mock.Anything).Return(badApp, nil)
+	client.EXPECT().StartContainerByID(mock.Anything, newVPN).Return(nil).Once()
+	client.EXPECT().StartContainerByID(mock.Anything, badApp).Return(startErr)
+	client.EXPECT().StartContainerByID(mock.Anything, oldApp).Return(startErr)
+
+	running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
+	vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"), running)
+
+	report := session(client, true, vpn, app(oldApp, "vpn", true))
+	require.Len(t, report.Failed(), 1)
+
+	client = newMockClient(t)
+	client.EXPECT().ListContainers(mock.Anything, mock.Anything).RunAndReturn(listContainers())
+	client.EXPECT().GetContainer(mock.Anything, oldApp).Return(app(oldApp, "vpn-id", false), nil).Once()
+
+	_, _, err := update(newTestLogger(t), t.Context(), client, params, ratelimit.New(), record)
+	require.NoError(t, err)
+
+	client = newMockClient(t)
+	client.EXPECT().GetContainer(mock.Anything, oldApp).Return(app(oldApp, "vpn-id", false), nil).Once()
+	client.EXPECT().StopContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
+	client.EXPECT().RenameContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	client.EXPECT().RemoveContainer(mock.Anything, mock.Anything).Return(nil).Once()
+	client.EXPECT().CreateContainer(mock.Anything, mock.MatchedBy(func(c *container.Container) bool {
+		return c.ID() == oldApp && c.NetworkContainer() == "vpn"
+	}), mock.Anything).Return(newApp, nil).Once()
+	client.EXPECT().StartContainerByID(mock.Anything, newApp).Return(nil).Once()
+
+	vpn = modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID(string(newVPN)), running)
+
+	report = session(client, false, vpn)
+	assert.Empty(t, report.Failed())
+
+	session(newMockClient(t), false, vpn, app(newApp, "vpn", true))
+}
+
+// TestUpdate_ordersContainerLeftStopped verifies the restart order when a
+// container left stopped and the container whose network it joins both have an
+// update. The listing shows `torrent` with the ID of a removed `gluetun`
+// container. Without the network that `torrent` joined before, the scan would
+// place it first.
+func TestUpdate_ordersContainerLeftStopped(t *testing.T) {
+	t.Parallel()
+
+	var started []container.ContainerID
+
+	client := newMockClient(t)
+	client.EXPECT().ListContainers(mock.Anything, mock.Anything).
+		RunAndReturn(listContainers(joiningContainer("torrent", "container:removed-id", false), joiningContainer("gluetun", "bridge", true)))
+	client.EXPECT().IsContainerStale(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(true, "", "", nil)
+	client.EXPECT().GetImageAnnotations(mock.Anything, mock.Anything).Return(oci.Annotations{}).Maybe()
+	client.EXPECT().StopContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	client.EXPECT().RenameContainer(mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	client.EXPECT().RemoveContainer(mock.Anything, mock.Anything).Return(nil)
+	client.EXPECT().CreateContainer(mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, c *container.Container, _ string) (container.ContainerID, error) {
+			return "new-" + c.ID(), nil
+		})
+	client.EXPECT().StartContainerByID(mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, containerID container.ContainerID) error {
+			started = append(started, containerID)
+
+			return nil
+		})
+
+	_, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New(), torrentLeftStopped())
+	require.NoError(t, err)
+	assert.Equal(t, []container.ContainerID{"new-gluetun-id", "new-torrent-id"}, started)
+}
+
+// TestUpdate_leavesContainerLeftStopped verifies that a session neither checks
+// nor recreates a container left stopped while the container whose network it
+// joins is down. It doesn't list dependents then either.
+func TestUpdate_leavesContainerLeftStopped(t *testing.T) {
+	t.Parallel()
+
+	client := newMockClient(t)
+	client.EXPECT().ListContainers(mock.Anything, mock.Anything).
+		RunAndReturn(listContainers(joiningContainer("torrent", "container:removed-id", false), joiningContainer("gluetun", "bridge", false)))
+	client.EXPECT().IsContainerStale(mock.Anything, mock.MatchedBy(func(c *container.Container) bool {
+		return c.Name() == "gluetun"
+	}), mock.Anything, mock.Anything).Return(false, "", "", nil).Once()
+
+	report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New(), torrentLeftStopped())
+	require.NoError(t, err)
+	assert.Empty(t, report.Failed())
+	client.AssertNotCalled(t, "ListDependents", mock.Anything, mock.Anything)
+}
+
+// joiningContainer returns a container as Docker lists it.
+//
+// Parameters:
+//   - name: The container's name, which also starts its ID.
+//   - network: The network mode.
+//   - running: Whether the container runs.
+//
+// Returns:
+//   - *container.Container: The container.
+func joiningContainer(name, network string, running bool) *container.Container {
+	return modelfixture.Container(
+		containerfixture.WithName("/"+name),
+		containerfixture.WithID(name+"-id"),
+		containerfixture.WithNetworkMode(network),
+		containerfixture.WithContainerState(dockerContainer.State{Running: running}),
+	)
+}
+
+// torrentLeftStopped returns the record of a session that left `torrent`
+// stopped, which joined the network of `gluetun`.
+//
+// Returns:
+//   - *restart.LeftStopped: The record.
+func torrentLeftStopped() *restart.LeftStopped {
+	torrent := joiningContainer("torrent", "container:gluetun", true)
+	torrent.SetLeftStopped(true)
+
+	record := &restart.LeftStopped{}
+	record.Record([]*container.Container{torrent})
+
+	return record
 }

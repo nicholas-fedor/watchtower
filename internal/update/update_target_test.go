@@ -46,7 +46,7 @@ func TestUpdate_checksOnlyTargets(t *testing.T) {
 	client := mockUpdate.CreateFakeClient(data, false, false)
 
 	report, _, err := update(newTestLogger(t), t.Context(), client,
-		updateParams.Params{Target: targetNamed("app")}, ratelimit.New())
+		updateParams.Params{Target: targetNamed("app")}, ratelimit.New(), nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, int32(1), data.IsContainerStaleCount.Load())
@@ -72,7 +72,7 @@ func TestUpdate_restartsUntargetedDependent(t *testing.T) {
 	client := mockUpdate.CreateFakeClient(data, false, false)
 
 	report, _, err := update(newTestLogger(t), t.Context(), client,
-		updateParams.Params{Target: targetNamed("db")}, ratelimit.New())
+		updateParams.Params{Target: targetNamed("db")}, ratelimit.New(), nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, int32(1), data.IsContainerStaleCount.Load())
@@ -102,7 +102,7 @@ func TestUpdate_restartsChainOfUntargetedDependents(t *testing.T) {
 	client := mockUpdate.CreateFakeClient(data, false, false)
 
 	report, _, err := update(newTestLogger(t), t.Context(), client,
-		updateParams.Params{Target: targetNamed("db")}, ratelimit.New())
+		updateParams.Params{Target: targetNamed("db")}, ratelimit.New(), nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, int32(1), data.IsContainerStaleCount.Load())
@@ -128,7 +128,7 @@ func TestUpdate_leavesUntargetedDependencyAlone(t *testing.T) {
 	client := mockUpdate.CreateFakeClient(data, false, false)
 
 	report, _, err := update(newTestLogger(t), t.Context(), client,
-		updateParams.Params{Target: targetNamed("app")}, ratelimit.New())
+		updateParams.Params{Target: targetNamed("app")}, ratelimit.New(), nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, int32(1), data.IsContainerStaleCount.Load())
@@ -155,7 +155,7 @@ func TestUpdate_reportsFailedRestartOfUntargetedDependent(t *testing.T) {
 	}, false, false)
 
 	report, _, err := update(newTestLogger(t), t.Context(), client,
-		updateParams.Params{Target: targetNamed("db")}, ratelimit.New())
+		updateParams.Params{Target: targetNamed("db")}, ratelimit.New(), nil)
 	require.NoError(t, err)
 
 	assert.Contains(t, reportNames(report.Failed()), "app")
@@ -194,7 +194,7 @@ func TestPlanRestarts_reportsHeldUntargetedContainer(t *testing.T) {
 		Return("", nil).Once()
 
 	restarts, _, err := planRestarts(log, t.Context(), client, config, nil,
-		rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), progress,
+		rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), nil, progress,
 		graph, all, monitored, nil)
 	require.NoError(t, err)
 
@@ -245,7 +245,7 @@ func TestUpdate_runsCheckHooksOnlyInTargets(t *testing.T) {
 		Filter:         monitored,
 		Target:         targetNamed("app"),
 		LifecycleHooks: true,
-	}, ratelimit.New())
+	}, ratelimit.New(), nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"app " + preCheck, "app " + postCheck}, ran)
@@ -264,7 +264,7 @@ func TestUpdate_leavesOutUntargetedCycleMember(t *testing.T) {
 	client := mockUpdate.CreateFakeClient(data, false, false)
 
 	report, _, err := update(newTestLogger(t), t.Context(), client,
-		updateParams.Params{Target: targetNamed("first")}, ratelimit.New())
+		updateParams.Params{Target: targetNamed("first")}, ratelimit.New(), nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"first"}, reportNames(report.Skipped()))
@@ -292,7 +292,7 @@ func TestUpdate_canceledSessionSkipsOnlyTargets(t *testing.T) {
 		}).Once()
 
 	report, _, err := update(newTestLogger(t), ctx, client,
-		updateParams.Params{Target: targetNamed("app")}, ratelimit.New())
+		updateParams.Params{Target: targetNamed("app")}, ratelimit.New(), nil)
 	require.ErrorIs(t, err, context.Canceled)
 
 	assert.Equal(t, []string{"app"}, reportNames(report.Skipped()))
@@ -349,7 +349,7 @@ func TestUpdate_runsPostCheckInReplacementOfTarget(t *testing.T) {
 	_, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 		Target:         func(c *container.Container) bool { return c.ID() == oldID },
 		LifecycleHooks: true,
-	}, ratelimit.New())
+	}, ratelimit.New(), nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, []container.ContainerID{newID}, targets)

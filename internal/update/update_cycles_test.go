@@ -107,7 +107,7 @@ func TestUpdate_ComposeDependencyCycle(t *testing.T) {
 			client.EXPECT().RemoveContainer(mock.Anything, mock.Anything).Return(nil).Maybe()
 
 			report, _, err := update(newTestLogger(t), t.Context(), client,
-				updateParams.Params{UseComposeDependsOn: true}, ratelimit.New())
+				updateParams.Params{UseComposeDependsOn: true}, ratelimit.New(), nil)
 			require.NoError(t, err)
 
 			assert.ElementsMatch(t, []string{"web-server", "api-server"}, reportNames(report.Skipped()),
@@ -191,7 +191,7 @@ func TestUpdate_LinkToCycleMember(t *testing.T) {
 			return errNoContainer
 		}).Maybe()
 
-	report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New())
+	report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New(), nil)
 	require.NoError(t, err)
 
 	assert.ElementsMatch(t, []string{"db", "e"}, reportNames(report.Skipped()), "both cycle members are skipped")
@@ -250,7 +250,7 @@ func TestUpdate_HostConfigDependencyCycle(t *testing.T) {
 	client.EXPECT().StartContainerByID(mock.Anything, container.ContainerID(newWebID)).Return(nil).Maybe()
 	client.EXPECT().RemoveContainer(mock.Anything, mock.Anything).Return(nil).Maybe()
 
-	report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New())
+	report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New(), nil)
 	require.NoError(t, err)
 
 	assert.ElementsMatch(t, []string{"app", "vpn"}, reportNames(report.Skipped()), "both cycle members are skipped")
