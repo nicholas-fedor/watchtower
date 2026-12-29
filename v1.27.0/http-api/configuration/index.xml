@@ -1,0 +1,146 @@
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Watchtower – Configuration</title><link>https://watchtower.nickfedor.com/v1.27.0/http-api/configuration/</link><description>Recent content in Configuration on Watchtower</description><generator>Hugo -- gohugo.io</generator><language>en-us</language><atom:link href="https://watchtower.nickfedor.com/v1.27.0/http-api/configuration/index.xml" rel="self" type="application/rss+xml"/><item><title>Host and Port</title><link>https://watchtower.nickfedor.com/v1.27.0/http-api/configuration/host-and-port/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://watchtower.nickfedor.com/v1.27.0/http-api/configuration/host-and-port/</guid><description>
+&lt;p&gt;The HTTP API listens on port 8080 of all IPv4 interfaces by default.&lt;/p&gt;
+&lt;div class="hx:overflow-x-auto hx:mt-6 hx:flex hx:rounded-lg hx:border hx:py-2 hx:ltr:pr-4 hx:rtl:pl-4 hx:contrast-more:border-current hx:contrast-more:dark:border-current hx:border-amber-200 hx:bg-amber-100 hx:text-amber-900 hx:dark:border-amber-200/30 hx:dark:bg-amber-900/30 hx:dark:text-amber-200"&gt;
+&lt;div class="hx:ltr:pl-3 hx:ltr:pr-2 hx:rtl:pr-3 hx:rtl:pl-2"&gt;&lt;svg height=1.2em class="hx:inline-block hx:align-middle" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"&gt;&lt;path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/&gt;&lt;/svg&gt;&lt;/div&gt;
+&lt;div class="hx:w-full hx:min-w-0 hx:leading-7"&gt;
+&lt;div class="hx:mt-6 hx:leading-7 hx:first:mt-0"&gt;This exposes the API to every network with access to the container. Unless a firewall or reverse proxy protects the port, publish it on one address, as in &lt;code&gt;127.0.0.1:8080:8080&lt;/code&gt;.&lt;/div&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;h2 data-hextra-search-id="http-api-host"&gt;HTTP API host&lt;span class="hx:absolute hx:-mt-20" id="http-api-host"&gt;&lt;/span&gt;
+&lt;a href="#http-api-host" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;p&gt;Set the &lt;a href="../../../configuration/http-api/#http-api-host"&gt;&lt;code&gt;http-api-host&lt;/code&gt;&lt;/a&gt; configuration option to the IP address to listen on:&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;Value&lt;/th&gt;
+&lt;th&gt;Listens on&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;Not set&lt;/td&gt;
+&lt;td&gt;All IPv4 interfaces&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;127.0.0.1&lt;/code&gt; or &lt;code&gt;::1&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;The local machine&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;192.0.2.100&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;That address&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;::&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;All IPv6 interfaces. On Linux, macOS, and Windows, also all IPv4 interfaces&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;In a container, the address is one of the container&amp;rsquo;s own.&lt;/p&gt;
+&lt;h2 data-hextra-search-id="http-api-port"&gt;HTTP API port&lt;span class="hx:absolute hx:-mt-20" id="http-api-port"&gt;&lt;/span&gt;
+&lt;a href="#http-api-port" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;p&gt;Set the &lt;a href="../../../configuration/http-api/#http-api-port"&gt;&lt;code&gt;http-api-port&lt;/code&gt;&lt;/a&gt; configuration option to listen on another port. For a container, you can instead change the published port, as in &lt;code&gt;9000:8080&lt;/code&gt;.&lt;/p&gt;</description></item><item><title>Authentication</title><link>https://watchtower.nickfedor.com/v1.27.0/http-api/configuration/authentication/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://watchtower.nickfedor.com/v1.27.0/http-api/configuration/authentication/</guid><description>
+&lt;p&gt;The HTTP API has two tokens. The &lt;a href="../../endpoints/health/"&gt;health probes&lt;/a&gt; and the &lt;a href="../../endpoints/swagger/"&gt;Swagger UI&lt;/a&gt; page need none.&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;Token&lt;/th&gt;
+&lt;th&gt;Endpoints&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;a href="../../../configuration/http-api/#http-api-token"&gt;&lt;code&gt;http-api-token&lt;/code&gt;&lt;/a&gt;&lt;/td&gt;
+&lt;td&gt;All others under &lt;code&gt;/v1/&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;a href="../../../configuration/http-api/#http-api-events-token"&gt;&lt;code&gt;http-api-events-token&lt;/code&gt;&lt;/a&gt;&lt;/td&gt;
+&lt;td&gt;&lt;a href="../../endpoints/events/"&gt;&lt;code&gt;/v1/events&lt;/code&gt;&lt;/a&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;Use long random tokens, such as the output of &lt;code&gt;openssl rand -base64 32&lt;/code&gt;, and keep them in &lt;a href="../../../getting-started/docker-secrets/"&gt;Docker Secrets&lt;/a&gt;.&lt;/p&gt;
+&lt;h2 data-hextra-search-id="http-api-token"&gt;HTTP API token&lt;span class="hx:absolute hx:-mt-20" id="http-api-token"&gt;&lt;/span&gt;
+&lt;a href="#http-api-token" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;p&gt;Clients send the token in the &lt;code&gt;Authorization&lt;/code&gt; header, with or without the word &lt;code&gt;Bearer&lt;/code&gt;:&lt;/p&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;curl -H &lt;span class="s2"&gt;&amp;#34;Authorization: Bearer API_TOKEN&amp;#34;&lt;/span&gt; http://localhost:8080/v1/metrics&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="Copy code"
+aria-label="Copy code"
+data-copied-label="Copied!"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;p&gt;Replace &lt;em&gt;&lt;code&gt;API_TOKEN&lt;/code&gt;&lt;/em&gt; with your HTTP API token.&lt;/p&gt;
+&lt;p&gt;Watchtower logs each failed attempt with the client&amp;rsquo;s IP address.&lt;/p&gt;
+&lt;h3 data-hextra-search-id="token-cookie"&gt;Token cookie&lt;span class="hx:absolute hx:-mt-20" id="token-cookie"&gt;&lt;/span&gt;
+&lt;a href="#token-cookie" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;A client that can&amp;rsquo;t set headers can send the token in a cookie named &lt;code&gt;access_token&lt;/code&gt;. Use the header where you can, because a browser may also send the cookie when another website makes the request.&lt;/p&gt;
+&lt;p&gt;To prevent that, Watchtower answers a &lt;code&gt;POST&lt;/code&gt; request from another website with 403 when the token comes from the cookie. A page on another port or subdomain of the same host counts as another website.&lt;/p&gt;
+&lt;p&gt;To let a website use the cookie, add its origin to the &lt;a href="../../../configuration/http-api/#http-api-cors-origins"&gt;&lt;code&gt;http-api-cors-origins&lt;/code&gt;&lt;/a&gt; configuration option. The value &lt;code&gt;*&lt;/code&gt; doesn&amp;rsquo;t allow cookies from any website.&lt;/p&gt;
+&lt;div class="hx:overflow-x-auto hx:mt-6 hx:flex hx:rounded-lg hx:border hx:py-2 hx:ltr:pr-4 hx:rtl:pl-4 hx:contrast-more:border-current hx:contrast-more:dark:border-current hx:border-amber-200 hx:bg-amber-100 hx:text-amber-900 hx:dark:border-amber-200/30 hx:dark:bg-amber-900/30 hx:dark:text-amber-200"&gt;
+&lt;div class="hx:ltr:pl-3 hx:ltr:pr-2 hx:rtl:pr-3 hx:rtl:pl-2"&gt;&lt;svg height=1.2em class="hx:inline-block hx:align-middle" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"&gt;&lt;path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/&gt;&lt;/svg&gt;&lt;/div&gt;
+&lt;div class="hx:w-full hx:min-w-0 hx:leading-7"&gt;
+&lt;div class="hx:mt-6 hx:leading-7 hx:first:mt-0"&gt;A website that you add can start updates for every visitor who has the cookie. Add a website if you trust it with that access.&lt;/div&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;p&gt;If you use the cookie through a reverse proxy without HTTPS, set the proxy to pass on the original &lt;code&gt;Host&lt;/code&gt; header. Otherwise, Watchtower can&amp;rsquo;t tell your own page from another website.&lt;/p&gt;
+&lt;h2 data-hextra-search-id="http-api-events-token"&gt;HTTP API events token&lt;span class="hx:absolute hx:-mt-20" id="http-api-events-token"&gt;&lt;/span&gt;
+&lt;a href="#http-api-events-token" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;p&gt;Clients send the events token in the &lt;code&gt;Authorization&lt;/code&gt; header or in the &lt;code&gt;access_token&lt;/code&gt; query parameter, which a browser&amp;rsquo;s &lt;code&gt;EventSource&lt;/code&gt; needs. &lt;a href="../../endpoints/events/"&gt;Events&lt;/a&gt; has examples.&lt;/p&gt;
+&lt;p&gt;The events token is separate because query parameters end up in access logs and browser history. Change it if someone else may have seen it.&lt;/p&gt;</description></item><item><title>TLS</title><link>https://watchtower.nickfedor.com/v1.27.0/http-api/configuration/tls/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://watchtower.nickfedor.com/v1.27.0/http-api/configuration/tls/</guid><description>
+&lt;p&gt;The HTTP API doesn&amp;rsquo;t use encryption by default. To serve it over HTTPS, set both of these configuration options to PEM files inside the container:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a href="../../../configuration/http-api/#http-api-tls-certificate"&gt;&lt;code&gt;http-api-tls-cert&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href="../../../configuration/http-api/#http-api-tls-key"&gt;&lt;code&gt;http-api-tls-key&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Use a certificate from an authority that your clients trust, such as &lt;a href="https://letsencrypt.org/" target="_blank" rel="noopener"&gt;Let&amp;rsquo;s Encrypt&lt;svg class="hx:inline hx:rtl:rotate-270 hx:align-baseline" height="1em" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"&gt;
+&lt;path d="m9.1716 7.7574h7.0711m0 0v7.0711m0-7.0711-8.4853 8.4853" stroke-linecap="round" stroke-linejoin="round"/&gt;
+&lt;/svg&gt;&lt;/a&gt; or your organization&amp;rsquo;s own. Its host names must match the address that clients use. For a test, create a self-signed certificate in a &lt;code&gt;certs&lt;/code&gt; directory next to your Compose file:&lt;/p&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-bash" data-lang="bash"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;mkdir -p certs
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days &lt;span class="m"&gt;365&lt;/span&gt; &lt;span class="se"&gt;\
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt; -keyout certs/watchtower.key -out certs/watchtower.crt &lt;span class="se"&gt;\
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt; -subj &lt;span class="s2"&gt;&amp;#34;/CN=watchtower.example.com&amp;#34;&lt;/span&gt; -addext &lt;span class="s2"&gt;&amp;#34;subjectAltName=DNS:watchtower.example.com&amp;#34;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="Copy code"
+aria-label="Copy code"
+data-copied-label="Copied!"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;p&gt;Then mount the directory that has the certificate and the key into Watchtower:&lt;/p&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div class="hextra-code-filename not-prose" dir="auto"&gt;docker-compose.yml&lt;/div&gt;&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-yaml" data-lang="yaml"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nt"&gt;services&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt;&lt;span class="w"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="nt"&gt;watchtower&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt;&lt;span class="w"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="nt"&gt;image&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="l"&gt;nickfedor/watchtower:latest&lt;/span&gt;&lt;span class="w"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="nt"&gt;volumes&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt;&lt;span class="w"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;- &lt;span class="l"&gt;/var/run/docker.sock:/var/run/docker.sock&lt;/span&gt;&lt;span class="w"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;- &lt;span class="l"&gt;./certs:/certs:ro&lt;/span&gt;&lt;span class="w"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="nt"&gt;environment&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt;&lt;span class="w"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;- &lt;span class="l"&gt;WATCHTOWER_HTTP_API_ENDPOINTS=metrics&lt;/span&gt;&lt;span class="w"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;- &lt;span class="l"&gt;WATCHTOWER_HTTP_API_TOKEN=API_TOKEN&lt;/span&gt;&lt;span class="w"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;- &lt;span class="l"&gt;WATCHTOWER_HTTP_API_TLS_CERT=/certs/watchtower.crt&lt;/span&gt;&lt;span class="w"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;- &lt;span class="l"&gt;WATCHTOWER_HTTP_API_TLS_KEY=/certs/watchtower.key&lt;/span&gt;&lt;span class="w"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="nt"&gt;ports&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt;&lt;span class="w"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;- &lt;span class="s2"&gt;&amp;#34;8080:8080&amp;#34;&lt;/span&gt;&lt;span class="w"&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="nt"&gt;restart&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="l"&gt;unless-stopped&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-8"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="Copy code"
+aria-label="Copy code"
+data-copied-label="Copied!"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;p&gt;Replace &lt;em&gt;&lt;code&gt;API_TOKEN&lt;/code&gt;&lt;/em&gt; with the token that clients must send to the HTTP API.&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;The port stays the same. Every endpoint uses HTTPS, including the health probes.&lt;/li&gt;
+&lt;li&gt;Restart Watchtower after you renew the certificate.&lt;/li&gt;
+&lt;/ul&gt;</description></item></channel></rss>

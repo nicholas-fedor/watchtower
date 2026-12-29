@@ -1,7 +1,7 @@
 # Logging and Output
 ## Debug
 
-Enables debug mode with verbose logging.
+Logs debug messages, like a [maximum log level](#maximum-log-level) of `debug`.
 
 ```text
             Argument: --debug, -d
@@ -10,17 +10,11 @@ Environment Variable: WATCHTOWER_DEBUG
              Default: false
 ```
 
-{{< callout type="info" >}}
-Equivalent to `--log-level debug`.
-As an argument, it does not accept a value (e.g., `--debug true` is invalid).
-
-See [Maximum Log Level](#maximum-log-level).
-
-{{< /callout >}}
+The argument takes no value, so `--debug true` is invalid.
 
 ## Trace
 
-Enables trace mode with highly verbose logging, including sensitive information like credentials.
+Logs trace messages, like a [maximum log level](#maximum-log-level) of `trace`.
 
 ```text
             Argument: --trace
@@ -29,22 +23,16 @@ Environment Variable: WATCHTOWER_TRACE
              Default: false
 ```
 
-{{< callout type="info" >}}
-Equivalent to `--log-level trace`.
-As an argument, does not accept a value (e.g., `--trace true` is invalid).
-
-See [Maximum Log Level](#maximum-log-level).
-
-{{< /callout >}}
+The argument takes no value, so `--trace true` is invalid.
 
 {{< callout type="warning" >}}
-Use with caution due to credential exposure.
+Trace messages can contain credentials.
 
 {{< /callout >}}
 
-## Maximum Log Level
+## Maximum log level
 
-Sets the maximum log level output to STDERR, visible in `docker logs` when running Watchtower in a container.
+Sets the most detailed level of messages that Watchtower logs. The log goes to standard error, which `docker logs` shows.
 
 ```text
             Argument: --log-level
@@ -53,9 +41,9 @@ Environment Variable: WATCHTOWER_LOG_LEVEL
              Default: info
 ```
 
-## Logging Format
+## Logging format
 
-Specifies the format for console log output.
+Sets the format of the log.
 
 ```text
             Argument: --log-format, -l
@@ -64,31 +52,16 @@ Environment Variable: WATCHTOWER_LOG_FORMAT
              Default: Auto
 ```
 
-### Escaped Characters
-
-Log lines can carry text from outside Watchtower, such as an error message from a registry. To keep that text from changing how a terminal shows a log line, every format escapes these characters in messages, field names and field values:
-
-- Control characters, such as the escape character that starts terminal sequences
-- Unicode format characters, such as bidirectional overrides and zero-width spaces
-- Line and paragraph separators
-
-These escapes apply only to text that holds one of these characters.
-
-| Format         | Messages, field names and text values | Lists and other values             | Example                           |
-|:---------------|:--------------------------------------|:-----------------------------------|:----------------------------------|
-| JSON           | JSON escapes                          | JSON escapes                       | `"error":"manifest abc\u202edef"` |
-| LogFmt, Pretty | Quoted, with Go string escapes        | Written as JSON, with JSON escapes | `error="manifest abc\u202edef"`   |
-
-In the example, `\u202e` stands for a right-to-left override in the registry's error text.
+In every format, Watchtower escapes control characters, Unicode format characters such as bidirectional overrides, and line separators. This keeps text from outside Watchtower, such as a registry's error message, from changing how a terminal shows the log.
 
 {{< callout type="info" >}}
-The escapes protect the raw log line. JSON escapes decode to the original characters, so a log viewer that decodes JSON values and shows them as text must guard against those characters itself.
+JSON escapes decode to the original characters. A log viewer that shows decoded JSON values has to guard against them itself.
 
 {{< /callout >}}
 
-## Disable ANSI Colors
+## Disable ANSI colors
 
-Disables ANSI color escape codes in log output for plain text logs.
+Turns off colors in the log.
 
 ```text
             Argument: --no-color
@@ -97,9 +70,9 @@ Environment Variable: NO_COLOR
              Default: false
 ```
 
-## Programmatic Output (Porcelain)
+## Programmatic output (porcelain)
 
-Outputs session results in a machine-readable format.
+Prints the result of each update session to standard output in a machine-readable format.
 
 ```text
             Argument: --porcelain, -P
@@ -108,23 +81,14 @@ Environment Variable: WATCHTOWER_PORCELAIN
              Default: None
 ```
 
-{{< callout type="info" >}}
-Equivalent to:
-```text
---notification-url logger://
---notification-log-stdout
---notification-report
-```
+- `v1` prints one container per line with the `porcelain.v1.summary-no-log` template. For the report of a session without containers, it prints `no containers matched filter`.
+- `json` prints a JSON document with the `porcelain.json` template.
 
-{{< /callout >}}
+Watchtower prints the result when it sends the session's notification report. The [notifications level](../../notifications/general-settings/#level) and [split notifications](../../notifications/general-settings/#split-by-container) decide which sessions send one. The `v1` and `json` templates don't print anything for a notification [without a report](../../notifications/templates/#report-templates), such as the error of a session that fails before it has a result.
 
-Porcelain only fills in the notification-template, notification-report, and notification-log-stdout configuration options you have not set. A value you set yourself, with a flag or an environment variable, is kept.
+The option adds the notification URL `logger://` and turns on the [`notification-report`](../notifications/#notification-report) and [`notification-log-stdout`](../notifications/#notification-log-stdout) configuration options. It keeps the values that you set yourself for these two options. A template that you set with [`notification-template`](../notifications/#notification-template) or [`notification-template-file`](../notifications/#notification-template-file) replaces the one of `v1` or `json`.
 
-The porcelain templates print only the result of each update session, not log messages such as the startup messages. With them, a session that fails before it has a result prints nothing. A notification template you set yourself decides what is printed instead. The `default` template, for example, also prints log messages that come without a result.
-
-For `v1`, the template is `porcelain.v1.summary-no-log`, producing one container per line.
-
-For `json`, the template is `porcelain.json`, producing a JSON document:
+A JSON document looks like this:
 
 ```json
 {
@@ -144,7 +108,7 @@ For `json`, the template is `porcelain.json`, producing a JSON document:
 Every container has these fields:
 
 | Field              | Meaning                                                                         |
-|:-------------------|:--------------------------------------------------------------------------------|
+|--------------------|---------------------------------------------------------------------------------|
 | `name`             | Container name                                                                  |
 | `image`            | Image name with tag                                                             |
 | `image_id`         | Current short image ID                                                          |
@@ -152,21 +116,5 @@ Every container has these fields:
 | `state`            | Container state (`Updated`, `Fresh`, `Failed`, `Skipped`, `Restarted`, `Stale`) |
 | `update_available` | Whether the latest image differs from the current one                           |
 
-These fields are left out when they are empty:
-
-| Field                   | Meaning                                                                      |
-|:------------------------|:-----------------------------------------------------------------------------|
-| `error`                 | Error message for the container                                              |
-| `git_repo`              | Git repository URL, as the `.GitRepo` template field                         |
-| `git_ref`               | Git ref, as the `.GitRef` template field                                     |
-| `changelog`             | Changelog or releases URL, as the `.Changelog` template field                |
-| `oci_source`            | OCI image source, as the `.Source` template field                            |
-| `image_url`             | OCI image URL, as the `.ImageURL` template field                             |
-| `documentation`         | OCI documentation URL, as the `.Documentation` template field                |
-| `current_image_version` | Version of the running image, as the `.CurrentImageVersion` template field   |
-| `latest_image_version`  | Version of a newer image, as the `.LatestImageVersion` template field        |
-| `current_revision`      | Revision of the running image, as the `.CurrentImageRevision` template field |
-| `latest_revision`       | Revision of a newer image, as the `.LatestImageRevision` template field      |
-
-See [Git and OCI report fields](../../notifications/templates/#git-and-oci-report-fields) for where each Git and OCI value comes from.
+A container also has an `error` field when there is an error message for it, and the [Git and OCI report fields](../../notifications/templates/#git-and-oci-report-fields) that apply to it.
 

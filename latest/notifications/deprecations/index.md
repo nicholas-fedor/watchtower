@@ -5,9 +5,9 @@
 {{< cards >}}
   {{< card link="deprecation-notice/" title="Deprecation Notice" icon="exclamation" subtitle="What is being removed" >}}
   {{< card link="migration-tool/" title="Migration Tool" icon="refresh" subtitle="Convert legacy settings" >}}
-  {{< card link="email/" title="Email" icon="mail" subtitle="Legacy email notifications" >}}
-  {{< card link="gotify/" title="Gotify" icon="bell" subtitle="Legacy Gotify notifications" >}}
-  {{< card link="slack/" title="Slack" icon="chat" subtitle="Legacy Slack notifications" >}}
-  {{< card link="teams/" title="Microsoft Teams" icon="user-group" subtitle="Legacy Teams notifications" >}}
+  {{< card link="email/" title="Email" icon="mail" subtitle="Send email and replace the legacy options" >}}
+  {{< card link="gotify/" title="Gotify" icon="bell" subtitle="Use Gotify and replace the legacy options" >}}
+  {{< card link="slack/" title="Slack" icon="chat" subtitle="Use Slack and replace the legacy options" >}}
+  {{< card link="teams/" title="Microsoft Teams" icon="user-group" subtitle="Use Teams and replace the legacy option" >}}
 {{< /cards >}}
 

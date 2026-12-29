@@ -1,14 +1,8 @@
 # Config
-## Overview
+The `/v1/config` endpoint returns Watchtower's configuration. It never includes tokens, passwords, SSH key paths, or notification URLs.
+To turn it on, include `config` in the [`http-api-endpoints`](../../../configuration/http-api/#http-api-endpoints) configuration option.
 
-The `v1/config` endpoint returns the active Watchtower configuration settings.
-Sensitive values (notification URLs, tokens) are redacted.
-
-Include `config` in [`http-api-endpoints`](../../../configuration/http-api/#http-api-endpoints) to enable this endpoint.
-
-## Response Format
-
-The `/v1/config` endpoint returns the current configuration:
+## Response format
 
 ```json
 {
@@ -32,27 +26,17 @@ The `/v1/config` endpoint returns the current configuration:
 ```
 
 | Field                | Type      | Description                                      |
-|:---------------------|:----------|:-------------------------------------------------|
+|----------------------|-----------|--------------------------------------------------|
 | `monitor_only`       | `boolean` | Whether Watchtower is in monitor-only mode       |
 | `cleanup`            | `boolean` | Whether the cleanup option is on                 |
-| `no_pull`            | `boolean` | Whether image pulling is disabled                |
-| `no_restart`         | `boolean` | Whether container restarting is disabled         |
-| `rolling_restart`    | `boolean` | Whether containers are restarted one at a time   |
-| `include_stopped`    | `boolean` | Whether stopped containers are included          |
-| `include_restarting` | `boolean` | Whether restarting containers are included       |
-| `lifecycle_hooks`    | `boolean` | Whether lifecycle hooks are enabled              |
+| `no_pull`            | `boolean` | Whether Watchtower skips image pulls             |
+| `no_restart`         | `boolean` | Whether updated containers stay stopped          |
+| `rolling_restart`    | `boolean` | Whether Watchtower updates containers one by one |
+| `include_stopped`    | `boolean` | Whether Watchtower includes stopped containers   |
+| `include_restarting` | `boolean` | Whether it includes restarting containers        |
+| `lifecycle_hooks`    | `boolean` | Whether lifecycle hooks are on                   |
 | `label_enable`       | `boolean` | Whether label-based enabling is active           |
 | `filter_desc`        | `string`  | Human-readable description of the applied filter |
 | `scope`              | `string`  | Monitoring scope                                 |
 | `git_enable`         | `boolean` | Process-wide Git watcher default                 |
-
-Tokens, passwords, and SSH key paths are never included.
-
-## HTTP Status Codes
-
-| Status Code | Description                                    |
-|:-----------:|:-----------------------------------------------|
-|     200     | Configuration retrieved successfully           |
-|     401     | Invalid or missing authentication token        |
-|     500     | Internal server error during request processing|
 

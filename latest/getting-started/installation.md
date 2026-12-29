@@ -1,7 +1,7 @@
 # Installation
 ## Sources
 
-### Container Image
+### Container image
 
 - [Docker Hub](https://hub.docker.com/r/nickfedor/watchtower)
 - [GitHub Container Registry](https://github.com/nicholas-fedor/watchtower/pkgs/container/watchtower)
@@ -10,9 +10,7 @@
 
 - [GitHub Releases](https://github.com/nicholas-fedor/watchtower/releases)
 
-## CLI Commands
-
-### Pulling the Container Image
+## Pulling the container image
 
 {{< tabs >}}
 
@@ -32,15 +30,15 @@ docker pull ghcr.io/nicholas-fedor/watchtower:latest
 
 {{< /tabs >}}
 
-### Downloading the Binary
+## Downloading the binary
 
-The following will download and extract the binary to the current directory:
+These commands download the binary to the current directory:
 
 {{< tabs >}}
 
 {{< tab name="Windows (amd64)" >}}
 ```powershell {filename="PowerShell"}
-iwr (iwr https://api.github.com/repos/nicholas-fedor/watchtower/releases/latest | ConvertFrom-Json).assets.where({$_.name -like "*windows_amd64*.zip"}).browser_download_url -OutFile watchtower.zip; Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip = [System.IO.Compression.ZipFile]::OpenRead("$PWD\watchtower.zip"); $zip.Entries | Where-Object {$_.Name -eq 'watchtower.exe'} | ForEach-Object {[System.IO.Compression.ZipFileExtensions]::ExtractToFile($_, "$PWD\watchtower.exe", $true)}; $zip.Dispose(); Remove-Item watchtower.zip; if (Test-Path ".\watchtower.exe") { Write-Host "Successfully installed watchtower.exe to current directory" } else { Write-Host "Failed to install watchtower.exe" }
+iwr (iwr "https://api.github.com/repos/nicholas-fedor/watchtower/releases/latest" | ConvertFrom-Json).assets.where({$_.name -like "*windows_amd64*.zip"}).browser_download_url -OutFile watchtower.zip; Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip = [System.IO.Compression.ZipFile]::OpenRead("$PWD\watchtower.zip"); $zip.Entries | Where-Object {$_.Name -eq 'watchtower.exe'} | ForEach-Object {[System.IO.Compression.ZipFileExtensions]::ExtractToFile($_, "$PWD\watchtower.exe", $true)}; $zip.Dispose(); Remove-Item watchtower.zip; if (Test-Path ".\watchtower.exe") { Write-Host "Successfully installed watchtower.exe to current directory" } else { Write-Host "Failed to install watchtower.exe" }
 ```
 
 {{< /tab >}}
@@ -68,14 +66,9 @@ curl -L $(curl -s https://api.github.com/repos/nicholas-fedor/watchtower/release
 
 {{< /tabs >}}
 
-{{< callout type="info" >}}
-Review the [release page](https://github.com/nicholas-fedor/watchtower/releases) for additional architectures (e.g., arm, arm64, i386, riscv64).
+The [release page](https://github.com/nicholas-fedor/watchtower/releases) has binaries for the other architectures.
 
-{{< /callout >}}
-
-## Supported Architectures
-
-Watchtower supports the following architectures:
+## Supported architectures
 
 - amd64
 - i386
