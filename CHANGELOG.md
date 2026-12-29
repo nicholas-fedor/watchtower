@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update go-openapi packages by @renovate[bot] in [#4604](https://github.com/nicholas-fedor/watchtower/pull/4604)
 - Update module github.com/gofiber/schema to v1.11.5 by @renovate[bot] in [#4599](https://github.com/nicholas-fedor/watchtower/pull/4599)
 - Update peter-evans/create-pull-request action to v8.1.5 by @renovate[bot] in [#4600](https://github.com/nicholas-fedor/watchtower/pull/4600)
 
