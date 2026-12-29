@@ -18,16 +18,22 @@ curl -H "Authorization: Bearer API_TOKEN" http://localhost:8080/v1/metrics
 
 Replace *`API_TOKEN`* with your HTTP API token.
 
-A client that can't set headers can send it in a cookie named `access_token`.
+Watchtower logs each failed attempt with the client's IP address.
+
+### Token cookie
+
+A client that can't set headers can send the token in a cookie named `access_token`. Use the header where you can, because a browser may also send the cookie when another website makes the request.
+
+To prevent that, Watchtower answers a `POST` request from another website with 403 when the token comes from the cookie. A page on another port or subdomain of the same host counts as another website.
+
+To let a website use the cookie, add its origin to the [`http-api-cors-origins`](../../../configuration/http-api/#http-api-cors-origins) configuration option. The value `*` doesn't allow cookies from any website.
 
 {{< callout type="warning" >}}
-**Cookies allow cross-site request forgery**
-
-With [`http-api-cors-origins`](../../../configuration/http-api/#http-api-cors-origins), a website can send requests with the cookie of its visitor. Use the header where you can.
+A website that you add can start updates for every visitor who has the cookie. Add a website if you trust it with that access.
 
 {{< /callout >}}
 
-Watchtower logs each failed attempt with the client's IP address.
+If you use the cookie through a reverse proxy without HTTPS, set the proxy to pass on the original `Host` header. Otherwise, Watchtower can't tell your own page from another website.
 
 ## HTTP API events token
 

@@ -73,16 +73,18 @@ data-copied-label="Copied!"
 &lt;/div&gt;
 &lt;/div&gt;
 &lt;p&gt;Replace &lt;em&gt;&lt;code&gt;API_TOKEN&lt;/code&gt;&lt;/em&gt; with your HTTP API token.&lt;/p&gt;
-&lt;p&gt;A client that can&amp;rsquo;t set headers can send it in a cookie named &lt;code&gt;access_token&lt;/code&gt;.&lt;/p&gt;
+&lt;p&gt;Watchtower logs each failed attempt with the client&amp;rsquo;s IP address.&lt;/p&gt;
+&lt;h3 data-hextra-search-id="token-cookie"&gt;Token cookie&lt;span class="hx:absolute hx:-mt-20" id="token-cookie"&gt;&lt;/span&gt;
+&lt;a href="#token-cookie" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;A client that can&amp;rsquo;t set headers can send the token in a cookie named &lt;code&gt;access_token&lt;/code&gt;. Use the header where you can, because a browser may also send the cookie when another website makes the request.&lt;/p&gt;
+&lt;p&gt;To prevent that, Watchtower answers a &lt;code&gt;POST&lt;/code&gt; request from another website with 403 when the token comes from the cookie. A page on another port or subdomain of the same host counts as another website.&lt;/p&gt;
+&lt;p&gt;To let a website use the cookie, add its origin to the &lt;a href="../../../configuration/http-api/#http-api-cors-origins"&gt;&lt;code&gt;http-api-cors-origins&lt;/code&gt;&lt;/a&gt; configuration option. The value &lt;code&gt;*&lt;/code&gt; doesn&amp;rsquo;t allow cookies from any website.&lt;/p&gt;
 &lt;div class="hx:overflow-x-auto hx:mt-6 hx:flex hx:rounded-lg hx:border hx:py-2 hx:ltr:pr-4 hx:rtl:pl-4 hx:contrast-more:border-current hx:contrast-more:dark:border-current hx:border-amber-200 hx:bg-amber-100 hx:text-amber-900 hx:dark:border-amber-200/30 hx:dark:bg-amber-900/30 hx:dark:text-amber-200"&gt;
 &lt;div class="hx:ltr:pl-3 hx:ltr:pr-2 hx:rtl:pr-3 hx:rtl:pl-2"&gt;&lt;svg height=1.2em class="hx:inline-block hx:align-middle" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"&gt;&lt;path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/&gt;&lt;/svg&gt;&lt;/div&gt;
 &lt;div class="hx:w-full hx:min-w-0 hx:leading-7"&gt;
-&lt;div class="hx:mt-6 hx:leading-7 hx:first:mt-0"&gt;&lt;p&gt;&lt;strong&gt;Cookies allow cross-site request forgery&lt;/strong&gt;&lt;/p&gt;
-&lt;p&gt;With &lt;a href="../../../configuration/http-api/#http-api-cors-origins"&gt;&lt;code&gt;http-api-cors-origins&lt;/code&gt;&lt;/a&gt;, a website can send requests with the cookie of its visitor. Use the header where you can.&lt;/p&gt;
+&lt;div class="hx:mt-6 hx:leading-7 hx:first:mt-0"&gt;A website that you add can start updates for every visitor who has the cookie. Add a website if you trust it with that access.&lt;/div&gt;
 &lt;/div&gt;
 &lt;/div&gt;
-&lt;/div&gt;
-&lt;p&gt;Watchtower logs each failed attempt with the client&amp;rsquo;s IP address.&lt;/p&gt;
+&lt;p&gt;If you use the cookie through a reverse proxy without HTTPS, set the proxy to pass on the original &lt;code&gt;Host&lt;/code&gt; header. Otherwise, Watchtower can&amp;rsquo;t tell your own page from another website.&lt;/p&gt;
 &lt;h2 data-hextra-search-id="http-api-events-token"&gt;HTTP API events token&lt;span class="hx:absolute hx:-mt-20" id="http-api-events-token"&gt;&lt;/span&gt;
 &lt;a href="#http-api-events-token" class="subheading-anchor" aria-label="Permalink for this section"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;p&gt;Clients send the events token in the &lt;code&gt;Authorization&lt;/code&gt; header or in the &lt;code&gt;access_token&lt;/code&gt; query parameter, which a browser&amp;rsquo;s &lt;code&gt;EventSource&lt;/code&gt; needs. &lt;a href="../../endpoints/events/"&gt;Events&lt;/a&gt; has examples.&lt;/p&gt;
 &lt;p&gt;The events token is separate because query parameters end up in access logs and browser history. Change it if someone else may have seen it.&lt;/p&gt;</description></item><item><title>TLS</title><link>https://watchtower.nickfedor.com/nightly/http-api/configuration/tls/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://watchtower.nickfedor.com/nightly/http-api/configuration/tls/</guid><description>
