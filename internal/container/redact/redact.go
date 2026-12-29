@@ -362,19 +362,21 @@ func isHexString(value string) bool {
 //   - raw: Metadata value.
 //
 // Returns:
-//   - string: Sanitized URL, or the original plain value.
+//   - string: Sanitized URL, the original plain value, or empty for a malformed
+//     URL that may contain credentials.
 func MetadataURL(raw string) string {
 	value := strings.TrimSpace(raw)
 	if value == "" {
 		return ""
 	}
 
-	if strings.Contains(value, "://") || strings.HasPrefix(value, "git@") || strings.Contains(value, "?") {
-		return GitURL(value)
+	// A link that starts with // leaves out its scheme. [GitURL] would take it
+	// for a local path.
+	if strings.HasPrefix(value, "//") {
+		return strings.TrimPrefix(GitURL("https:"+value), "https:")
 	}
 
-	authority, _, _ := strings.Cut(value, "/")
-	if strings.Contains(authority, "@") {
+	if strings.Contains(value, "://") || strings.ContainsAny(value, "?@") {
 		return GitURL(value)
 	}
 

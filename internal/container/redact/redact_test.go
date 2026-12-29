@@ -206,6 +206,17 @@ func TestMetadataURL(t *testing.T) {
 		{name: "SCP-style remote", raw: "git@github.com:org/app.git", want: "git@github.com:org/app.git"},
 		{name: "path with a query", raw: "docs?token=x&lang=en", want: "docs?lang=en"},
 		{name: "userinfo without a scheme", raw: "user:secret@example.com/app", want: ""},
+		{name: "scheme-relative URL", raw: "//example.com/docs?lang=en#top", want: "//example.com/docs?lang=en#top"},
+		{name: "scheme-relative URL with credentials", raw: "//user:secret@example.com/docs?token=x&lang=en", want: "//example.com/docs?lang=en"},
+		{name: "scheme-relative URL with a token user", raw: "//secret@example.com/docs", want: "//example.com/docs"},
+		{name: "unparseable scheme-relative URL", raw: "//user:sec/ret@example.com/docs", want: ""},
+		{name: "single slash with credentials", raw: "HTTPS:/user:secret@example.com/docs", want: ""},
+		{name: "single slash with credentials and another scheme", raw: "ssh:/user:secret@example.com/app", want: ""},
+		{name: "single slash with a line break in the credentials", raw: "https:/us\ner:secret@example.com/docs", want: ""},
+		{name: "no slash after the scheme", raw: "https:us/er:secret@example.com/docs", want: ""},
+		{name: "single slash without credentials", raw: "https:/example.com/docs", want: "https:/example.com/docs"},
+		{name: "absolute path", raw: "/usr/share/doc/app", want: "/usr/share/doc/app"},
+		{name: "path with an at sign", raw: "team/app@v1", want: "team/app@v1"},
 	}
 
 	for _, tt := range tests {
