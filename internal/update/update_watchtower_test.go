@@ -63,7 +63,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				Cleanup:          true,
 				Filter:           filters.WatchtowerContainersFilter,
 				PullFailureDelay: 10 * time.Millisecond,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -108,7 +108,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				EphemeralSelfUpdate: true,
 				Filter:              filters.WatchtowerContainersFilter,
 				PullFailureDelay:    10 * time.Millisecond,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -151,7 +151,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				NoRestart: true,
 				Filter:    filters.WatchtowerContainersFilter,
 			}
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Scanned(), 1, "Container should be scanned but not updated")
@@ -189,7 +189,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				Cleanup:   true,
 				NoRestart: true,
 				Filter:    filters.NoFilter,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1, "Non-Watchtower container should be updated with no-restart")
@@ -227,7 +227,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
 				Cleanup: true,
 				Filter:  filters.NoFilter,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1, "Stopped container should be updated")
@@ -266,7 +266,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				Cleanup:       true,
 				Filter:        filters.NoFilter,
 				ReviveStopped: true,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1, "Stopped container should be updated with revive-stopped")
@@ -309,7 +309,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				Filter:             filters.WatchtowerContainersFilter,
 				CurrentContainerID: "watchtower",
 			}
-			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New())
+			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Scanned(), 1, "Container should be scanned")
@@ -351,7 +351,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				Cleanup:          true,
 				Filter:           filters.WatchtowerContainersFilter,
 				PullFailureDelay: 10 * time.Millisecond,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -398,7 +398,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				Cleanup:          true,
 				Filter:           filters.WatchtowerContainersFilter,
 				PullFailureDelay: 10 * time.Millisecond,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -443,7 +443,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				Cleanup:          true,
 				Filter:           filters.WatchtowerContainersFilter,
 				PullFailureDelay: 10 * time.Millisecond,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -494,7 +494,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				Cleanup:          true,
 				Filter:           scopedFilter,
 				PullFailureDelay: 10 * time.Millisecond,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -538,7 +538,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				Cleanup:          true,
 				Filter:           scopedFilter,
 				PullFailureDelay: 10 * time.Millisecond,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			// Container should not be found by the filter, so no update
@@ -580,7 +580,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				Cleanup:          true,
 				Filter:           scopedFilter,
 				PullFailureDelay: 10 * time.Millisecond,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Updated(), 1)
@@ -633,7 +633,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 					Cleanup:          true,
 					Filter:           scopedFilter,
 					PullFailureDelay: 10 * time.Millisecond,
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				// Container should not be updated due to scope mismatch
@@ -695,7 +695,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 					Cleanup:          true,
 					Filter:           scopedFilter,
 					PullFailureDelay: 10 * time.Millisecond,
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				require.Len(t, report.Updated(), 1)
@@ -747,7 +747,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 					Cleanup:          true,
 					Filter:           scopedFilter,
 					PullFailureDelay: 10 * time.Millisecond,
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				require.Len(t, report.Updated(), 1)
@@ -797,7 +797,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 					Cleanup:          true,
 					Filter:           scopedFilter,
 					PullFailureDelay: 10 * time.Millisecond,
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 				require.Len(t, report.Updated(), 1)
@@ -861,7 +861,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				SkipSelfUpdate:   true,
 				Filter:           filters.NoFilter,
 				PullFailureDelay: 10 * time.Millisecond,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Scanned(), 2)
@@ -902,7 +902,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				SkipSelfUpdate:   true,
 				Filter:           filters.WatchtowerContainersFilter,
 				PullFailureDelay: 10 * time.Millisecond,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			require.Len(t, report.Scanned(), 1)
@@ -946,7 +946,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				SkipSelfUpdate:   true,
 				Filter:           filters.WatchtowerContainersFilter,
 				PullFailureDelay: 10 * time.Millisecond,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			// Watchtower should not be updated when SkipSelfUpdate=true
@@ -1002,7 +1002,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				SkipSelfUpdate:   true,
 				Filter:           filters.NoFilter,
 				PullFailureDelay: 10 * time.Millisecond,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			// Only regular container should be updated
@@ -1050,7 +1050,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				SkipSelfUpdate:   false,
 				Filter:           filters.WatchtowerContainersFilter,
 				PullFailureDelay: 10 * time.Millisecond,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
 			// Watchtower should not be updated on pull failure
@@ -1138,7 +1138,7 @@ func TestSafeguardDelay(t *testing.T) {
 					PullFailureDelay:   delay,
 					RunOnce:            tt.runOnce,
 					CurrentContainerID: "watchtower",
-				}, ratelimit.New())
+				}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
 
@@ -1202,7 +1202,7 @@ func TestPullFailureDelayContextCancellation(t *testing.T) {
 				PullFailureDelay: 100 * time.Millisecond,
 
 				RunOnce: true,
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 		}()
 
 		// Let the goroutine reach its first blocking point (PullFailureDelay timer)

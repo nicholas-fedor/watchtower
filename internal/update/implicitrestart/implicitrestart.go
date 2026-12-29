@@ -25,7 +25,9 @@ type Held struct {
 //
 // Dependencies are the links of the scan's dependency graph, so a link names
 // the same container here as when the containers are sorted. A container that
-// is already restarting is not marked again.
+// is already restarting is not marked again. A container that an earlier session
+// left stopped is not marked either, since [Rebind] starts it. The marking goes on
+// to its dependents when it can start in this session.
 //
 // Parameters:
 //   - log: Process logger.
@@ -49,6 +51,8 @@ func markImplicitRestarts(
 		}
 	}
 
+	// The queue starts with the restarting containers, and each container that
+	// restarts because of them joins it.
 	queue := make([]*container.Container, 0, len(allContainers))
 
 	for _, c := range allContainers {
@@ -57,12 +61,20 @@ func markImplicitRestarts(
 		}
 	}
 
-	for len(queue) > 0 {
-		restarting := queue[0]
-		queue = queue[1:]
+	for i := 0; i < len(queue); i++ {
+		restarting := queue[i]
 
 		for _, dependent := range graph.Dependents(restarting) {
 			if !eligible[dependent.ID()] || dependent.ToRestart() {
+				continue
+			}
+
+			// Such a container has no mark that shows it joined the queue.
+			if dependent.IsLeftStopped() {
+				if !slices.Contains(queue, dependent) && canRecover(dependent, allContainers, queue) {
+					queue = append(queue, dependent)
+				}
+
 				continue
 			}
 
@@ -129,6 +141,10 @@ func Reconcile(
 // container of the plan that joins another's namespace moves behind that
 // container too.
 //
+// Rebind also marks a container that an earlier session left stopped once every
+// container that it needs runs, even when none of them is in plan. It leaves the
+// container alone until then, even when plan has one of them.
+//
 // A container is rebound whether it is running or stopped, including one that
 // is monitor-only or not monitored. So is a container that needs a rebound
 // container. One-off containers, excluded containers, and containers already in
@@ -169,7 +185,8 @@ func Rebind(
 // network namespace or has a legacy link to it. A paused or restarting
 // dependent counts as running. A container that leaves the plan counts as
 // outside it and also holds the containers it depends on, since it would keep
-// using their removed instances.
+// using their removed instances. It doesn't hold a container left stopped unless
+// it mounts that container's volumes.
 //
 // Parameters:
 //   - graph: The scan's dependency graph.
@@ -230,7 +247,7 @@ func ExcludeHeld(
 			switch {
 			case holds && out.NeedsRunning(c),
 				unknown && !c.IsRebinding(),
-				left && graph.DependsOn(out, c):
+				left && keepsUsing(graph, out, c):
 				if !c.IsRebinding() {
 					held = append(held, Held{Container: c, Dependent: out})
 				}
@@ -252,6 +269,22 @@ func ExcludeHeld(
 	})
 
 	return kept, held
+}
+
+// keepsUsing reports whether a container that Watchtower leaves in place would
+// keep using the removed instance of one that it recreates.
+//
+// Parameters:
+//   - graph: The scan's dependency graph.
+//   - out: The container that Watchtower leaves in place.
+//   - c: The container that Watchtower recreates.
+//
+// Returns:
+//   - bool: True when out depends on c. For a container left stopped, the host
+//     config of out must also name it, such as in volumes-from.
+func keepsUsing(graph *sorter.DependencyGraph, out, c *container.Container) bool {
+	return graph.DependsOn(out, c) &&
+		(!c.IsLeftStopped() || len(out.CreateConfigTargets([]*container.Container{c})) > 0)
 }
 
 // KeepRunning returns the containers that must not restart, because a running
@@ -418,7 +451,10 @@ func Hold(
 }
 
 // markRebound marks the candidates that can't start without a container in
-// plan, directly or through other marked candidates, as rebinding.
+// plan, directly or through other marked candidates, as rebinding. It also marks
+// the candidates that an earlier session left stopped when every container that
+// they need runs. A container in plan or an earlier marked candidate counts as
+// running, unless its replacement doesn't start.
 //
 // Every container of plan and every marked candidate that joins one of these
 // containers names it by name in its network mode afterwards.
@@ -456,6 +492,19 @@ func markRebound(
 	// The queue holds the plan, followed by each marked candidate in turn.
 	providers := slices.Clone(plan)
 
+	for _, c := range candidates {
+		if !seen[c.ID()] && c.IsLeftStopped() && canRecover(c, candidates, nil) && canRebind(c, params, excluded) {
+			seen[c.ID()] = true
+			c.SetRebinding(true)
+
+			providers = append(providers, c)
+
+			log.Debug().
+				Str("container", c.Name()).
+				Msg("Marked container left stopped for rebinding, since the containers it needs run")
+		}
+	}
+
 	for i := 0; i < len(providers); i++ {
 		provider := providers[i]
 
@@ -470,6 +519,12 @@ func markRebound(
 		// replaces that container after the others.
 		for _, c := range candidates {
 			if seen[c.ID()] || !c.NeedsRunning(provider) || !canRebind(c, params, excluded) {
+				continue
+			}
+
+			// The loop returns to the container when another one that it needs
+			// joins the queue.
+			if c.IsLeftStopped() && !canRecover(c, candidates, providers) {
 				continue
 			}
 
@@ -497,6 +552,28 @@ func markRebound(
 	}
 
 	return providers[len(plan):]
+}
+
+// canRecover reports whether a container left stopped can start in this session.
+//
+// Parameters:
+//   - c: The container left stopped.
+//   - others: Containers that may already run.
+//   - restarting: Containers that the session recreates before c.
+//
+// Returns:
+//   - bool: True when every container that c needs runs or starts before it.
+//     False when c needs a Watchtower container.
+func canRecover(c *container.Container, others, restarting []*container.Container) bool {
+	others = slices.DeleteFunc(slices.Clone(others), (*container.Container).IsWatchtower)
+
+	// The self-update replaces Watchtower's container too late for c. Recreating
+	// a stopped container because of another one doesn't start it.
+	starting := slices.DeleteFunc(slices.Clone(restarting), func(other *container.Container) bool {
+		return other.IsWatchtower() || (other.RestartsForAnother() && !other.IsRunning() && !other.IsLeftStopped())
+	})
+
+	return c.CanStartWith(others, starting...)
 }
 
 // canRebind reports whether the session can rebind a container to another

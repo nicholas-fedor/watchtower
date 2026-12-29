@@ -200,7 +200,7 @@ A Compose apply can fail after Compose has already recreated some services. Watc
 - It starts the stopped services again, including finished one-shot services. A job such as a database migration has to be safe to repeat.
 - It leaves out a stopped service unless you turn on the [Include stopped containers](../../configuration/container-selection/#include-stopped-containers) configuration option or its label, and a service that keeps restarting unless you turn on [Include restarting containers](../../configuration/container-selection/#include-restarting-containers). The retries can then end while that service stays down.
 
-Watchtower recreates or restarts the containers that use the network of a recreated service, so that they get their connection back. It doesn't restart such a container while another one that it can't recreate, such as a job run, uses its network, IPC, or PID namespace.
+Watchtower recreates or restarts the containers that use the network of a recreated service, so that they get their connection back. If they can't start because the service is down, Watchtower [starts them once it runs again](../linked-containers/#network-mode-dependencies). It doesn't restart such a container while another one that it can't recreate, such as a job run, uses its network, IPC, or PID namespace.
 
 Watchtower forgets the failure when it stops. After a restart, or with [Run once](../../configuration/scheduling/#run-once), it may skip the retry.
 

@@ -190,7 +190,7 @@ func Test_executeUpdate(t *testing.T) {
 			t.Context(),
 			client,
 			config,
-			ratelimit.New(),
+			ratelimit.New(), nil,
 			nil,
 		)
 		require.NoError(t, err)
@@ -213,7 +213,7 @@ func Test_executeUpdate(t *testing.T) {
 			t.Context(),
 			client,
 			config,
-			ratelimit.New(),
+			ratelimit.New(), nil,
 			nil,
 		)
 		require.NoError(t, err)
@@ -251,7 +251,7 @@ func Test_executeUpdate(t *testing.T) {
 			t.Context(),
 			client,
 			config,
-			ratelimit.New(),
+			ratelimit.New(), nil,
 			nil,
 		)
 		require.NoError(t, err)
@@ -295,7 +295,7 @@ func Test_executeUpdate(t *testing.T) {
 			t.Context(),
 			client,
 			config,
-			ratelimit.New(),
+			ratelimit.New(), nil,
 			nil,
 		)
 		require.NoError(t, err)
@@ -339,7 +339,7 @@ func Test_executeUpdate(t *testing.T) {
 			t.Context(),
 			client,
 			config,
-			ratelimit.New(),
+			ratelimit.New(), nil,
 			nil,
 		)
 		require.NoError(t, err)

@@ -101,7 +101,7 @@ func TestUpdate_PostChecksTargetCurrentContainers(t *testing.T) {
 				}).
 				Return(false, nil)
 
-			_, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{LifecycleHooks: true}, ratelimit.New())
+			_, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{LifecycleHooks: true}, ratelimit.New(), nil)
 			require.NoError(t, err)
 
 			assert.Equal(t, []container.ContainerID{tt.wantTarget}, targets)

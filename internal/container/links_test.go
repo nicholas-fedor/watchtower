@@ -421,3 +421,65 @@ func TestContainer_CreateConfigTargets_MalformedLinks(t *testing.T) {
 		})
 	}
 }
+
+// TestContainer_SetStartBindings verifies that a container gets the network
+// mode, the legacy links, and the volumes-from entries of an earlier inspection,
+// without a change to inspect data read before.
+func TestContainer_SetStartBindings(t *testing.T) {
+	t.Parallel()
+
+	earlier := MockContainer(
+		containerfixture.WithNetworkMode("container:vpn"),
+		containerfixture.WithLinks([]string{"/db:/app/db"}),
+		containerfixture.WithVolumesFrom([]string{"vpn:ro"}),
+	)
+	earlier.SetVolumesFromDestinations([]string{"/data"})
+
+	c := MockContainer(
+		containerfixture.WithNetworkMode("container:0e12a4efaf2c"),
+		containerfixture.WithLinks([]string{"/db-replaced-0e12a4efaf2c:/app/db"}),
+		containerfixture.WithVolumesFrom([]string{"0e12a4efaf2c:ro"}),
+	)
+	before := c.ContainerInfo()
+
+	c.SetStartBindings(earlier.StartBindings())
+	assert.Equal(t, earlier.StartBindings(), c.StartBindings())
+	assert.Equal(t, "vpn", c.NetworkContainer())
+	assert.Equal(t, []string{"vpn:ro"}, c.GetCreateHostConfig().VolumesFrom)
+	assert.Equal(t, []string{"/data"}, c.VolumesFromDestinations())
+	assert.Equal(t, "container:0e12a4efaf2c", string(before.HostConfig.NetworkMode))
+	assert.Equal(t, []string{"0e12a4efaf2c:ro"}, before.HostConfig.VolumesFrom)
+
+	// A container without a host config has no bindings to set.
+	bare := NewContainer(nil, &dockerContainer.InspectResponse{}, nil)
+	bare.SetStartBindings(earlier.StartBindings())
+	assert.Equal(t, StartBindings{}, bare.StartBindings())
+}
+
+// TestContainer_CanStartWith verifies that a container can start when both the
+// container whose network it joins and the one it links to run.
+func TestContainer_CanStartWith(t *testing.T) {
+	t.Parallel()
+
+	named := func(name string, state dockerContainer.State) *Container {
+		return MockContainer(
+			containerfixture.WithName("/"+name),
+			containerfixture.WithID(name+"-id"),
+			containerfixture.WithContainerState(state),
+		)
+	}
+
+	vpn := named("vpn", dockerContainer.State{Running: true})
+	db := named("db", dockerContainer.State{Running: true})
+	app := MockContainer(
+		containerfixture.WithNetworkMode("container:vpn"),
+		containerfixture.WithLinks([]string{"/db:/app/db"}),
+	)
+
+	assert.True(t, app.CanStartWith([]*Container{vpn, db}))
+	assert.False(t, app.CanStartWith([]*Container{vpn}))
+	assert.False(t, app.CanStartWith(nil))
+	assert.True(t, app.CanStartWith([]*Container{vpn}, named("db", dockerContainer.State{})))
+	assert.False(t, app.CanStartWith([]*Container{vpn, named("db", dockerContainer.State{})}))
+	assert.False(t, app.CanStartWith([]*Container{vpn, named("db", dockerContainer.State{Running: true, Restarting: true})}))
+}

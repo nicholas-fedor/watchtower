@@ -37,6 +37,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/update"
 	"github.com/nicholas-fedor/watchtower/internal/update/cleanup"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
+	"github.com/nicholas-fedor/watchtower/internal/update/restart"
 	"github.com/nicholas-fedor/watchtower/internal/update/schedule"
 	"github.com/nicholas-fedor/watchtower/internal/update/selfupdate"
 )
@@ -128,6 +129,9 @@ type process struct {
 	// image age lookups and release tag lookups share one budget per registry
 	// host. preRun creates it.
 	rateLimiter *ratelimit.Limiter
+	// leftStopped remembers the containers that an update session stopped and
+	// couldn't start again, for the sessions after it.
+	leftStopped restart.LeftStopped
 	// notifier sends notifications. preRun creates it from the notification
 	// settings. A health check and a subcommand leave it unset. The exit path
 	// closes it before the process ends.
@@ -749,6 +753,7 @@ func (p *process) runMain(processCtx context.Context, runCfg settings.RunConfig)
 			Client:                          p.client,
 			GitClient:                       gitClient,
 			RateLimiter:                     p.rateLimiter,
+			LeftStopped:                     &p.leftStopped,
 			Notifier:                        p.notifier,
 			NotificationSplitByContainer:    p.cfg.Notify.SplitByContainer,
 			NotificationReport:              p.cfg.Notify.Report,

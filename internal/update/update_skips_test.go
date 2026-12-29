@@ -87,7 +87,7 @@ func TestUpdate_PreUpdateExitCode75IsSkipped(t *testing.T) {
 				Return(true, nil).Once()
 
 			report, _, err := update(newTestLogger(t), t.Context(), client,
-				updateParams.Params{LifecycleHooks: true, RollingRestart: rolling}, ratelimit.New())
+				updateParams.Params{LifecycleHooks: true, RollingRestart: rolling}, ratelimit.New(), nil)
 			require.NoError(t, err)
 
 			assert.Equal(t, map[string]string{
@@ -143,7 +143,7 @@ func TestUpdate_CanceledContainersAreSkipped(t *testing.T) {
 			client.EXPECT().RemoveContainer(mock.Anything, mock.Anything).Return(nil).Once()
 			client.EXPECT().WaitForContainerHealthy(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 
-			report, _, _ := update(newTestLogger(t), ctx, client, updateParams.Params{RollingRestart: rolling}, ratelimit.New())
+			report, _, _ := update(newTestLogger(t), ctx, client, updateParams.Params{RollingRestart: rolling}, ratelimit.New(), nil)
 			require.NotNil(t, report)
 
 			untouched := first.Name()
@@ -185,7 +185,7 @@ func TestUpdate_CanceledScanSkipsUncheckedContainers(t *testing.T) {
 				return []*container.Container{appA, appB}, nil
 			}).Once()
 
-		report, _, err := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New())
+		report, _, err := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New(), nil)
 		require.ErrorIs(t, err, context.Canceled)
 		require.NotNil(t, report)
 
@@ -226,7 +226,7 @@ func TestUpdate_CanceledScanSkipsUncheckedContainers(t *testing.T) {
 				return false, "", "", ctx.Err()
 			})
 
-		report, _, err := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New())
+		report, _, err := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New(), nil)
 		require.ErrorIs(t, err, context.Canceled)
 		require.NotNil(t, report)
 
@@ -262,7 +262,7 @@ func TestUpdate_CheckTimeoutSkipsOnlyItsContainer(t *testing.T) {
 			return false, c.ImageID(), "", nil
 		}).Times(2)
 
-	report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New())
+	report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New(), nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, map[string]string{
@@ -332,7 +332,7 @@ func TestUpdate_CanceledRecreateFailureIsFailed(t *testing.T) {
 		return id == stoppedID
 	})).Return(nil).Once()
 
-	report, _, _ := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New())
+	report, _, _ := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New(), nil)
 	require.NotNil(t, report)
 
 	untouched := first.Name()
@@ -383,7 +383,7 @@ func TestUpdate_StopFailureStaysFailedWhenCanceled(t *testing.T) {
 		return startCtx.Err() == nil
 	}), app.ID()).Return(nil).Once()
 
-	report, _, _ := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New())
+	report, _, _ := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New(), nil)
 	require.NotNil(t, report)
 
 	assert.Empty(t, report.Skipped())
@@ -420,7 +420,7 @@ func TestUpdate_ContainerGoneBeforeStopIsSkipped(t *testing.T) {
 			client.EXPECT().GetContainer(mock.Anything, newID).Return(replacement, nil).Once()
 			client.EXPECT().StopAndRemoveContainer(mock.Anything, replacement, mock.Anything).Return(nil).Once()
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{RollingRestart: rolling}, ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{RollingRestart: rolling}, ratelimit.New(), nil)
 			require.NoError(t, err)
 
 			skips := reportErrors(report.Skipped())
@@ -489,7 +489,7 @@ func TestUpdate_LeavesDependentWatchtowerRunning(t *testing.T) {
 			client.EXPECT().StartContainerByID(mock.Anything, newID).Return(nil).Once()
 			client.EXPECT().RemoveContainer(mock.Anything, app).Return(nil).Once()
 
-			report, _, err := update(newTestLogger(t), t.Context(), client, tt.params, ratelimit.New())
+			report, _, err := update(newTestLogger(t), t.Context(), client, tt.params, ratelimit.New(), nil)
 			require.NoError(t, err)
 
 			assert.Equal(t, []string{app.Name()}, reportNames(report.Updated()))
@@ -553,7 +553,7 @@ func TestUpdate_WatchtowerImageChecks(t *testing.T) {
 
 			log, buf := logcapture.NewJSON(zerolog.DebugLevel)
 
-			report, _, err := update(log, t.Context(), client, tt.params, ratelimit.New())
+			report, _, err := update(log, t.Context(), client, tt.params, ratelimit.New(), nil)
 			require.NoError(t, err)
 
 			// A newer image makes a checked container stale. The report lists
@@ -637,7 +637,7 @@ func TestUpdate_DependencyProblemsWarnOnce(t *testing.T) {
 
 				log := zerolog.New(&out).Level(zerolog.DebugLevel)
 
-				_, _, err := update(&log, t.Context(), client, updateParams.Params{}, ratelimit.New())
+				_, _, err := update(&log, t.Context(), client, updateParams.Params{}, ratelimit.New(), nil)
 				require.NoError(t, err)
 
 				scanLevels = append(scanLevels, logcapture.Levels(t, out.String(), tt.message))
@@ -665,7 +665,7 @@ func TestUpdate_SelfDependentContainerIsNotRestarted(t *testing.T) {
 		Staleness:  map[string]bool{"db": true},
 	}, false, false)
 
-	report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New())
+	report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New(), nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, map[string]string{"app": errSelfDependency.Error()}, reportErrors(report.Skipped()))
@@ -689,7 +689,7 @@ func TestUpdate_SelfDependencyByComposeServiceIsSkipped(t *testing.T) {
 	client := newMockClient(t)
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).Return([]*container.Container{app}, nil).Once()
 
-	report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New())
+	report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{}, ratelimit.New(), nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, map[string]string{"proj-app-1": errSelfDependency.Error()}, reportErrors(report.Skipped()))
@@ -782,7 +782,7 @@ func TestUpdate_FailedCheckWarnsOnce(t *testing.T) {
 
 				log := zerolog.New(&out).Level(zerolog.DebugLevel)
 
-				_, _, err := update(&log, t.Context(), client, updateParams.Params{}, ratelimit.New())
+				_, _, err := update(&log, t.Context(), client, updateParams.Params{}, ratelimit.New(), nil)
 				require.NoError(t, err)
 
 				got = append(got, logcapture.Levels(t, out.String(), message))
@@ -831,7 +831,7 @@ func TestUpdate_FailedPullWarnsOnce(t *testing.T) {
 
 		log := zerolog.New(&out).Level(zerolog.DebugLevel)
 
-		report, _, err := update(&log, t.Context(), client, updateParams.Params{}, ratelimit.New())
+		report, _, err := update(&log, t.Context(), client, updateParams.Params{}, ratelimit.New(), nil)
 		require.NoError(t, err)
 
 		assert.Equal(t, map[string]string{"app": "Podman could not pull " + app.ImageName() + ": net/http: timeout awaiting response headers"},
@@ -889,7 +889,7 @@ func TestUpdate_UnverifiedImageWarnsOnce(t *testing.T) {
 
 		log := zerolog.New(&out).Level(zerolog.DebugLevel)
 
-		report, _, err := update(&log, t.Context(), client, updateParams.Params{}, ratelimit.New())
+		report, _, err := update(&log, t.Context(), client, updateParams.Params{}, ratelimit.New(), nil)
 		require.NoError(t, err)
 
 		assert.Equal(t, map[string]string{"app": signatureErr.Error()}, reportErrors(report.Skipped()))
@@ -1035,7 +1035,7 @@ func TestUpdate_StopDuringImageRecheckKeepsTheChecks(t *testing.T) {
 		},
 	).Once()
 
-	report, _, err := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New())
+	report, _, err := update(newTestLogger(t), ctx, client, updateParams.Params{}, ratelimit.New(), nil)
 
 	require.ErrorIs(t, err, context.Canceled)
 	require.NotNil(t, report)
@@ -1122,7 +1122,7 @@ func TestUpdate_UnparsableImageWarnsOnce(t *testing.T) {
 
 		log := zerolog.New(&out).Level(zerolog.DebugLevel)
 
-		report, _, err := update(&log, t.Context(), client, updateParams.Params{}, ratelimit.New())
+		report, _, err := update(&log, t.Context(), client, updateParams.Params{}, ratelimit.New(), nil)
 		require.NoError(t, err)
 		require.Len(t, report.Skipped(), 1)
 
@@ -1159,7 +1159,7 @@ func TestUpdate_UnrecreatableConfigWarnsOnce(t *testing.T) {
 
 		log := zerolog.New(&out).Level(zerolog.DebugLevel)
 
-		report, _, err := update(&log, t.Context(), client, updateParams.Params{}, ratelimit.New())
+		report, _, err := update(&log, t.Context(), client, updateParams.Params{}, ratelimit.New(), nil)
 		require.NoError(t, err)
 		require.Len(t, report.Skipped(), 1)
 
@@ -1219,7 +1219,7 @@ func TestUpdate_InvalidGitLabelWarnsOnce(t *testing.T) {
 				log := zerolog.New(&out).Level(zerolog.DebugLevel)
 
 				report, _, err := update(&log, t.Context(), client,
-					updateParams.Params{Git: gitConfig.Defaults{Enable: true}}, ratelimit.New(), gitClient)
+					updateParams.Params{Git: gitConfig.Defaults{Enable: true}}, ratelimit.New(), nil, gitClient)
 				require.NoError(t, err)
 				require.Len(t, report.Skipped(), 1)
 				assert.NotContains(t, out.String(), "supersecret")
@@ -1275,7 +1275,7 @@ func TestUpdate_BlockedSelfUpdateDoesNotDelayExit(t *testing.T) {
 				RunOnce:            true,
 				PullFailureDelay:   time.Millisecond,
 				CurrentContainerID: watchtower.ID(),
-			}, ratelimit.New())
+			}, ratelimit.New(), nil)
 			require.NoError(t, err)
 
 			assert.Equal(t, test.wantDelay, strings.Contains(out.String(), delayed))

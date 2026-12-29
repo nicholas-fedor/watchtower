@@ -657,6 +657,7 @@ func joiningNetworkOf(
 // one still paused, since neither starts a paused container, and one gone
 // stays gone. The inspect and the start keep the values of the update's
 // context but not its cancellation and get the stop timeout plus 30 seconds.
+// A failed start marks the container as left stopped.
 //
 // Parameters:
 //   - ctx: The update's context.
@@ -686,5 +687,10 @@ func startAgain(
 		}
 	}
 
-	return client.StartContainerByID(startCtx, c.ID()) //nolint:wrapcheck // The client's error already names the failed start.
+	err := client.StartContainerByID(startCtx, c.ID())
+	if err != nil {
+		c.SetLeftStopped(true)
+	}
+
+	return err //nolint:wrapcheck // The client's error already names the failed start.
 }

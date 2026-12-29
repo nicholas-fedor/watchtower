@@ -20,6 +20,20 @@ type legacyLink struct {
 	alias string
 }
 
+// StartBindings holds the settings that a replacement of a container needs to
+// use the same other containers.
+type StartBindings struct {
+	// networkMode is the network mode, such as container:vpn.
+	networkMode dockerContainer.NetworkMode
+	// links are the legacy links in Docker's /name:/container/alias form.
+	links []string
+	// volumesFrom lists the containers whose volumes the container mounts, such
+	// as vpn:ro.
+	volumesFrom []string
+	// volumesFromDestinations are the mount destinations of those volumes.
+	volumesFromDestinations []string
+}
+
 // LabelLinks returns the dependencies that the container's labels list.
 //
 // The Watchtower depends-on label takes precedence. Without it, Watchtower
@@ -142,6 +156,51 @@ func (c *Container) SetNetworkContainer(name string) {
 	})
 }
 
+// StartBindings returns the settings that bind the container to the other
+// containers it uses.
+//
+// Returns:
+//   - StartBindings: The bindings, empty without a host config.
+func (c *Container) StartBindings() StartBindings {
+	info := c.ContainerInfo()
+	if info == nil || info.HostConfig == nil {
+		return StartBindings{}
+	}
+
+	return StartBindings{
+		networkMode:             info.HostConfig.NetworkMode,
+		links:                   slices.Clone(info.HostConfig.Links),
+		volumesFrom:             slices.Clone(info.HostConfig.VolumesFrom),
+		volumesFromDestinations: slices.Clone(c.VolumesFromDestinations()),
+	}
+}
+
+// SetStartBindings gives the replacement of the container the bindings from an
+// earlier inspection.
+//
+// After the removal of a container that this one uses, the network mode and
+// volumes-from refer to that container by its ID. A legacy link has the last
+// name of the removed container. The earlier inspection still has the original
+// name.
+//
+// Parameters:
+//   - bindings: The bindings from before the removal.
+func (c *Container) SetStartBindings(bindings StartBindings) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.containerInfo == nil || c.containerInfo.HostConfig == nil {
+		return
+	}
+
+	c.replaceInspectLocked(func(info *dockerContainer.InspectResponse) {
+		info.HostConfig.NetworkMode = bindings.networkMode
+		info.HostConfig.Links = slices.Clone(bindings.links)
+		info.HostConfig.VolumesFrom = slices.Clone(bindings.volumesFrom)
+	})
+	c.volumesFromDestinations = slices.Clone(bindings.volumesFromDestinations)
+}
+
 // JoinsNetworkOf reports whether c joins the network namespace of other.
 //
 // Parameters:
@@ -193,6 +252,26 @@ func (c *Container) NeedsRunning(other *Container) bool {
 //     namespace or has a legacy link.
 func (c *Container) NeedsOthersRunning() bool {
 	return len(startReferences(c)) > 0
+}
+
+// CanStartWith reports whether every container that this one needs to start is
+// among the containers passed in and runs. A container that keeps restarting
+// doesn't count as running.
+//
+// Parameters:
+//   - others: The containers to look in.
+//   - starting: Containers that count as running whatever their state, because
+//     they start before this one.
+//
+// Returns:
+//   - bool: True when the network container and all legacy link targets run.
+func (c *Container) CanStartWith(others []*Container, starting ...*Container) bool {
+	return !slices.ContainsFunc(startReferences(c), func(reference string) bool {
+		return !slices.ContainsFunc(starting, func(other *Container) bool { return other.isNamed(reference) }) &&
+			!slices.ContainsFunc(others, func(other *Container) bool {
+				return other.isNamed(reference) && other.IsRunning() && !other.IsRestarting()
+			})
+	})
 }
 
 // CreateConfigTargets returns the containers of others that c's host config

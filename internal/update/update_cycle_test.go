@@ -74,7 +74,7 @@ func TestUpdateAction_StaleContainerBesideCycle(t *testing.T) {
 			false,
 		)
 
-		report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New())
+		report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{Cleanup: true}, ratelimit.New(), nil)
 
 		require.NoError(t, err)
 		require.Len(t, report.Updated(), 1)

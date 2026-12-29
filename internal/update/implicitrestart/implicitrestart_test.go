@@ -17,6 +17,7 @@ import (
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerImage "github.com/moby/moby/api/types/image"
 
+	composeLabels "github.com/nicholas-fedor/watchtower/internal/compose/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	dockerConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
@@ -520,6 +521,208 @@ func TestReconcileImplicitRestarts(t *testing.T) {
 		assert.False(t, dependent.IsLinkedToRestarting())
 		assert.ElementsMatch(t, []*container.Container{serviceMatch}, got)
 	})
+}
+
+// TestRebind_leftStopped verifies that a container an earlier session left
+// stopped is rebound once a container it needs runs, although the plan is
+// empty. The containers that need it follow. Another stopped container that
+// joins the same network keeps its state.
+func TestRebind_leftStopped(t *testing.T) {
+	t.Parallel()
+
+	running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
+
+	tests := []struct {
+		name string
+		// provider is the state of the container that the others need.
+		provider dockerContainer.State
+		// leftStopped marks app as left stopped.
+		leftStopped bool
+		// excluded keeps app from being rebound.
+		excluded bool
+		// want lists the rebound containers in restart order.
+		want []string
+	}{
+		{
+			name:        "network container runs",
+			provider:    dockerContainer.State{Running: true},
+			leftStopped: true,
+			want:        []string{"app", "agent"},
+		},
+		{name: "network container is stopped", leftStopped: true, want: []string{}},
+		{
+			name:        "network container keeps restarting",
+			provider:    dockerContainer.State{Running: true, Restarting: true},
+			leftStopped: true,
+			want:        []string{},
+		},
+		{name: "container was stopped before", provider: dockerContainer.State{Running: true}, want: []string{}},
+		{
+			name:        "excluded container",
+			provider:    dockerContainer.State{Running: true},
+			leftStopped: true,
+			excluded:    true,
+			want:        []string{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			vpn := namedContainer("vpn", "bridge", containerfixture.WithContainerState(tt.provider))
+			app := namedContainer("app", "container:vpn")
+			app.SetLeftStopped(tt.leftStopped)
+
+			agent := namedContainer("agent", "container:app")
+			idle := namedContainer("idle", "container:vpn")
+			candidates := []*container.Container{agent, idle, app, vpn, namedContainer("web", "bridge", running)}
+
+			var excluded map[container.ContainerID]struct{}
+			if tt.excluded {
+				excluded = map[container.ContainerID]struct{}{app.ID(): {}}
+			}
+
+			got := Rebind(newTestLogger(t), testGraph(t, nil, candidates), nil, candidates, updateParams.Params{}, excluded)
+
+			assert.Equal(t, tt.want, containerNames(got))
+			assert.False(t, idle.IsRebinding())
+			assert.False(t, vpn.IsRebinding())
+		})
+	}
+}
+
+// TestRebind_leftStoppedChain verifies that a container left stopped waits
+// until every container it needs runs or starts before it. agent joins the
+// network of app and has a legacy link to db.
+func TestRebind_leftStoppedChain(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// planned puts app in the plan with an update of its own.
+		planned bool
+		// vpnPlanned puts vpn in the plan with an update of its own.
+		vpnPlanned bool
+		// dbLeftStopped also marks db as left stopped, which joins vpn.
+		dbLeftStopped bool
+		// dbRuns makes db run.
+		dbRuns bool
+		// want lists the plan with the rebound containers.
+		want []string
+	}{
+		{name: "link target is down", want: []string{"app"}},
+		{name: "link target is down and the network container has an update", planned: true, want: []string{"app"}},
+		{name: "link target runs", dbRuns: true, want: []string{"app", "agent"}},
+		{name: "link target starts in the same session", dbLeftStopped: true, want: []string{"app", "db", "agent"}},
+		{name: "link target is rebound but stays stopped", vpnPlanned: true, want: []string{"vpn", "db", "app"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			state := func(running bool) containerfixture.Update {
+				return containerfixture.WithContainerState(dockerContainer.State{Running: running})
+			}
+
+			vpn := namedContainer("vpn", "bridge", state(true))
+			vpn.SetStale(tt.vpnPlanned)
+
+			app := namedContainer("app", "container:vpn", state(tt.planned))
+			app.SetLeftStopped(!tt.planned)
+			app.SetStale(tt.planned)
+
+			db := namedContainer("db", "container:vpn", state(tt.dbRuns))
+			db.SetLeftStopped(tt.dbLeftStopped)
+
+			agent := namedContainer("agent", "container:app", state(false), containerfixture.WithLinks([]string{"/db:/agent/db"}))
+			agent.SetLeftStopped(true)
+
+			candidates := []*container.Container{agent, app, db, vpn}
+			graph := testGraph(t, candidates, nil)
+
+			plan := Reconcile(newTestLogger(t), graph, candidates, candidates, updateParams.Params{}, nil)
+			got := Rebind(newTestLogger(t), graph, plan, candidates, updateParams.Params{}, nil)
+
+			assert.Equal(t, tt.want, containerNames(got))
+			assert.Equal(t, slices.Contains(tt.want, "agent"), agent.IsRebinding())
+		})
+	}
+}
+
+// TestReconcile_leftStopped verifies whether the restart of vpn reaches worker
+// through app, a container left stopped that joins the network of vpn. worker
+// lists app in its depends-on label.
+func TestReconcile_leftStopped(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// vpnStale gives vpn an update.
+		vpnStale bool
+		// links are the legacy links of app.
+		links []string
+		// held keeps worker in place for a one-off container in its network.
+		held bool
+		// watchtowerStale gives Watchtower's own container an update.
+		watchtowerStale bool
+		// volumesFrom are the containers whose volumes worker mounts.
+		volumesFrom []string
+		// want lists the restarting and rebound containers.
+		want []string
+	}{
+		{name: "app can start", vpnStale: true, want: []string{"vpn", "app", "worker"}},
+		{name: "app also needs a stopped container", vpnStale: true, links: []string{"/db:/app/db"}, want: []string{"vpn"}},
+		{name: "app recovers without an update", want: []string{"app"}},
+		{name: "worker is held", vpnStale: true, held: true, want: []string{"vpn", "app"}},
+		{name: "worker is held and mounts the volumes of app", vpnStale: true, held: true, volumesFrom: []string{"app"}, want: []string{}},
+		{
+			name:            "app also needs Watchtower",
+			links:           []string{"/watchtower:/app/watchtower"},
+			watchtowerStale: true,
+			want:            []string{"watchtower"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			running := containerfixture.WithContainerState(dockerContainer.State{Running: true})
+			stopped := containerfixture.WithContainerState(dockerContainer.State{})
+
+			vpn := namedContainer("vpn", "bridge", running)
+			vpn.SetStale(tt.vpnStale)
+
+			app := namedContainer("app", "container:vpn", stopped, containerfixture.WithLinks(tt.links))
+			app.SetLeftStopped(true)
+
+			db := namedContainer("db", "bridge", stopped)
+			worker := namedContainer("worker", "bridge", running,
+				containerfixture.WithVolumesFrom(tt.volumesFrom),
+				containerfixture.WithLabels(map[string]string{labels.DependsOn: "app"}))
+			watchtower := namedContainer("watchtower", "bridge", running,
+				containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"}))
+			watchtower.SetStale(tt.watchtowerStale)
+
+			monitored := []*container.Container{worker, app, db, vpn, watchtower}
+			candidates := monitored
+
+			if tt.held {
+				candidates = append(slices.Clone(monitored), namedContainer("job", "container:worker", running,
+					containerfixture.WithLabels(map[string]string{composeLabels.ComposeOneOffLabel: "True"})))
+			}
+
+			graph := testGraph(t, monitored, candidates[len(monitored):])
+
+			plan := Reconcile(newTestLogger(t), graph, candidates, monitored, updateParams.Params{}, nil)
+			plan = Rebind(newTestLogger(t), graph, plan, candidates, updateParams.Params{}, nil)
+			got, _ := ExcludeHeld(graph, plan, candidates, nil)
+
+			assert.Equal(t, tt.want, containerNames(got))
+		})
+	}
 }
 
 // TestRebind verifies which containers Watchtower rebinds to a recreated
