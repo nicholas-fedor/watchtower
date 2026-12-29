@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Clear the Git labels on updates to a registry image by @nicholas-fedor in [#4592](https://github.com/nicholas-fedor/watchtower/pull/4592)
 - Keep the DSM password out of the hook output by @nicholas-fedor in [#4590](https://github.com/nicholas-fedor/watchtower/pull/4590)
 - Reject cross-origin requests that use the token cookie by @nicholas-fedor in [#4584](https://github.com/nicholas-fedor/watchtower/pull/4584)
 - Create replacements from the verified image by @nicholas-fedor in [#4575](https://github.com/nicholas-fedor/watchtower/pull/4575)
