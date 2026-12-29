@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Chores
+
+- Update module github.com/gofiber/schema to v1.11.5 by @renovate[bot] in [#4599](https://github.com/nicholas-fedor/watchtower/pull/4599)
+- Update peter-evans/create-pull-request action to v8.1.5 by @renovate[bot] in [#4600](https://github.com/nicholas-fedor/watchtower/pull/4600)
+
+## [1.27.0] - 2026-12-29
+
 ### Added
 
 - Limit REPO_USER and REPO_PASS to one registry by @nicholas-fedor in [#4580](https://github.com/nicholas-fedor/watchtower/pull/4580)
@@ -5010,7 +5017,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Compare Releases
 
-- [unreleased](https://github.com/nicholas-fedor/watchtower/compare/v1.26.0...HEAD)
+- [unreleased](https://github.com/nicholas-fedor/watchtower/compare/v1.27.0...HEAD)
+- [1.27.0](https://github.com/nicholas-fedor/watchtower/compare/v1.26.0...v1.27.0)
 - [1.26.0](https://github.com/nicholas-fedor/watchtower/compare/v1.25.1...v1.26.0)
 - [1.25.1](https://github.com/nicholas-fedor/watchtower/compare/v1.25.0...v1.25.1)
 - [1.25.0](https://github.com/nicholas-fedor/watchtower/compare/v1.24.3...v1.25.0)
