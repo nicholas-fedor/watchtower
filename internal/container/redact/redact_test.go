@@ -214,6 +214,7 @@ func TestMetadataURL(t *testing.T) {
 		{name: "single slash with credentials and another scheme", raw: "ssh:/user:secret@example.com/app", want: ""},
 		{name: "single slash with a line break in the credentials", raw: "https:/us\ner:secret@example.com/docs", want: ""},
 		{name: "no slash after the scheme", raw: "https:us/er:secret@example.com/docs", want: ""},
+		{name: "no slash after another Git scheme", raw: "ssh:git:pa/ss@example.com/docs", want: ""},
 		{name: "single slash without credentials", raw: "https:/example.com/docs", want: "https:/example.com/docs"},
 		{name: "absolute path", raw: "/usr/share/doc/app", want: "/usr/share/doc/app"},
 		{name: "path with an at sign", raw: "team/app@v1", want: "team/app@v1"},

@@ -17,9 +17,13 @@ const redactedUserinfo = "://xxxxx:xxxxx@"
 // password that contains @ is matched whole.
 var userinfoInError = regexp.MustCompile(`://[^/?#\s]+@`)
 
-// malformedURLUserinfo matches a value with an @ that starts with http:,
-// https: or another scheme and a slash, such as https:/user:password@host.
-var malformedURLUserinfo = regexp.MustCompile(`(?is)^(?:https?:|[a-z][a-z0-9+.-]*:/).*@`)
+// malformedURLUserinfo matches a value with an @ that starts with a URL scheme,
+// such as https:/user:password@host.
+//
+// The schemes that Git supports match with or without a slash after the colon.
+// Any other name must have one, since it can also be a host with a port or an
+// image name with a tag.
+var malformedURLUserinfo = regexp.MustCompile(`(?is)^(?:(?:https?|ssh|git|ftps?):|[a-z][a-z0-9+.-]*:/).*@`)
 
 // GitURL removes credentials and sensitive query values from a Git URL.
 //
