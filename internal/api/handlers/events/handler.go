@@ -22,9 +22,8 @@ import (
 type Handler struct {
 	log *zerolog.Logger
 
-	Path           string
-	Broadcaster    *observabilityEvents.Broadcaster
-	AllowedOrigins []string
+	Broadcaster *observabilityEvents.Broadcaster
+	Path        string
 
 	// writeTimeout bounds each write of a stream to its client.
 	writeTimeout time.Duration
@@ -41,24 +40,22 @@ const (
 // NewHandler creates a new events handler backed by the given broadcaster.
 //
 // Parameters:
+//   - log: Logger for connections and rejected origins, or nil for none.
 //   - b: The event broadcaster for distributing events to subscribers.
-//   - allowedOrigins: CORS origins permitted to connect to the SSE endpoint.
-//     Pass nil to allow all origins.
 //
 // Returns:
 //   - *Handler: The initialized events handler.
-func NewHandler(log *zerolog.Logger, b *observabilityEvents.Broadcaster, allowedOrigins []string) *Handler {
+func NewHandler(log *zerolog.Logger, b *observabilityEvents.Broadcaster) *Handler {
 	if log == nil {
 		nop := zerolog.Nop()
 		log = &nop
 	}
 
 	return &Handler{
-		log:            log,
-		writeTimeout:   sseWriteTimeout,
-		Path:           "/v1/events",
-		Broadcaster:    b,
-		AllowedOrigins: allowedOrigins,
+		log:          log,
+		writeTimeout: sseWriteTimeout,
+		Path:         "/v1/events",
+		Broadcaster:  b,
 	}
 }
 
@@ -117,8 +114,11 @@ func (h *Handler) Handle() fiber.Handler {
 	}
 }
 
-// checkOrigin rejects the request when the Origin header is present but not
-// permitted.
+// checkOrigin reports whether the request's origin may open the stream.
+//
+// It accepts the API's own origin, the origins that the CORS middleware allows,
+// the opaque origin "null" and a request without an origin. It logs a warning
+// for any other origin.
 //
 // Parameters:
 //   - c: The Fiber request context.
@@ -126,13 +126,19 @@ func (h *Handler) Handle() fiber.Handler {
 // Returns:
 //   - bool: True when the origin is permitted and the request should proceed.
 func (h *Handler) checkOrigin(c fiber.Ctx) bool {
-	origin := c.Get("Origin")
-	if origin == "" {
+	origin := c.Get(fiber.HeaderOrigin)
+	if origin == "" || origin == "null" {
+		return true
+	}
+
+	// The CORS middleware runs first and sets this header when it allows the
+	// origin.
+	if c.GetRespHeader(fiber.HeaderAccessControlAllowOrigin) != "" {
 		return true
 	}
 
 	host := c.Host()
-	if isOriginAllowed(origin, host, h.AllowedOrigins) {
+	if isSameOrigin(origin, host) {
 		return true
 	}
 
@@ -290,23 +296,16 @@ func closeOnShutdown(conn net.Conn, shutdown, streamDone <-chan struct{}) {
 	}
 }
 
-// isOriginAllowed reports whether origin is allowed for the SSE endpoint.
-//
-// Same-origin (with/without scheme), "null", and origins in allowedOrigins (or "*")
-// are permitted.
+// isSameOrigin reports whether an origin is the API's own.
 //
 // Parameters:
 //   - origin: The Origin header value.
-//   - host: The request host (from c.Host()).
-//   - allowedOrigins: CORS allowed origins from config.
+//   - host: The host that the request names.
 //
 // Returns:
-//   - bool: True if the origin is allowed.
-func isOriginAllowed(origin, host string, allowedOrigins []string) bool {
-	if origin == "" || origin == "null" {
-		return true
-	}
-
+//   - bool: True when the origin has the request's host and port, whatever
+//     its scheme.
+func isSameOrigin(origin, host string) bool {
 	originURL, err := url.Parse(origin)
 	if err == nil && originURL.Host == host {
 		return true
@@ -314,17 +313,7 @@ func isOriginAllowed(origin, host string, allowedOrigins []string) bool {
 
 	// Fallback for origins that url.Parse handles incorrectly (e.g. bare
 	// host:port without a scheme).
-	if origin == host ||
+	return origin == host ||
 		origin == "http://"+host ||
-		origin == "https://"+host {
-		return true
-	}
-
-	for _, allowed := range allowedOrigins {
-		if allowed == "*" || allowed == origin {
-			return true
-		}
-	}
-
-	return false
+		origin == "https://"+host
 }

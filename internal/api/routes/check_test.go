@@ -69,10 +69,9 @@ func TestRegisterEventsRoute(t *testing.T) {
 	app := testApp()
 
 	opts := Options{
-		EnableEventsAPI:    true,
-		EventsToken:        "events-token",
-		CORSAllowedOrigins: []string{"https://example.com"},
-		EventBroadcaster:   events.NewBroadcaster(),
+		EnableEventsAPI:  true,
+		EventsToken:      "events-token",
+		EventBroadcaster: events.NewBroadcaster(),
 	}
 
 	registerEventsRoute(app, newAPI(app), opts)

@@ -42,18 +42,14 @@ func newTestLogger(t *testing.T) *zerolog.Logger {
 
 func TestNewHandler(t *testing.T) {
 	b := observabilityEvents.NewBroadcaster()
-	h := NewHandler(newTestLogger(t), b, nil)
+	h := NewHandler(newTestLogger(t), b)
 	require.NotNil(t, h)
 	assert.Equal(t, "/v1/events", h.Path)
-	assert.Nil(t, h.AllowedOrigins)
-
-	h2 := NewHandler(newTestLogger(t), b, []string{"https://example.com"})
-	assert.Equal(t, []string{"https://example.com"}, h2.AllowedOrigins)
 }
 
 func TestHandler_Handle_Connects(t *testing.T) {
 	b := observabilityEvents.NewBroadcaster()
-	h := NewHandler(newTestLogger(t), b, nil)
+	h := NewHandler(newTestLogger(t), b)
 
 	app := fiber.New(fiber.Config{})
 	app.Get("/v1/events", h.Handle())
@@ -86,7 +82,7 @@ func TestHandler_Handle_MaxSubscribers(t *testing.T) {
 }
 
 func TestHandler_Handle_NilBroadcaster(t *testing.T) {
-	h := NewHandler(newTestLogger(t), nil, nil)
+	h := NewHandler(newTestLogger(t), nil)
 	app := fiber.New(fiber.Config{})
 	app.Get("/v1/events", h.Handle())
 
@@ -109,7 +105,7 @@ func TestHandler_Handle_NilBroadcaster(t *testing.T) {
 
 func TestHandler_Handle_ReceivesEvent(t *testing.T) {
 	b := observabilityEvents.NewBroadcaster()
-	h := NewHandler(newTestLogger(t), b, nil)
+	h := NewHandler(newTestLogger(t), b)
 
 	app := fiber.New(fiber.Config{})
 	app.Get("/v1/events", h.Handle())
@@ -131,7 +127,7 @@ func TestHandler_Handle_ReceivesEvent(t *testing.T) {
 
 func TestHandler_Handle_ReceivesPublishedEvent(t *testing.T) {
 	b := observabilityEvents.NewBroadcaster()
-	h := NewHandler(newTestLogger(t), b, nil)
+	h := NewHandler(newTestLogger(t), b)
 
 	subCh, _ := b.SubscribeWithDone()
 	assert.NotNil(t, subCh)
@@ -165,33 +161,11 @@ func TestHandler_Handle_ReceivesPublishedEvent(t *testing.T) {
 	b.Unsubscribe(subCh)
 }
 
-func TestHandler_Handle_RejectsDisallowedOrigin(t *testing.T) {
-	b := observabilityEvents.NewBroadcaster()
-	h := NewHandler(newTestLogger(t), b, []string{"https://allowed.com"})
-
-	app := fiber.New(fiber.Config{})
-	app.Get("/v1/events", h.Handle())
-
-	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-	defer cancel()
-
-	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/events", nil)
-	req.Header.Set("Origin", "https://evil.com")
-	req.Header.Set("Host", "example.com:8080")
-
-	resp, err := app.Test(req, fiber.TestConfig{
-		Timeout: 500 * time.Millisecond,
-	})
-	require.NoError(t, err)
-
-	defer resp.Body.Close()
-
-	assert.Equal(t, fiber.StatusForbidden, resp.StatusCode)
-}
-
+// TestHandler_Handle_AllowsSameOrigin verifies that a page of the API itself can
+// open the stream without a CORS middleware.
 func TestHandler_Handle_AllowsSameOrigin(t *testing.T) {
 	b := observabilityEvents.NewBroadcaster()
-	h := NewHandler(newTestLogger(t), b, nil)
+	h := NewHandler(newTestLogger(t), b)
 
 	app := fiber.New(fiber.Config{})
 	app.Get("/v1/events", h.Handle())
@@ -200,6 +174,7 @@ func TestHandler_Handle_AllowsSameOrigin(t *testing.T) {
 	defer cancel()
 
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://example.com:8080/v1/events", nil)
+	req.Header.Set("Origin", "http://example.com:8080")
 
 	resp, err := app.Test(req, fiber.TestConfig{
 		Timeout: 500 * time.Millisecond,
@@ -211,66 +186,34 @@ func TestHandler_Handle_AllowsSameOrigin(t *testing.T) {
 	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
 }
 
-func TestHandler_Handle_AllowsCORSMatch(t *testing.T) {
-	b := observabilityEvents.NewBroadcaster()
-	h := NewHandler(newTestLogger(t), b, []string{"https://app.example.com"})
-
-	app := fiber.New(fiber.Config{})
-	app.Get("/v1/events", h.Handle())
-
-	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-	defer cancel()
-
-	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/events", nil)
-	req.Header.Set("Origin", "https://app.example.com")
-	req.Header.Set("Host", "example.com:8080")
-
-	resp, err := app.Test(req, fiber.TestConfig{
-		Timeout: 500 * time.Millisecond,
-	})
-	require.NoError(t, err)
-
-	defer resp.Body.Close()
-
-	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
-}
-
-func TestIsOriginAllowed(t *testing.T) {
+// TestIsSameOrigin verifies that an origin counts as the API's own when its host
+// and port match the request's host.
+func TestIsSameOrigin(t *testing.T) {
 	cases := []struct {
-		name    string
-		origin  string
-		host    string
-		allowed []string
-		want    bool
+		name   string
+		origin string
+		host   string
+		want   bool
 	}{
-		{"empty origin", "", "example.com:8080", nil, true},
-		{"null origin", "null", "example.com:8080", nil, true},
-		{"null in allowed list", "null", "example.com:8080", []string{"null"}, true},
-		{"same origin no scheme", "example.com:8080", "example.com:8080", nil, true},
-		{"same origin http", "http://example.com:8080", "example.com:8080", nil, true},
-		{"same origin https", "https://example.com:8080", "example.com:8080", nil, true},
-		{"different origin no cors", "https://evil.com", "example.com:8080", nil, false},
-		{"subdomain is different origin", "https://www.example.com", "example.com:8080", nil, false},
-		{"port mismatch same host", "https://example.com:8443", "example.com:8080", nil, false},
-		{"credentials preserved in origin", "https://user:pass@example.com", "example.com:8080", []string{"https://user:pass@example.com"}, true},
-		{"non-http origin not allowed", "file:///etc/passwd", "example.com:8080", nil, false},
-		{"explicit cors match", "https://app.example.com", "example.com:8080", []string{"https://app.example.com"}, true},
-		{"cors wildcard", "https://anything", "example.com:8080", []string{"*"}, true},
-		{"cors list no match", "https://other.com", "example.com:8080", []string{"https://app.example.com"}, false},
-		{"cors plus same origin", "http://example.com:8080", "example.com:8080", []string{"https://app.example.com"}, true},
+		{"same origin no scheme", "example.com:8080", "example.com:8080", true},
+		{"same origin http", "http://example.com:8080", "example.com:8080", true},
+		{"same origin https", "https://example.com:8080", "example.com:8080", true},
+		{"different origin", "https://evil.com", "example.com:8080", false},
+		{"subdomain is different origin", "https://www.example.com", "example.com:8080", false},
+		{"port mismatch same host", "https://example.com:8443", "example.com:8080", false},
+		{"non-http origin", "file:///etc/passwd", "example.com:8080", false},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := isOriginAllowed(tc.origin, tc.host, tc.allowed)
-			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.want, isSameOrigin(tc.origin, tc.host))
 		})
 	}
 }
 
 func TestHandler_Handle_AllowsNullOrigin(t *testing.T) {
 	b := observabilityEvents.NewBroadcaster()
-	h := NewHandler(newTestLogger(t), b, nil)
+	h := NewHandler(newTestLogger(t), b)
 
 	app := fiber.New(fiber.Config{})
 	app.Get("/v1/events", h.Handle())
@@ -292,33 +235,9 @@ func TestHandler_Handle_AllowsNullOrigin(t *testing.T) {
 	assert.Equal(t, "text/event-stream", resp.Header.Get("Content-Type"))
 }
 
-func TestHandler_Handle_AllowsWildcardCORS(t *testing.T) {
-	b := observabilityEvents.NewBroadcaster()
-	h := NewHandler(newTestLogger(t), b, []string{"*"})
-
-	app := fiber.New(fiber.Config{})
-	app.Get("/v1/events", h.Handle())
-
-	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-	defer cancel()
-
-	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://example.com:8080/v1/events", nil)
-	req.Header.Set("Origin", "https://anything.com")
-
-	resp, err := app.Test(req, fiber.TestConfig{
-		Timeout: 500 * time.Millisecond,
-	})
-	require.NoError(t, err)
-
-	defer resp.Body.Close()
-
-	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
-	assert.Equal(t, "text/event-stream", resp.Header.Get("Content-Type"))
-}
-
 func TestHandler_Handle_MaxSubscribersHTTP(t *testing.T) {
 	b := observabilityEvents.NewBroadcaster()
-	h := NewHandler(newTestLogger(t), b, nil)
+	h := NewHandler(newTestLogger(t), b)
 
 	for range observabilityEvents.MaxSubscribers {
 		ch, _ := b.SubscribeWithDone()
@@ -345,7 +264,7 @@ func TestHandler_Handle_MaxSubscribersHTTP(t *testing.T) {
 
 func TestHandler_Handle_StreamStaysOpenAndDeliversEvent(t *testing.T) {
 	b := observabilityEvents.NewBroadcaster()
-	h := NewHandler(newTestLogger(t), b, nil)
+	h := NewHandler(newTestLogger(t), b)
 
 	app := fiber.New(fiber.Config{})
 	app.Get("/v1/events", h.Handle())
@@ -393,9 +312,11 @@ func TestHandler_Handle_StreamStaysOpenAndDeliversEvent(t *testing.T) {
 	require.True(t, found, "expected event not received in stream")
 }
 
-func TestHandler_Handle_OriginCheckPrecedence(t *testing.T) {
+// TestHandler_Handle_RejectsDisallowedOrigin verifies that another website gets
+// status 403 when no CORS middleware allows its origin.
+func TestHandler_Handle_RejectsDisallowedOrigin(t *testing.T) {
 	b := observabilityEvents.NewBroadcaster()
-	h := NewHandler(newTestLogger(t), b, nil)
+	h := NewHandler(newTestLogger(t), b)
 
 	app := fiber.New(fiber.Config{})
 	app.Get("/v1/events", h.Handle())
@@ -446,7 +367,7 @@ func TestHandler_Handle_EndsStreamsOnShutdown(t *testing.T) {
 			t.Parallel()
 
 			b := observabilityEvents.NewBroadcaster()
-			h := NewHandler(newTestLogger(t), b, nil)
+			h := NewHandler(newTestLogger(t), b)
 
 			app := fiber.New(fiber.Config{})
 			app.Get("/v1/events", h.Handle())
@@ -517,7 +438,7 @@ func TestHandler_Handle_StreamStartedDuringShutdown(t *testing.T) {
 	t.Parallel()
 
 	b := observabilityEvents.NewBroadcaster()
-	h := NewHandler(newTestLogger(t), b, nil)
+	h := NewHandler(newTestLogger(t), b)
 
 	app := fiber.New(fiber.Config{})
 
@@ -600,7 +521,7 @@ func TestHandler_Handle_DiscardedStreamUnsubscribes(t *testing.T) {
 	t.Parallel()
 
 	b := observabilityEvents.NewBroadcaster()
-	h := NewHandler(newTestLogger(t), b, nil)
+	h := NewHandler(newTestLogger(t), b)
 
 	app := fiber.New(fiber.Config{})
 	app.Get("/v1/events", h.Handle())
@@ -622,7 +543,7 @@ func TestHandler_Handle_EndsStalledStream(t *testing.T) {
 	t.Parallel()
 
 	b := observabilityEvents.NewBroadcaster()
-	h := NewHandler(newTestLogger(t), b, nil)
+	h := NewHandler(newTestLogger(t), b)
 	h.writeTimeout = 200 * time.Millisecond
 
 	app := fiber.New(fiber.Config{})
