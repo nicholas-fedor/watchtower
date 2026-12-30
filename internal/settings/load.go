@@ -175,9 +175,10 @@ func Load(log *zerolog.Logger, cmd *cobra.Command, args []string) (Config, *zero
 // LoadDocker reads only the Docker connection settings of a parsed root
 // command.
 //
-// It serves a process whose [Load] did not finish or never ran, so the
-// environment may not be applied to the flags yet. LoadDocker applies the
-// environment to the Docker settings' flags itself and reads them as Load does.
+// It serves a process that exits before startup creates a Docker client.
+// [Load] may not have finished or run by then, so the flags may still lack the
+// environment's values. LoadDocker applies the environment to the Docker
+// settings' flags itself and reads them as Load does.
 //
 // Parameters:
 //   - log: Logger for the TLS warnings.
