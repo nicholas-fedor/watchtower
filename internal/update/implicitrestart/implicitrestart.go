@@ -17,6 +17,10 @@ type Held struct {
 	Container *container.Container
 	// Dependent is the dependent that is not recreated.
 	Dependent *container.Container
+	// Replica is the replica of the container's Compose service that the
+	// dependent keeps in place. Nil when the dependent needs the container
+	// itself.
+	Replica *container.Container
 }
 
 // markImplicitRestarts marks each container that depends on a restarting
@@ -188,6 +192,9 @@ func Rebind(
 // using their removed instances. It doesn't hold a container left stopped unless
 // it mounts that container's volumes.
 //
+// A container is also held once a replica that Compose would recreate with it
+// leaves the plan.
+//
 // Parameters:
 //   - graph: The scan's dependency graph.
 //   - plan: Containers to restart, in restart order.
@@ -196,6 +203,8 @@ func Rebind(
 //   - started: Containers that count as running whatever their inspect data
 //     says. While one of them has no host config, the containers it needs aren't
 //     known and the plan keeps the rebinding containers alone.
+//   - replicas: The other replicas that Compose recreates with a container, by
+//     its ID.
 //
 // Returns:
 //   - []*container.Container: The plan without the held containers, in
@@ -205,6 +214,7 @@ func Rebind(
 func ExcludeHeld(
 	graph *sorter.DependencyGraph,
 	plan, candidates, started []*container.Container,
+	replicas map[container.ContainerID][]*container.Container,
 ) ([]*container.Container, []Held) {
 	inPlan := make(map[container.ContainerID]bool, len(plan))
 	for _, c := range plan {
@@ -221,15 +231,16 @@ func ExcludeHeld(
 		}
 	}
 
-	for _, c := range started {
-		if !inPlan[c.ID()] {
-			queue = append(queue, c)
-		}
-	}
+	queue = append(queue, slices.DeleteFunc(slices.Clone(started), func(c *container.Container) bool {
+		return inPlan[c.ID()]
+	})...)
 
 	outside := len(queue)
 
 	var held []Held
+
+	// heldFor maps the ID of a held container to the dependent it waits for.
+	heldFor := make(map[container.ContainerID]*container.Container)
 
 	for i := 0; i < len(queue); i++ {
 		out := queue[i]
@@ -249,8 +260,13 @@ func ExcludeHeld(
 				unknown && !c.IsRebinding(),
 				left && keepsUsing(graph, out, c):
 				if !c.IsRebinding() {
-					held = append(held, Held{Container: c, Dependent: out})
+					held = append(held, Held{Container: c, Dependent: out, Replica: nil})
+					heldFor[c.ID()] = out
 				}
+			case left && slices.Contains(replicas[c.ID()], out):
+				dependent := heldFor[out.ID()]
+				held = append(held, Held{Container: c, Dependent: dependent, Replica: out})
+				heldFor[c.ID()] = dependent
 			case left && c.IsRebinding() && c.NeedsRunning(out):
 				// A rebinding container leaves with the container it needs,
 				// since it rebinds only to that container.
@@ -387,10 +403,12 @@ func KeepNamespaces(recreated, candidates []*container.Container) map[container.
 //     such as the session's no-restart builds.
 //   - candidates: Containers that may need one that restarts, including
 //     those that restart.
+//   - replicas: The other replicas that Compose recreates with a container, by
+//     its ID.
 //
 // Returns:
 //   - []Held: The containers to keep in place, each with a dependent that is
-//     not recreated.
+//     not recreated. It leaves out a replica that wouldn't restart on its own.
 func Hold(
 	log *zerolog.Logger,
 	graph *sorter.DependencyGraph,
@@ -398,6 +416,7 @@ func Hold(
 	params updateParams.Params,
 	excluded, notRecreated map[container.ContainerID]struct{},
 	candidates []*container.Container,
+	replicas map[container.ContainerID][]*container.Container,
 ) []Held {
 	heldIDs := make(map[container.ContainerID]struct{})
 
@@ -420,9 +439,27 @@ func Hold(
 		maps.Copy(noRestart, excluded)
 
 		plan := Reconcile(log, graph, allContainers, containers, params, noRestart)
-		plan = Rebind(log, graph, plan, candidates, params, stay)
-		kept, found := ExcludeHeld(graph, plan, candidates, nil)
-		held = append(held, found...)
+
+		// Compose recreates every replica of a service it applies, including
+		// ones that the plan lacks, such as an unmonitored replica.
+		var unplanned []*container.Container
+
+		for _, c := range plan {
+			for _, replica := range replicas[c.ID()] {
+				if !slices.Contains(plan, replica) && !slices.Contains(unplanned, replica) {
+					unplanned = append(unplanned, replica)
+				}
+			}
+		}
+
+		plan = Rebind(log, graph, slices.Concat(plan, unplanned), candidates, params, stay)
+		kept, found := ExcludeHeld(graph, plan, candidates, nil, replicas)
+
+		for _, h := range found {
+			if !slices.Contains(unplanned, h.Container) {
+				held = append(held, h)
+			}
+		}
 
 		// Every container that left the plan is held. Only those that were not
 		// rebinding are reported.

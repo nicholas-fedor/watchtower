@@ -182,6 +182,7 @@ Watchtower checks out the new commit once per project and applies the Compose fi
 - All services of a project need the same ref and policy, since the directory has one commit checked out at a time. When they resolve to different commits, Watchtower leaves the project alone.
 - Each applied service is rebuilt when it has a `build` section, whatever its [`pull_policy`](https://docs.docker.com/reference/compose-file/container-spec/#pull_policy) is.
 - Compose reads the project's `.env` file and not Watchtower's own environment variables.
+- Compose updates all replicas of a service together. When a running container that Watchtower can't recreate, such as a job run, [keeps one replica in place](../linked-containers/), the whole service waits for a later session.
 - Watchtower leaves out [jobs](../compose-jobs/).
 
 The apply succeeds once the applied services and the services they depend on are ready. A running service is ready when its health check passes or when it has none. A one-shot service, such as a database migration, is ready when it exits with code 0. Watchtower can't tell the two kinds apart, so it also accepts a web server that exits with code 0.

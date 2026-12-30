@@ -453,6 +453,50 @@ func (s *Session) BuildOnlyIDs(
 	return ids
 }
 
+// ComposeReplicas returns the other replicas that Compose recreates when the
+// session applies the service of a container.
+//
+// The result includes replicas outside the session, since Compose finds them by
+// their labels.
+//
+// Parameters:
+//   - containers: Containers to check.
+//   - listed: Containers the session listed.
+//   - params: Update parameters.
+//
+// Returns:
+//   - map[container.ContainerID][]*container.Container: The replicas by the ID
+//     of the container. Nil with the no-restart configuration option, which
+//     recreates nothing.
+func (s *Session) ComposeReplicas(
+	containers, listed []*container.Container,
+	params updateParams.Params,
+) map[container.ContainerID][]*container.Container {
+	if s == nil || params.NoRestart {
+		return nil
+	}
+
+	replicas := make(map[container.ContainerID][]*container.Container)
+
+	for _, c := range containers {
+		service := c.ComposeService()
+		if service == "" || !s.needsApply(c, params) || !hasProjectDir(c, params) {
+			continue
+		}
+
+		name := composeLabels.GetProjectName(containerLabels(c))
+
+		for _, other := range listed {
+			if other.ID() != c.ID() && other.ComposeService() == service &&
+				composeLabels.GetProjectName(containerLabels(other)) == name {
+				replicas[c.ID()] = append(replicas[c.ID()], other)
+			}
+		}
+	}
+
+	return replicas
+}
+
 // Replaced returns the listed containers that a Compose apply replaced.
 //
 // Parameters:
@@ -658,14 +702,25 @@ func (s *Session) appliesProjectOf(c *container.Container, all []*container.Cont
 
 	return slices.ContainsFunc(all, func(member *container.Container) bool {
 		_, checked := s.results[member.ID()]
-		if !checked || composeLabels.GetProjectName(containerLabels(member)) != name || !Allowed(member, params.Policy) {
-			return false
-		}
 
-		ref, err := composeProject.ResolveProjectDir(containerLabels(member), params.ComposeProjects)
-
-		return err == nil && ref.Dir != ""
+		return checked && composeLabels.GetProjectName(containerLabels(member)) == name &&
+			Allowed(member, params.Policy) && hasProjectDir(member, params)
 	})
+}
+
+// hasProjectDir reports whether a Git update of a container goes through its
+// local Compose project. Without a readable project directory, it doesn't.
+//
+// Parameters:
+//   - c: Git-watched container.
+//   - params: Update parameters.
+//
+// Returns:
+//   - bool: True when the container's project directory resolves.
+func hasProjectDir(c *container.Container, params updateParams.Params) bool {
+	ref, err := composeProject.ResolveProjectDir(containerLabels(c), params.ComposeProjects)
+
+	return err == nil && ref.Dir != ""
 }
 
 // needsApply reports whether a container is a stale Git-associated container that may be rebuilt.

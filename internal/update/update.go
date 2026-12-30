@@ -139,6 +139,9 @@ var (
 	// errDependentNotRecreated indicates a container is held for a dependent
 	// that is not recreated.
 	errDependentNotRecreated = errors.New("a container that depends on it is not recreated")
+	// errReplicaNotRecreated indicates a container waits with another replica
+	// of its Compose service, whose dependent is not recreated.
+	errReplicaNotRecreated = errors.New("a container that depends on another replica of its service is not recreated")
 	// errDependentUninspected indicates a container is held for one that may
 	// depend on it, because Docker couldn't inspect that one.
 	errDependentUninspected = errors.New("a container that may depend on it could not be inspected")
@@ -1451,6 +1454,7 @@ func planRestarts(
 		skipped,
 		gitSession.BuildOnlyIDs(allContainersToRestart, config),
 		listed,
+		gitSession.ComposeReplicas(allContainersToRestart, listed, config),
 	)
 
 	heldIDs := make(map[container.ContainerID]struct{}, len(held))
@@ -1585,6 +1589,7 @@ func planRestarts(
 		allContainersToRestart,
 		candidates,
 		uninspected,
+		nil,
 	)
 	held = append(held, heldLate...)
 
@@ -1599,12 +1604,19 @@ func planRestarts(
 			continue
 		}
 
-		skips[hold.Container.ID()] = fmt.Errorf("%w: %s", errDependentNotRecreated, hold.Dependent.Name())
-
-		log.WithLevel(scanProblems.Level("dependent not recreated", string(hold.Container.ID()), string(hold.Dependent.ID()))).
+		event := log.WithLevel(scanProblems.Level("dependent not recreated", string(hold.Container.ID()), string(hold.Dependent.ID()))).
 			Str("container", hold.Container.Name()).
-			Str("dependent", hold.Dependent.Name()).
-			Msg(logging.DependentNotRecreated)
+			Str("dependent", hold.Dependent.Name())
+
+		reason, msg := errDependentNotRecreated, logging.DependentNotRecreated
+		if hold.Replica != nil {
+			reason, msg = errReplicaNotRecreated, logging.ReplicaNotRecreated
+			event = event.Str("replica", hold.Replica.Name())
+		}
+
+		skips[hold.Container.ID()] = fmt.Errorf("%w: %s", reason, hold.Dependent.Name())
+
+		event.Msg(msg)
 	}
 
 	progress.UpdateSkipped(log, skips)

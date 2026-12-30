@@ -1052,6 +1052,53 @@ func TestPlanRestarts_holdsComposeServices(t *testing.T) {
 	}, reportErrors(progress.Report(log).Skipped()))
 }
 
+// TestPlanRestarts_holdsComposeReplicas verifies that a Git-monitored Compose
+// service waits without a Compose apply while a running job run joins the
+// network of an unmonitored replica.
+func TestPlanRestarts_holdsComposeReplicas(t *testing.T) {
+	t.Parallel()
+
+	// The mock has no expectations. A Compose apply fails the test.
+	mockApply := mockRebuild.NewMockApplier(t)
+
+	config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+	progress := &state.Progress{}
+	members, session := staleComposeServices(t, config, progress, mockApply, composeService{name: "api"})
+
+	replica := modelfixture.Container(
+		containerfixture.WithName("/api-2"),
+		containerfixture.WithID("compose-replica-id"),
+		containerfixture.WithLabels(map[string]string{
+			composeLabels.ComposeProjectLabel: "webstack",
+			composeLabels.ComposeServiceLabel: "api",
+		}),
+	)
+	job := modelfixture.Container(
+		containerfixture.WithName("/job"),
+		containerfixture.WithID("compose-replica-job-id"),
+		containerfixture.WithNetworkMode("container:api-2"),
+		containerfixture.WithLabels(map[string]string{labels.JobID: "backup"}),
+	)
+	all := append(slices.Clone(members), replica, job)
+
+	log, logs := logcapture.NewJSON(zerolog.DebugLevel)
+	graph, err := sorter.NewDependencyGraph(log, members, []*container.Container{replica, job}, false)
+	require.NoError(t, err)
+
+	client := mockUpdate.NewMockClient(t)
+	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil).Once()
+
+	restarts, _, err := planRestarts(log, t.Context(), client, config, nil, session, nil, progress,
+		graph, all, members, nil)
+	require.NoError(t, err)
+
+	assert.Empty(t, restarts)
+	assert.Equal(t, map[string]string{
+		"api": "a container that depends on another replica of its service is not recreated: job",
+	}, reportErrors(progress.Report(log).Skipped()))
+	assert.Contains(t, logs.String(), logging.ReplicaNotRecreated)
+}
+
 // TestPlanRestarts_checksImagesAfterRebuilds verifies that the image under a
 // stale container's tag is checked after the Git rebuilds, which can write
 // that tag, and that a container whose image is refused then leaves the

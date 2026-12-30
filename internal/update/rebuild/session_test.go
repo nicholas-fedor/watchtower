@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1234,6 +1235,60 @@ func TestSession_BuildOnlyIDs(t *testing.T) {
 	assert.Equal(t, map[container.ContainerID]struct{}{"rebuilt": {}},
 		sess.BuildOnlyIDs(containers, updateParams.Params{NoRestart: true}))
 	assert.Nil(t, sess.BuildOnlyIDs(containers, updateParams.Params{}))
+}
+
+// TestSession_ComposeReplicas verifies that a container maps to the other
+// containers of its service and project when the session applies that service
+// through Compose.
+func TestSession_ComposeReplicas(t *testing.T) {
+	t.Parallel()
+
+	replica := func(id, project, service string, extra map[string]string) *container.Container {
+		containerLabels := map[string]string{
+			composeLabels.ComposeProjectLabel: project,
+			composeLabels.ComposeServiceLabel: service,
+		}
+		maps.Copy(containerLabels, extra)
+
+		return modelfixture.Container(
+			containerfixture.WithID(id),
+			containerfixture.WithName("/"+id),
+			containerfixture.WithLabels(containerLabels),
+		)
+	}
+
+	projectDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "compose.yaml"), []byte("services: {}\n"), 0o600))
+
+	composeDir := map[string]string{labels.ComposeDir: projectDir}
+	applied := replica("web-api-1", "web", "api", composeDir)
+	unmonitored := replica("web-api-2", "web", "api", nil)
+	current := replica("web-db-1", "web", "db", composeDir)
+	remote := replica("blog-api-1", "blog", "api", nil)
+
+	listed := []*container.Container{
+		applied,
+		unmonitored,
+		current,
+		replica("web-db-2", "web", "db", nil),
+		remote,
+		replica("blog-api-2", "blog", "api", nil),
+		replica("web-api-run-1", "web", "api", map[string]string{composeLabels.ComposeOneOffLabel: "True"}),
+	}
+
+	sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
+	sess.store(applied.ID(), git.CheckResult{Stale: true})
+	sess.store(current.ID(), git.CheckResult{})
+	sess.store(remote.ID(), git.CheckResult{Stale: true})
+
+	containers := []*container.Container{applied, current, remote}
+	for _, c := range containers {
+		c.SetStale(true)
+	}
+
+	assert.Equal(t, map[container.ContainerID][]*container.Container{applied.ID(): {unmonitored}},
+		sess.ComposeReplicas(containers, listed, updateParams.Params{}))
+	assert.Nil(t, sess.ComposeReplicas(containers, listed, updateParams.Params{NoRestart: true}))
 }
 
 // TestSession_ComposeContainerIDs checks which containers a session reports
