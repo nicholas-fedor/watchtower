@@ -141,6 +141,7 @@ container labels:
   com.centurylinklabs.watchtower.enable
   com.centurylinklabs.watchtower.enable-changelog
   com.centurylinklabs.watchtower.ephemeral-orchestrator
+  com.centurylinklabs.watchtower.ephemeral-orchestrator-time-limit
   com.centurylinklabs.watchtower.git-branch
   com.centurylinklabs.watchtower.git-context
   com.centurylinklabs.watchtower.git-dockerfile

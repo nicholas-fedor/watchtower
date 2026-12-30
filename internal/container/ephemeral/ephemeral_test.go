@@ -3,10 +3,12 @@ package ephemeral
 import (
 	"context"
 	"errors"
+	"math"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -538,12 +540,13 @@ func TestEphemeralOrchestrator(t *testing.T) {
 			orchestratorLabels := map[string]string{labels.EphemeralOrchestrator: "true"}
 
 			// holder returns the inspect result of the container holding the name.
-			holder := func(containerLabels map[string]string, running bool) dockerClient.ContainerInspectResult {
+			holder := func(containerLabels map[string]string, running bool, age time.Duration) dockerClient.ContainerInspectResult {
 				info, _ := containerfixture.Inspect(
 					containerfixture.WithID("0dd0dd0000001234"),
 					containerfixture.WithName(orchestratorName),
 					containerfixture.WithLabels(containerLabels),
 					containerfixture.WithContainerState(dockerContainer.State{Running: running}),
+					containerfixture.WithCreated(time.Now().Add(-age)),
 				)
 
 				return dockerClient.ContainerInspectResult{Container: *info}
@@ -566,7 +569,7 @@ func TestEphemeralOrchestrator(t *testing.T) {
 			}{
 				{
 					name:      "should remove an orchestrator that is not running and create it again",
-					inspect:   holder(orchestratorLabels, false),
+					inspect:   holder(orchestratorLabels, false, 0),
 					removes:   true,
 					recreates: true,
 				},
@@ -577,18 +580,24 @@ func TestEphemeralOrchestrator(t *testing.T) {
 				},
 				{
 					name:      "should create it again when the leftover is gone before the removal",
-					inspect:   holder(orchestratorLabels, false),
+					inspect:   holder(orchestratorLabels, false, 0),
 					removes:   true,
 					removeErr: cerrdefs.ErrNotFound,
 					recreates: true,
 				},
 				{
 					name:    "should keep a running orchestrator that may still be handing off",
-					inspect: holder(orchestratorLabels, true),
+					inspect: holder(orchestratorLabels, true, 0),
+				},
+				{
+					name:      "should remove an orchestrator that runs past its time limit and create it again",
+					inspect:   holder(orchestratorLabels, true, time.Hour),
+					removes:   true,
+					recreates: true,
 				},
 				{
 					name:    "should keep a container that is not an orchestrator",
-					inspect: holder(nil, false),
+					inspect: holder(nil, false, 0),
 				},
 				{
 					name:       "should return the conflict when the holder cannot be inspected",
@@ -596,13 +605,13 @@ func TestEphemeralOrchestrator(t *testing.T) {
 				},
 				{
 					name:      "should return the conflict when the leftover cannot be removed",
-					inspect:   holder(orchestratorLabels, false),
+					inspect:   holder(orchestratorLabels, false, 0),
 					removes:   true,
 					removeErr: errors.New("removal in progress"),
 				},
 				{
 					name:        "should return the second create's error",
-					inspect:     holder(orchestratorLabels, false),
+					inspect:     holder(orchestratorLabels, false, 0),
 					removes:     true,
 					recreates:   true,
 					recreateErr: serverError,
@@ -664,8 +673,9 @@ func TestEphemeralOrchestrator(t *testing.T) {
 	})
 }
 
-// TestIsReplacing verifies that only a running orchestrator named after the
-// source container counts as replacing it.
+// TestIsReplacing verifies that an orchestrator counts as replacing the source
+// container while it has that container's ID in its name and runs within its
+// time limit.
 func TestIsReplacing(t *testing.T) {
 	t.Parallel()
 
@@ -674,14 +684,14 @@ func TestIsReplacing(t *testing.T) {
 	tests := []struct {
 		name          string
 		containerName string
-		label         string
+		age           time.Duration
 		running       bool
 		want          bool
 	}{
-		{name: "running orchestrator", containerName: "/watchtower-orchestrator-source123", label: "true", running: true, want: true},
-		{name: "orchestrator that is not running", containerName: "/watchtower-orchestrator-source123", label: "true"},
-		{name: "orchestrator of another container", containerName: "/watchtower-orchestrator-source456", label: "true", running: true},
-		{name: "container without the orchestrator label", containerName: "/watchtower-orchestrator-source123", running: true},
+		{name: "running", containerName: "/watchtower-orchestrator-source123", running: true, want: true},
+		{name: "running past its time limit", containerName: "/watchtower-orchestrator-source123", age: time.Hour, running: true},
+		{name: "not running", containerName: "/watchtower-orchestrator-source123"},
+		{name: "running for another container", containerName: "/watchtower-orchestrator-source456", running: true},
 	}
 
 	for _, tt := range tests {
@@ -690,11 +700,114 @@ func TestIsReplacing(t *testing.T) {
 
 			candidate := modelfixture.Container(
 				containerfixture.WithName(tt.containerName),
-				containerfixture.WithLabels(map[string]string{labels.EphemeralOrchestrator: tt.label}),
+				containerfixture.WithLabels(map[string]string{labels.EphemeralOrchestrator: "true"}),
 				containerfixture.WithContainerState(dockerContainer.State{Running: tt.running}),
+				containerfixture.WithCreated(time.Now().Add(-tt.age)),
 			)
 
 			assert.Equal(t, tt.want, IsReplacing(candidate, sourceID))
+		})
+	}
+}
+
+// TestOrchestratorState verifies which orchestrators may still be handing off
+// and which ones an interrupted self-update left behind. One that is about to
+// start is neither.
+func TestOrchestratorState(t *testing.T) {
+	t.Parallel()
+
+	running := dockerContainer.State{Running: true}
+
+	tests := []struct {
+		name  string
+		state dockerContainer.State
+		// limit is the recorded time limit. Empty records none.
+		limit string
+		age   time.Duration
+		// ageless leaves the creation time unset.
+		ageless bool
+		// unlabeled leaves the orchestrator label out.
+		unlabeled    bool
+		wantHandsOff bool
+		wantOrphaned bool
+	}{
+		{name: "running within its limit", state: running, limit: "2h0m0s", age: 119 * time.Minute, wantHandsOff: true},
+		{name: "running past its limit", state: running, limit: "2h0m0s", age: 121 * time.Minute, wantOrphaned: true},
+		{name: "paused past its limit", state: dockerContainer.State{Running: true, Paused: true}, limit: "2h0m0s", age: 121 * time.Minute, wantOrphaned: true},
+		{name: "running for 19 minutes without a limit", state: running, age: 19 * time.Minute, wantHandsOff: true},
+		{name: "running for 21 minutes without a limit", state: running, age: 21 * time.Minute, wantOrphaned: true},
+		{name: "running for 21 minutes with an invalid limit", state: running, limit: "soon", age: 21 * time.Minute, wantOrphaned: true},
+		{name: "running with an unset creation time", state: running, ageless: true, wantHandsOff: true},
+		{name: "created 9 minutes ago and not running", limit: "2h0m0s", age: 9 * time.Minute},
+		{name: "created 11 minutes ago and not running", limit: "2h0m0s", age: 11 * time.Minute, wantOrphaned: true},
+		{name: "not running with an unset creation time", ageless: true},
+		{name: "not an orchestrator", state: running, age: time.Hour, unlabeled: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			containerLabels := map[string]string{}
+			if !tt.unlabeled {
+				containerLabels[labels.EphemeralOrchestrator] = "true"
+			}
+
+			if tt.limit != "" {
+				containerLabels[labels.EphemeralOrchestratorTimeLimit] = tt.limit
+			}
+
+			created := time.Now().Add(-tt.age)
+			if tt.ageless {
+				created = time.Time{}
+			}
+
+			candidate := modelfixture.Container(
+				containerfixture.WithName("/watchtower-orchestrator-source123"),
+				containerfixture.WithLabels(containerLabels),
+				containerfixture.WithContainerState(tt.state),
+				containerfixture.WithCreated(created),
+			)
+
+			assert.Equal(t, tt.wantHandsOff, isHandingOff(candidate), "handing off")
+			assert.Equal(t, tt.wantOrphaned, IsOrphaned(candidate), "orphaned")
+		})
+	}
+}
+
+// TestBuildOrchestratorConfig_timeLimit verifies that the orchestrator records
+// a time limit that leaves room for two stops with the source container's stop
+// timeout.
+func TestBuildOrchestratorConfig_timeLimit(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// stopTimeout is the source container's stop timeout in seconds. Nil
+		// sets none.
+		stopTimeout *int
+		want        time.Duration
+	}{
+		{name: "no stop timeout", want: 20 * time.Minute},
+		{name: "a stop timeout of an hour", stopTimeout: new(3600), want: 140 * time.Minute},
+		{name: "a stop without an end", stopTimeout: new(-1), want: 20 * time.Minute},
+		{name: "the longest stop timeout", stopTimeout: new(math.MaxInt), want: math.MaxInt64},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			source := modelfixture.Container(func(c *dockerContainer.InspectResponse, _ *dockerImage.InspectResponse) {
+				c.Config.StopTimeout = tt.stopTimeout
+			})
+
+			config := buildOrchestratorConfig(source, "", false, Settings{})
+
+			got, err := time.ParseDuration(config.Labels[labels.EphemeralOrchestratorTimeLimit])
+			require.NoError(t, err)
+			// Halving the longest duration can round it down by a nanosecond.
+			assert.InDelta(t, tt.want, got, 1)
 		})
 	}
 }

@@ -473,6 +473,25 @@ func (c *Container) StartedAt() (time.Time, bool) {
 	return started, true
 }
 
+// CreatedAt returns the container's creation time, as the daemon records it.
+//
+// Returns:
+//   - time.Time: The creation time.
+//   - bool: False when the time is unset or unreadable.
+func (c *Container) CreatedAt() (time.Time, bool) {
+	info := c.ContainerInfo()
+	if info == nil {
+		return time.Time{}, false
+	}
+
+	created, err := time.Parse(time.RFC3339Nano, info.Created)
+	if err != nil || created.IsZero() {
+		return time.Time{}, false
+	}
+
+	return created, true
+}
+
 // IsRestarting checks if the container is currently restarting.
 //
 // Returns:

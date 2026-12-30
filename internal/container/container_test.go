@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -2042,6 +2043,38 @@ func TestContainer_HasWrongImage(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, tt.want, tt.c.HasWrongImage())
+		})
+	}
+}
+
+// TestContainer_CreatedAt verifies that an unset or malformed creation time
+// counts as unreadable.
+func TestContainer_CreatedAt(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		created string
+		want    time.Time
+		wantOK  bool
+	}{
+		{name: "set", created: "2026-12-01T10:20:30.5Z", want: time.Date(2026, time.December, 1, 10, 20, 30, 500_000_000, time.UTC), wantOK: true},
+		{name: "zero", created: "0001-01-01T00:00:00Z"},
+		{name: "empty"},
+		{name: "malformed", created: "not-a-time"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := MockContainer(func(c *dockerContainer.InspectResponse, _ *dockerImage.InspectResponse) {
+				c.Created = tt.created
+			})
+
+			got, ok := c.CreatedAt()
+			assert.Equal(t, tt.wantOK, ok)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }

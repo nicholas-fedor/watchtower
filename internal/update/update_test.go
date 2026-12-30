@@ -362,7 +362,8 @@ func TestUpdate_InterruptedSelfUpdate(t *testing.T) {
 // TestUpdate_UnfinishedSelfUpdate verifies that a session which starts while an
 // orchestrator replaces its own container leaves the self-update alone. The
 // session lists the containers only once the orchestrator has exited. It ends
-// without listing them when the orchestrator stops the process.
+// without listing them when the orchestrator stops the process or is stuck and
+// can't be removed.
 func TestUpdate_UnfinishedSelfUpdate(t *testing.T) {
 	t.Parallel()
 
@@ -396,6 +397,27 @@ func TestUpdate_UnfinishedSelfUpdate(t *testing.T) {
 			_, _, err := update(newTestLogger(t), t.Context(), client, params, ratelimit.New(), nil)
 			require.ErrorIs(t, err, errDocker)
 		})
+	})
+
+	t.Run("ends when a stuck orchestrator can't be removed", func(t *testing.T) {
+		t.Parallel()
+
+		stuck := modelfixture.Container(
+			containerfixture.WithName("/watchtower-orchestrator-"+selfID),
+			containerfixture.WithLabels(map[string]string{labels.EphemeralOrchestrator: "true"}),
+			containerfixture.WithContainerState(dockerContainer.State{Running: true, Paused: true}),
+			containerfixture.WithCreated(time.Now().Add(-time.Hour)),
+		)
+
+		// The mock fails the test on any other call, such as one that recovers
+		// containers.
+		client := mockUpdate.NewMockClient(t)
+		client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).
+			Return([]*container.Container{stuck}, nil).Once()
+		client.EXPECT().RemoveContainer(mock.Anything, stuck).Return(errDocker).Once()
+
+		_, _, err := update(newTestLogger(t), t.Context(), client, params, ratelimit.New(), nil)
+		require.ErrorIs(t, err, errDocker)
 	})
 
 	t.Run("ends when the orchestrator stops the process", func(t *testing.T) {

@@ -30,6 +30,9 @@ type Client interface {
 	// StopAndRemoveContainer stops the container and removes it. The stop
 	// waits up to timeout.
 	StopAndRemoveContainer(ctx context.Context, target *container.Container, timeout time.Duration) error
+	// RemoveContainer removes the container with force. A container already
+	// gone counts as removed.
+	RemoveContainer(ctx context.Context, target *container.Container) error
 	// RemoveImageByID removes the image. The image name is used in logs.
 	RemoveImageByID(ctx context.Context, imageID container.ImageID, imageName string) error
 }
@@ -174,11 +177,12 @@ func RemoveExcessWatchtowerInstances(log *zerolog.Logger, ctx context.Context,
 // An empty scope is the scope "none". The current container's own predecessors
 // and replacements, which chain labels link to it, are removed in any scope.
 // They carry the current container's scope label, which can differ from the
-// configured scope. Nothing is removed when the current
-// container ID is empty or that container is not among the listed Watchtower
-// containers, so a wrongly detected ID removes nothing. The cleanup also waits
-// for a later call while an ephemeral orchestrator runs, since the containers
-// of its self-update look like leftovers.
+// configured scope. The cleanup removes nothing when the current container ID is
+// empty, and no Watchtower container when the ID matches none of those listed.
+// It first removes the orchestrators that interrupted self-updates in any scope
+// left behind, since an orchestrator has no scope label. While another one runs,
+// or one that it failed to remove, it leaves the Watchtower containers to a
+// later call, since the containers of a self-update look like leftovers.
 //
 // Parameters:
 //   - log: Process logger. Required and must be non-nil. A nil logger panics on the first log call.
@@ -212,8 +216,12 @@ func RemoveOldWatchtowerContainers(log *zerolog.Logger, ctx context.Context,
 		return 0, err //nolint:wrapcheck // The client's error already names the failed listing.
 	}
 
-	// The listing also returns other containers whose image supplies the label.
-	if slices.ContainsFunc(orchestrators, func(c *container.Container) bool {
+	remaining := removeOrphans(log, ctx, client, orchestrators)
+
+	// After a failed removal, an orchestrator past its time limit can still go on
+	// and change these containers. The listing also returns other containers
+	// whose image supplies the label.
+	if slices.ContainsFunc(remaining, func(c *container.Container) bool {
 		return c.IsEphemeralOrchestrator() && c.IsRunning()
 	}) {
 		log.Debug().Msg("Skipping old container cleanup: an ephemeral self-update is running")

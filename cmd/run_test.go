@@ -224,6 +224,8 @@ func runCalls(client *mockCmd.MockDockerClient) []string {
 				string(call.Arguments.Get(2).(dockerContainer.RestartPolicy).Name)
 		case "StopAndRemoveContainer":
 			entry += fmt.Sprintf(" %s %s", containerLabel(call.Arguments.Get(1)), call.Arguments.Get(2))
+		case "RemoveContainer":
+			entry += " " + containerLabel(call.Arguments.Get(1))
 		case "RemoveImageByID":
 			entry += " " + string(call.Arguments.Get(1).(container.ImageID))
 		case "GetCurrentWatchtowerContainer":
@@ -576,12 +578,13 @@ func TestRun_Continuous(t *testing.T) {
 	older := runFixtureContainer("01d0", "/watchtower-older", "2026-10-01T12:00:00Z",
 		map[string]string{watchtowerLabelKey: "true"})
 	// The tests run in a synctest bubble, whose clock starts at midnight UTC on
-	// 2000-01-01. One orchestrator was created a minute earlier and may still be
-	// handing off, and the other an hour earlier and is orphaned.
-	inFlight := runFixtureContainer("0c41", "/watchtower-orchestrator-new", "1999-12-31T23:59:00Z",
+	// 2000-01-01. The running orchestrator is 15 minutes old by then and may still be
+	// handing off, while the hour-old one that never started counts as orphaned.
+	inFlight := runFixtureContainer("0c41", "/watchtower-orchestrator-running", "1999-12-31T23:45:00Z",
 		map[string]string{orchestratorLabelKey: "true", scopeLabelKey: "other"})
-	orchestrator := runFixtureContainer("0c40", "/watchtower-orchestrator-old", "1999-12-31T23:00:00Z",
+	orchestrator := runFixtureContainer("0c40", "/watchtower-orchestrator-created", "1999-12-31T23:00:00Z",
 		map[string]string{orchestratorLabelKey: "true", scopeLabelKey: "other"})
+	orchestrator.ContainerInfo().State = &dockerContainer.State{Status: dockerContainer.StateCreated}
 
 	tests := []struct {
 		name string
@@ -659,12 +662,12 @@ func TestRun_Continuous(t *testing.T) {
 			setup: func(client *mockCmd.MockDockerClient, current *container.Container) {
 				client.EXPECT().ListContainers(mock.Anything, withFilter).Return([]*container.Container{current}, nil)
 				client.EXPECT().ListLabeledContainers(mock.Anything, orchestratorLabelKey).Return([]*container.Container{orchestrator}, nil)
-				client.EXPECT().StopAndRemoveContainer(mock.Anything, orchestrator, time.Duration(0)).Return(nil)
+				client.EXPECT().RemoveContainer(mock.Anything, orchestrator).Return(nil)
 			},
 			want: []string{
 				"ListContainers filtered",
 				"ListLabeledContainers",
-				"StopAndRemoveContainer watchtower-orchestrator-old 0s",
+				"RemoveContainer watchtower-orchestrator-created",
 				"GetVersion",
 			},
 		},

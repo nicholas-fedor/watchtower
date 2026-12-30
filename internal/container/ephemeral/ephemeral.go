@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"path"
 	"slices"
+	"time"
 
 	"github.com/rs/zerolog"
 
@@ -60,6 +62,23 @@ const (
 	OrchestratorNetworkContainerEnv = "WT_ORCHESTRATOR_NETWORK_CONTAINER"
 )
 
+// Bounds that tell an orchestrator at work from one left behind.
+const (
+	// startAllowance is how long after its creation an orchestrator that isn't
+	// running may still be about to start. A self-update creates and starts its
+	// orchestrator within a minute.
+	startAllowance = 10 * time.Minute
+
+	// baseTimeLimit is the time an orchestrator gets for everything except
+	// waiting for a container to exit. The time limits of those steps add up to
+	// less, also when the self-update fails and the old container comes back.
+	baseTimeLimit = 20 * time.Minute
+
+	// maxStops is the most containers one orchestrator stops. It stops the old
+	// container, and also the replacement when that one fails.
+	maxStops = 2
+)
+
 // Errors for ephemeral orchestrator operations.
 var (
 	// errEphemeralCreateFailed indicates a failure to create the ephemeral orchestrator container.
@@ -99,7 +118,8 @@ type sourceMount struct {
 //
 // The orchestrator's name comes from the source container's ID, so an
 // orchestrator already holding it was left behind by an earlier attempt for
-// the same container. Such a leftover is replaced unless it is still running.
+// the same container. The new orchestrator replaces such a leftover unless it
+// still runs within its time limit.
 //
 // Parameters:
 //   - log: Logger for the self-update.
@@ -211,25 +231,113 @@ func CreateOrchestrator(
 	return orchestratorID, nil
 }
 
-// IsReplacing reports whether a container is a running orchestrator that
-// replaces the source container.
+// IsOrphaned reports whether a container is an orchestrator that an interrupted
+// self-update left behind.
+//
+// Parameters:
+//   - candidate: The container to check.
+//
+// Returns:
+//   - bool: True for an orchestrator that runs past its time limit, or that
+//     isn't running 10 minutes after its creation. False when its creation time
+//     is unreadable.
+func IsOrphaned(candidate *container.Container) bool {
+	created, ok := candidate.CreatedAt()
+	if !ok || !candidate.IsEphemeralOrchestrator() {
+		return false
+	}
+
+	if candidate.IsRunning() {
+		return !isHandingOff(candidate)
+	}
+
+	return time.Since(created) >= startAllowance
+}
+
+// IsReplacing reports whether a container is an orchestrator that may still be
+// replacing the source container.
 //
 // Parameters:
 //   - candidate: The container to check.
 //   - sourceID: ID of the Watchtower container that started the orchestrator.
 //
 // Returns:
-//   - bool: True while the orchestrator runs.
+//   - bool: True while the orchestrator runs within its time limit.
 func IsReplacing(candidate *container.Container, sourceID container.ContainerID) bool {
-	return candidate.IsEphemeralOrchestrator() && candidate.IsRunning() && candidate.Name() == container.OrchestratorName(sourceID)
+	return isHandingOff(candidate) && candidate.Name() == container.OrchestratorName(sourceID)
+}
+
+// isHandingOff reports whether a container is an orchestrator that may still be
+// replacing a Watchtower container.
+//
+// An orchestrator that still runs after its time limit counts as stuck, such as
+// a paused one. One without a recorded limit gets 20 minutes.
+//
+// Parameters:
+//   - candidate: The container to check.
+//
+// Returns:
+//   - bool: True while the orchestrator runs within its time limit, or when it
+//     runs and its creation time is unreadable.
+func isHandingOff(candidate *container.Container) bool {
+	if !candidate.IsEphemeralOrchestrator() || !candidate.IsRunning() {
+		return false
+	}
+
+	created, ok := candidate.CreatedAt()
+
+	return !ok || time.Since(created) < recordedTimeLimit(candidate)
+}
+
+// timeLimit returns how long an orchestrator that replaces the source container
+// can work.
+//
+// The limit is 20 minutes plus the source container's stop timeout for each of
+// the two containers it may stop, since the replacement copies that timeout. It
+// saturates at the longest duration rather than overflowing.
+//
+// Parameters:
+//   - sourceContainer: The Watchtower container to replace.
+//
+// Returns:
+//   - time.Duration: The time limit, counted from the orchestrator's creation.
+func timeLimit(sourceContainer *container.Container) time.Duration {
+	// The base covers the 30 seconds that a stop waits when the container
+	// doesn't have its own stop timeout.
+	stop := min(sourceContainer.StopTimeout(0), (math.MaxInt64-baseTimeLimit)/maxStops)
+
+	return baseTimeLimit + maxStops*stop
+}
+
+// recordedTimeLimit returns the time limit an orchestrator got at its creation.
+//
+// Parameters:
+//   - orchestrator: The orchestrator.
+//
+// Returns:
+//   - time.Duration: The time limit from its label, or 20 minutes when the label
+//     is missing or unreadable.
+func recordedTimeLimit(orchestrator *container.Container) time.Duration {
+	info := orchestrator.ContainerInfo()
+	if info == nil || info.Config == nil {
+		return baseTimeLimit
+	}
+
+	limit, err := time.ParseDuration(info.Config.Labels[labels.EphemeralOrchestratorTimeLimit])
+	if err != nil {
+		return baseTimeLimit
+	}
+
+	return limit
 }
 
 // removeLeftoverOrchestrator removes the container holding the name a new
-// orchestrator needs when it is an orchestrator that is not running.
+// orchestrator needs when an earlier self-update left that container behind.
 //
-// A running orchestrator may still be handing off, so it is kept. A container
-// without the orchestrator label is kept too. A holder that is already gone
-// leaves the name free.
+// It keeps an orchestrator that runs within its time limit, which may still be
+// handing off, and a container without the orchestrator label. A holder that is
+// already gone leaves the name free. An orchestrator that isn't running goes
+// at any age, since the source container starts one orchestrator at a time.
 //
 // Parameters:
 //   - clog: Logger for the self-update.
@@ -267,7 +375,7 @@ func removeLeftoverOrchestrator(
 		return false
 	}
 
-	if leftover.IsRunning() {
+	if isHandingOff(leftover) {
 		clog.Debug().
 			Str("orchestrator_id", leftover.ID().ShortID()).
 			Msg("Keeping a running orchestrator that may still be handing off")
@@ -335,7 +443,8 @@ func removeOrchestrator(
 //   - Passes the values of the handoff via environment
 //   - Passes the old instance's settings for the orchestrator's client, including
 //     its Docker connection, and its logging settings
-//   - Sets the orchestrator label for identification
+//   - Sets the orchestrator label for identification, and a label with the time
+//     limit after which other instances treat the orchestrator as left behind
 //   - Sets no scope label. The Watchtower label still comes from the image, so
 //     the orchestrator label is what tells it apart from Watchtower instances
 //
@@ -386,7 +495,8 @@ func buildOrchestratorConfig(
 		Labels: map[string]string{
 			// The image adds the Watchtower label, and this one tells the
 			// orchestrator apart from Watchtower instances.
-			labels.EphemeralOrchestrator: "true",
+			labels.EphemeralOrchestrator:          "true",
+			labels.EphemeralOrchestratorTimeLimit: timeLimit(sourceContainer).String(),
 		},
 	}
 }

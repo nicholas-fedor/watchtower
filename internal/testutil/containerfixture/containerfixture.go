@@ -140,6 +140,19 @@ func WithImageCreated(created time.Time) Update {
 	}
 }
 
+// WithCreated sets the creation time for a mock container.
+//
+// Parameters:
+//   - created: Container creation time.
+//
+// Returns:
+//   - Update: Function to set Created on the container.
+func WithCreated(created time.Time) Update {
+	return func(c *dockerContainer.InspectResponse, _ *dockerImage.InspectResponse) {
+		c.Created = created.Format(time.RFC3339Nano)
+	}
+}
+
 // WithRepoDigests sets the RepoDigests for the mock image.
 //
 // Parameters:
