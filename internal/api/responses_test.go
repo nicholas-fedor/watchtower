@@ -241,7 +241,7 @@ func fixtureOptions(t *testing.T, client routes.Client, store *metrics.Metrics) 
 func newFixtureApp(t *testing.T, opts routes.Options) *fiber.App {
 	t.Helper()
 
-	app := newApp(opts.Logger, opts.RateLimit, proxyConfig{}, corsConfig{}, opts.NoStartupMessage)
+	app := newApp(opts.Logger, opts.RateLimit, proxyConfig{}, corsConfig{AllowedOrigins: opts.CORSAllowedOrigins}, opts.NoStartupMessage)
 
 	err := routes.ValidateAndRegister(t.Context(), app, auth.NewAPIMiddleware(opts.Logger, opts.Token), opts)
 	require.NoError(t, err)
@@ -710,6 +710,54 @@ func readSSEEvents(t *testing.T, stream *bufio.Reader, count int) string {
 		if line == "\n" {
 			return out.String()
 		}
+	}
+}
+
+// TestHTTPAPIEventsOrigins verifies that the events stream accepts the same
+// websites as the other endpoints for each spelling of an allowed origin.
+func TestHTTPAPIEventsOrigins(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		allowed []string
+		origin  string
+		want    int
+	}{
+		{name: "exact origin", allowed: []string{"https://app.example.org"}, origin: "https://app.example.org", want: http.StatusOK},
+		{name: "subdomain wildcard", allowed: []string{"https://*.example.org"}, origin: "https://app.example.org", want: http.StatusOK},
+		{name: "trailing slash", allowed: []string{"https://app.example.org/"}, origin: "https://app.example.org", want: http.StatusOK},
+		{name: "capital letters", allowed: []string{"https://App.Example.org"}, origin: "https://app.example.org", want: http.StatusOK},
+		{name: "any website", allowed: []string{"*"}, origin: "https://app.example.org", want: http.StatusOK},
+		{name: "own origin with another website allowed", allowed: []string{"https://app.example.org"}, origin: "http://example.com", want: http.StatusOK},
+		{name: "opaque origin with another website allowed", allowed: []string{"https://app.example.org"}, origin: "null", want: http.StatusOK},
+		{name: "another website", allowed: []string{"https://app.example.org"}, origin: "https://other.example.org", want: http.StatusForbidden},
+		{name: "domain of a subdomain wildcard", allowed: []string{"https://*.example.org"}, origin: "https://example.org", want: http.StatusForbidden},
+		{name: "no allowed websites", allowed: nil, origin: "https://app.example.org", want: http.StatusForbidden},
+	}
+
+	client := newFixtureClient(t)
+	store := newFixtureMetrics(t)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := fixtureOptions(t, client, store)
+			opts.CORSAllowedOrigins = tt.allowed
+
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events", nil)
+			req.Header.Set(fiber.HeaderAuthorization, "Bearer "+fixtureEventsToken)
+			req.Header.Set(fiber.HeaderOrigin, tt.origin)
+
+			// The timeout ends the test of an accepted stream.
+			resp, err := newFixtureApp(t, opts).Test(req, fiber.TestConfig{Timeout: 100 * time.Millisecond, FailOnTimeout: false})
+			require.NoError(t, err)
+
+			defer resp.Body.Close()
+
+			assert.Equal(t, tt.want, resp.StatusCode)
+		})
 	}
 }
 

@@ -9,7 +9,7 @@ import (
 )
 
 func registerEventsRoute(app *fiber.App, api huma.API, opts Options) {
-	handler := events.NewHandler(opts.Logger, opts.EventBroadcaster, opts.CORSAllowedOrigins)
+	handler := events.NewHandler(opts.Logger, opts.EventBroadcaster)
 
 	app.Get(handler.Path, auth.NewEventsMiddleware(opts.Logger, opts.EventsToken), handler.Handle())
 
