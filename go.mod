@@ -236,7 +236,7 @@ require (
 	mellium.im/reader v0.1.0 // indirect
 	mellium.im/sasl v0.3.2 // indirect
 	mellium.im/xmlstream v0.15.4 // indirect
-	mellium.im/xmpp v0.23.0 // indirect
+	mellium.im/xmpp v0.24.0 // indirect
 	tags.cncf.io/container-device-interface v1.1.2 // indirect
 )
 
