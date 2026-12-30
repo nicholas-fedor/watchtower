@@ -54,7 +54,7 @@ Environment Variable: N/A
 
 ### Health check
 
-Checks whether Watchtower runs in the container. The image's `HEALTHCHECK` instruction uses this argument, so don't start Watchtower with it.
+Checks whether Watchtower runs in the container. It doesn't connect to Docker, so it also passes while the daemon is unreachable. The image's `HEALTHCHECK` instruction uses this argument, so don't start Watchtower with it.
 
 ```text
             Argument: --health-check
