@@ -1481,25 +1481,27 @@ func (c *Client) GetImageAnnotations(ctx context.Context, imageRef string) oci.A
 // RemoveImageByID deletes an image from the Docker host by its ID.
 //
 // Parameters:
+//   - ctx: Context for cancellation and timeout control.
 //   - imageID: ID of the image to remove.
-//   - imageName: Name of the image to remove (for logging purposes).
+//   - imageNames: Image names of the containers that used the image.
 //
 // Returns:
-//   - error: Non-nil if removal fails, nil on success.
+//   - error: Non-nil when a container or a tag keeps the image or its removal
+//     fails, nil on success.
 func (c *Client) RemoveImageByID(
 	ctx context.Context,
 	imageID container.ImageID,
-	imageName string,
+	imageNames []string,
 ) error {
 	// Use image client to remove the image.
 	imgClient := containerImage.NewClient(c.api, c.logger(), nil, nil)
 
-	err := imgClient.RemoveImageByID(ctx, imageID, imageName)
+	err := imgClient.RemoveImageByID(ctx, imageID, imageNames)
 	if err != nil {
 		c.logger().Debug().
 			Err(err).
 			Str("image_id", string(imageID)).
-			Str("image_name", imageName).
+			Strs("image_names", imageNames).
 			Msg("Failed to remove image")
 
 		return fmt.Errorf("remove image: %w", err)
@@ -1507,7 +1509,7 @@ func (c *Client) RemoveImageByID(
 
 	c.logger().Debug().
 		Str("image_id", imageID.ShortID()).
-		Str("image_name", imageName).
+		Strs("image_names", imageNames).
 		Msg("Cleaned up old image")
 
 	return nil

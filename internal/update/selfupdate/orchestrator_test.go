@@ -80,7 +80,7 @@ func orchestratorCalls(client *mockSelfupdate.MockHandoffClient) []string {
 		case "StopContainer", "RemoveContainer", "CreateContainer", "StopAndRemoveContainer":
 			target = call.Arguments.Get(1).(*container.Container).ID().ShortID()[:3]
 		case "RemoveImageByID":
-			target = call.Arguments.String(2)
+			target = strings.Join(call.Arguments.Get(2).([]string), ", ")
 		}
 
 		calls = append(calls, call.Method+" "+target)
@@ -301,7 +301,7 @@ func TestOrchestrateSelfUpdate_Handoff(t *testing.T) {
 			cleanup: true,
 			setup: func(client *mockSelfupdate.MockHandoffClient, old *container.Container) {
 				expectHandoffSuccess(client, old)
-				client.EXPECT().RemoveImageByID(mock.Anything, container.ImageID(orchestratorOldImage), orchestratorOldImage).
+				client.EXPECT().RemoveImageByID(mock.Anything, container.ImageID(orchestratorOldImage), []string{orchestratorOldImage}).
 					Return(nil).Once()
 			},
 			wantCalls: []string{

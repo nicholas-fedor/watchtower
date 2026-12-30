@@ -1940,6 +1940,24 @@ func Test_performRollingRestart(t *testing.T) {
 	})
 }
 
+// Test_recordReplacement verifies that the image to remove keeps the image name
+// of the replaced container when a Git rebuild sets another name for the
+// replacement.
+func Test_recordReplacement(t *testing.T) {
+	t.Parallel()
+
+	c := modelfixture.Container(containerfixture.WithImageName("app:git-0123456"))
+	c.SetStale(true)
+	c.SetImageName("app:git-0123456789ab")
+
+	var images []cleanup.RemovedImageInfo
+
+	recordReplacement(newTestLogger(t), c, "new-id", false, &images, nil)
+
+	require.Len(t, images, 1)
+	assert.Equal(t, "app:git-0123456", images[0].ImageName)
+}
+
 // TestRun verifies that both restart modes record a container the end of the
 // session left untouched as skipped and return the error of the session's
 // context. The caller tells a stop signal from a passed deadline by that error.

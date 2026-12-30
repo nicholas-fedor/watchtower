@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -16,6 +17,7 @@ import (
 	containerImage "github.com/nicholas-fedor/watchtower/internal/container/image"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/container/provenance"
+	"github.com/nicholas-fedor/watchtower/internal/testutil/logcapture"
 	mockSelfupdate "github.com/nicholas-fedor/watchtower/internal/update/selfupdate/mocks"
 )
 
@@ -200,7 +202,7 @@ func Test_orchestrateSelfUpdate(t *testing.T) {
 		old := orchestratorContainer(orchestratorOldID, orchestratorOldName, true)
 		client := mockSelfupdate.NewMockHandoffClient(t)
 		expectHandoffSuccess(client, old)
-		client.EXPECT().RemoveImageByID(mock.Anything, old.ImageID(), orchestratorOldImage).Return(nil).Once()
+		client.EXPECT().RemoveImageByID(mock.Anything, old.ImageID(), []string{orchestratorOldImage}).Return(nil).Once()
 
 		env := handoffEnv()
 		env.cleanup = true
@@ -227,7 +229,7 @@ func Test_orchestrateSelfUpdate(t *testing.T) {
 		old := orchestratorContainer(orchestratorOldID, orchestratorOldName, true)
 		client := mockSelfupdate.NewMockHandoffClient(t)
 		expectHandoffSuccess(client, old)
-		client.EXPECT().RemoveImageByID(mock.Anything, old.ImageID(), orchestratorOldImage).
+		client.EXPECT().RemoveImageByID(mock.Anything, old.ImageID(), []string{orchestratorOldImage}).
 			Return(containerImage.ErrImageInUse).Once()
 
 		env := handoffEnv()
@@ -237,13 +239,32 @@ func Test_orchestrateSelfUpdate(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("treats an old image that a tag keeps as a skip without a warning", func(t *testing.T) {
+		t.Parallel()
+
+		old := orchestratorContainer(orchestratorOldID, orchestratorOldName, true)
+		client := mockSelfupdate.NewMockHandoffClient(t)
+		expectHandoffSuccess(client, old)
+		client.EXPECT().RemoveImageByID(mock.Anything, old.ImageID(), []string{orchestratorOldImage}).
+			Return(containerImage.ErrImageTagged).Once()
+
+		env := handoffEnv()
+		env.cleanup = true
+
+		log, logs := logcapture.New(zerolog.WarnLevel)
+
+		err := orchestrateSelfUpdate(log, t.Context(), client, env)
+		require.NoError(t, err)
+		assert.NotContains(t, logs.String(), "cleanup of the old image failed")
+	})
+
 	t.Run("treats a missing old image as a non-fatal skip", func(t *testing.T) {
 		t.Parallel()
 
 		old := orchestratorContainer(orchestratorOldID, orchestratorOldName, true)
 		client := mockSelfupdate.NewMockHandoffClient(t)
 		expectHandoffSuccess(client, old)
-		client.EXPECT().RemoveImageByID(mock.Anything, old.ImageID(), orchestratorOldImage).
+		client.EXPECT().RemoveImageByID(mock.Anything, old.ImageID(), []string{orchestratorOldImage}).
 			Return(cerrdefs.ErrNotFound).Once()
 
 		env := handoffEnv()

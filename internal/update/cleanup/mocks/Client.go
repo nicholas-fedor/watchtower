@@ -252,16 +252,16 @@ func (_c *MockClient_RemoveContainer_Call) RunAndReturn(run func(ctx context.Con
 }
 
 // RemoveImageByID provides a mock function for the type MockClient
-func (_mock *MockClient) RemoveImageByID(ctx context.Context, imageID container.ImageID, imageName string) error {
-	ret := _mock.Called(ctx, imageID, imageName)
+func (_mock *MockClient) RemoveImageByID(ctx context.Context, imageID container.ImageID, imageNames []string) error {
+	ret := _mock.Called(ctx, imageID, imageNames)
 
 	if len(ret) == 0 {
 		panic("no return value specified for RemoveImageByID")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, container.ImageID, string) error); ok {
-		r0 = returnFunc(ctx, imageID, imageName)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, container.ImageID, []string) error); ok {
+		r0 = returnFunc(ctx, imageID, imageNames)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -276,12 +276,12 @@ type MockClient_RemoveImageByID_Call struct {
 // RemoveImageByID is a helper method to define mock.On call
 //   - ctx context.Context
 //   - imageID container.ImageID
-//   - imageName string
-func (_e *MockClient_Expecter) RemoveImageByID(ctx any, imageID any, imageName any) *MockClient_RemoveImageByID_Call {
-	return &MockClient_RemoveImageByID_Call{Call: _e.mock.On("RemoveImageByID", ctx, imageID, imageName)}
+//   - imageNames []string
+func (_e *MockClient_Expecter) RemoveImageByID(ctx any, imageID any, imageNames any) *MockClient_RemoveImageByID_Call {
+	return &MockClient_RemoveImageByID_Call{Call: _e.mock.On("RemoveImageByID", ctx, imageID, imageNames)}
 }
 
-func (_c *MockClient_RemoveImageByID_Call) Run(run func(ctx context.Context, imageID container.ImageID, imageName string)) *MockClient_RemoveImageByID_Call {
+func (_c *MockClient_RemoveImageByID_Call) Run(run func(ctx context.Context, imageID container.ImageID, imageNames []string)) *MockClient_RemoveImageByID_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -291,9 +291,9 @@ func (_c *MockClient_RemoveImageByID_Call) Run(run func(ctx context.Context, ima
 		if args[1] != nil {
 			arg1 = args[1].(container.ImageID)
 		}
-		var arg2 string
+		var arg2 []string
 		if args[2] != nil {
-			arg2 = args[2].(string)
+			arg2 = args[2].([]string)
 		}
 		run(
 			arg0,
@@ -309,7 +309,7 @@ func (_c *MockClient_RemoveImageByID_Call) Return(err error) *MockClient_RemoveI
 	return _c
 }
 
-func (_c *MockClient_RemoveImageByID_Call) RunAndReturn(run func(ctx context.Context, imageID container.ImageID, imageName string) error) *MockClient_RemoveImageByID_Call {
+func (_c *MockClient_RemoveImageByID_Call) RunAndReturn(run func(ctx context.Context, imageID container.ImageID, imageNames []string) error) *MockClient_RemoveImageByID_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -152,7 +152,7 @@ func TestRunUpdatesWithNotifications_UpdateEndKeepsPartialResults(t *testing.T) 
 				var removed []container.ImageID
 
 				client.EXPECT().RemoveImageByID(mock.Anything, mock.Anything, mock.Anything).
-					Run(func(_ context.Context, id container.ImageID, _ string) {
+					Run(func(_ context.Context, id container.ImageID, _ []string) {
 						removed = append(removed, id)
 					}).
 					Return(nil)

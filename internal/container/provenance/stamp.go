@@ -15,6 +15,9 @@ import (
 // gitImageTagPrefix is the tag prefix Watchtower writes as name:git-<shortsha>.
 const gitImageTagPrefix = "git-"
 
+// shortCommitLen is the number of characters in the short form of a commit SHA.
+const shortCommitLen = 12
+
 // minGitSHAPrefix is the shortest hex prefix treated as a Git object name.
 const minGitSHAPrefix = 7
 
@@ -76,6 +79,58 @@ func CanMoveImageName(name string) bool {
 	_, pinned := ref.(reference.Digested)
 
 	return !pinned && gitSHAFromRef(name) == ""
+}
+
+// GitImageTag returns the name:git-<shortsha> tag of an image that Watchtower
+// builds from Git.
+//
+// Parameters:
+//   - imageName: Image name of the container.
+//   - commit: Full commit SHA.
+//
+// Returns:
+//   - string: The tag, in the repository of the image name.
+func GitImageTag(imageName, commit string) string {
+	suffix := ":" + gitImageTagPrefix + ShortCommit(commit)
+
+	named, err := reference.ParseNormalizedNamed(imageName)
+	if err != nil {
+		base := imageName
+		if i := strings.LastIndex(base, ":"); i > 0 && !strings.Contains(base[i:], "/") {
+			base = base[:i]
+		}
+
+		return base + suffix
+	}
+
+	return named.Name() + suffix
+}
+
+// IsGitImageTag reports whether a tag has the form that [GitImageTag] writes.
+//
+// Parameters:
+//   - tag: Image reference to check.
+//
+// Returns:
+//   - bool: False when the commit SHA has another length.
+func IsGitImageTag(tag string) bool {
+	return len(gitSHAFromRef(tag)) == shortCommitLen
+}
+
+// ShortCommit returns the short form of a commit SHA.
+//
+// Parameters:
+//   - commit: Full or short commit SHA.
+//
+// Returns:
+//   - string: The first 12 characters, or the whole SHA when it has fewer.
+func ShortCommit(commit string) string {
+	commit = strings.TrimSpace(commit)
+	if len(commit) <= shortCommitLen {
+		return commit
+	}
+
+	return commit[:shortCommitLen]
 }
 
 // HasPinnedBuild reports whether a container was created from the ID of an

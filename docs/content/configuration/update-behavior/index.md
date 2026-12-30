@@ -128,7 +128,7 @@ Environment Variable: WATCHTOWER_CLEANUP
 The `com.centurylinklabs.watchtower.cleanup` label sets this option for one container, except for Watchtower's own.
 See [Label precedence](../../getting-started/container-selection/#label-precedence).
 
-Watchtower keeps an old image while another container uses it, even a stopped one. It also keeps the image when cleanup is off for another container that ran it and got an update in the same session.
+Watchtower keeps an old image while another container uses it, even a stopped one, or while the image has a tag that you added, such as `app:rollback`. A tag of the form `git-` and 12 hexadecimal characters doesn't keep the image, because Watchtower gives its Git builds such tags. Watchtower also keeps the image when cleanup is off for another container that ran it and got an update in the same session.
 
 {{< /callout >}}
 

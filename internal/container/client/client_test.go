@@ -2280,10 +2280,12 @@ func TestClientWrappers(t *testing.T) {
 		api := newDockerAPI(t)
 		api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).
 			Return(dockerClient.ContainerListResult{}, nil).Once()
+		api.EXPECT().ImageInspect(mock.Anything, string(imageID)).
+			Return(dockerClient.ImageInspectResult{}, nil).Once()
 		api.EXPECT().ImageRemove(mock.Anything, string(imageID), dockerClient.ImageRemoveOptions{Force: true, PruneChildren: true}).
 			Return(dockerClient.ImageRemoveResult{Items: []dockerImage.DeleteResponse{{Deleted: string(imageID)}}}, nil).Once()
 
-		err := (&Client{log: newTestLogger(t), api: api}).RemoveImageByID(t.Context(), imageID, "test-image:latest")
+		err := (&Client{log: newTestLogger(t), api: api}).RemoveImageByID(t.Context(), imageID, []string{"test-image:latest"})
 		require.NoError(t, err)
 	})
 
@@ -2298,7 +2300,7 @@ func TestClientWrappers(t *testing.T) {
 				{ID: "user", ImageID: string(imageID), State: dockerContainer.StateRunning},
 			}}, nil).Once()
 
-		err := (&Client{log: newTestLogger(t), api: api}).RemoveImageByID(t.Context(), imageID, "test-image:latest")
+		err := (&Client{log: newTestLogger(t), api: api}).RemoveImageByID(t.Context(), imageID, []string{"test-image:latest"})
 		require.ErrorIs(t, err, containerImage.ErrImageInUse)
 	})
 

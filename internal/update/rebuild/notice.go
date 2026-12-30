@@ -14,9 +14,6 @@ import (
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 )
 
-// gitShortSHALen is the number of hex characters used in name:git-<shortsha> tags and notifications.
-const gitShortSHALen = 12
-
 // withGitMeta adds the repository, ref, selected tag, commit, short commit, and changelog when they are known.
 //
 // Parameters:
@@ -56,7 +53,7 @@ func withGitMeta(
 
 	if commit != "" {
 		evt = evt.Str("commit", commit)
-		if short := shortGitSHA(commit); short != "" && short != commit {
+		if short := provenance.ShortCommit(commit); short != "" && short != commit {
 			evt = evt.Str("short_commit", short)
 		}
 	}
@@ -99,7 +96,7 @@ func logFoundGitRevision(log *zerolog.Logger, c *container.Container, params upd
 	log.Info().
 		Str("container", c.Name()).
 		Str("revision", identity).
-		Str("short_commit", shortGitSHA(commit)).
+		Str("short_commit", provenance.ShortCommit(commit)).
 		Msg(logging.FoundNewGitRevision)
 }
 
@@ -144,20 +141,4 @@ func familiarImage(imageName string) string {
 	}
 
 	return reference.FamiliarString(ref)
-}
-
-// shortGitSHA returns the notification form of a commit SHA.
-//
-// Parameters:
-//   - commit: Full or already-short commit SHA.
-//
-// Returns:
-//   - string: At most gitShortSHALen characters, or commit when it is already short.
-func shortGitSHA(commit string) string {
-	commit = strings.TrimSpace(commit)
-	if len(commit) <= gitShortSHALen {
-		return commit
-	}
-
-	return commit[:gitShortSHALen]
 }

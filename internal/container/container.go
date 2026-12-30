@@ -39,6 +39,9 @@ type Container struct {
 	// imageName is the image reference with its tag. It is resolved when the
 	// container is built and replaced by SetImageName.
 	imageName string
+	// scannedImageName is the container's own image reference, without the
+	// changes for its replacement.
+	scannedImageName string
 	// replacementImage is the ID of the image that an update of the container
 	// must use, or empty when it uses the one its image name refers to.
 	replacementImage ImageID
@@ -160,6 +163,7 @@ func NewContainer(
 
 	// Cache the resolved image name at construct time.
 	c.imageName = c.resolveImageName()
+	c.scannedImageName = c.imageName
 
 	return c
 }
@@ -387,7 +391,7 @@ func (c *Container) DiscardUpdate() {
 		info.Config.Labels = c.scannedConfig.Labels
 	})
 
-	c.imageName = c.resolveImageName()
+	c.imageName = c.scannedImageName
 }
 
 // ReplacementImage returns the ID of the image that the container's replacement
@@ -785,6 +789,17 @@ func (c *Container) ImageName() string {
 	defer c.mu.RUnlock()
 
 	return c.imageNameLocked()
+}
+
+// ScannedImageName returns the container's own image name.
+//
+// [Container.ImageName] returns another name once an update sets one for the
+// container's replacement.
+//
+// Returns:
+//   - string: Image name with a tag.
+func (c *Container) ScannedImageName() string {
+	return c.scannedImageName
 }
 
 // SetImageName updates Config.Image and the cached image name used by ImageName.

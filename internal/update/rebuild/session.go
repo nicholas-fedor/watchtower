@@ -783,7 +783,7 @@ func (s *Session) reuseUnrestartedBuild(
 
 	log.Debug().
 		Str("container", c.Name()).
-		Str("commit", shortGitSHA(result.Commit)).
+		Str("commit", provenance.ShortCommit(result.Commit)).
 		Str("image_id", image.ShortID()).
 		Msg("Image for this commit was already built. Recreate the container to use it")
 

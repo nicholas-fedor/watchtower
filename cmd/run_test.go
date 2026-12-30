@@ -613,7 +613,7 @@ func TestRun_Continuous(t *testing.T) {
 			setup: func(client *mockCmd.MockDockerClient, current *container.Container) {
 				client.EXPECT().ListContainers(mock.Anything, withFilter).Return([]*container.Container{current, older}, nil)
 				client.EXPECT().StopAndRemoveContainer(mock.Anything, older, 10*time.Minute).Return(nil)
-				client.EXPECT().RemoveImageByID(mock.Anything, older.ImageID(), older.ImageName()).Return(nil)
+				client.EXPECT().RemoveImageByID(mock.Anything, older.ImageID(), []string{older.ImageName()}).Return(nil)
 				client.EXPECT().ListLabeledContainers(mock.Anything, orchestratorLabelKey).Return(nil, nil)
 			},
 			want: []string{
@@ -953,7 +953,7 @@ func TestRun_UpdatesAfterCleanup(t *testing.T) {
 	mockClient := mockCmd.NewMockDockerClient(t)
 	mockClient.EXPECT().ListContainers(mock.Anything, withFilter).Return([]*container.Container{current, older}, nil).Once()
 	mockClient.EXPECT().StopAndRemoveContainer(mock.Anything, older, 10*time.Minute).Return(nil)
-	mockClient.EXPECT().RemoveImageByID(mock.Anything, older.ImageID(), older.ImageName()).Return(nil)
+	mockClient.EXPECT().RemoveImageByID(mock.Anything, older.ImageID(), []string{older.ImageName()}).Return(nil)
 	mockClient.EXPECT().ListLabeledContainers(mock.Anything, orchestratorLabelKey).Return(nil, nil)
 	mockClient.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).Return([]*container.Container{current}, nil)
 	mockClient.EXPECT().GetVersion().Return("1.47")
