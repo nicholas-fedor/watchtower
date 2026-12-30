@@ -87,8 +87,12 @@ type orchestratorEnv struct {
 	cleanup bool
 }
 
-// orchestratorTimeout defines the maximum duration for the orchestrator to complete.
-// This covers the steps from the old container's inspection to its removal.
+// orchestratorTimeout bounds the steps before the old container's stop, from its
+// inspection to the replacement's creation. The stop has a bound of its own,
+// which follows the old container's stop timeout.
+//
+// [ephemeral.IsReplacing] treats an orchestrator as stuck after 20 minutes plus
+// its stops, so the bounds of all steps must add up to less than that.
 const orchestratorTimeout = 5 * time.Minute
 
 // orchestratorStopTimeout defines the timeout for stopping the old container.
@@ -217,8 +221,8 @@ func StartOrchestrator(log *zerolog.Logger, ctx context.Context,
 // The container keeps running until the orchestrator has created its
 // replacement. The wait ends with ctx when the orchestrator stops this process.
 // It also ends when the orchestrator exits after a failed self-update, which
-// leaves the container running. The orchestrator's steps are bounded, so it
-// always exits.
+// leaves the container running. A stuck orchestrator, such as a paused one,
+// holds up the wait until its time limit.
 //
 // Parameters:
 //   - log: Process logger.
@@ -303,7 +307,7 @@ func RunOrchestrator(log *zerolog.Logger, ctx context.Context, client HandoffCli
 		Bool("cleanup", env.cleanup).
 		Msg("Read orchestrator environment variables")
 
-	// Create a timeout context for the entire orchestration.
+	// Bound the steps before the old container's stop.
 	orchCtx, orchCancel := context.WithTimeout(
 		ctx,
 		orchestratorTimeout,

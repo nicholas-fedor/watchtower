@@ -2645,9 +2645,10 @@ func newLeftoverClient(t *testing.T) *mockCleanup.MockClient {
 // TestRemoveOldWatchtowerContainers_Orchestrator verifies that the cleanup
 // leaves the containers of a running ephemeral self-update alone. Its
 // replacement stays in the created state until the old container has stopped. An
-// orchestrator that is not running doesn't hold the cleanup back. Neither does
-// a container whose image supplies the orchestrator label. A failed listing of
-// the orchestrators fails the cleanup.
+// orchestrator that is not running doesn't hold the cleanup back, and neither
+// does a container whose image supplies the orchestrator label. The cleanup
+// removes an orchestrator that runs past its time limit and then goes on, unless
+// that removal fails. A failed listing of the orchestrators fails the cleanup.
 func TestRemoveOldWatchtowerContainers_Orchestrator(t *testing.T) {
 	t.Parallel()
 
@@ -2659,6 +2660,10 @@ func TestRemoveOldWatchtowerContainers_Orchestrator(t *testing.T) {
 		return createMockContainer("orchestrator-id", "watchtower-orchestrator-old-id", "watchtower:latest", running, false, time.Now(),
 			map[string]string{labels.EphemeralOrchestrator: "true"})
 	}
+
+	// stuck is an orchestrator that still runs an hour after its creation.
+	stuck := createMockContainer("stuck-id", "watchtower-orchestrator-old-id", "watchtower:latest", true, false,
+		time.Now().Add(-time.Hour), map[string]string{labels.EphemeralOrchestrator: "true"})
 
 	// labeledByImage is a running container whose image supplies the label.
 	labeledByImage := modelfixture.Container(
@@ -2673,9 +2678,15 @@ func TestRemoveOldWatchtowerContainers_Orchestrator(t *testing.T) {
 		orchestrators []*container.Container
 		listErr       error
 		// cleans reports whether the cleanup lists and removes containers.
-		cleans      bool
+		cleans bool
+		// removesStuck reports whether the cleanup removes the orchestrator.
+		removesStuck bool
+		// removeErr fails the removal of the orchestrator.
+		removeErr   error
 		wantRemoved int
 	}{
+		{name: "running past its time limit", orchestrators: []*container.Container{stuck}, cleans: true, removesStuck: true, wantRemoved: 1},
+		{name: "running past its time limit and not removable", orchestrators: []*container.Container{stuck}, removesStuck: true, removeErr: errDocker},
 		{name: "running", orchestrators: []*container.Container{orchestrator(true)}},
 		{name: "not running", orchestrators: []*container.Container{orchestrator(false)}, cleans: true, wantRemoved: 1},
 		{name: "label from the image", orchestrators: []*container.Container{labeledByImage}, cleans: true, wantRemoved: 1},
@@ -2691,6 +2702,10 @@ func TestRemoveOldWatchtowerContainers_Orchestrator(t *testing.T) {
 			client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).
 				Return(tt.orchestrators, tt.listErr).Once()
 
+			if tt.removesStuck {
+				client.EXPECT().RemoveContainer(mock.Anything, stuck).Return(tt.removeErr).Once()
+			}
+
 			if tt.cleans {
 				client.EXPECT().ListLabeledContainers(mock.Anything, labels.Watchtower).
 					Return([]*container.Container{currentWatchtowerContainer(""), replacement}, nil).Once()
@@ -2702,6 +2717,38 @@ func TestRemoveOldWatchtowerContainers_Orchestrator(t *testing.T) {
 			assert.Equal(t, tt.wantRemoved, removed)
 		})
 	}
+}
+
+// TestRemoveOldWatchtowerContainers_OrchestratorExpires verifies that the
+// cleanup leaves the Watchtower containers alone when an orchestrator that it
+// kept reaches its time limit while it removes another one. The test runs in a
+// synctest bubble, whose clock the slow removal moves on.
+func TestRemoveOldWatchtowerContainers_OrchestratorExpires(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		// orchestrator returns a running orchestrator that started age ago.
+		orchestrator := func(id string, age time.Duration) *container.Container {
+			return createMockContainer(id, "watchtower-orchestrator-"+id, "watchtower:latest", true, false,
+				time.Now().Add(-age), map[string]string{labels.EphemeralOrchestrator: "true"})
+		}
+		expiring, stuck := orchestrator("expiring", 19*time.Minute), orchestrator("stuck", time.Hour)
+
+		// The mock fails the test on a listing of the Watchtower containers.
+		client := mockCleanup.NewMockClient(t)
+		client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).
+			Return([]*container.Container{expiring, stuck}, nil).Once()
+		client.EXPECT().RemoveContainer(mock.Anything, stuck).
+			RunAndReturn(func(context.Context, *container.Container) error {
+				time.Sleep(2 * time.Minute)
+
+				return nil
+			}).Once()
+
+		removed, err := RemoveOldWatchtowerContainers(newTestLogger(t), t.Context(), client, false, "", "current-id", nil)
+		require.NoError(t, err)
+		assert.Zero(t, removed)
+	})
 }
 
 // TestRemoveOldWatchtowerContainers covers the cleanup of old Watchtower

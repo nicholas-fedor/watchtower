@@ -1,10 +1,8 @@
 package cleanup
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
@@ -13,7 +11,6 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
-	cerrdefs "github.com/containerd/errdefs"
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerImage "github.com/moby/moby/api/types/image"
 
@@ -33,12 +30,11 @@ func TestRemoveOrphanedOrchestrators(t *testing.T) {
 
 	ctx := context.Background()
 
-	// orphaned marks an orchestrator as running long past any self-update.
-	orphaned := containerfixture.WithContainerState(dockerContainer.State{
-		Running:   true,
-		Status:    "running",
-		StartedAt: "2000-01-01T00:00:00Z",
-	})
+	// orphaned marks an orchestrator as created long ago and never started.
+	orphaned := func(c *dockerContainer.InspectResponse, _ *dockerImage.InspectResponse) {
+		c.Created = "2000-01-01T00:00:00Z"
+		c.State = &dockerContainer.State{Status: dockerContainer.StateCreated}
+	}
 
 	t.Run("there are no containers", func(t *testing.T) {
 		t.Parallel()
@@ -78,10 +74,9 @@ func TestRemoveOrphanedOrchestrators(t *testing.T) {
 				ListLabeledContainers(ctx, labels.EphemeralOrchestrator).
 				Return([]*container.Container{orchestrator}, nil)
 			mockAPIClient.EXPECT().
-				StopAndRemoveContainer(
+				RemoveContainer(
 					ctx,
 					orchestrator,
-					mock.AnythingOfType("time.Duration"),
 				).
 				Return(nil)
 
@@ -119,17 +114,15 @@ func TestRemoveOrphanedOrchestrators(t *testing.T) {
 				ListLabeledContainers(ctx, labels.EphemeralOrchestrator).
 				Return([]*container.Container{orch1, orch2}, nil)
 			mockAPIClient.EXPECT().
-				StopAndRemoveContainer(
+				RemoveContainer(
 					ctx,
 					orch1,
-					mock.AnythingOfType("time.Duration"),
 				).
 				Return(nil)
 			mockAPIClient.EXPECT().
-				StopAndRemoveContainer(
+				RemoveContainer(
 					ctx,
 					orch2,
-					mock.AnythingOfType("time.Duration"),
 				).
 				Return(nil)
 
@@ -162,7 +155,7 @@ func TestRemoveOrphanedOrchestrators(t *testing.T) {
 		})
 	})
 
-	t.Run("StopAndRemoveContainer fails for one orchestrator", func(t *testing.T) {
+	t.Run("RemoveContainer fails for one orchestrator", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("should continue and remove others, returning partial count", func(t *testing.T) {
@@ -190,17 +183,15 @@ func TestRemoveOrphanedOrchestrators(t *testing.T) {
 				ListLabeledContainers(ctx, labels.EphemeralOrchestrator).
 				Return([]*container.Container{orch1, orch2}, nil)
 			mockAPIClient.EXPECT().
-				StopAndRemoveContainer(
+				RemoveContainer(
 					ctx,
 					orch1,
-					mock.AnythingOfType("time.Duration"),
 				).
 				Return(errors.New("removal failed"))
 			mockAPIClient.EXPECT().
-				StopAndRemoveContainer(
+				RemoveContainer(
 					ctx,
 					orch2,
-					mock.AnythingOfType("time.Duration"),
 				).
 				Return(nil)
 
@@ -212,77 +203,25 @@ func TestRemoveOrphanedOrchestrators(t *testing.T) {
 	})
 }
 
-// TestRemoveOrphanedOrchestrators_SkipsInFlight verifies that startup cleanup
-// removes only orchestrators that started longer ago than any self-update can
-// take or were created that long ago without starting. An exited orchestrator
-// follows the same rule. A younger orchestrator is kept because it may still
-// be handing off to a new Watchtower, whether this instance's or another
-// scope's. An orchestrator whose start and creation times cannot be read is
-// kept too.
-func TestRemoveOrphanedOrchestrators_SkipsInFlight(t *testing.T) {
+// TestRemoveOrphanedOrchestrators_StateAndAge verifies that startup cleanup
+// keeps an orchestrator that may still be handing off to a new Watchtower. It
+// removes one that never started or that runs past its time limit.
+func TestRemoveOrphanedOrchestrators_StateAndAge(t *testing.T) {
 	t.Parallel()
-
-	// startedAt formats a start time the way Docker reports it.
-	startedAt := func(age time.Duration) string {
-		return time.Now().Add(-age).UTC().Format(time.RFC3339Nano)
-	}
 
 	tests := []struct {
 		name string
-		// state is the orchestrator's Docker state.
-		state dockerContainer.State
-		// created is the orchestrator's creation time, used without a start time.
-		created string
+		// running reports whether the orchestrator runs.
+		running bool
+		// age is the time since the orchestrator's creation.
+		age time.Duration
 		// wantRemoved reports whether the orchestrator is removed.
 		wantRemoved bool
 	}{
-		{
-			name:  "just started",
-			state: dockerContainer.State{Running: true, StartedAt: startedAt(time.Second)},
-		},
-		{
-			name:  "within the self-update window",
-			state: dockerContainer.State{Running: true, StartedAt: startedAt(4 * time.Minute)},
-		},
-		{
-			name:        "past the self-update window",
-			state:       dockerContainer.State{Running: true, StartedAt: startedAt(11 * time.Minute)},
-			wantRemoved: true,
-		},
-		{
-			name:  "start time in the future",
-			state: dockerContainer.State{Running: true, StartedAt: startedAt(-time.Minute)},
-		},
-		{
-			name:  "unreadable start time",
-			state: dockerContainer.State{Running: true, StartedAt: "not-a-time"},
-		},
-		{
-			name:        "unreadable start time and old creation time",
-			state:       dockerContainer.State{Running: true, StartedAt: "not-a-time"},
-			created:     startedAt(time.Hour),
-			wantRemoved: true,
-		},
-		{
-			name:        "exited long ago",
-			state:       dockerContainer.State{Status: "exited", StartedAt: startedAt(time.Hour)},
-			wantRemoved: true,
-		},
-		{
-			name:  "exited after a recent start",
-			state: dockerContainer.State{Status: "exited", StartedAt: startedAt(time.Minute)},
-		},
-		{
-			name:        "never started and created long ago",
-			state:       dockerContainer.State{Status: "created", StartedAt: "0001-01-01T00:00:00Z"},
-			created:     startedAt(time.Hour),
-			wantRemoved: true,
-		},
-		{
-			name:    "never started and created recently",
-			state:   dockerContainer.State{Status: "created", StartedAt: "0001-01-01T00:00:00Z"},
-			created: startedAt(time.Minute),
-		},
+		{name: "running within its time limit", running: true, age: 119 * time.Minute},
+		{name: "running past its time limit", running: true, age: 121 * time.Minute, wantRemoved: true},
+		{name: "about to start", age: 9 * time.Minute},
+		{name: "never started", age: 11 * time.Minute, wantRemoved: true},
 	}
 
 	for _, tt := range tests {
@@ -292,11 +231,12 @@ func TestRemoveOrphanedOrchestrators_SkipsInFlight(t *testing.T) {
 			orchestrator := modelfixture.Container(
 				containerfixture.WithID("orch123"),
 				containerfixture.WithName("watchtower-orchestrator-abc"),
-				containerfixture.WithLabels(map[string]string{labels.EphemeralOrchestrator: "true"}),
-				containerfixture.WithContainerState(tt.state),
-				func(c *dockerContainer.InspectResponse, _ *dockerImage.InspectResponse) {
-					c.Created = tt.created
-				},
+				containerfixture.WithLabels(map[string]string{
+					labels.EphemeralOrchestrator:          "true",
+					labels.EphemeralOrchestratorTimeLimit: "2h0m0s",
+				}),
+				containerfixture.WithContainerState(dockerContainer.State{Running: tt.running}),
+				containerfixture.WithCreated(time.Now().Add(-tt.age)),
 			)
 			client := mockCleanup.NewMockClient(t)
 			client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).
@@ -307,7 +247,7 @@ func TestRemoveOrphanedOrchestrators_SkipsInFlight(t *testing.T) {
 			if tt.wantRemoved {
 				wantCount = 1
 
-				client.EXPECT().StopAndRemoveContainer(mock.Anything, orchestrator, time.Duration(0)).
+				client.EXPECT().RemoveContainer(mock.Anything, orchestrator).
 					Return(nil).Once()
 			}
 
@@ -316,37 +256,6 @@ func TestRemoveOrphanedOrchestrators_SkipsInFlight(t *testing.T) {
 			assert.Equal(t, wantCount, count)
 		})
 	}
-}
-
-// TestRemoveOrphanedOrchestrators_AlreadyGone verifies that an orphaned
-// orchestrator which no longer exists when cleanup reaches it, for example one
-// Docker removed on exit, is not reported as a failed removal.
-func TestRemoveOrphanedOrchestrators_AlreadyGone(t *testing.T) {
-	t.Parallel()
-
-	orchestrator := modelfixture.Container(
-		containerfixture.WithID("orch123"),
-		containerfixture.WithName("watchtower-orchestrator-abc"),
-		containerfixture.WithLabels(map[string]string{labels.EphemeralOrchestrator: "true"}),
-		containerfixture.WithContainerState(dockerContainer.State{
-			Running:   true,
-			StartedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano),
-		}),
-	)
-
-	client := mockCleanup.NewMockClient(t)
-	client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).Return([]*container.Container{orchestrator}, nil).Once()
-	client.EXPECT().StopAndRemoveContainer(mock.Anything, orchestrator, time.Duration(0)).
-		Return(fmt.Errorf("no such container: %w", cerrdefs.ErrNotFound)).Once()
-
-	var out bytes.Buffer
-
-	log := zerolog.New(&out).Level(zerolog.WarnLevel)
-
-	count, err := RemoveOrphanedOrchestrators(&log, t.Context(), client)
-	require.NoError(t, err)
-	assert.Equal(t, 0, count)
-	assert.Empty(t, out.String(), "a missing orchestrator is not a warning")
 }
 
 // TestRemoveOrphanedOrchestrators_ImageSuppliedLabel verifies that a container
@@ -359,10 +268,8 @@ func TestRemoveOrphanedOrchestrators_ImageSuppliedLabel(t *testing.T) {
 		containerfixture.WithID("app123"),
 		containerfixture.WithName("app"),
 		containerfixture.WithLabels(map[string]string{labels.EphemeralOrchestrator: "true"}),
-		containerfixture.WithContainerState(dockerContainer.State{
-			Running:   true,
-			StartedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano),
-		}),
+		containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited}),
+		containerfixture.WithCreated(time.Now().Add(-time.Hour)),
 	)
 
 	// The mock fails the test on a removal it doesn't expect.

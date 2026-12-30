@@ -2,34 +2,20 @@ package cleanup
 
 import (
 	"context"
-	"time"
 
 	"github.com/rs/zerolog"
 
-	cerrdefs "github.com/containerd/errdefs"
-
 	"github.com/nicholas-fedor/watchtower/internal/container"
+	"github.com/nicholas-fedor/watchtower/internal/container/ephemeral"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 )
-
-// orphanedOrchestratorAge is how long ago an orchestrator must have started
-// before startup cleanup treats it as orphaned. An orchestrator that never
-// started counts from its creation instead. An orchestrator's handoff is
-// bounded by a 5-minute timeout plus short cleanup steps, so a younger one may
-// still be replacing a Watchtower container.
-const orphanedOrchestratorAge = 10 * time.Minute
 
 // RemoveOrphanedOrchestrators removes any ephemeral orchestrator containers
 // that may have persisted due to crashes or unexpected termination.
 //
 // This is called during startup alongside RemoveExcessWatchtowerInstances to
-// ensure a clean state. Orchestrators that are not running are checked too,
-// including one that a failed start left in the created state. An orchestrator
-// is removed only when it started longer ago than any self-update can take or
-// was created that long ago without starting. A younger orchestrator is kept because it may
-// still be handing off to a new Watchtower, such as the instance running this
-// cleanup or one in another scope. An orchestrator whose start and creation
-// times cannot be read is kept too.
+// ensure a clean state. It keeps an orchestrator that may still be handing off
+// to a new Watchtower, in this scope or another one.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
@@ -37,7 +23,7 @@ const orphanedOrchestratorAge = 10 * time.Minute
 //
 // Returns:
 //   - int: Number of orphaned orchestrators removed.
-//   - error: Non-nil if listing or removal fails, nil on success.
+//   - error: Non-nil if the listing fails, nil on success.
 func RemoveOrphanedOrchestrators(log *zerolog.Logger,
 	ctx context.Context,
 	client Client,
@@ -59,84 +45,65 @@ func RemoveOrphanedOrchestrators(log *zerolog.Logger,
 		return 0, err //nolint:wrapcheck // The client's error already names the failed listing.
 	}
 
-	removed := 0
+	remaining := removeOrphans(clog, ctx, client, orchestrators)
+
+	return len(orchestrators) - len(remaining), nil
+}
+
+// removeOrphans removes the orchestrators that an interrupted self-update left
+// behind and keeps the others.
+//
+// It logs a failed removal as a warning and goes on with the next one.
+//
+// Parameters:
+//   - log: Logger for the cleanup.
+//   - ctx: Context for cancellation and timeout control.
+//   - client: Container client for the removals.
+//   - orchestrators: The containers with the orchestrator label.
+//
+// Returns:
+//   - []*container.Container: The containers still there, including those whose
+//     removal failed.
+func removeOrphans(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	orchestrators []*container.Container,
+) []*container.Container {
+	var remaining []*container.Container
 
 	for _, c := range orchestrators {
-		// The listing also returns other containers whose image supplies the label.
-		if !c.IsEphemeralOrchestrator() {
-			continue
-		}
-
-		// Keep orchestrators that may still be running a self-update.
-		started, ok := orchestratorStartTime(c)
-		if !ok || time.Since(started) < orphanedOrchestratorAge {
-			clog.Debug().
-				Str("container", c.Name()).
-				Str("id", c.ID().ShortID()).
-				Bool("start_time_known", ok).
-				Msg("Skipping ephemeral orchestrator that may still be running a self-update")
-
-			continue
-		}
-
-		clog.Info().
+		clogVal := log.With().
 			Str("container", c.Name()).
 			Str("id", c.ID().ShortID()).
-			Msg("Removing orphaned ephemeral orchestrator container")
+			Logger()
+		clog := &clogVal
 
-		err := client.StopAndRemoveContainer(ctx, c, 0)
-		if cerrdefs.IsNotFound(err) {
+		if !ephemeral.IsOrphaned(c) {
 			clog.Debug().
-				Str("container", c.Name()).
-				Str("id", c.ID().ShortID()).
-				Msg("Orphaned orchestrator container is already gone")
+				Bool("running", c.IsRunning()).
+				Msg("Keeping a container that is not an orphaned ephemeral orchestrator")
+
+			remaining = append(remaining, c)
 
 			continue
 		}
 
+		clog.Debug().
+			Bool("running", c.IsRunning()).
+			Msg("Removing orphaned ephemeral orchestrator container")
+
+		// Podman refuses to stop a paused container, while a removal with force
+		// works in every state on both Docker and Podman.
+		err := client.RemoveContainer(ctx, c)
 		if err != nil {
 			clog.Warn().
 				Err(err).
-				Str("container", c.Name()).
-				Str("id", c.ID().ShortID()).
 				Msg("Failed to remove orphaned orchestrator container")
 
-			continue
+			remaining = append(remaining, c)
 		}
-
-		removed++
 	}
 
-	if removed > 0 {
-		clog.Info().
-			Int("count", removed).
-			Msg("Removed orphaned ephemeral orchestrator containers")
-	} else {
-		clog.Debug().Msg("No orphaned ephemeral orchestrator containers found")
-	}
-
-	return removed, nil
-}
-
-// orchestratorStartTime returns when an orchestrator container started, falling
-// back to its creation time when Docker reports no start time.
-//
-// Parameters:
-//   - c: The orchestrator container.
-//
-// Returns:
-//   - time.Time: The start or creation time.
-//   - bool: False when neither time can be read.
-func orchestratorStartTime(c *container.Container) (time.Time, bool) {
-	started, ok := c.StartedAt()
-	if ok {
-		return started, true
-	}
-
-	created, err := time.Parse(time.RFC3339Nano, c.ContainerInfo().Created)
-	if err == nil && !created.IsZero() {
-		return created, true
-	}
-
-	return time.Time{}, false
+	return remaining
 }

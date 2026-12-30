@@ -53,6 +53,9 @@ const (
 	Scope = "com.centurylinklabs.watchtower.scope"
 	// EphemeralOrchestrator identifies ephemeral orchestrator containers used during self-update.
 	EphemeralOrchestrator = "com.centurylinklabs.watchtower.ephemeral-orchestrator"
+	// EphemeralOrchestratorTimeLimit records how long after its creation an ephemeral orchestrator can still be working,
+	// in the format of a Go duration string.
+	EphemeralOrchestratorTimeLimit = "com.centurylinklabs.watchtower.ephemeral-orchestrator-time-limit"
 	// CooldownDelay sets the minimum image age before updating this container.
 	// Accepts duration strings (e.g., "24h", "3d", "1w", "0" to disable).
 	CooldownDelay = "com.centurylinklabs.watchtower.cooldown-delay"
