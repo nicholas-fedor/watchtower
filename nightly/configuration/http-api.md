@@ -146,7 +146,7 @@ Environment Variable: WATCHTOWER_HTTP_API_PROXY_HEADER
 
 ## HTTP API CORS origins
 
-Sets the origins of the websites that can call the API from a browser, separated by commas.
+Sets the origins of the websites that can call the API from a browser, separated by commas. To allow every subdomain of a domain, use a wildcard such as `https://*.example.org`, which doesn't include `https://example.org` itself. The value `*` allows any website.
 
 ```text
             Argument: --http-api-cors-origins
