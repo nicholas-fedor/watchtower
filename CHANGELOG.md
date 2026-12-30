@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Accept all allowed CORS origins on the events stream by @nicholas-fedor in [#4626](https://github.com/nicholas-fedor/watchtower/pull/4626)
 - Keep old images that have a user's tag by @nicholas-fedor in [#4624](https://github.com/nicholas-fedor/watchtower/pull/4624)
 - Keep all replicas of a Compose service in place together by @nicholas-fedor in [#4622](https://github.com/nicholas-fedor/watchtower/pull/4622)
 - Answer the health check without connecting to Docker by @nicholas-fedor in [#4616](https://github.com/nicholas-fedor/watchtower/pull/4616)
