@@ -4,6 +4,8 @@ weight: 14
 ---
 When Watchtower starts, it stops and removes the other Watchtower instances on its Docker host. To run more than one instance on a host, give each one its own scope. An instance then leaves the containers and the Watchtower instances outside its scope alone.
 
+Watchtower doesn't remove an instance whose network it joins, because that would cut off its own network. If two instances share a network this way, give them different scopes so that they don't update the same containers.
+
 A container outside an instance's scope is still recreated when it joins the network of a container that the instance recreates or has a legacy link to it (see [Linked Containers](../linked-containers/)).
 
 ## Scoped instances

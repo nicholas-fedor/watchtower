@@ -66,9 +66,10 @@ func cgroupWithSelf() string {
 //
 // Its client factory returns client, and self container ID detection reads
 // only detection. When detection includes mountinfo, detection's inspect of
-// the container mountinfo names returns a Watchtower container unless an
-// inspect the test expected earlier matches it. The Docker variables preRun
-// reads and sets are cleared and restored when the test ends.
+// the container mountinfo names returns a Watchtower container and its listing
+// returns the same one, unless a call the test expected earlier matches. The
+// helper clears the Docker variables preRun reads and sets, and the end of the
+// test restores them.
 //
 // Parameters:
 //   - t: Test that owns the process.
@@ -95,6 +96,8 @@ func newPreRunProcess(t *testing.T, client *mockCmd.MockDockerClient, detection 
 		writeFile("/proc/self/mountinfo", detection.mountinfo)
 		client.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).
 			Return(selfContainer("/watchtower", ""), nil).Maybe()
+		client.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).
+			Return([]*container.Container{selfContainer("/watchtower", "")}, nil).Maybe()
 	}
 
 	if detection.cgroup != "" {
@@ -206,7 +209,7 @@ func TestPreRun_SelfDetection(t *testing.T) {
 			},
 			wantID:    selfID,
 			wantName:  "watchtower",
-			wantCalls: []string{"GetCurrentWatchtowerContainer cccccccccccc"},
+			wantCalls: []string{"GetCurrentWatchtowerContainer cccccccccccc", "ListLabeledContainers"},
 		},
 		{
 			name:      "found from cgroup",
@@ -295,7 +298,7 @@ func TestPreRun_SelfDetection(t *testing.T) {
 			},
 			wantID:    selfID,
 			wantName:  "watchtower-old-cccccccccccc",
-			wantCalls: []string{"GetCurrentWatchtowerContainer cccccccccccc"},
+			wantCalls: []string{"GetCurrentWatchtowerContainer cccccccccccc", "ListLabeledContainers"},
 		},
 		{
 			// A self-update that ended before it created a replacement leaves
@@ -308,7 +311,7 @@ func TestPreRun_SelfDetection(t *testing.T) {
 
 				client.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).Return(old, nil).Once()
 				client.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).
-					Return([]*container.Container{old}, nil).Once()
+					Return([]*container.Container{old}, nil).Twice()
 				client.EXPECT().RenameContainer(mock.Anything, selfID, "watchtower").Return(nil).Once()
 				client.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).
 					Return(selfContainer("/watchtower", ""), nil).Once()
@@ -317,6 +320,7 @@ func TestPreRun_SelfDetection(t *testing.T) {
 			wantName: "watchtower",
 			wantCalls: []string{
 				"GetCurrentWatchtowerContainer cccccccccccc",
+				"ListLabeledContainers",
 				"ListLabeledContainers",
 				"RenameContainer",
 				"GetCurrentWatchtowerContainer cccccccccccc",
@@ -335,7 +339,7 @@ func TestPreRun_SelfDetection(t *testing.T) {
 			},
 			wantID:    selfID,
 			wantName:  "watchtower",
-			wantCalls: []string{"GetCurrentWatchtowerContainer cccccccccccc"},
+			wantCalls: []string{"GetCurrentWatchtowerContainer cccccccccccc", "ListLabeledContainers"},
 		},
 	}
 
@@ -1151,14 +1155,14 @@ func preRunExitHelper(t *testing.T, helperCase string) {
 		}
 
 		mockClient.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).Return(old, nil)
-		mockClient.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).Return([]*container.Container{old}, nil).Once()
+		mockClient.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).Return([]*container.Container{old}, nil).Twice()
 	case "interrupted-self-update-rename-fails", "interrupted-self-update-inspect-fails",
 		"interrupted-self-update-stopped-in-inspect":
 		old := selfContainer("/watchtower-old-cccccccccccc-watchtower", "")
 		detection = selfDetection{mountinfo: mountinfoWithSelf()}
 
 		mockClient.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).Return(old, nil).Once()
-		mockClient.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).Return([]*container.Container{old}, nil).Once()
+		mockClient.EXPECT().ListLabeledContainers(mock.Anything, watchtowerLabelKey).Return([]*container.Container{old}, nil).Twice()
 
 		var renameErr error
 

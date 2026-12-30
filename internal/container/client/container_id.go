@@ -15,6 +15,8 @@ import (
 
 	"github.com/rs/zerolog"
 
+	cerrdefs "github.com/containerd/errdefs"
+
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
@@ -124,21 +126,21 @@ var (
 //
 // The detection methods are tried in the following order:
 // 1. Mountinfo-based detection - cgroup v2 compatible
-// 2. Cgroup file parsing - cgroup v1 compatible
+// 2. Cgroup file parsing - cgroup v1 compatible, skipped when mountinfo names a container
 // 3. Hostname matching - fallback using Docker API
 //
 // A container in another container's network namespace sees the network files
 // of the container that created the namespace, also when it joins through
-// other containers. Mountinfo then names that container. When it isn't a
-// Watchtower container and one running Watchtower container is in its network
-// namespace, detection returns that Watchtower container. When more than one
-// is and their start times or names don't tell them apart, detection fails.
-// It doesn't try hostname matching then, because they all report that
-// container's hostname and it already read the cgroup file.
+// other containers. Mountinfo then names that container, which can have the
+// Watchtower label itself. Detection picks this container from the running
+// Watchtower containers in that network namespace. When more than one is there
+// and their start times or names don't tell them apart, detection fails. It
+// doesn't try hostname matching then, because they all report the same
+// hostname.
 //
 // The container is returned too when mountinfo detection read it from the
-// daemon, without its image info when mountinfo names it directly, so the
-// caller does not need to inspect it again.
+// daemon, so the caller does not need to inspect it again. It has no image
+// info when mountinfo or the cgroup file names it.
 //
 // Parameters:
 //   - log: Process logger.
@@ -166,9 +168,11 @@ func GetCurrentContainerID(
 
 	var detected *container.Container
 
-	containerID, mountinfoErr := GetContainerIDFromMountinfo(log, fsys)
+	var containerID container.ContainerID
+
+	mountID, mountinfoErr := GetContainerIDFromMountinfo(log, fsys)
 	if mountinfoErr == nil {
-		containerID, detected, mountinfoErr = joiningWatchtower(log, ctx, fsys, client, containerID)
+		containerID, detected, mountinfoErr = watchtowerInNetwork(log, ctx, fsys, client, mountID)
 	}
 
 	if mountinfoErr == nil {
@@ -183,9 +187,8 @@ func GetCurrentContainerID(
 		Err(mountinfoErr).
 		Msg("Mountinfo detection failed")
 
-	// The cgroup file was already read for the Watchtower containers that join
-	// the network container. They all report its hostname, so hostname
-	// matching cannot tell them apart either.
+	// The Watchtower containers that share a network namespace all report the
+	// same hostname, so hostname matching cannot tell them apart either.
 	if errors.Is(mountinfoErr, errAmbiguousOwnContainer) {
 		return "", nil, fmt.Errorf("failed to detect current container ID: %w", mountinfoErr)
 	}
@@ -193,26 +196,32 @@ func GetCurrentContainerID(
 	errs = append(errs, mountinfoErr)
 
 	// Second attempt: Cgroup file parsing - works in most containerized environments
-	log.Debug().Msg("Attempting to get current container ID using cgroup file parsing")
+	//
+	// When mountinfo names a container, the network namespace check has already
+	// read the cgroup file. That check returns any ID it can use, so an ID that
+	// is still in the file belongs to a container the daemon does not have.
+	if mountID == "" {
+		log.Debug().Msg("Attempting to get current container ID using cgroup file parsing")
 
-	containerID, err := GetContainerIDFromCgroupFile(log, fsys)
-	if err == nil {
+		cgroupID, err := GetContainerIDFromCgroupFile(log, fsys)
+		if err == nil {
+			log.Debug().
+				Str("container_id", string(cgroupID)).
+				Msg("Successfully detected container ID using cgroup file")
+
+			return cgroupID, nil, nil
+		}
+
 		log.Debug().
-			Str("container_id", string(containerID)).
-			Msg("Successfully detected container ID using cgroup file")
-
-		return containerID, nil, nil
+			Err(err).
+			Msg("Cgroup file parsing failed")
+		errs = append(errs, err)
 	}
-
-	log.Debug().
-		Err(err).
-		Msg("Cgroup file parsing failed")
-	errs = append(errs, err)
 
 	// Third attempt: Hostname matching - fallback using Docker API
 	log.Debug().Msg("Attempting to get current container ID using hostname matching")
 
-	containerID, err = GetContainerIDFromHostname(log, ctx, fsys, client)
+	containerID, err := GetContainerIDFromHostname(log, ctx, fsys, client)
 	if err == nil {
 		log.Debug().
 			Str("container_id", string(containerID)).
@@ -236,24 +245,24 @@ func GetCurrentContainerID(
 	return "", nil, fmt.Errorf("failed to detect current container ID: %w", lastErr)
 }
 
-// joiningWatchtower returns the Watchtower container that joins the network
-// namespace of the container mountinfo names, or that container itself.
-//
-// The container mountinfo names is returned in these cases:
-//   - It is a Watchtower container.
-//   - It cannot be inspected or the containers cannot be listed.
-//   - No running Watchtower container joins its network namespace, as for a
-//     Watchtower image without the Watchtower label.
+// watchtowerInNetwork returns Watchtower's own container from the network
+// namespace of the container mountinfo names.
 //
 // When the cgroup file names a container, as on cgroup v1 or with the host's
-// cgroup namespace, joiningWatchtower returns that ID. Otherwise the
-// Watchtower containers that join the network namespace count as candidates
-// for Watchtower's own container, under the rules that hostname matching also
-// follows.
+// cgroup namespace, watchtowerInNetwork returns that ID unless the daemon has
+// no such container. Otherwise every Watchtower container in the network
+// namespace is a candidate, under the rules that hostname matching also
+// follows. That includes the container mountinfo names when it has the
+// Watchtower label, since a workload or another Watchtower instance can have
+// the label too.
+//
+// watchtowerInNetwork falls back to the ID mountinfo names when inspecting that
+// container fails. It does the same when the network namespace has no running
+// Watchtower container, as for a Watchtower image without the Watchtower label.
 //
 // Parameters:
 //   - log: Process logger.
-//   - ctx: Context for the inspect and the listing.
+//   - ctx: Context for the inspects and the listing.
 //   - fsys: Filesystem rooted at "/" holding /proc, read for the cgroup file
 //     and the start time of this container's first process.
 //   - client: Docker client that reads the containers.
@@ -263,9 +272,10 @@ func GetCurrentContainerID(
 //   - container.ContainerID: Watchtower's own container ID.
 //   - *container.Container: Watchtower's own container, or nil when it was
 //     not read.
-//   - error: Non-nil when several Watchtower containers join the network
-//     namespace and none can be told apart.
-func joiningWatchtower(
+//   - error: Non-nil when listing the containers fails, or when the start
+//     times and names of the Watchtower containers in the network namespace
+//     don't tell them apart.
+func watchtowerInNetwork(
 	log *zerolog.Logger,
 	ctx context.Context,
 	fsys fs.FS,
@@ -282,28 +292,33 @@ func joiningWatchtower(
 		return mountID, nil, nil
 	}
 
-	if mounted.IsWatchtower() {
-		return mountID, mounted, nil
-	}
-
-	// The cgroup file belongs to this container in any network mode, so an
-	// ID it names is exact.
+	// The cgroup file belongs to this container in any network mode, which
+	// makes its ID exact. When the daemon runs in a container itself, the file
+	// can name that outer container instead, which this daemon doesn't have.
 	cgroupID, err := GetContainerIDFromCgroupFile(log, fsys)
 	if err == nil {
 		if cgroupID == mountID {
 			return mountID, mounted, nil
 		}
 
-		return cgroupID, nil, nil
+		own, err := client.GetCurrentWatchtowerContainer(ctx, cgroupID)
+		if err == nil {
+			return cgroupID, own, nil
+		}
+
+		if !cerrdefs.IsNotFound(err) {
+			log.Debug().
+				Err(err).
+				Str("container_id", string(cgroupID)).
+				Msg("Could not inspect the container named by the cgroup file")
+
+			return cgroupID, nil, nil
+		}
 	}
 
 	watchtowers, err := client.ListLabeledContainers(ctx, labels.Watchtower)
 	if err != nil {
-		log.Debug().
-			Err(err).
-			Msg("Could not list the containers that join the network container named by mountinfo")
-
-		return mountID, nil, nil
+		return "", nil, fmt.Errorf("list Watchtower containers in the network namespace: %w", err)
 	}
 
 	var candidates []*container.Container
@@ -314,7 +329,8 @@ func joiningWatchtower(
 		// the namespace, also when a container joins through others. A
 		// resolv.conf bind-mounted from the host lies in no container's
 		// directory.
-		if c.JoinsNetworkOf(mounted) || extractContainerIDFromPath(c.ResolvConfPath()) == mounted.ID() {
+		if c.ID() == mounted.ID() || c.JoinsNetworkOf(mounted) ||
+			extractContainerIDFromPath(c.ResolvConfPath()) == mounted.ID() {
 			candidates = append(candidates, c)
 		}
 	}
@@ -325,7 +341,11 @@ func joiningWatchtower(
 	}
 
 	if err != nil {
-		return "", nil, fmt.Errorf("containers joining the network container named by mountinfo: %w", err)
+		return "", nil, fmt.Errorf("containers in the network namespace of %s: %w", mountID, err)
+	}
+
+	if own.ID() == mountID {
+		return mountID, mounted, nil
 	}
 
 	log.Debug().

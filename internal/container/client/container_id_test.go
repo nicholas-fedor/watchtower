@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	cerrdefs "github.com/containerd/errdefs"
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerImage "github.com/moby/moby/api/types/image"
 
@@ -750,6 +752,8 @@ func TestGetCurrentContainerID(t *testing.T) {
 
 				mockClient.EXPECT().GetCurrentWatchtowerContainer(context.Background(), expectedID).
 					Return(watchtowerContainer(string(expectedID), "/watchtower", ""), nil).Once()
+				mockClient.EXPECT().ListLabeledContainers(context.Background(), labels.Watchtower).
+					Return([]*container.Container{watchtowerContainer(string(expectedID), "/watchtower", "")}, nil).Once()
 			}, expectedID: container.ContainerID("1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"), expectError: false, errorSubstring: ""},
 			{name: "when cgroup v2 detection fails but cgroup v1 detection succeeds", setup: func(t *testing.T, fsys fstest.MapFS, mockClient *mockContainerClient.MockContainerReader) {
 				t.Helper()
@@ -1059,14 +1063,15 @@ func TestContainerStartedAt(t *testing.T) {
 }
 
 // TestGetCurrentContainerID_sharedNetworkNamespace verifies how detection
-// treats a mountinfo ID that names a container other than a Watchtower
-// container. A Watchtower that joins another container's network namespace
-// sees that container's hostname, hosts and resolv.conf mounts, so mountinfo
-// names the network container. A Watchtower that joins it through another
-// container in that namespace mounts the resolv.conf that the runtime wrote
-// into the directory of the network container, which detection reads instead
-// of the network mode.
-// A resolv.conf bind-mounted from the host lies in no container's directory.
+// treats a mountinfo ID of the container that created this container's network
+// namespace. That container can have the Watchtower label too.
+//
+// A Watchtower that joins another container's network namespace sees that
+// container's hostname, hosts, and resolv.conf mounts, so mountinfo names the
+// network container. A Watchtower that joins it through another container in
+// that namespace mounts the resolv.conf that the runtime wrote into the
+// directory of the network container, which detection reads instead of the
+// network mode. A resolv.conf bind-mounted from the host lies in no container's directory.
 func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 	const vpnID = "1111111111111111111111111111111111111111111111111111111111111111"
 
@@ -1077,7 +1082,11 @@ func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 	// hostResolvConf gives a container the host's resolv.conf through a bind
 	// mount, which unrelated containers can share.
 	hostResolvConf := containerfixture.WithResolvConfPath("/etc/resolv.conf")
+	// labeledVPN is a network container with the Watchtower label, such as a
+	// workload labeled by mistake or another Watchtower instance.
+	labeledVPN := watchtowerContainer(vpnID, "/vpn", "", startedAt(testProcessStarted.Add(-time.Hour)))
 	self := watchtowerContainer(selfID, "/watchtower", "vpn")
+	startedSelf := watchtowerContainer(selfID, "/watchtower", "vpn", startedAt(testProcessStarted))
 	orchestrator := watchtowerContainer(orchestratorID, "/watchtower-orchestrator-"+selfID, "vpn",
 		ephemeralOrchestrator())
 	stopped := watchtowerContainer(otherID, "/watchtower-stopped", "vpn",
@@ -1090,6 +1099,7 @@ func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 			Restarting: true,
 			Status:     dockerContainer.StateRestarting,
 		}))
+	errListing := errors.New("daemon unavailable")
 	oldName := otherOldName()
 	// old is a running Watchtower container that a self-update renamed.
 	old := watchtowerContainer(otherID, oldName, "vpn")
@@ -1100,6 +1110,9 @@ func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 		// listed holds the Watchtower containers the listing returns.
 		listed  []*container.Container
 		listErr error
+		// mounted is the network container, or nil for one without the
+		// Watchtower label.
+		mounted *container.Container
 		// hostResolvConf makes the network container mount the host's
 		// resolv.conf too.
 		hostResolvConf bool
@@ -1110,7 +1123,13 @@ func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 		initOutside bool
 		// cgroupID is the container ID the cgroup file names, empty for none.
 		cgroupID string
-		wantID   container.ContainerID
+		// cgroupPath is the path in the cgroup file, or empty for Docker's
+		// path of cgroupID.
+		cgroupPath string
+		// cgroupInspectErr fails the inspect of the container that the cgroup
+		// file names.
+		cgroupInspectErr error
+		wantID           container.ContainerID
 		// wantDetected reports whether detection returns the container it
 		// read for wantID.
 		wantDetected bool
@@ -1213,9 +1232,28 @@ func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 		},
 		{
 			// The cgroup file is exact, so the containers are not listed.
-			name:     "the cgroup file names this container",
-			cgroupID: selfID,
-			wantID:   selfID,
+			name:         "the cgroup file names this container",
+			cgroupID:     selfID,
+			wantID:       selfID,
+			wantDetected: true,
+		},
+		{
+			name:             "the container the cgroup file names cannot be inspected",
+			cgroupID:         selfID,
+			cgroupInspectErr: errListing,
+			wantID:           selfID,
+		},
+		{
+			// Podman inside a Docker container ends the path in a form that
+			// isn't recognized, which leaves the ID of the outer container.
+			name:             "the cgroup file names an outer container that the daemon doesn't have",
+			mounted:          labeledVPN,
+			listed:           []*container.Container{labeledVPN},
+			cgroupID:         otherID,
+			cgroupPath:       "/system.slice/docker-" + otherID + ".scope/libpod_parent/libpod-" + vpnID,
+			cgroupInspectErr: cerrdefs.ErrNotFound,
+			wantID:           vpnID,
+			wantDetected:     true,
 		},
 		{
 			// An image without the Watchtower label also reaches the cgroup
@@ -1224,6 +1262,47 @@ func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 			cgroupID:     vpnID,
 			wantID:       vpnID,
 			wantDetected: true,
+		},
+		{
+			name:         "the cgroup file names this container beside a labeled network container",
+			mounted:      labeledVPN,
+			cgroupID:     selfID,
+			wantID:       selfID,
+			wantDetected: true,
+		},
+		{
+			name:         "a labeled network container started before this container",
+			mounted:      labeledVPN,
+			listed:       []*container.Container{labeledVPN, startedSelf},
+			startTime:    true,
+			wantID:       selfID,
+			wantDetected: true,
+		},
+		{
+			// This container created the namespace that another Watchtower
+			// container joined later.
+			name:    "this container is the network container",
+			mounted: watchtowerContainer(vpnID, "/watchtower-a", "", startedAt(testProcessStarted)),
+			listed: []*container.Container{
+				watchtowerContainer(vpnID, "/watchtower-a", "", startedAt(testProcessStarted)),
+				watchtowerContainer(otherID, "/watchtower-b", "vpn", startedAt(testProcessStarted.Add(time.Hour))),
+			},
+			startTime:    true,
+			wantID:       vpnID,
+			wantDetected: true,
+		},
+		{
+			name:         "only the labeled network container is in the namespace",
+			mounted:      labeledVPN,
+			listed:       []*container.Container{labeledVPN, watchtowerContainer(otherID, "/watchtower-b", "")},
+			wantID:       vpnID,
+			wantDetected: true,
+		},
+		{
+			name:    "a labeled network container cannot be told apart from this container",
+			mounted: labeledVPN,
+			listed:  []*container.Container{labeledVPN, startedSelf},
+			wantErr: errAmbiguousOwnContainer,
 		},
 		{
 			name:         "a stopped Watchtower container joins as well",
@@ -1306,8 +1385,17 @@ func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 		},
 		{
 			name:    "the containers cannot be listed",
-			listErr: errors.New("daemon unavailable"),
-			wantID:  vpnID,
+			listErr: errListing,
+			wantErr: errListing,
+		},
+		{
+			// The daemon doesn't have the container that the cgroup file
+			// names, so a failed listing must not bring its ID back.
+			name:             "the containers cannot be listed after the daemon rejects the cgroup file's ID",
+			listErr:          errListing,
+			cgroupID:         otherID,
+			cgroupInspectErr: cerrdefs.ErrNotFound,
+			wantErr:          errListing,
 		},
 	}
 
@@ -1331,28 +1419,42 @@ func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 			}
 
 			if tt.cgroupID != "" {
-				writeProcFile(t, fsys, cgroupFile(), "12:memory:/docker/"+tt.cgroupID+"\n")
+				writeProcFile(t, fsys, cgroupFile(), "12:memory:"+cmp.Or(tt.cgroupPath, "/docker/"+tt.cgroupID)+"\n")
 			}
 
-			mounted := vpn
+			mounted := cmp.Or(tt.mounted, vpn)
 			if tt.hostResolvConf {
 				mounted = modelfixture.Container(containerfixture.WithID(vpnID), containerfixture.WithName("/vpn"), hostResolvConf)
 			}
 
 			client := mockContainerClient.NewMockContainerReader(t)
 
-			switch {
-			case tt.inspectErr != nil:
-				client.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, container.ContainerID(vpnID)).
-					Return(nil, tt.inspectErr).Once()
-			case tt.cgroupID != "":
-				client.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, container.ContainerID(vpnID)).
-					Return(mounted, nil).Once()
-			default:
-				client.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, container.ContainerID(vpnID)).
-					Return(mounted, nil).Once()
+			mountedResult := mounted
+			if tt.inspectErr != nil {
+				mountedResult = nil
+			}
+
+			client.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, container.ContainerID(vpnID)).
+				Return(mountedResult, tt.inspectErr).Once()
+
+			if tt.cgroupID != "" && tt.cgroupID != vpnID {
+				var named *container.Container
+				if tt.cgroupInspectErr == nil {
+					named = self
+				}
+
+				client.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, container.ContainerID(tt.cgroupID)).
+					Return(named, tt.cgroupInspectErr).Once()
+			}
+
+			if tt.inspectErr == nil && (tt.cgroupID == "" || cerrdefs.IsNotFound(tt.cgroupInspectErr)) {
 				client.EXPECT().ListLabeledContainers(mock.Anything, labels.Watchtower).
 					Return(tt.listed, tt.listErr).Once()
+			}
+
+			// A failed listing leaves hostname matching, which lists again.
+			if tt.listErr != nil {
+				client.EXPECT().ListContainers(mock.Anything).Return(nil, tt.listErr).Once()
 			}
 
 			id, detected, err := GetCurrentContainerID(newTestLogger(t), t.Context(), fsys, client)

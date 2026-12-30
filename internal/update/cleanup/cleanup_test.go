@@ -1671,6 +1671,100 @@ func TestRemoveExcessWatchtowerInstances_CurrentWithoutImage(t *testing.T) {
 	}
 }
 
+// TestRemoveExcessWatchtowerInstances_KeepsNetworkOwner verifies that startup
+// cleanup keeps the instance whose network the current container joins, also
+// through another container, and still removes another instance in the scope.
+func TestRemoveExcessWatchtowerInstances_KeepsNetworkOwner(t *testing.T) {
+	t.Parallel()
+
+	instance := func(id, name string, extra ...containerfixture.Update) *container.Container {
+		return modelfixture.Container(append([]containerfixture.Update{
+			containerfixture.WithID(id),
+			containerfixture.WithName(name),
+			containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"}),
+		}, extra...)...)
+	}
+	networkOwner := instance(chainOldAID, "/vpn")
+	other := instance(chainOldBID, "/watchtower-other")
+	// app is a workload in the network of networkOwner.
+	app := modelfixture.Container(
+		containerfixture.WithID(strings.Repeat("e", 64)),
+		containerfixture.WithName("/app"),
+		containerfixture.WithNetworkMode("container:vpn"),
+	)
+
+	tests := []struct {
+		name string
+		// currentName is the name of the current container.
+		currentName string
+		// chain is the chain label of the current container.
+		chain string
+		// networkMode is the network mode of the current container.
+		networkMode string
+		// others are the listed containers besides the current one.
+		others []*container.Container
+		// wantRemoved is the removed instance, or nil for none.
+		wantRemoved *container.Container
+	}{
+		{
+			name:        "beside another instance",
+			currentName: "/watchtower",
+			networkMode: "container:vpn",
+			others:      []*container.Container{networkOwner, other},
+			wantRemoved: other,
+		},
+		{
+			name:        "joined through another container",
+			currentName: "/watchtower",
+			networkMode: "container:app",
+			others:      []*container.Container{networkOwner, app, other},
+			wantRemoved: other,
+		},
+		{
+			name:        "named by the chain label",
+			currentName: "/watchtower",
+			chain:       chainOldAID,
+			networkMode: "container:vpn",
+			others:      []*container.Container{networkOwner},
+		},
+		{
+			// An old container counts another instance in its scope as its
+			// replacement. The network owner isn't one.
+			name:        "beside an old current container",
+			currentName: "/watchtower-old-" + chainCurrentID[:12],
+			networkMode: "container:vpn",
+			others:      []*container.Container{networkOwner},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			current := instance(chainCurrentID, tt.currentName,
+				containerfixture.WithNetworkMode(tt.networkMode),
+				containerfixture.WithLabels(map[string]string{labels.Watchtower: "true", labels.ContainerChain: tt.chain}))
+
+			// The mock fails the test on a removal it doesn't expect.
+			client := mockCleanup.NewMockClient(t)
+			client.EXPECT().ListContainers(mock.Anything, mock.Anything).
+				RunAndReturn(listContainers(append(tt.others, current)...))
+
+			wantCount := 0
+
+			if tt.wantRemoved != nil {
+				client.EXPECT().StopAndRemoveContainer(mock.Anything, tt.wantRemoved, mock.Anything).Return(nil).Once()
+
+				wantCount = 1
+			}
+
+			removed, err := RemoveExcessWatchtowerInstances(newTestLogger(t), t.Context(), client, false, "", nil, current)
+			require.NoError(t, err)
+			assert.Equal(t, wantCount, removed)
+		})
+	}
+}
+
 // TestRemoveExcessWatchtowerInstances_LeavesOrchestratorsRunning verifies that
 // startup cleanup leaves an ephemeral orchestrator running. The orchestrator
 // carries the Watchtower image's label and no scope label, and after starting
