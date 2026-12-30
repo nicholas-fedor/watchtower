@@ -36,11 +36,15 @@ type OrchestratorCreator interface {
 	) (container.ContainerID, error)
 }
 
-// OrchestratorLister finds the orchestrator of a self-update that has started.
-type OrchestratorLister interface {
+// OrchestratorWaitClient finds the orchestrator of a self-update that has
+// started and removes a stuck one.
+type OrchestratorWaitClient interface {
 	// ListLabeledContainers returns the containers whose label is set to
 	// "true", stopped or not, except those being removed or left dead.
 	ListLabeledContainers(ctx context.Context, label string) ([]*container.Container, error)
+	// RemoveContainer removes the container with force. A container already
+	// gone counts as removed.
+	RemoveContainer(ctx context.Context, target *container.Container) error
 }
 
 // HandoffClient replaces the old Watchtower container with its successor.
@@ -222,21 +226,22 @@ func StartOrchestrator(log *zerolog.Logger, ctx context.Context,
 // replacement. The wait ends with ctx when the orchestrator stops this process.
 // It also ends when the orchestrator exits after a failed self-update, which
 // leaves the container running. A stuck orchestrator, such as a paused one,
-// holds up the wait until its time limit.
+// holds up the wait until its time limit and is then removed. After a wait
+// without an error, no orchestrator can change the container anymore.
 //
 // Parameters:
 //   - log: Process logger.
 //   - ctx: Context that ends the wait.
-//   - client: Container client for the listing.
+//   - client: Container client for the listing and the removal.
 //   - containerID: The running Watchtower container.
 //
 // Returns:
-//   - error: The client's error when the listing fails, or the context error
-//     when ctx ends first.
+//   - error: The client's error when the listing or the removal fails, or the
+//     context error when ctx ends first.
 func WaitForOrchestrator(
 	log *zerolog.Logger,
 	ctx context.Context,
-	client OrchestratorLister,
+	client OrchestratorWaitClient,
 	containerID container.ContainerID,
 ) error {
 	for waiting := false; ; waiting = true {
@@ -245,9 +250,23 @@ func WaitForOrchestrator(
 			return err //nolint:wrapcheck // The client's error already names the failed listing.
 		}
 
-		if !slices.ContainsFunc(orchestrators, func(c *container.Container) bool {
-			return ephemeral.IsReplacing(c, containerID)
-		}) {
+		i := slices.IndexFunc(orchestrators, func(c *container.Container) bool {
+			return c.IsEphemeralOrchestrator() && c.IsRunning() && c.Name() == container.OrchestratorName(containerID)
+		})
+		if i < 0 {
+			return nil
+		}
+
+		if !ephemeral.IsReplacing(orchestrators[i], containerID) {
+			log.Debug().
+				Str("orchestrator_id", orchestrators[i].ID().ShortID()).
+				Msg("Removing the stuck orchestrator that was replacing this Watchtower container")
+
+			err = client.RemoveContainer(ctx, orchestrators[i])
+			if err != nil {
+				return fmt.Errorf("remove the stuck self-update orchestrator: %w", err)
+			}
+
 			return nil
 		}
 

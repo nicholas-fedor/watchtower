@@ -97,8 +97,9 @@ func expectOrchestrator(t *testing.T, source *container.Container, chain string,
 // TestWaitForOrchestrator verifies that the wait lasts while an orchestrator
 // replaces the container and ends once that orchestrator is gone. A container
 // without a running orchestrator of its own is not held up. A failed listing
-// and a stop signal end the wait with an error. Each case runs in a synctest
-// bubble, whose clock measures the wait.
+// and a stop signal end the wait with an error. The wait removes a stuck
+// orchestrator and fails when it can't. Each case runs in a synctest bubble,
+// whose clock measures the wait.
 func TestWaitForOrchestrator(t *testing.T) {
 	t.Parallel()
 
@@ -114,6 +115,14 @@ func TestWaitForOrchestrator(t *testing.T) {
 		)}
 	}
 
+	// stuck lists an orchestrator that still runs an hour after its creation. The
+	// bubble's clock starts at midnight UTC on 2000-01-01.
+	stuck := []*container.Container{mockUpdate.CreateMockContainerWithConfig(
+		"orchestrator-id", "/watchtower-orchestrator-"+sourceID, "watchtower:latest", true, false,
+		time.Date(1999, time.December, 31, 23, 0, 0, 0, time.UTC),
+		&dockerContainer.Config{Labels: map[string]string{labels.EphemeralOrchestrator: "true"}},
+	)}
+
 	tests := []struct {
 		name string
 		// listings holds the orchestrators of each listing, in order.
@@ -122,16 +131,22 @@ func TestWaitForOrchestrator(t *testing.T) {
 		listErr error
 		// stopAfter is when a stop signal arrives. Zero sends none.
 		stopAfter time.Duration
+		// removes reports whether the wait removes the orchestrator.
+		removes bool
+		// removeErr fails that removal.
+		removeErr error
 		wantWait  time.Duration
 		wantErr   error
 	}{
 		{name: "no orchestrator", listings: [][]*container.Container{nil}},
-		{name: "orchestrator that is stuck", listings: [][]*container.Container{{mockUpdate.CreateMockContainerWithConfig(
-			"orchestrator-id", "/watchtower-orchestrator-"+sourceID, "watchtower:latest", true, false,
-			// The bubble's clock starts at midnight UTC on 2000-01-01.
-			time.Date(1999, time.December, 31, 23, 0, 0, 0, time.UTC),
-			&dockerContainer.Config{Labels: map[string]string{labels.EphemeralOrchestrator: "true"}},
-		)}}},
+		{name: "stuck orchestrator", listings: [][]*container.Container{stuck}, removes: true},
+		{
+			name:      "stuck orchestrator that can't be removed",
+			listings:  [][]*container.Container{stuck},
+			removes:   true,
+			removeErr: errDocker,
+			wantErr:   errDocker,
+		},
 		{name: "orchestrator of another container", listings: [][]*container.Container{orchestrator("source-456")}},
 		{
 			name:     "orchestrator that exits",
@@ -166,13 +181,17 @@ func TestWaitForOrchestrator(t *testing.T) {
 					time.AfterFunc(tt.stopAfter, cancel)
 				}
 
-				client := mockSelfupdate.NewMockOrchestratorLister(t)
+				client := mockSelfupdate.NewMockOrchestratorWaitClient(t)
 				for _, listing := range tt.listings {
 					client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).Return(listing, nil).Once()
 				}
 
 				if tt.listErr != nil {
 					client.EXPECT().ListLabeledContainers(mock.Anything, labels.EphemeralOrchestrator).Return(nil, tt.listErr).Once()
+				}
+
+				if tt.removes {
+					client.EXPECT().RemoveContainer(mock.Anything, stuck[0]).Return(tt.removeErr).Once()
 				}
 
 				start := time.Now()
@@ -185,9 +204,9 @@ func TestWaitForOrchestrator(t *testing.T) {
 }
 
 // TestOrchestratorStepsFitTimeLimit verifies that an orchestrator which takes
-// the longest time allowed for every step still counts as replacing its source. The
-// longest self-update is one whose replacement fails, so that the old container
-// comes back.
+// the longest time allowed for every step still counts as replacing its
+// source. The longest self-update is one whose replacement fails, so that the
+// old container comes back.
 func TestOrchestratorStepsFitTimeLimit(t *testing.T) {
 	t.Parallel()
 

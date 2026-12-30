@@ -526,7 +526,8 @@ func postCheckFilter(config updateParams.Params, targets []*container.Container)
 // listSettled settles unfinished updates and lists the containers.
 //
 // It first waits for an ephemeral self-update that is still replacing the
-// session's own container. After that it recovers from interrupted updates.
+// session's own container, and removes its orchestrator when that one is stuck.
+// After that it recovers from interrupted updates.
 //
 // Parameters:
 //   - log: Process logger.
@@ -551,7 +552,9 @@ func listSettled(
 ) ([]*container.Container, []*container.Container, error) {
 	// An update that waited for the lock can start while the orchestrator of
 	// the last session's self-update still works. The recovery below would
-	// take that self-update for an interrupted one.
+	// take that self-update for an interrupted one. When a stuck orchestrator
+	// can't be removed, the session ends here, since that orchestrator could
+	// still stop or replace this container.
 	if config.EphemeralSelfUpdate {
 		err := selfupdate.WaitForOrchestrator(log, ctx, client, config.CurrentContainerID)
 		if err != nil {
