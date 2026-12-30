@@ -103,6 +103,9 @@ const (
 	// DependentNotRecreated is logged when a container is held for a dependent
 	// that is not recreated.
 	DependentNotRecreated = "Skipping container update (a container that depends on it is not recreated)"
+	// ReplicaNotRecreated reports a container that waits with another replica
+	// of its Compose service, whose dependent is not recreated.
+	ReplicaNotRecreated = "Skipping container update (a container that depends on another replica of its service is not recreated)"
 	// UnresolvedDependsOn is logged when a depends-on label entry names no
 	// container.
 	UnresolvedDependsOn = "Ignoring depends-on entry that names no container"

@@ -717,6 +717,16 @@
     },
     {
       "data": {
+        "container": "web-api-1",
+        "dependent": "backup-job",
+        "replica": "web-api-2"
+      },
+      "level": "debug",
+      "message": "Skipping container update (a container that depends on another replica of its service is not recreated)",
+      "time": "2026-10-07T12:01:15Z"
+    },
+    {
+      "data": {
         "alpha": "one",
         "beta": 2
       },

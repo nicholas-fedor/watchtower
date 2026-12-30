@@ -719,7 +719,7 @@ func TestReconcile_leftStopped(t *testing.T) {
 			params := updateParams.Params{CurrentContainerID: watchtower.ID()}
 			plan := Reconcile(newTestLogger(t), graph, candidates, monitored, params, nil)
 			plan = Rebind(newTestLogger(t), graph, plan, candidates, params, nil)
-			got, _ := ExcludeHeld(graph, plan, candidates, nil)
+			got, _ := ExcludeHeld(graph, plan, candidates, nil, nil)
 
 			assert.Equal(t, tt.want, containerNames(got))
 		})
@@ -1052,7 +1052,7 @@ func TestExcludeHeld(t *testing.T) {
 		job := namedContainer("job", "container:vpn")
 		plan := []*container.Container{vpn, db}
 
-		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, db, job}, nil)
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, db, job}, nil, nil)
 
 		assert.Equal(t, []string{"db"}, containerNames(kept))
 		assert.Equal(t, []string{"vpn by job"}, held(got))
@@ -1070,7 +1070,7 @@ func TestExcludeHeld(t *testing.T) {
 		plan := []*container.Container{db, reader}
 
 		kept, got := ExcludeHeld(testGraph(t, []*container.Container{db}, []*container.Container{reader, job}),
-			plan, []*container.Container{db, reader, job}, nil)
+			plan, []*container.Container{db, reader, job}, nil, nil)
 
 		assert.Empty(t, kept, "the rebinding container that links to db leaves the plan with it")
 		assert.Equal(t, []string{"db by job"}, held(got))
@@ -1083,7 +1083,7 @@ func TestExcludeHeld(t *testing.T) {
 		vpn := namedContainer("vpn", "bridge")
 		job := namedContainer("job", "container:vpn", restarting)
 
-		kept, got := ExcludeHeld(testGraph(t, []*container.Container{vpn}, nil), []*container.Container{vpn}, []*container.Container{vpn, job}, nil)
+		kept, got := ExcludeHeld(testGraph(t, []*container.Container{vpn}, nil), []*container.Container{vpn}, []*container.Container{vpn, job}, nil, nil)
 
 		assert.Empty(t, kept)
 		assert.Equal(t, []string{"vpn by job"}, held(got))
@@ -1095,7 +1095,7 @@ func TestExcludeHeld(t *testing.T) {
 		vpn := namedContainer("vpn", "bridge")
 		job := namedContainer("job", "container:vpn", stopped)
 
-		kept, got := ExcludeHeld(testGraph(t, []*container.Container{vpn}, nil), []*container.Container{vpn}, []*container.Container{vpn, job}, nil)
+		kept, got := ExcludeHeld(testGraph(t, []*container.Container{vpn}, nil), []*container.Container{vpn}, []*container.Container{vpn, job}, nil, nil)
 
 		assert.Equal(t, []string{"vpn"}, containerNames(kept))
 		assert.Empty(t, got)
@@ -1109,7 +1109,7 @@ func TestExcludeHeld(t *testing.T) {
 		app.SetRebinding(true)
 		plan := []*container.Container{vpn, app}
 
-		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, plan, nil)
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, plan, nil, nil)
 
 		assert.Equal(t, []string{"vpn", "app"}, containerNames(kept))
 		assert.Empty(t, got)
@@ -1130,7 +1130,7 @@ func TestExcludeHeld(t *testing.T) {
 		job := namedContainer("job", "container:vpn")
 		plan := []*container.Container{vpn, proxy, app, db}
 
-		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, proxy, app, db, job}, nil)
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, proxy, app, db, job}, nil, nil)
 
 		assert.Equal(t, []string{"db"}, containerNames(kept))
 		assert.Equal(t, []string{"vpn by job"}, held(got))
@@ -1148,7 +1148,7 @@ func TestExcludeHeld(t *testing.T) {
 		job := namedContainer("job", "container:proxy")
 		plan := []*container.Container{vpn, proxy}
 
-		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, proxy, job}, nil)
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, proxy, job}, nil, nil)
 
 		assert.Empty(t, kept)
 		assert.Equal(t, []string{"vpn by proxy"}, held(got),
@@ -1168,7 +1168,7 @@ func TestExcludeHeld(t *testing.T) {
 		plan := []*container.Container{vpn, db, proxy}
 
 		kept, got := ExcludeHeld(testGraph(t, []*container.Container{vpn, db}, []*container.Container{proxy, job}),
-			plan, []*container.Container{vpn, db, proxy, job}, nil)
+			plan, []*container.Container{vpn, db, proxy, job}, nil, nil)
 
 		assert.Empty(t, kept)
 		assert.ElementsMatch(t, []string{"vpn by proxy", "db by proxy"}, held(got))
@@ -1182,7 +1182,7 @@ func TestExcludeHeld(t *testing.T) {
 		job := namedContainer("job", "container:vpn")
 		plan := []*container.Container{vpn, app}
 
-		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, app, job}, nil)
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, app, job}, nil, nil)
 
 		assert.Equal(t, []string{"app"}, containerNames(kept))
 		assert.Equal(t, []string{"vpn by job"}, held(got))
@@ -1199,7 +1199,7 @@ func TestExcludeHeld(t *testing.T) {
 		plan := []*container.Container{vpn, db, reader}
 
 		// The plan recreates the reader, so it doesn't hold db.
-		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, plan, []*container.Container{app, web, reader})
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, plan, []*container.Container{app, web, reader}, nil)
 
 		assert.Equal(t, []string{"db", "reader"}, containerNames(kept))
 		assert.Equal(t, []string{"vpn by app"}, held(got))
@@ -1221,7 +1221,7 @@ func TestExcludeHeld(t *testing.T) {
 
 		unknown := container.NewContainer(nil, &dockerContainer.InspectResponse{ID: "web-id", Name: "/web"}, nil)
 
-		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, plan, []*container.Container{unknown})
+		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, plan, []*container.Container{unknown}, nil)
 
 		assert.Equal(t, []string{"torrent"}, containerNames(kept))
 		assert.Equal(t, []string{"vpn by web", "db by web"}, held(got))
@@ -1256,7 +1256,7 @@ func TestHold(t *testing.T) {
 		all := []*container.Container{vpn, job}
 
 		got := Hold(newTestLogger(t), testGraph(t, monitored, []*container.Container{job}),
-			all, monitored, updateParams.Params{}, nil, nil, all)
+			all, monitored, updateParams.Params{}, nil, nil, all, nil)
 
 		assert.Equal(t, []string{"vpn by job"}, held(got))
 	})
@@ -1273,7 +1273,7 @@ func TestHold(t *testing.T) {
 		all := []*container.Container{db, vpn, job}
 
 		got := Hold(newTestLogger(t), testGraph(t, monitored, []*container.Container{job}),
-			all, monitored, updateParams.Params{}, nil, nil, all)
+			all, monitored, updateParams.Params{}, nil, nil, all, nil)
 
 		assert.Equal(t, []string{"vpn by job", "db by vpn"}, held(got))
 	})
@@ -1292,9 +1292,71 @@ func TestHold(t *testing.T) {
 
 		got := Hold(newTestLogger(t), testGraph(t, monitored, nil),
 			monitored, monitored, updateParams.Params{}, nil,
-			map[container.ContainerID]struct{}{build.ID(): {}}, monitored)
+			map[container.ContainerID]struct{}{build.ID(): {}}, monitored, nil)
 
 		assert.Equal(t, []string{"vpn by build"}, held(got))
+	})
+
+	t.Run("a held replica holds the rest of its service and what they depend on", func(t *testing.T) {
+		t.Parallel()
+
+		db := namedContainer("db", "bridge")
+		first := namedContainer("api-1", "bridge", containerfixture.WithLinks([]string{"/db:/api-1/db"}))
+		second := namedContainer("api-2", "bridge")
+
+		for _, c := range []*container.Container{db, first, second} {
+			c.SetStale(true)
+		}
+
+		monitored := []*container.Container{db, first, second}
+		job := namedContainer("job", "container:api-2", jobRun)
+		all := []*container.Container{db, first, second, job}
+		replicas := map[container.ContainerID][]*container.Container{first.ID(): {second}, second.ID(): {first}}
+
+		got := Hold(newTestLogger(t), testGraph(t, monitored, []*container.Container{job}),
+			all, monitored, updateParams.Params{}, nil, nil, all, replicas)
+
+		assert.Equal(t, []Held{
+			{Container: second, Dependent: job, Replica: nil},
+			{Container: first, Dependent: job, Replica: second},
+			{Container: db, Dependent: first, Replica: nil},
+		}, got)
+	})
+
+	t.Run("an unmonitored replica holds the monitored one without being reported", func(t *testing.T) {
+		t.Parallel()
+
+		first := namedContainer("api-1", "bridge")
+		first.SetStale(true)
+
+		second := namedContainer("api-2", "bridge")
+		monitored := []*container.Container{first}
+		job := namedContainer("job", "container:api-2", jobRun)
+		all := []*container.Container{first, second, job}
+		replicas := map[container.ContainerID][]*container.Container{first.ID(): {second}}
+
+		got := Hold(newTestLogger(t), testGraph(t, monitored, []*container.Container{second, job}),
+			all, monitored, updateParams.Params{}, nil, nil, all, replicas)
+
+		assert.Equal(t, []Held{{Container: first, Dependent: job, Replica: second}}, got)
+	})
+
+	t.Run("a dependent of an unmonitored replica that can be rebound holds nothing", func(t *testing.T) {
+		t.Parallel()
+
+		first := namedContainer("api-1", "bridge")
+		first.SetStale(true)
+
+		second := namedContainer("api-2", "bridge")
+		monitored := []*container.Container{first}
+		sidecar := namedContainer("sidecar", "container:api-2")
+		all := []*container.Container{first, second, sidecar}
+		replicas := map[container.ContainerID][]*container.Container{first.ID(): {second}}
+
+		got := Hold(newTestLogger(t), testGraph(t, monitored, []*container.Container{second, sidecar}),
+			all, monitored, updateParams.Params{}, nil, nil, all, replicas)
+
+		assert.Empty(t, got)
 	})
 
 	t.Run("a Watchtower container the session may not recreate holds the container it joins", func(t *testing.T) {
@@ -1308,7 +1370,7 @@ func TestHold(t *testing.T) {
 		monitored := []*container.Container{vpn, watchtower}
 
 		got := Hold(newTestLogger(t), testGraph(t, monitored, nil),
-			monitored, monitored, updateParams.Params{SkipSelfUpdate: true}, nil, nil, monitored)
+			monitored, monitored, updateParams.Params{SkipSelfUpdate: true}, nil, nil, monitored, nil)
 
 		assert.Equal(t, []string{"vpn by watchtower"}, held(got))
 	})
@@ -1325,7 +1387,7 @@ func TestHold(t *testing.T) {
 		all := []*container.Container{vpn, watchtower}
 
 		got := Hold(newTestLogger(t), testGraph(t, monitored, []*container.Container{watchtower}),
-			all, monitored, updateParams.Params{CurrentContainerID: watchtower.ID()}, nil, nil, all)
+			all, monitored, updateParams.Params{CurrentContainerID: watchtower.ID()}, nil, nil, all, nil)
 
 		assert.Empty(t, got)
 	})
@@ -1341,7 +1403,7 @@ func TestHold(t *testing.T) {
 		all := []*container.Container{vpn, app}
 
 		got := Hold(newTestLogger(t), testGraph(t, monitored, []*container.Container{app}),
-			all, monitored, updateParams.Params{}, nil, nil, all)
+			all, monitored, updateParams.Params{}, nil, nil, all, nil)
 
 		assert.Empty(t, got)
 		assert.False(t, app.IsRebinding(), "the hold clears the rebinding marks it sets")

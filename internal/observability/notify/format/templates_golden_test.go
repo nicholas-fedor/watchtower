@@ -110,6 +110,7 @@ var legacyTemplateMessages = []string{
 	logging.ReplacedNameNotRestored,
 	logging.RestoredContainerNotStarted,
 	logging.DependentNotRecreated,
+	logging.ReplicaNotRecreated,
 }
 
 // Disk sizes used by the image-usage budget fixtures, in bytes.
@@ -258,6 +259,8 @@ func goldenEntryData(message string) map[string]any {
 		}
 	case logging.DependentNotRecreated:
 		return map[string]any{"container": "vpn", "dependent": "backup-job"}
+	case logging.ReplicaNotRecreated:
+		return map[string]any{"container": "web-api-1", "dependent": "backup-job", "replica": "web-api-2"}
 	case logging.UnresolvedDependsOn:
 		return map[string]any{"container": "app", "depends_on": "missing-db"}
 	case logging.SelfDependency,
