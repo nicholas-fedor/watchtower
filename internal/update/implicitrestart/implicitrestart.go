@@ -600,5 +600,5 @@ func canRebind(
 	// This process has no network once the container its own container joins
 	// goes away. It finishes the session only when it connects to the daemon
 	// through a local socket.
-	return !c.IsWatchtower() || (params.Docker.LocalSocket() && params.SelfUpdates(c))
+	return !c.IsWatchtower() || (params.Docker.LocalSocket() && params.AllowsRecreate(c))
 }

@@ -716,8 +716,9 @@ func TestReconcile_leftStopped(t *testing.T) {
 
 			graph := testGraph(t, monitored, candidates[len(monitored):])
 
-			plan := Reconcile(newTestLogger(t), graph, candidates, monitored, updateParams.Params{}, nil)
-			plan = Rebind(newTestLogger(t), graph, plan, candidates, updateParams.Params{}, nil)
+			params := updateParams.Params{CurrentContainerID: watchtower.ID()}
+			plan := Reconcile(newTestLogger(t), graph, candidates, monitored, params, nil)
+			plan = Rebind(newTestLogger(t), graph, plan, candidates, params, nil)
 			got, _ := ExcludeHeld(graph, plan, candidates, nil)
 
 			assert.Equal(t, tt.want, containerNames(got))
