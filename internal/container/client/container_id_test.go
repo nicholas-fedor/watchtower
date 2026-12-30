@@ -667,9 +667,17 @@ func TestGetContainerIDFromHostname_ownContainer(t *testing.T) {
 		{
 			// A rename-based self-update keeps the old container running
 			// while its replacement starts.
-			name:   "an old Watchtower container shares the hostname",
-			listed: []*container.Container{self, watchtowerContainer(otherID, oldName, "", shared)},
+			name: "an old Watchtower container shares the hostname",
+			listed: []*container.Container{
+				watchtowerContainer(selfID, "/watchtower", "", shared, replaces(otherID)),
+				watchtowerContainer(otherID, oldName, "", shared),
+			},
 			wantID: selfID,
+		},
+		{
+			name:    "an old Watchtower container shares the hostname with an unrelated one",
+			listed:  []*container.Container{self, watchtowerContainer(otherID, oldName, "", shared)},
+			wantErr: errAmbiguousOwnContainer,
 		},
 		{
 			name: "several containers without the Watchtower label share the hostname",
@@ -866,6 +874,15 @@ func startedAt(started time.Time) containerfixture.Update {
 // otherID.
 func otherOldName() string {
 	return "/" + watchtowerContainer(otherID, "", "").OldWatchtowerName()
+}
+
+// replaces labels a Watchtower container as the self-update replacement of the
+// containers that ids lists.
+func replaces(ids ...string) containerfixture.Update {
+	return containerfixture.WithLabels(map[string]string{
+		labels.Watchtower:     "true",
+		labels.ContainerChain: strings.Join(ids, ","),
+	})
 }
 
 // paused sets a paused state, which Docker reports as running too.
@@ -1103,6 +1120,8 @@ func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 	oldName := otherOldName()
 	// old is a running Watchtower container that a self-update renamed.
 	old := watchtowerContainer(otherID, oldName, "vpn")
+	// replacement is the container that the self-update created for old.
+	replacement := watchtowerContainer(selfID, "/watchtower", "vpn", replaces(otherID))
 
 	tests := []struct {
 		name       string
@@ -1314,9 +1333,40 @@ func TestGetCurrentContainerID_sharedNetworkNamespace(t *testing.T) {
 			// A rename-based self-update keeps the old container running
 			// while its replacement starts.
 			name:         "an old Watchtower container joins as well",
-			listed:       []*container.Container{old, self},
+			listed:       []*container.Container{old, replacement},
 			wantID:       selfID,
 			wantDetected: true,
+		},
+		{
+			// An old container stays when its replacement's cleanup fails. The
+			// newest container's chain lists every container before it.
+			name: "two old Watchtower containers join as well",
+			listed: []*container.Container{
+				watchtowerContainer(orchestratorID, "/"+watchtowerContainer(orchestratorID, "", "").OldWatchtowerName(), "vpn"),
+				old,
+				watchtowerContainer(selfID, "/watchtower", "vpn", replaces(orchestratorID, otherID)),
+			},
+			wantID:       selfID,
+			wantDetected: true,
+		},
+		{
+			// The old container can be this one, restarted without its
+			// replacement.
+			name:    "a labeled network container and an old Watchtower container",
+			mounted: labeledVPN,
+			listed:  []*container.Container{labeledVPN, old},
+			wantErr: errAmbiguousOwnContainer,
+		},
+		{
+			name:    "a labeled network container beside an old Watchtower container and its replacement",
+			mounted: labeledVPN,
+			listed:  []*container.Container{labeledVPN, old, replacement},
+			wantErr: errAmbiguousOwnContainer,
+		},
+		{
+			name:    "an old Watchtower container joins beside an unrelated one",
+			listed:  []*container.Container{old, self},
+			wantErr: errAmbiguousOwnContainer,
 		},
 		{
 			name:   "no Watchtower container joins, as for an image without the label",

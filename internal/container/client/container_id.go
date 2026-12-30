@@ -9,6 +9,7 @@ import (
 	"iter"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -134,9 +135,9 @@ var (
 // other containers. Mountinfo then names that container, which can have the
 // Watchtower label itself. Detection picks this container from the running
 // Watchtower containers in that network namespace. When more than one is there
-// and their start times or names don't tell them apart, detection fails. It
-// doesn't try hostname matching then, because they all report the same
-// hostname.
+// and neither their start times nor a self-update between them tells them
+// apart, detection fails. It doesn't try hostname matching then, because they
+// all report the same hostname.
 //
 // The container is returned too when mountinfo detection read it from the
 // daemon, so the caller does not need to inspect it again. It has no image
@@ -272,9 +273,8 @@ func GetCurrentContainerID(
 //   - container.ContainerID: Watchtower's own container ID.
 //   - *container.Container: Watchtower's own container, or nil when it was
 //     not read.
-//   - error: Non-nil when listing the containers fails, or when the start
-//     times and names of the Watchtower containers in the network namespace
-//     don't tell them apart.
+//   - error: Non-nil when listing the containers fails, or when nothing tells
+//     the Watchtower containers in the network namespace apart.
 func watchtowerInNetwork(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -362,7 +362,7 @@ func watchtowerInNetwork(
 // Watchtower's network mode and carry the Watchtower image's label. A single
 // candidate is returned even when a self-update renamed it as old, since only
 // that container can be this one. Several are told apart by their start time,
-// then by the one whose name is not old.
+// then by the one that replaces all the others in a self-update.
 //
 // Parameters:
 //   - log: Process logger.
@@ -396,13 +396,12 @@ func ownContainer(
 		return live[0], nil
 	default:
 		// A rename-based self-update keeps the old container running until
-		// its replacement removes it, so a replacement whose start cannot be
-		// told apart takes the candidate that is not old. A restarted old
-		// container that does the same removes itself in the replacement's
-		// startup cleanup.
+		// its replacement removes it, so both can be here. When the start
+		// times don't decide, both containers settle on the replacement,
+		// whose startup cleanup removes the old one.
 		own := cmp.Or(
 			startedWithThisContainer(log, fsys, live),
-			soleCandidate(live, func(c *container.Container) bool { return !container.IsSuperseded(c) }),
+			selfUpdateReplacement(live),
 		)
 		if own == nil {
 			return nil, errAmbiguousOwnContainer
@@ -441,6 +440,30 @@ func startedWithThisContainer(log *zerolog.Logger, fsys fs.FS, candidates []*con
 		candidateStarted, ok := c.StartedAt()
 
 		return ok && candidateStarted.Sub(started).Abs() <= startTimeTolerance
+	})
+}
+
+// selfUpdateReplacement returns the candidate that replaces all the others in
+// a self-update.
+//
+// The others must have the old name that a self-update gives a container, and
+// the replacement's chain label must list them. Without that link, a candidate
+// can be an unrelated container beside an old one, such as a labeled container
+// that provides the network.
+//
+// Parameters:
+//   - candidates: The running containers that could be Watchtower's own.
+//
+// Returns:
+//   - *container.Container: The replacement, or nil when the candidates are
+//     not from one self-update.
+func selfUpdateReplacement(candidates []*container.Container) *container.Container {
+	return soleCandidate(candidates, func(c *container.Container) bool {
+		replaced := c.ChainIDs()
+
+		return !slices.ContainsFunc(candidates, func(other *container.Container) bool {
+			return other != c && (!container.IsSuperseded(other) || !slices.Contains(replaced, other.ID()))
+		})
 	})
 }
 
