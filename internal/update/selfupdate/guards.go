@@ -29,10 +29,8 @@ const (
 // self-update, because its ports are unknown.
 //
 // Without a detected container ID there is no container of its own to check,
-// so it reports NotBlocked. A Watchtower that runs in a container whose ID
-// could not be detected falls under a broader rule. It must leave every
-// Watchtower container alone in every mode, since it cannot tell its own
-// container from other instances.
+// so it reports NotBlocked. The session then recreates no Watchtower container
+// in any mode.
 //
 // Parameters:
 //   - current: The running Watchtower container, or nil when it was not inspected.

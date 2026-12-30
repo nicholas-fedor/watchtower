@@ -288,8 +288,9 @@ func Test_executeUpdate(t *testing.T) {
 			false,
 		)
 		config := updateParams.Params{
-			Filter:  filters.NoFilter,
-			RunOnce: true,
+			CurrentContainerID: "watchtower",
+			Filter:             filters.NoFilter,
+			RunOnce:            true,
 		}
 		report, cleanupInfos, err := executeUpdate(newTestLogger(t),
 			t.Context(),
@@ -333,7 +334,8 @@ func Test_executeUpdate(t *testing.T) {
 			false,
 		)
 		config := updateParams.Params{
-			Filter: filters.NoFilter,
+			CurrentContainerID: "watchtower",
+			Filter:             filters.NoFilter,
 		}
 		report, cleanupInfos, err := executeUpdate(newTestLogger(t),
 			t.Context(),

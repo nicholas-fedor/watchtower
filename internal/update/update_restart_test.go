@@ -140,8 +140,9 @@ func TestUpdateAction_Restarts(t *testing.T) {
 			)
 
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-				Cleanup: true,
-				Filter:  filters.WatchtowerContainersFilter,
+				CurrentContainerID: "watchtower",
+				Cleanup:            true,
+				Filter:             filters.WatchtowerContainersFilter,
 			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)

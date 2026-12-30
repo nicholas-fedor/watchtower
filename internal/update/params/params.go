@@ -104,8 +104,8 @@ func (p Params) DetachedStopTimeout(c *container.Container) time.Duration {
 //
 // The session recreates no Watchtower container except for its self-update,
 // which needs self-updates turned on and never runs in a run-once session. The
-// container must also belong to this instance, unless the session doesn't know
-// its own container.
+// container must also run this instance. The sessions of a host binary, which
+// has no container, recreate no Watchtower container.
 //
 // Parameters:
 //   - c: The container to recreate.
@@ -119,7 +119,7 @@ func (p Params) AllowsRecreate(c *container.Container) bool {
 
 	// A run-once instance exits after its session, so it never hands over to
 	// a replacement.
-	return !p.SkipSelfUpdate && !p.RunOnce && (p.CurrentContainerID == "" || p.IsOwnWatchtower(c))
+	return !p.SkipSelfUpdate && !p.RunOnce && p.IsOwnWatchtower(c)
 }
 
 // ChecksImage reports whether the session checks the container's image for an
@@ -136,7 +136,7 @@ func (p Params) AllowsRecreate(c *container.Container) bool {
 // Returns:
 //   - bool: True when the session checks the container's image.
 func (p Params) ChecksImage(c *container.Container) bool {
-	return p.AllowsRecreate(c) || (p.RunOnce && !p.SkipSelfUpdate && p.IsOwnWatchtower(c))
+	return !c.IsWatchtower() || (!p.SkipSelfUpdate && p.IsOwnWatchtower(c))
 }
 
 // Targets reports whether the session checks the monitored container for an
@@ -165,20 +165,6 @@ func (p Params) Targets(c *container.Container) bool {
 //   - bool: True when the Watchtower container runs this instance.
 func (p Params) IsOwnWatchtower(c *container.Container) bool {
 	return c.IsWatchtower() && p.CurrentContainerID != "" && c.ID() == p.CurrentContainerID
-}
-
-// SelfUpdates reports whether the session's self-update replaces the
-// container, which must run this instance.
-//
-// It returns false while the session may not recreate the container.
-//
-// Parameters:
-//   - c: The container to check.
-//
-// Returns:
-//   - bool: True when the session's self-update replaces the container.
-func (p Params) SelfUpdates(c *container.Container) bool {
-	return p.IsOwnWatchtower(c) && p.AllowsRecreate(c)
 }
 
 // ScanStartedData returns the payload of the scan_started event. It copies only

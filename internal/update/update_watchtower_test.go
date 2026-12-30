@@ -3,6 +3,7 @@ package update
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -16,6 +17,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
 	containerImage "github.com/nicholas-fedor/watchtower/internal/container/image"
+	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	"github.com/nicholas-fedor/watchtower/internal/update/cleanup"
 	mockUpdate "github.com/nicholas-fedor/watchtower/internal/update/mocks"
@@ -60,9 +62,10 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				false,
 			)
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-				Cleanup:          true,
-				Filter:           filters.WatchtowerContainersFilter,
-				PullFailureDelay: 10 * time.Millisecond,
+				CurrentContainerID: "watchtower",
+				Cleanup:            true,
+				Filter:             filters.WatchtowerContainersFilter,
+				PullFailureDelay:   10 * time.Millisecond,
 			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
@@ -104,6 +107,7 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				false,
 			)
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
+				CurrentContainerID:  "watchtower",
 				Cleanup:             true,
 				EphemeralSelfUpdate: true,
 				Filter:              filters.WatchtowerContainersFilter,
@@ -147,9 +151,10 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				false,
 			)
 			config := updateParams.Params{
-				Cleanup:   true,
-				NoRestart: true,
-				Filter:    filters.WatchtowerContainersFilter,
+				CurrentContainerID: "watchtower",
+				Cleanup:            true,
+				NoRestart:          true,
+				Filter:             filters.WatchtowerContainersFilter,
 			}
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, config, ratelimit.New(), nil)
 
@@ -348,9 +353,10 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				false,
 			)
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-				Cleanup:          true,
-				Filter:           filters.WatchtowerContainersFilter,
-				PullFailureDelay: 10 * time.Millisecond,
+				CurrentContainerID: "watchtower",
+				Cleanup:            true,
+				Filter:             filters.WatchtowerContainersFilter,
+				PullFailureDelay:   10 * time.Millisecond,
 			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
@@ -395,9 +401,10 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				false,
 			)
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-				Cleanup:          true,
-				Filter:           filters.WatchtowerContainersFilter,
-				PullFailureDelay: 10 * time.Millisecond,
+				CurrentContainerID: "watchtower",
+				Cleanup:            true,
+				Filter:             filters.WatchtowerContainersFilter,
+				PullFailureDelay:   10 * time.Millisecond,
 			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
@@ -440,9 +447,10 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				false,
 			)
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-				Cleanup:          true,
-				Filter:           filters.WatchtowerContainersFilter,
-				PullFailureDelay: 10 * time.Millisecond,
+				CurrentContainerID: "watchtower",
+				Cleanup:            true,
+				Filter:             filters.WatchtowerContainersFilter,
+				PullFailureDelay:   10 * time.Millisecond,
 			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
@@ -491,9 +499,10 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				filters.WatchtowerContainersFilter,
 			)
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-				Cleanup:          true,
-				Filter:           scopedFilter,
-				PullFailureDelay: 10 * time.Millisecond,
+				CurrentContainerID: "watchtower",
+				Cleanup:            true,
+				Filter:             scopedFilter,
+				PullFailureDelay:   10 * time.Millisecond,
 			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
@@ -535,9 +544,10 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				filters.WatchtowerContainersFilter,
 			)
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-				Cleanup:          true,
-				Filter:           scopedFilter,
-				PullFailureDelay: 10 * time.Millisecond,
+				CurrentContainerID: "watchtower",
+				Cleanup:            true,
+				Filter:             scopedFilter,
+				PullFailureDelay:   10 * time.Millisecond,
 			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
@@ -577,9 +587,10 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 			// The filter selects the scope in the container's label.
 			scopedFilter := filters.FilterByScope(newTestLogger(t), "label-scope", filters.WatchtowerContainersFilter)
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-				Cleanup:          true,
-				Filter:           scopedFilter,
-				PullFailureDelay: 10 * time.Millisecond,
+				CurrentContainerID: "watchtower",
+				Cleanup:            true,
+				Filter:             scopedFilter,
+				PullFailureDelay:   10 * time.Millisecond,
 			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
@@ -630,9 +641,10 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 					filters.WatchtowerContainersFilter,
 				)
 				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-					Cleanup:          true,
-					Filter:           scopedFilter,
-					PullFailureDelay: 10 * time.Millisecond,
+					CurrentContainerID: "watchtower",
+					Cleanup:            true,
+					Filter:             scopedFilter,
+					PullFailureDelay:   10 * time.Millisecond,
 				}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
@@ -692,9 +704,10 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 					filters.WatchtowerContainersFilter,
 				)
 				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-					Cleanup:          true,
-					Filter:           scopedFilter,
-					PullFailureDelay: 10 * time.Millisecond,
+					CurrentContainerID: "watchtower-a",
+					Cleanup:            true,
+					Filter:             scopedFilter,
+					PullFailureDelay:   10 * time.Millisecond,
 				}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
@@ -744,9 +757,10 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 					filters.WatchtowerContainersFilter,
 				)
 				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-					Cleanup:          true,
-					Filter:           scopedFilter,
-					PullFailureDelay: 10 * time.Millisecond,
+					CurrentContainerID: "watchtower-c",
+					Cleanup:            true,
+					Filter:             scopedFilter,
+					PullFailureDelay:   10 * time.Millisecond,
 				}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
@@ -794,9 +808,10 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				// Filter for scope-x
 				scopedFilter := filters.FilterByScope(newTestLogger(t), "scope-x", filters.WatchtowerContainersFilter)
 				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-					Cleanup:          true,
-					Filter:           scopedFilter,
-					PullFailureDelay: 10 * time.Millisecond,
+					CurrentContainerID: "watchtower-invalid",
+					Cleanup:            true,
+					Filter:             scopedFilter,
+					PullFailureDelay:   10 * time.Millisecond,
 				}, ratelimit.New(), nil)
 
 				require.NoError(t, err)
@@ -857,10 +872,11 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				false,
 			)
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-				Cleanup:          true,
-				SkipSelfUpdate:   true,
-				Filter:           filters.NoFilter,
-				PullFailureDelay: 10 * time.Millisecond,
+				CurrentContainerID: "watchtower",
+				Cleanup:            true,
+				SkipSelfUpdate:     true,
+				Filter:             filters.NoFilter,
+				PullFailureDelay:   10 * time.Millisecond,
 			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
@@ -898,10 +914,11 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				false,
 			)
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-				Cleanup:          true,
-				SkipSelfUpdate:   true,
-				Filter:           filters.WatchtowerContainersFilter,
-				PullFailureDelay: 10 * time.Millisecond,
+				CurrentContainerID: "watchtower",
+				Cleanup:            true,
+				SkipSelfUpdate:     true,
+				Filter:             filters.WatchtowerContainersFilter,
+				PullFailureDelay:   10 * time.Millisecond,
 			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
@@ -942,10 +959,11 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 			client.TestData.IsContainerStaleError = errors.New("failed to pull image")
 
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-				Cleanup:          true,
-				SkipSelfUpdate:   true,
-				Filter:           filters.WatchtowerContainersFilter,
-				PullFailureDelay: 10 * time.Millisecond,
+				CurrentContainerID: "watchtower",
+				Cleanup:            true,
+				SkipSelfUpdate:     true,
+				Filter:             filters.WatchtowerContainersFilter,
+				PullFailureDelay:   10 * time.Millisecond,
 			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
@@ -998,10 +1016,11 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 				false,
 			)
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-				Cleanup:          true,
-				SkipSelfUpdate:   true,
-				Filter:           filters.NoFilter,
-				PullFailureDelay: 10 * time.Millisecond,
+				CurrentContainerID: "watchtower",
+				Cleanup:            true,
+				SkipSelfUpdate:     true,
+				Filter:             filters.NoFilter,
+				PullFailureDelay:   10 * time.Millisecond,
 			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
@@ -1046,10 +1065,11 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 			// Note: PullFailureDelay is tested via synctest in TestSafeguardDelay
 			// This test verifies that the staleness check is called and fails
 			report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
-				Cleanup:          true,
-				SkipSelfUpdate:   false,
-				Filter:           filters.WatchtowerContainersFilter,
-				PullFailureDelay: 10 * time.Millisecond,
+				CurrentContainerID: "watchtower",
+				Cleanup:            true,
+				SkipSelfUpdate:     false,
+				Filter:             filters.WatchtowerContainersFilter,
+				PullFailureDelay:   10 * time.Millisecond,
 			}, ratelimit.New(), nil)
 
 			require.NoError(t, err)
@@ -1146,6 +1166,45 @@ func TestSafeguardDelay(t *testing.T) {
 				assert.Empty(t, report.Updated(), "Watchtower is not updated")
 				assert.Empty(t, cleanupImageInfos, "no image is cleaned up")
 			})
+		})
+	}
+}
+
+// TestUpdate_HostBinaryLeavesWatchtowerContainers verifies that a session
+// without a container of its own updates other containers but neither checks
+// nor recreates one with the Watchtower label. An image can set that label, and
+// an ephemeral self-update would give its container access to Docker.
+func TestUpdate_HostBinaryLeavesWatchtowerContainers(t *testing.T) {
+	t.Parallel()
+
+	for _, ephemeral := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ephemeral self-update %t", ephemeral), func(t *testing.T) {
+			t.Parallel()
+
+			client := mockUpdate.CreateFakeClient(
+				&mockUpdate.TestData{
+					Containers: []*container.Container{
+						mockUpdate.CreateMockContainerWithConfig("labeled", "/labeled", "labeled:latest", true, false, time.Now(),
+							&dockerContainer.Config{Labels: map[string]string{labels.Watchtower: "true"}}),
+						mockUpdate.CreateMockContainerWithConfig("app", "/app", "app:latest", true, false, time.Now(),
+							&dockerContainer.Config{}),
+					},
+					Staleness: map[string]bool{"labeled": true, "app": true},
+				},
+				false,
+				false,
+			)
+
+			report, _, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
+				Filter:              filters.NoFilter,
+				EphemeralSelfUpdate: ephemeral,
+			}, ratelimit.New(), nil)
+
+			require.NoError(t, err)
+			require.Len(t, report.Updated(), 1)
+			assert.Equal(t, "app", report.Updated()[0].Name())
+			assert.Equal(t, int32(1), client.TestData.IsContainerStaleCount.Load(), "checked containers")
+			assert.Equal(t, int32(1), client.TestData.CreateContainerCount.Load(), "recreated containers")
 		})
 	}
 }

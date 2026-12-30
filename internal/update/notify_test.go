@@ -962,7 +962,6 @@ func TestRunUpdates(t *testing.T) {
 				time.Now().Add(-time.Hour),
 				&dockerContainer.Config{
 					Labels: map[string]string{
-						"com.centurylinklabs.watchtower":       "true",
 						"com.centurylinklabs.watchtower.scope": "scope-a",
 					},
 				},
@@ -977,7 +976,6 @@ func TestRunUpdates(t *testing.T) {
 				time.Now().Add(-time.Hour),
 				&dockerContainer.Config{
 					Labels: map[string]string{
-						"com.centurylinklabs.watchtower":       "true",
 						"com.centurylinklabs.watchtower.scope": "scope-b",
 					},
 				},
@@ -1145,6 +1143,7 @@ func TestRunUpdates(t *testing.T) {
 						filters.FilterByScope(newTestLogger(t), "scope1", filters.WatchtowerContainersFilter),
 					),
 				}
+				params.Update.CurrentContainerID = "scope1-watchtower"
 				RunUpdatesWithNotifications(t.Context(), params)
 			}()
 
@@ -1161,6 +1160,7 @@ func TestRunUpdates(t *testing.T) {
 						filters.FilterByScope(newTestLogger(t), "scope2", filters.WatchtowerContainersFilter),
 					),
 				}
+				params.Update.CurrentContainerID = "scope2-watchtower"
 				RunUpdatesWithNotifications(t.Context(), params)
 			}()
 
@@ -1243,6 +1243,7 @@ func TestRunUpdates(t *testing.T) {
 					filters.FilterByScope(newTestLogger(t), "scope-a", filters.WatchtowerContainersFilter),
 				)
 				updateA.Cleanup = true
+				updateA.CurrentContainerID = "watchtower-a"
 
 				params := RunUpdatesWithNotificationsParams{
 					Logger:                       newTestLogger(t),
@@ -1262,6 +1263,7 @@ func TestRunUpdates(t *testing.T) {
 					filters.FilterByScope(newTestLogger(t), "scope-b", filters.WatchtowerContainersFilter),
 				)
 				updateB.Cleanup = true
+				updateB.CurrentContainerID = "watchtower-b"
 
 				params := RunUpdatesWithNotificationsParams{
 					Logger:                       newTestLogger(t),
@@ -1301,7 +1303,6 @@ func TestRunUpdates(t *testing.T) {
 				time.Now().Add(-time.Hour),
 				&dockerContainer.Config{
 					Labels: map[string]string{
-						"com.centurylinklabs.watchtower":       "true",
 						"com.centurylinklabs.watchtower.scope": "prod", // This app belongs to prod scope
 					},
 				},
@@ -1379,6 +1380,7 @@ func TestRunUpdates(t *testing.T) {
 						filters.FilterByScope(newTestLogger(t), "prod", filters.NoFilter),
 					),
 				}
+				params.Update.CurrentContainerID = "wt-prod"
 
 				metric := RunUpdatesWithNotifications(t.Context(), params)
 				results <- map[string]int{"prod-scanned": metric.Scanned, "prod-updated": metric.Updated}
@@ -1397,6 +1399,7 @@ func TestRunUpdates(t *testing.T) {
 						filters.FilterByScope(newTestLogger(t), "dev", filters.NoFilter),
 					),
 				}
+				params.Update.CurrentContainerID = "wt-dev"
 
 				metric := RunUpdatesWithNotifications(t.Context(), params)
 				results <- map[string]int{"dev-scanned": metric.Scanned, "dev-updated": metric.Updated}
@@ -1522,7 +1525,6 @@ func TestRunUpdates(t *testing.T) {
 					time.Now().Add(-time.Hour),
 					&dockerContainer.Config{
 						Labels: map[string]string{
-							"com.centurylinklabs.watchtower":       "true",
 							"com.centurylinklabs.watchtower.scope": "scope-a",
 						},
 					},
@@ -1537,7 +1539,6 @@ func TestRunUpdates(t *testing.T) {
 					time.Now().Add(-time.Hour),
 					&dockerContainer.Config{
 						Labels: map[string]string{
-							"com.centurylinklabs.watchtower":       "true",
 							"com.centurylinklabs.watchtower.scope": "scope-b",
 						},
 					},
