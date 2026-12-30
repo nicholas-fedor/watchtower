@@ -149,7 +149,7 @@ Environment Variable: WATCHTOWER_HTTP_API_PROXY_HEADER
 
 ## HTTP API CORS origins
 
-Sets the origins of the websites that can call the API from a browser, separated by commas. To allow every subdomain of a domain, use a wildcard such as `https://*.example.org`, which doesn't include `https://example.org` itself. The value `*` allows any website.
+Sets the origins of the websites that can call the API from a browser, separated by commas. Each entry needs a scheme and a host, such as `https://app.example.org`. When an endpoint is on, Watchtower exits at startup if an entry is invalid. To allow every subdomain of a domain, use a wildcard such as `https://*.example.org`, which doesn't include `https://example.org` itself. The value `*` allows any website and makes Watchtower ignore the other entries, even invalid ones.
 
 ```text
             Argument: --http-api-cors-origins

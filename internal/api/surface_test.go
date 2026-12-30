@@ -74,7 +74,7 @@ func newFullSurfaceApp(t *testing.T) *fiber.App {
 		EventBroadcaster: NewEventsBroadcasterHelper(),
 	})
 
-	app := newApp(opts.Logger, opts.RateLimit, proxyConfig{}, corsConfig{}, opts.NoStartupMessage)
+	app := newTestApp(t, opts.Logger, opts.RateLimit, proxyConfig{}, corsConfig{}, opts.NoStartupMessage)
 
 	err := routes.ValidateAndRegister(t.Context(), app, auth.NewAPIMiddleware(opts.Logger, opts.Token), opts)
 	require.NoError(t, err)

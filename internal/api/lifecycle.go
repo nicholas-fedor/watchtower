@@ -66,7 +66,7 @@ func GetAPIAddr(host, port string) string {
 //   - <-chan struct{}: Closed once the server has stopped and its shutdown
 //     attempt has finished. It is already closed when no endpoint is enabled,
 //     and nil when err is non-nil.
-//   - error: Non-nil if route registration or server startup fails.
+//   - error: Non-nil if an option is invalid or the server fails to start.
 func SetupAndStartAPI(ctx context.Context, opts routes.Options) (<-chan struct{}, error) {
 	if !opts.EnableUpdateAPI &&
 		!opts.EnableMetricsAPI &&
@@ -83,22 +83,9 @@ func SetupAndStartAPI(ctx context.Context, opts routes.Options) (<-chan struct{}
 
 	address := GetAPIAddr(opts.Host, opts.Port)
 
-	shouldRequireToken := opts.EnableUpdateAPI ||
-		opts.EnableMetricsAPI ||
-		opts.EnableContainersAPI ||
-		opts.EnableCheckAPI ||
-		opts.EnableHistoryAPI ||
-		opts.EnableImagesAPI ||
-		opts.EnableConfigAPI
-
-	shouldRequireEventsToken := opts.EnableEventsAPI
-
-	if shouldRequireToken && opts.Token == "" {
-		return nil, routes.ErrMissingAPIToken
-	}
-
-	if shouldRequireEventsToken && opts.EventsToken == "" {
-		return nil, routes.ErrMissingEventsAPIToken
+	err := checkTokens(opts)
+	if err != nil {
+		return nil, err
 	}
 
 	if opts.Logger == nil {
@@ -107,7 +94,7 @@ func SetupAndStartAPI(ctx context.Context, opts routes.Options) (<-chan struct{}
 
 	log := opts.Logger
 
-	app := newApp(
+	app, err := newApp(
 		log,
 		opts.RateLimit,
 		proxyConfig{
@@ -117,10 +104,13 @@ func SetupAndStartAPI(ctx context.Context, opts routes.Options) (<-chan struct{}
 			AllowedOrigins: opts.CORSAllowedOrigins,
 		}, opts.NoStartupMessage,
 	)
+	if err != nil {
+		return nil, err
+	}
 
 	authMiddleware := auth.NewAPIMiddleware(log, opts.Token)
 
-	err := routes.ValidateAndRegister(ctx, app, authMiddleware, opts)
+	err = routes.ValidateAndRegister(ctx, app, authMiddleware, opts)
 	if err != nil {
 		return nil, fmt.Errorf("route registration failed: %w", err)
 	}
@@ -145,6 +135,36 @@ func SetupAndStartAPI(ctx context.Context, opts routes.Options) (<-chan struct{}
 		startupMessageWriter(ctx, opts, block),
 		opts.OnUnexpectedServerStop,
 	)
+}
+
+// checkTokens reports an enabled endpoint whose token is missing.
+//
+// The events endpoint has a token of its own. The health and Swagger endpoints
+// need none.
+//
+// Parameters:
+//   - opts: API configuration options.
+//
+// Returns:
+//   - error: Non-nil when an enabled endpoint needs a token that is empty.
+func checkTokens(opts routes.Options) error {
+	shouldRequireToken := opts.EnableUpdateAPI ||
+		opts.EnableMetricsAPI ||
+		opts.EnableContainersAPI ||
+		opts.EnableCheckAPI ||
+		opts.EnableHistoryAPI ||
+		opts.EnableImagesAPI ||
+		opts.EnableConfigAPI
+
+	if shouldRequireToken && opts.Token == "" {
+		return routes.ErrMissingAPIToken
+	}
+
+	if opts.EnableEventsAPI && opts.EventsToken == "" {
+		return routes.ErrMissingEventsAPIToken
+	}
+
+	return nil
 }
 
 // startupMessageWriter returns the callback that writes the startup message

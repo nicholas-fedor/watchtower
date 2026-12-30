@@ -175,6 +175,16 @@ func TestSetupAndStartAPI(t *testing.T) {
 			wantErr: true,
 			errMsg:  "DefaultMetrics must be provided",
 		},
+		{
+			name: "CORS origin without a scheme",
+			opts: routes.Options{
+				Token:              "test-token",
+				EnableHealthAPI:    true,
+				CORSAllowedOrigins: []string{"app.example.org"},
+			},
+			wantErr: true,
+			errMsg:  `"app.example.org"`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -1047,7 +1057,7 @@ func TestRunServer_CanceledBeforeBind(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	app := newApp(newTestLogger(t), 60, proxyConfig{}, corsConfig{}, true)
+	app := newTestApp(t, newTestLogger(t), 60, proxyConfig{}, corsConfig{}, true)
 	onBound := func() { t.Error("the server bound its socket after its context was canceled") }
 
 	stopped, err := runServer(ctx, newTestLogger(t), app, freeAddr(t), "", "", true, onBound, nil)
@@ -1073,7 +1083,7 @@ func TestRunServer_CancelBetweenBindAndServe(t *testing.T) {
 
 			shutdownRan := make(chan struct{})
 
-			app := newApp(newTestLogger(t), 60, proxyConfig{}, corsConfig{}, true)
+			app := newTestApp(t, newTestLogger(t), 60, proxyConfig{}, corsConfig{}, true)
 			app.Hooks().OnPostShutdown(func(error) error {
 				close(shutdownRan)
 
@@ -1124,7 +1134,7 @@ func TestRunServer_DrainLimit(t *testing.T) {
 	releaseHandler := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(releaseHandler)
 
-	app := newApp(newTestLogger(t), 60, proxyConfig{}, corsConfig{}, true)
+	app := newTestApp(t, newTestLogger(t), 60, proxyConfig{}, corsConfig{}, true)
 	app.Get("/slow", func(fiber.Ctx) error {
 		close(entered)
 		<-release

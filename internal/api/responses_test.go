@@ -241,7 +241,7 @@ func fixtureOptions(t *testing.T, client routes.Client, store *metrics.Metrics) 
 func newFixtureApp(t *testing.T, opts routes.Options) *fiber.App {
 	t.Helper()
 
-	app := newApp(opts.Logger, opts.RateLimit, proxyConfig{}, corsConfig{AllowedOrigins: opts.CORSAllowedOrigins}, opts.NoStartupMessage)
+	app := newTestApp(t, opts.Logger, opts.RateLimit, proxyConfig{}, corsConfig{AllowedOrigins: opts.CORSAllowedOrigins}, opts.NoStartupMessage)
 
 	err := routes.ValidateAndRegister(t.Context(), app, auth.NewAPIMiddleware(opts.Logger, opts.Token), opts)
 	require.NoError(t, err)
