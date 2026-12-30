@@ -75,6 +75,9 @@ var (
 // Chain identification uses the current container's labels to determine old containers to remove.
 // Scoped instances only remove other instances in the same scope, allowing coexistence with different scopes.
 // Removal operations respect scope boundaries to prevent cross-scope interference.
+// Cleanup never removes an instance whose network the current container joins,
+// even through other containers, since that would cut off the current
+// container's network.
 // An ephemeral orchestrator is left running, since it may still be handing a
 // self-update over to the current container.
 //
@@ -327,6 +330,8 @@ func findByID(containers []*container.Container, id container.ContainerID) *cont
 //
 // It identifies containers that are duplicates within the same scope or part of a container chain,
 // excluding the current running container, to ensure only one Watchtower instance operates per scope.
+// It also leaves out the containers whose network the current one joins, even
+// through other containers.
 //
 // Parameters:
 //   - watchtowerScope: Scope to filter containers, empty for unscoped.
@@ -349,6 +354,15 @@ func getExcessContainers(log *zerolog.Logger, watchtowerScope string,
 			return ""
 		}()).
 		Msg("Retrieving excess containers")
+
+	// Without the containers it joins, neither step can remove one of them or
+	// count it as the successor of an old current container.
+	if currentContainer != nil {
+		providers := networkProviders(currentContainer, allContainers)
+		allContainers = slices.DeleteFunc(slices.Clone(allContainers), func(c *container.Container) bool {
+			return slices.Contains(providers, c)
+		})
+	}
 
 	filteredContainers := getFilteredContainers(log,
 		watchtowerScope,
@@ -433,6 +447,31 @@ func getFilteredContainers(log *zerolog.Logger, scope string,
 		Msg("Filtered excess containers")
 
 	return excessContainers
+}
+
+// networkProviders returns the containers whose network a container joins, even
+// through other containers.
+//
+// Parameters:
+//   - joining: The container that may join another container's network.
+//   - containers: The containers to search.
+//
+// Returns:
+//   - []*container.Container: The providers, nearest first. Empty when the
+//     container has a network of its own or its provider is not listed.
+func networkProviders(joining *container.Container, containers []*container.Container) []*container.Container {
+	var providers []*container.Container
+
+	for {
+		i := slices.IndexFunc(containers, joining.JoinsNetworkOf)
+		// A repeated provider would mean a cycle in the network modes.
+		if i < 0 || slices.Contains(providers, containers[i]) {
+			return providers
+		}
+
+		joining = containers[i]
+		providers = append(providers, joining)
+	}
 }
 
 // getChainedContainers retrieves containers linked in a chain based on the
