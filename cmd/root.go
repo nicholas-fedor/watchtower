@@ -57,7 +57,7 @@ const (
 	// It bounds the Docker API / hostname / mountinfo detection sequence,
 	// so startup cannot hang indefinitely if the daemon or container runtime
 	// metadata is unreachable. The inspect of the container afterwards bounds
-	// its own retries. In a health check, this timeout bounds them as well.
+	// its own retries.
 	containerLookupTimeout = 5 * time.Second
 )
 
@@ -69,6 +69,8 @@ var (
 	// errOrchestratorFinished ends the ephemeral self-update orchestrator after
 	// its handoff completed.
 	errOrchestratorFinished = errors.New("self-update orchestrator finished")
+	// errHealthCheckPassed ends a health check that found nothing wrong.
+	errHealthCheckPassed = errors.New("health check passed")
 	// errUnknownContainerID indicates that Watchtower does not know the ID of
 	// its own container, so it cannot change the container's restart policy.
 	errUnknownContainerID = errors.New("own container ID is not known")
@@ -351,15 +353,16 @@ func newDockerClient(ctx context.Context, log *zerolog.Logger, opts containerCli
 //
 // It runs these steps in order:
 //  1. Loads the configuration with [settings.Load], which also sets up logging.
-//  2. Maps the Docker flags into the process environment.
-//  3. Creates the Docker client and finds Watchtower's own container.
-//  4. Ends the process for the ephemeral self-update orchestrator and for an old container
+//  2. Ends the process with the result of a health check.
+//  3. Maps the Docker flags into the process environment.
+//  4. Creates the Docker client and finds Watchtower's own container.
+//  5. Ends the process for the ephemeral self-update orchestrator and for an old container
 //     restarted after a self-update replaced it.
-//  5. Sets up notifications.
-//  6. Takes the scope from Watchtower's own scope label when no scope is set. Exits when
-//     that label is needed but cannot be read.
-//  7. Warns when Watchtower cannot identify or inspect its own container.
-//  8. Warns about deprecated notification settings.
+//  6. Sets up notifications.
+//  7. Takes the scope from Watchtower's own scope label when the configuration sets none.
+//     Exits when it needs that label but cannot read it.
+//  8. Warns when Watchtower cannot identify or inspect its own container.
+//  9. Warns about deprecated notification settings.
 //
 // Parameters:
 //   - cmd: The cobra.Command instance being executed, providing access to parsed flags.
@@ -384,6 +387,12 @@ func (p *process) preRun(cmd *cobra.Command, args []string) error {
 		return &exitError{err: err, msg: "Failed to load configuration", code: 1}
 	}
 
+	// The result does not depend on Docker, so a daemon that is slow or
+	// unreachable cannot fail the health check.
+	if p.cfg.Mode.HealthCheck {
+		return p.checkHealth()
+	}
+
 	// The build tools that Compose rebuilds start read the Docker connection from the process
 	// environment.
 	err = composeApply.ExportConnection(p.cfg.Docker)
@@ -402,9 +411,8 @@ func (p *process) preRun(cmd *cobra.Command, args []string) error {
 	clientOptions := p.cfg.ClientOptions()
 
 	// A policy that cannot be used ends the startup, since running without it
-	// would update images it was meant to hold back. A health check updates
-	// nothing, and a policy file edited since the startup must not fail it.
-	if path := p.cfg.Update.ImageSignaturePolicy; path != "" && !p.cfg.Mode.HealthCheck {
+	// would update images that it blocks.
+	if path := p.cfg.Update.ImageSignaturePolicy; path != "" {
 		clientOptions.SignaturePolicy, err = trust.LoadPolicy(path)
 		if err != nil {
 			return &exitError{err: err, msg: "Failed to load the image signature policy", code: 1}
@@ -473,15 +481,8 @@ func (p *process) preRun(cmd *cobra.Command, args []string) error {
 	// Watchtower apart from other instances still work. A container that
 	// detection already read is not inspected again.
 	if p.currentContainerID != "" && p.currentContainer == nil {
-		// A health check uses none of the container's data, so its inspect
-		// shares the lookup's timeout instead of waiting for every retry.
-		inspectCtx := ctx
-		if p.cfg.Mode.HealthCheck {
-			inspectCtx = lookupCtx
-		}
-
 		p.currentContainer, inspectErr = p.client.GetCurrentWatchtowerContainer(
-			inspectCtx,
+			ctx,
 			p.currentContainerID,
 		)
 		if cerrdefs.IsNotFound(inspectErr) {
@@ -496,7 +497,7 @@ func (p *process) preRun(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("look up own container: %w", context.Cause(ctx))
 	}
 
-	if !p.cfg.Mode.HealthCheck && container.IsSuperseded(p.currentContainer) {
+	if container.IsSuperseded(p.currentContainer) {
 		err = p.settleOldInstance(ctx)
 	} else {
 		err = p.setUpNotifications()
@@ -521,6 +522,27 @@ func (p *process) preRun(cmd *cobra.Command, args []string) error {
 	notify.LogLegacyDeprecationWarnings(p.log, p.cfg.Notify.LegacyTypes)
 
 	return nil
+}
+
+// checkHealth answers a health check, which runs as a second process in
+// Watchtower's container. The container's main process fails it.
+//
+// Returns:
+//   - error: An [exitError] with exit code 0 when the check passes and 1 in
+//     the container's main process.
+func (p *process) checkHealth() error {
+	if p.isContainerMainProcess() {
+		// The pause slows the restarts when turning them off fails.
+		p.sleep(1 * time.Second)
+
+		return &exitError{
+			err:  nil,
+			msg:  "The health check flag should never be passed to the main watchtower container process",
+			code: 1,
+		}
+	}
+
+	return &exitError{err: errHealthCheckPassed, msg: "", code: 0}
 }
 
 // settleOldInstance gives Watchtower's container its name back after an
@@ -582,16 +604,9 @@ func (p *process) settleOldInstance(ctx context.Context) error {
 // hooks it to the process logger, so the lines logged after it reach
 // notifications.
 //
-// A health check probe runs often, so it sets up no notifier, and its warnings
-// stay in the log.
-//
 // Returns:
 //   - error: An [exitError] when the notifier cannot be created.
 func (p *process) setUpNotifications() error {
-	if p.cfg.Mode.HealthCheck {
-		return nil
-	}
-
 	var err error
 
 	p.notifier, err = notify.NewNotifier(p.log, p.cfg.Notify)
@@ -610,8 +625,7 @@ func (p *process) setUpNotifications() error {
 // Without its own container, Watchtower keeps the configured scope. When its
 // container could not be inspected and no scope is set, the scope label is
 // unknown. Running without a scope would update containers that belong to
-// another Watchtower instance, so Watchtower exits instead. A health check
-// runs no updates, so it continues.
+// another Watchtower instance, so Watchtower exits instead.
 //
 // Parameters:
 //   - ctx: The process context, which a stop signal cancels.
@@ -622,7 +636,7 @@ func (p *process) setUpNotifications() error {
 //   - error: An [exitError] when the scope label cannot be read or the filter
 //     cannot be built.
 func (p *process) resolveScope(ctx context.Context, inspectErr error) error {
-	if inspectErr != nil && p.cfg.Filter.Scope == "" && !p.cfg.Mode.HealthCheck {
+	if inspectErr != nil && p.cfg.Filter.Scope == "" {
 		// Disable restarts first, so the runtime does not start Watchtower again.
 		p.disableRestarts(ctx)
 		p.log.Error().Err(inspectErr).Msg(logging.ScopeLabelUnreadable)
@@ -653,8 +667,8 @@ func (p *process) resolveScope(ctx context.Context, inspectErr error) error {
 
 // run executes the main Watchtower logic based on parsed command-line flags.
 //
-// It uses the configuration preRun prepared. A health check exits early. Otherwise run builds
-// the RunConfig from the configuration and hands it to runMain for core execution.
+// It builds the RunConfig from the configuration preRun prepared and hands it to runMain for
+// core execution.
 //
 // Parameters:
 //   - cmd: The cobra.Command instance being executed, whose settings preRun already loaded.
@@ -664,20 +678,6 @@ func (p *process) resolveScope(ctx context.Context, inspectErr error) error {
 // Returns:
 //   - error: An [exitError] when Watchtower cannot continue or its run failed.
 func (p *process) run(cmd *cobra.Command, _ []string) error {
-	if p.cfg.Mode.HealthCheck {
-		if p.isContainerMainProcess() {
-			p.sleep(1 * time.Second)
-
-			return &exitError{
-				err:  nil,
-				msg:  "The health check flag should never be passed to the main watchtower container process",
-				code: 1,
-			}
-		}
-
-		return nil
-	}
-
 	runCfg, err := p.cfg.BuildRunConfig()
 	if err != nil {
 		return &exitError{err: err, msg: logging.RunConfigurationFailed, code: 1}

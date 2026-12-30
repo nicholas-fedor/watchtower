@@ -253,23 +253,6 @@ func TestPreRun_SelfDetection(t *testing.T) {
 			wantError:   errRunTestDocker.Error(),
 		},
 		{
-			// A health check runs no updates, so it continues without a scope.
-			// Its inspect shares the lookup's deadline instead of waiting for
-			// every retry. Because a health check probe runs often, its
-			// warning stays in the log and never reaches notifications.
-			name:      "lookup fails during a health check and the ID is kept",
-			args:      []string{"--health-check"},
-			detection: selfDetection{mountinfo: mountinfoWithSelf()},
-			setup: func(client *mockCmd.MockDockerClient) {
-				client.EXPECT().GetCurrentWatchtowerContainer(withDeadline, selfID).
-					Return(nil, fmt.Errorf("inspect: %w", context.DeadlineExceeded))
-			},
-			wantID:      selfID,
-			wantCalls:   []string{"GetCurrentWatchtowerContainer cccccccccccc", "GetCurrentWatchtowerContainer cccccccccccc"},
-			wantWarning: "Could not inspect Watchtower's own container",
-			wantError:   context.DeadlineExceeded.Error(),
-		},
-		{
 			// The daemon has no container with the detected ID, so Watchtower
 			// has none of its own there. preRun treats that as a failed
 			// detection and does not try again.
@@ -283,22 +266,6 @@ func TestPreRun_SelfDetection(t *testing.T) {
 			wantUnknown: true,
 			wantWarning: "Could not identify Watchtower's own container",
 			wantError:   cerrdefs.ErrNotFound.Error(),
-		},
-		{
-			// A health check probe can run in an old container during a
-			// self-update. It changes no containers, so it neither starts an
-			// orphaned replacement that the handoff is about to start nor
-			// disables the old container's restarts.
-			name:      "old instance continues in a health check",
-			args:      []string{"--health-check"},
-			detection: selfDetection{mountinfo: mountinfoWithSelf()},
-			setup: func(client *mockCmd.MockDockerClient) {
-				client.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).
-					Return(selfContainer("/watchtower-old-cccccccccccc", ""), nil)
-			},
-			wantID:    selfID,
-			wantName:  "watchtower-old-cccccccccccc",
-			wantCalls: []string{"GetCurrentWatchtowerContainer cccccccccccc", "ListLabeledContainers"},
 		},
 		{
 			// A self-update that ended before it created a replacement leaves
@@ -325,21 +292,6 @@ func TestPreRun_SelfDetection(t *testing.T) {
 				"RenameContainer",
 				"GetCurrentWatchtowerContainer cccccccccccc",
 			},
-		},
-		{
-			// A health check updates nothing, so it does not load the image
-			// signature policy. A policy file that became unreadable after
-			// the startup must not turn the container unhealthy.
-			name:      "health check with a signature policy that cannot be loaded",
-			args:      []string{"--health-check", "--image-signature-policy", "/nonexistent/policy.yaml"},
-			detection: selfDetection{mountinfo: mountinfoWithSelf()},
-			setup: func(client *mockCmd.MockDockerClient) {
-				client.EXPECT().GetCurrentWatchtowerContainer(mock.Anything, selfID).
-					Return(selfContainer("/watchtower", ""), nil)
-			},
-			wantID:    selfID,
-			wantName:  "watchtower",
-			wantCalls: []string{"GetCurrentWatchtowerContainer cccccccccccc", "ListLabeledContainers"},
 		},
 	}
 
@@ -371,12 +323,7 @@ func TestPreRun_SelfDetection(t *testing.T) {
 			assert.Equal(t, tt.wantName, containerName(proc.currentContainer))
 			assert.Equal(t, tt.wantCalls, runCalls(mockClient))
 			assert.Same(t, mockClient, proc.client, "preRun uses the client from the client factory")
-
-			if slices.Contains(tt.args, "--health-check") {
-				assert.Nil(t, proc.notifier, "preRun sets up no notifications")
-			} else {
-				assert.NotNil(t, proc.notifier, "preRun creates the notifier")
-			}
+			assert.NotNil(t, proc.notifier, "preRun creates the notifier")
 		})
 	}
 }
@@ -853,6 +800,24 @@ func TestPreRun_Exit(t *testing.T) {
 			},
 		},
 		{
+			// A health check passes although the Docker client, the signature
+			// policy file and the notification URL would each end a normal
+			// startup.
+			helperCase:     "health-check",
+			wantExitCode:   0,
+			unwantedOutput: []string{"newClient", "SetRestartPolicy", "level="},
+		},
+		{
+			// Watchtower started with the health check argument refuses to run
+			// on every start, so it disables its restarts before it exits.
+			helperCase:   "health-check-as-main-process",
+			wantExitCode: 1,
+			wantOutput: []string{
+				"SetRestartPolicy cccccccccccc no",
+				"The health check flag should never be passed to the main watchtower container process",
+			},
+		},
+		{
 			// The orchestrator reports its own failures. Its container is
 			// removed when it exits, so its restart policy is left alone.
 			helperCase:     "orchestrator-without-settings",
@@ -1074,6 +1039,16 @@ func preRunExitHelper(t *testing.T, helperCase string) {
 	case "invalid-configuration-outside-main-process":
 		args = []string{"--rolling-restart", "--monitor-only"}
 		pid = 42
+	case "health-check":
+		args = []string{
+			"--health-check",
+			"--image-signature-policy", "/nonexistent/policy.yaml",
+			"--notification-url", "discord://secrettoken@notanumber",
+		}
+		clientErr = errRunTestDocker
+		pid = 42
+	case "health-check-as-main-process":
+		args = []string{"--health-check"}
 	case "docker-client-error":
 		args = []string{"--notification-url", "logger://"}
 		clientErr = errRunTestDocker
