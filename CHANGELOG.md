@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Remove self-update orchestrators only when they are stuck by @nicholas-fedor in [#4614](https://github.com/nicholas-fedor/watchtower/pull/4614)
 - Identify Watchtower's own container in a shared network by @nicholas-fedor in [#4612](https://github.com/nicholas-fedor/watchtower/pull/4612)
 - Leave Watchtower containers alone when running as a binary by @nicholas-fedor in [#4610](https://github.com/nicholas-fedor/watchtower/pull/4610)
 - Limit the size of provider API responses by @nicholas-fedor in [#4606](https://github.com/nicholas-fedor/watchtower/pull/4606)
