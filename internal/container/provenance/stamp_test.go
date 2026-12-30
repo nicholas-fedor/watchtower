@@ -105,6 +105,69 @@ func TestCanMoveImageName(t *testing.T) {
 	}
 }
 
+// TestGitImageTag verifies the name:git-<shortsha> tag that a build from Git gets.
+func TestGitImageTag(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		image  string
+		commit string
+		want   string
+	}{
+		{name: "docker official image", image: "nginx:latest", commit: "0123456789abcdef0123456789abcdef01234567", want: "docker.io/library/nginx:git-0123456789ab"},
+		{name: "already normalized name", image: "docker.io/library/myapp:latest", commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", want: "docker.io/library/myapp:git-aaaaaaaaaaaa"},
+		{name: "short commit is kept", image: "myapp:latest", commit: "abc", want: "docker.io/library/myapp:git-abc"},
+		{name: "empty commit", image: "myapp:latest", commit: "", want: "docker.io/library/myapp:git-"},
+		{name: "unparseable name strips a tag suffix", image: "not a ref:dev", commit: "0123456789abcdef", want: "not a ref:git-0123456789ab"},
+		{name: "registry with port is not stripped at the port colon", image: "localhost:5000/app", commit: "0123456789abcdef0123", want: "localhost:5000/app:git-0123456789ab"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, GitImageTag(tt.image, tt.commit))
+		})
+	}
+}
+
+// TestIsGitImageTag verifies that a tag counts as one of Watchtower's builds when
+// its commit SHA has 12 characters.
+func TestIsGitImageTag(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		tag  string
+		want bool
+	}{
+		{name: "build", tag: "app:git-0123456789ab", want: true},
+		{name: "build in a registry with a port", tag: "localhost:5000/app:git-0123456789ab", want: true},
+		{name: "shorter commit SHA", tag: "app:git-0123456", want: false},
+		{name: "full commit SHA", tag: "app:git-0123456789abcdef0123456789abcdef01234567", want: false},
+		{name: "branch name", tag: "app:git-main", want: false},
+		{name: "other tag", tag: "app:rollback", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, IsGitImageTag(tt.tag))
+		})
+	}
+}
+
+// TestShortCommit verifies that the short form of a commit SHA has 12 characters.
+func TestShortCommit(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "7ab67c773bf4", ShortCommit("7ab67c773bf4bf670a97bc7b03a032a7fbd80892"))
+	assert.Equal(t, "7ab67c7", ShortCommit(" 7ab67c7\n"))
+	assert.Empty(t, ShortCommit(""))
+}
+
 // TestHasPinnedBuild verifies that a container counts as pinned to its build
 // when it has a commit stamp and was created from the ID of its image.
 func TestHasPinnedBuild(t *testing.T) {

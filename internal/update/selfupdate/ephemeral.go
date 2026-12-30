@@ -62,8 +62,10 @@ type HandoffClient interface {
 	StartContainerByID(ctx context.Context, containerID container.ContainerID) error
 	// RemoveContainer removes the container.
 	RemoveContainer(ctx context.Context, target *container.Container) error
-	// RemoveImageByID removes the image. The image name is used in logs.
-	RemoveImageByID(ctx context.Context, imageID container.ImageID, imageName string) error
+	// RemoveImageByID removes the image, unless a container or a tag that
+	// Watchtower doesn't manage keeps it. The names are the image names of the
+	// containers that used it.
+	RemoveImageByID(ctx context.Context, imageID container.ImageID, imageNames []string) error
 }
 
 // orchestratorEnv holds what the old Watchtower passes to its orchestrator
@@ -813,7 +815,7 @@ func removeOldImage(
 	)
 	defer cancel()
 
-	err := client.RemoveImageByID(cleanupCtx, imageID, imageName)
+	err := client.RemoveImageByID(cleanupCtx, imageID, []string{imageName})
 	if err == nil {
 		clog.Info().
 			Str("image_id", imageID.ShortID()).
@@ -827,6 +829,7 @@ func removeOldImage(
 	case cerrdefs.IsNotFound(err),
 		cerrdefs.IsConflict(err),
 		errors.Is(err, containerImage.ErrImageInUse),
+		errors.Is(err, containerImage.ErrImageTagged),
 		errors.Is(err, context.Canceled),
 		errors.Is(err, context.DeadlineExceeded),
 		cleanupCtx.Err() != nil:

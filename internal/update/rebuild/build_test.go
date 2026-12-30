@@ -340,32 +340,3 @@ func TestSession_build(t *testing.T) {
 		}
 	})
 }
-
-// Test_gitImageTag verifies the name:git-<shortsha> tag of a Git build.
-func Test_gitImageTag(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name   string
-		image  string
-		commit string
-		want   string
-	}{
-		{name: "docker official image", image: "nginx:latest", commit: "0123456789abcdef0123456789abcdef01234567", want: "docker.io/library/nginx:git-0123456789ab"},
-		{name: "already normalized name", image: "docker.io/library/myapp:latest", commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", want: "docker.io/library/myapp:git-aaaaaaaaaaaa"},
-		{name: "short commit is kept", image: "myapp:latest", commit: "abc", want: "docker.io/library/myapp:git-abc"},
-		{name: "empty commit", image: "myapp:latest", commit: "", want: "docker.io/library/myapp:git-"},
-		{name: "unparseable name strips a tag suffix", image: "not a ref:dev", commit: "0123456789abcdef", want: "not a ref:git-0123456789ab"},
-		{name: "registry with port is not stripped at the port colon", image: "localhost:5000/app", commit: "0123456789abcdef0123", want: "localhost:5000/app:git-0123456789ab"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			image, commit, want := tt.image, tt.commit, tt.want
-
-			assert.Equal(t, want, gitImageTag(image, commit))
-		})
-	}
-}

@@ -437,7 +437,7 @@ func (client FakeClient) SetRestartPolicy(
 
 // RemoveImageByID increments the count of image removal attempts in TestData.
 // It simulates image cleanup and returns configured error if set or if image ID is in FailedImageIDs, nil otherwise.
-func (client FakeClient) RemoveImageByID(ctx context.Context, imageID container.ImageID, _ string) error {
+func (client FakeClient) RemoveImageByID(ctx context.Context, imageID container.ImageID, _ []string) error {
 	client.TestData.TriedToRemoveImageCount.Add(1)
 
 	if err := client.checkContextCancellation(ctx); err != nil {

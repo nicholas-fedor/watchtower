@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"strings"
 	"time"
 
-	"github.com/distribution/reference"
 	"github.com/rs/zerolog"
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
@@ -96,7 +94,7 @@ func (s *Session) build(
 	}
 
 	name := c.ImageName()
-	tag := gitImageTag(name, result.Commit)
+	tag := provenance.GitImageTag(name, result.Commit)
 	tags := []string{tag}
 
 	_, reserved := s.reserved[familiarImage(name)]
@@ -184,28 +182,4 @@ func endedBySession(ctx context.Context, err error) bool {
 	}
 
 	return errors.Is(err, ctx.Err()) || errors.Is(err, context.Cause(ctx))
-}
-
-// gitImageTag builds name:git-<shortsha> from the current image name.
-//
-// Parameters:
-//   - imageName: Current image reference.
-//   - commit: Full commit SHA.
-//
-// Returns:
-//   - string: Tag applied to the built image.
-func gitImageTag(imageName, commit string) string {
-	short := shortGitSHA(commit)
-
-	named, err := reference.ParseNormalizedNamed(imageName)
-	if err != nil {
-		base := imageName
-		if i := strings.LastIndex(base, ":"); i > 0 && !strings.Contains(base[i:], "/") {
-			base = base[:i]
-		}
-
-		return base + ":git-" + short
-	}
-
-	return named.Name() + ":git-" + short
 }

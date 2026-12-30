@@ -22,6 +22,7 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/container/filters"
+	containerImage "github.com/nicholas-fedor/watchtower/internal/container/image"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
@@ -1845,8 +1846,8 @@ func TestRemoveImages(t *testing.T) {
 			{ImageID: ""}, // empty ID should be skipped
 		}
 
-		mockClient.EXPECT().RemoveImageByID(t.Context(), container.ImageID("image1"), "").Return(nil)
-		mockClient.EXPECT().RemoveImageByID(mock.Anything, container.ImageID("image2"), "").Return(nil)
+		mockClient.EXPECT().RemoveImageByID(t.Context(), container.ImageID("image1"), []string{""}).Return(nil)
+		mockClient.EXPECT().RemoveImageByID(mock.Anything, container.ImageID("image2"), []string{""}).Return(nil)
 
 		cleaned, err := RemoveImages(newTestLogger(t), t.Context(), mockClient, cleanedImages)
 		require.NoError(t, err)
@@ -1870,9 +1871,9 @@ func TestRemoveImages(t *testing.T) {
 			{ImageID: "sha256:fedcba9876543210", ImageName: "org/db:2", ContainerName: "db"},
 		}
 
-		mockClient.EXPECT().RemoveImageByID(mock.Anything, container.ImageID("sha256:0123456789abcdef"), "org/app:1").
+		mockClient.EXPECT().RemoveImageByID(mock.Anything, container.ImageID("sha256:0123456789abcdef"), []string{"org/app:1"}).
 			Return(nil).Once()
-		mockClient.EXPECT().RemoveImageByID(mock.Anything, container.ImageID("sha256:fedcba9876543210"), "org/db:2").
+		mockClient.EXPECT().RemoveImageByID(mock.Anything, container.ImageID("sha256:fedcba9876543210"), []string{"org/db:2"}).
 			Return(errors.New("image removal failed")).Once()
 
 		removed, err := RemoveImages(log, t.Context(), mockClient, images)
@@ -1910,9 +1911,9 @@ func TestRemoveImages(t *testing.T) {
 			{ImageID: "image2"},
 		}
 
-		mockClient.EXPECT().RemoveImageByID(t.Context(), container.ImageID("image1"), "").Return(nil)
+		mockClient.EXPECT().RemoveImageByID(t.Context(), container.ImageID("image1"), []string{""}).Return(nil)
 		mockClient.EXPECT().
-			RemoveImageByID(t.Context(), container.ImageID("image2"), "").
+			RemoveImageByID(t.Context(), container.ImageID("image2"), []string{""}).
 			Return(errors.New("image removal failed"))
 
 		cleaned, err := RemoveImages(newTestLogger(t), t.Context(), mockClient, cleanedImages)
@@ -1932,15 +1933,47 @@ func TestRemoveImages(t *testing.T) {
 			{ImageID: "image2"},
 		}
 
-		mockClient.EXPECT().RemoveImageByID(t.Context(), container.ImageID("image1"), "").Return(nil)
+		mockClient.EXPECT().RemoveImageByID(t.Context(), container.ImageID("image1"), []string{""}).Return(nil)
 		mockClient.EXPECT().
-			RemoveImageByID(t.Context(), container.ImageID("image2"), "").
+			RemoveImageByID(t.Context(), container.ImageID("image2"), []string{""}).
 			Return(cerrdefs.ErrNotFound)
 
 		cleaned, err := RemoveImages(newTestLogger(t), t.Context(), mockClient, cleanedImages)
 		require.NoError(t, err)
 		require.Len(t, cleaned, 1)
 		assert.Equal(t, container.ImageID("image1"), cleaned[0].ImageID)
+	})
+
+	t.Run("should pass each image name that used the image once", func(t *testing.T) {
+		t.Parallel()
+
+		mockClient := mockCleanup.NewMockClient(t)
+		mockClient.EXPECT().
+			RemoveImageByID(t.Context(), container.ImageID("image1"), []string{"app:latest", "app:1.0"}).
+			Return(nil).Once()
+
+		cleaned, err := RemoveImages(newTestLogger(t), t.Context(), mockClient, []RemovedImageInfo{
+			{ImageID: "image1", ImageName: "app:latest", ContainerName: "web"},
+			{ImageID: "image1", ImageName: "app:1.0", ContainerName: "worker"},
+			{ImageID: "image1", ImageName: "app:latest", ContainerName: "cron"},
+		})
+		require.NoError(t, err)
+		assert.Len(t, cleaned, 3)
+	})
+
+	t.Run("should skip an image that a tag keeps and not add it to cleaned", func(t *testing.T) {
+		t.Parallel()
+
+		mockClient := mockCleanup.NewMockClient(t)
+		mockClient.EXPECT().
+			RemoveImageByID(t.Context(), container.ImageID("image1"), []string{"app:latest"}).
+			Return(containerImage.ErrImageTagged).Once()
+
+		cleaned, err := RemoveImages(newTestLogger(t), t.Context(), mockClient, []RemovedImageInfo{
+			{ImageID: "image1", ImageName: "app:latest"},
+		})
+		require.NoError(t, err)
+		assert.Empty(t, cleaned)
 	})
 
 	t.Run("should treat context cancellation as a non-error and not add to cleaned", func(t *testing.T) {
@@ -1953,9 +1986,9 @@ func TestRemoveImages(t *testing.T) {
 			{ImageID: "image2", ImageName: "image2"},
 		}
 
-		mockClient.EXPECT().RemoveImageByID(mock.Anything, container.ImageID("image1"), "image1").Return(nil)
+		mockClient.EXPECT().RemoveImageByID(mock.Anything, container.ImageID("image1"), []string{"image1"}).Return(nil)
 		mockClient.EXPECT().
-			RemoveImageByID(t.Context(), container.ImageID("image2"), "image2").
+			RemoveImageByID(t.Context(), container.ImageID("image2"), []string{"image2"}).
 			Return(context.Canceled)
 
 		cleaned, err := RemoveImages(newTestLogger(t), t.Context(), mockClient, cleanedImages)
@@ -1977,7 +2010,7 @@ func TestRemoveImages(t *testing.T) {
 		cancel(errors.New("terminated signal received"))
 
 		mockClient.EXPECT().
-			RemoveImageByID(canceledCtx, container.ImageID("image1"), "image1").
+			RemoveImageByID(canceledCtx, container.ImageID("image1"), []string{"image1"}).
 			Return(errors.New("cannot verify image usage: terminated signal received"))
 
 		cleaned, err := RemoveImages(newTestLogger(t), canceledCtx, mockClient, cleanedImages)
@@ -1995,9 +2028,9 @@ func TestRemoveImages(t *testing.T) {
 			{ImageID: "image2", ImageName: "image2"},
 		}
 
-		mockClient.EXPECT().RemoveImageByID(mock.Anything, container.ImageID("image1"), "image1").Return(nil)
+		mockClient.EXPECT().RemoveImageByID(mock.Anything, container.ImageID("image1"), []string{"image1"}).Return(nil)
 		mockClient.EXPECT().
-			RemoveImageByID(t.Context(), container.ImageID("image2"), "image2").
+			RemoveImageByID(t.Context(), container.ImageID("image2"), []string{"image2"}).
 			Return(cerrdefs.ErrConflict)
 
 		cleaned, err := RemoveImages(newTestLogger(t), t.Context(), mockClient, cleanedImages)
@@ -2042,7 +2075,7 @@ func Test_removeExcessContainers(t *testing.T) {
 
 			mockClient.EXPECT().StopAndRemoveContainer(t.Context(), excessContainer, 10*time.Minute).Return(nil)
 			mockClient.EXPECT().
-				RemoveImageByID(t.Context(), container.ImageID("image1"), "image1:latest").
+				RemoveImageByID(t.Context(), container.ImageID("image1"), []string{"image1:latest"}).
 				Return(nil)
 
 			removed, err := removeExcessContainers(newTestLogger(t),
@@ -2094,10 +2127,10 @@ func Test_removeExcessContainers(t *testing.T) {
 			mockClient.EXPECT().StopAndRemoveContainer(mock.Anything, excessContainer1, 10*time.Minute).Return(nil)
 			mockClient.EXPECT().StopAndRemoveContainer(mock.Anything, excessContainer2, 10*time.Minute).Return(nil)
 			mockClient.EXPECT().
-				RemoveImageByID(mock.Anything, container.ImageID("image1"), "image1:latest").
+				RemoveImageByID(mock.Anything, container.ImageID("image1"), []string{"image1:latest"}).
 				Return(nil)
 			mockClient.EXPECT().
-				RemoveImageByID(mock.Anything, container.ImageID("image2"), "image2:latest").
+				RemoveImageByID(mock.Anything, container.ImageID("image2"), []string{"image2:latest"}).
 				Return(errors.New("remove failed"))
 
 			removed, err := removeExcessContainers(newTestLogger(t),

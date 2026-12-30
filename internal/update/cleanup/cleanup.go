@@ -33,8 +33,10 @@ type Client interface {
 	// RemoveContainer removes the container with force. A container already
 	// gone counts as removed.
 	RemoveContainer(ctx context.Context, target *container.Container) error
-	// RemoveImageByID removes the image. The image name is used in logs.
-	RemoveImageByID(ctx context.Context, imageID container.ImageID, imageName string) error
+	// RemoveImageByID removes the image, unless a container or a tag that
+	// Watchtower doesn't manage keeps it. The names are the image names of the
+	// containers that used it.
+	RemoveImageByID(ctx context.Context, imageID container.ImageID, imageNames []string) error
 }
 
 // RemovedImageInfo represents information about an image that was cleaned up during update operations.
@@ -936,7 +938,16 @@ func RemoveImages(log *zerolog.Logger, ctx context.Context,
 			Str("container_id", string(image.ContainerID)).
 			Msg("Attempting to remove image")
 
-		err := client.RemoveImageByID(ctx, imageID, image.ImageName)
+		// Containers with different image names can share one image.
+		var imageNames []string
+
+		for _, user := range users[imageID] {
+			if !slices.Contains(imageNames, user.ImageName) {
+				imageNames = append(imageNames, user.ImageName)
+			}
+		}
+
+		err := client.RemoveImageByID(ctx, imageID, imageNames)
 		if err != nil {
 			// Check if this is a "not found" error (expected when multiple instances remove the same image)
 			switch {
@@ -950,6 +961,12 @@ func RemoveImages(log *zerolog.Logger, ctx context.Context,
 					Str("image_id", string(imageID)).
 					Str("image_name", image.ImageName).
 					Msg("Image is in use by a container, skipping removal")
+			case errors.Is(err, containerImage.ErrImageTagged):
+				log.Debug().
+					Err(err).
+					Str("image_id", string(imageID)).
+					Str("image_name", image.ImageName).
+					Msg("Image has a tag that Watchtower doesn't manage, skipping removal")
 			case ctx.Err() != nil,
 				errors.Is(err, context.Canceled),
 				errors.Is(err, context.DeadlineExceeded):

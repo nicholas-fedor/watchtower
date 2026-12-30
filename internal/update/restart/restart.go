@@ -136,7 +136,7 @@ func Run(
 	// images. One that only started again still uses its image, which the cleanup
 	// then leaves alone.
 	for _, c := range replaced {
-		cleanup.AddImage(cleanupImageInfos, c.ImageID(), c.ImageName(), c.Name(), c.ID())
+		cleanup.AddImage(cleanupImageInfos, c.ImageID(), c.ScannedImageName(), c.Name(), c.ID())
 	}
 
 	if config.RollingRestart {
@@ -441,7 +441,7 @@ func recordReplacement(
 		Msg("Restarted container")
 
 	if c.IsStale() && !renamed {
-		cleanup.AddImage(cleanupImageInfos, c.ImageID(), c.ImageName(), c.Name(), c.ID())
+		cleanup.AddImage(cleanupImageInfos, c.ImageID(), c.ScannedImageName(), c.Name(), c.ID())
 	}
 }
 

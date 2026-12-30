@@ -1996,6 +1996,8 @@ func TestContainer_DiscardUpdate(t *testing.T) {
 	)
 
 	c.SetImageName("app:v2")
+	assert.Equal(t, "app:v1", c.ScannedImageName())
+
 	c.SetReplacementImage("sha256:new")
 	c.SetLabel(labels.GitLastCommit, "new")
 	c.DeleteLabel(labels.GitLastTag)

@@ -467,7 +467,7 @@ func TestRunUpdatesWithNotifications_RemovesOldInstanceImageOnce(t *testing.T) {
 		RunAndReturn(func(_ context.Context, c *container.Container, _ updateConfig.Policy, _ *auth.Session) (bool, container.ImageID, string, error) {
 			return false, c.ImageID(), "", nil
 		}).Maybe()
-	client.EXPECT().RemoveImageByID(mock.Anything, container.ImageID("org/watchtower:1"), "org/watchtower:1").
+	client.EXPECT().RemoveImageByID(mock.Anything, container.ImageID("org/watchtower:1"), []string{"org/watchtower:1"}).
 		Return(nil).Once()
 
 	notifier := mockUpdate.NewMockNotifier(t)

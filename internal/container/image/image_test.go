@@ -604,11 +604,11 @@ func TestImageClient_performImagePull(t *testing.T) {
 	})
 }
 
-// TestImageClient_RemoveImageByID verifies that an image is removed with its
-// untagged parents, which are logged at debug level, that removal is skipped for
-// an image a container uses or when containers cannot be listed, and that a
-// missing image or a canceled context is reported. A container the daemon is
-// removing doesn't count as using the image.
+// TestImageClient_RemoveImageByID verifies that the removal of an image includes
+// its untagged parents and logs them at debug level. It keeps an image that a
+// container uses or that has a tag Watchtower doesn't manage, and it returns an
+// error when the image doesn't exist, when a check fails, and when the context
+// ends. A container the daemon is removing doesn't count as using the image.
 func TestImageClient_RemoveImageByID(t *testing.T) {
 	t.Parallel()
 
@@ -625,6 +625,7 @@ func TestImageClient_RemoveImageByID(t *testing.T) {
 
 			api := newImageAPI(t)
 			api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).Return(dockerClient.ContainerListResult{}, nil).Once()
+			api.EXPECT().ImageInspect(mock.Anything, imageA).Return(dockerClient.ImageInspectResult{}, nil).Once()
 			api.EXPECT().ImageRemove(mock.Anything, imageA, removeOptions).Return(dockerClient.ImageRemoveResult{Items: []dockerImage.DeleteResponse{
 				{Untagged: imageA},
 				{Deleted: imageA},
@@ -634,13 +635,13 @@ func TestImageClient_RemoveImageByID(t *testing.T) {
 			log, logbuf := logcapture.New(zerolog.DebugLevel)
 			c := newTestImageClient(api, log, registryConfig.Registry{}, ratelimit.New())
 
-			require.NoError(t, c.RemoveImageByID(t.Context(), container.ImageID(imageA), "test-image"))
+			require.NoError(t, c.RemoveImageByID(t.Context(), container.ImageID(imageA), []string{"test-image"}))
 
 			shortA := container.ImageID(imageA).ShortID()
 			shortAParent := container.ImageID(imageAParent).ShortID()
 
-			assert.Regexp(t, fmt.Sprintf(`msg="Image removal details" deleted="%s, %s" image_id=%s image_name=test-image untagged=%s`, shortA, shortAParent, shortA, shortA), logbuf.String())
-			assert.Regexp(t, fmt.Sprintf(`msg="Cleaned up old image" image_id=%s image_name=test-image`, shortA), logbuf.String())
+			assert.Regexp(t, fmt.Sprintf(`msg="Image removal details" deleted="%s, %s" image_id=%s image_names=\["test-image"\] untagged=%s`, shortA, shortAParent, shortA, shortA), logbuf.String())
+			assert.Regexp(t, fmt.Sprintf(`msg="Cleaned up old image" image_id=%s image_names=\["test-image"\]`, shortA), logbuf.String())
 		})
 	})
 
@@ -654,12 +655,29 @@ func TestImageClient_RemoveImageByID(t *testing.T) {
 
 			api := newImageAPI(t)
 			api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).Return(dockerClient.ContainerListResult{}, nil).Once()
+			api.EXPECT().ImageInspect(mock.Anything, image).
+				Return(dockerClient.ImageInspectResult{}, cerrdefs.ErrNotFound.WithMessage("No such image")).Once()
+
+			c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
+
+			err := c.RemoveImageByID(t.Context(), container.ImageID(image), []string{"test-image"})
+			assert.True(t, cerrdefs.IsNotFound(err), "unexpected error %v", err)
+		})
+
+		t.Run("should return an error when the image disappears before the removal", func(t *testing.T) {
+			t.Parallel()
+
+			image := containerfixture.RandomID()
+
+			api := newImageAPI(t)
+			api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).Return(dockerClient.ContainerListResult{}, nil).Once()
+			api.EXPECT().ImageInspect(mock.Anything, image).Return(dockerClient.ImageInspectResult{}, nil).Once()
 			api.EXPECT().ImageRemove(mock.Anything, image, removeOptions).
 				Return(dockerClient.ImageRemoveResult{}, cerrdefs.ErrNotFound.WithMessage("No such image")).Once()
 
 			c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
 
-			err := c.RemoveImageByID(t.Context(), container.ImageID(image), "test-image")
+			err := c.RemoveImageByID(t.Context(), container.ImageID(image), []string{"test-image"})
 			assert.True(t, cerrdefs.IsNotFound(err), "unexpected error %v", err)
 		})
 	})
@@ -683,7 +701,7 @@ func TestImageClient_RemoveImageByID(t *testing.T) {
 
 					c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
 
-					require.ErrorIs(t, c.RemoveImageByID(t.Context(), container.ImageID(imageA), "test-image"), ErrImageInUse)
+					require.ErrorIs(t, c.RemoveImageByID(t.Context(), container.ImageID(imageA), []string{"test-image"}), ErrImageInUse)
 				})
 			}
 		})
@@ -701,11 +719,12 @@ func TestImageClient_RemoveImageByID(t *testing.T) {
 					api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).Return(dockerClient.ContainerListResult{
 						Items: []dockerContainer.Summary{{ImageID: imageA, State: dockerContainer.ContainerState(state)}},
 					}, nil).Once()
+					api.EXPECT().ImageInspect(mock.Anything, imageA).Return(dockerClient.ImageInspectResult{}, nil).Once()
 					api.EXPECT().ImageRemove(mock.Anything, imageA, removeOptions).Return(dockerClient.ImageRemoveResult{}, nil).Once()
 
 					c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
 
-					require.NoError(t, c.RemoveImageByID(t.Context(), container.ImageID(imageA), "test-image"))
+					require.NoError(t, c.RemoveImageByID(t.Context(), container.ImageID(imageA), []string{"test-image"}))
 				})
 			}
 		})
@@ -723,7 +742,7 @@ func TestImageClient_RemoveImageByID(t *testing.T) {
 
 			c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
 
-			err := c.RemoveImageByID(t.Context(), container.ImageID(containerfixture.RandomID()), "test-image")
+			err := c.RemoveImageByID(t.Context(), container.ImageID(containerfixture.RandomID()), []string{"test-image"})
 			require.ErrorContains(t, err, "cannot verify image usage")
 		})
 	})
@@ -744,8 +763,74 @@ func TestImageClient_RemoveImageByID(t *testing.T) {
 			log, logbuf := logcapture.New(zerolog.WarnLevel)
 			c := newTestImageClient(api, log, registryConfig.Registry{}, ratelimit.New())
 
-			require.ErrorIs(t, c.RemoveImageByID(ctx, container.ImageID(containerfixture.RandomID()), "test-image"), context.Canceled)
+			require.ErrorIs(t, c.RemoveImageByID(ctx, container.ImageID(containerfixture.RandomID()), []string{"test-image"}), context.Canceled)
 			assert.NotContains(t, logbuf.String(), "Failed to list containers for image usage check")
+		})
+	})
+
+	t.Run("image has tags", func(t *testing.T) {
+		t.Parallel()
+
+		tests := []struct {
+			name       string
+			tags       []string
+			imageNames []string
+			wantKept   bool
+		}{
+			{name: "the container's image name", tags: []string{"app:latest"}, imageNames: []string{"app:latest"}},
+			{name: "full form of the image name", tags: []string{"docker.io/library/app:latest"}, imageNames: []string{"app:latest"}},
+			{name: "Git build", tags: []string{"app:git-0123456789ab", "app:latest"}, imageNames: []string{"app:latest"}},
+			{name: "Git build for two image names", tags: []string{"app:git-0123456789ab", "worker:git-0123456789ab"}, imageNames: []string{"app:latest"}},
+			{name: "image names of two containers", tags: []string{"app:latest", "app:1.0"}, imageNames: []string{"app:latest", "app:1.0"}},
+			{name: "another tag of the repository", tags: []string{"app:rollback"}, imageNames: []string{"app:latest"}, wantKept: true},
+			{name: "tag in another repository", tags: []string{"app:latest", "backup:v1"}, imageNames: []string{"app:latest"}, wantKept: true},
+			{name: "another tag of a Git build", tags: []string{"app:git-0123456789ab", "app:rollback"}, imageNames: []string{"app:latest"}, wantKept: true},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+
+				image := containerfixture.RandomID()
+
+				api := newImageAPI(t)
+				api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).Return(dockerClient.ContainerListResult{}, nil).Once()
+				api.EXPECT().ImageInspect(mock.Anything, image).
+					Return(dockerClient.ImageInspectResult{RepoTags: tt.tags}, nil).Once()
+
+				if !tt.wantKept {
+					api.EXPECT().ImageRemove(mock.Anything, image, removeOptions).Return(dockerClient.ImageRemoveResult{}, nil).Once()
+				}
+
+				c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
+
+				err := c.RemoveImageByID(t.Context(), container.ImageID(image), tt.imageNames)
+				if tt.wantKept {
+					require.ErrorIs(t, err, ErrImageTagged)
+				} else {
+					require.NoError(t, err)
+				}
+			})
+		}
+	})
+
+	t.Run("ImageInspect API fails", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("should return an error and not proceed with removal", func(t *testing.T) {
+			t.Parallel()
+
+			image := containerfixture.RandomID()
+
+			api := newImageAPI(t)
+			api.EXPECT().ContainerList(mock.Anything, dockerClient.ContainerListOptions{All: true}).Return(dockerClient.ContainerListResult{}, nil).Once()
+			api.EXPECT().ImageInspect(mock.Anything, image).
+				Return(dockerClient.ImageInspectResult{}, errors.New("Error response from daemon: Internal server error")).Once()
+
+			c := newTestImageClient(api, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
+
+			err := c.RemoveImageByID(t.Context(), container.ImageID(image), []string{"test-image"})
+			require.ErrorContains(t, err, "cannot verify image tags")
 		})
 	})
 }

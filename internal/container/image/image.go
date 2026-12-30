@@ -56,6 +56,8 @@ var (
 var (
 	// ErrImageInUse indicates that a container, running or stopped, uses the image.
 	ErrImageInUse = errors.New("image is used by a container")
+	// ErrImageTagged indicates that the image has a tag that Watchtower doesn't manage.
+	ErrImageTagged = errors.New("image has another tag")
 	// errInspectImageFailed indicates a failure to inspect an image from the Docker daemon.
 	errInspectImageFailed = errors.New("failed to inspect image")
 	// errPullImageFailed indicates that Watchtower could not start a pull, such
@@ -555,22 +557,24 @@ func LocalDigest(c *container.Container) string {
 // RemoveImageByID deletes an image from the Docker host.
 //
 // It keeps an image that any container uses, even a stopped one. A container
-// that the daemon is removing or failed to remove doesn't count. Context
-// cancellation during that check or the removal itself is returned without a
-// warning.
+// that the daemon is removing or failed to remove doesn't count. It also keeps
+// an image that has a tag Watchtower doesn't manage, such as one that the user
+// added for a rollback. It returns context cancellation during these checks or
+// the removal itself without a warning.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeout control.
 //   - imageID: ID of the image to remove.
-//   - imageName: Name of the image to remove (for logging purposes).
+//   - imageNames: Image names of the containers that used the image.
 //
 // Returns:
-//   - error: [ErrImageInUse] when a container uses the image, another error if
-//     removal fails, nil on success.
-func (c Client) RemoveImageByID(ctx context.Context, imageID container.ImageID, imageName string) error {
+//   - error: [ErrImageInUse] when a container uses the image, [ErrImageTagged]
+//     when another tag keeps it, another error if a check or the removal fails,
+//     nil on success.
+func (c Client) RemoveImageByID(ctx context.Context, imageID container.ImageID, imageNames []string) error {
 	clogVal := c.logger().With().
 		Str("image_id", imageID.ShortID()).
-		Str("image_name", imageName).
+		Strs("image_names", imageNames).
 		Logger()
 	clog := &clogVal
 
@@ -601,6 +605,35 @@ func (c Client) RemoveImageByID(ctx context.Context, imageID container.ImageID, 
 		if c.ImageID == string(imageID) && !container.IsRemovalState(c.State) {
 			return ErrImageInUse
 		}
+	}
+
+	// A forced removal by ID also deletes every tag of the image.
+	info, err := c.api.ImageInspect(ctx, string(imageID))
+
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		clog.Debug().
+			Err(err).
+			Msg("Image tag check interrupted by cancellation, skipping removal")
+
+		return fmt.Errorf("cannot verify image tags: %w", ctx.Err())
+	case cerrdefs.IsNotFound(err):
+		clog.Debug().
+			Err(err).
+			Msg("Image not found, no removal needed")
+
+		return fmt.Errorf("%w: %s: %w", errInspectImageFailed, imageID, err)
+	default:
+		clog.Debug().
+			Err(err).
+			Msg("Failed to check the image's tags, skipping removal")
+
+		return fmt.Errorf("cannot verify image tags: %w", err)
+	}
+
+	if tag := unmanagedTag(info.RepoTags, imageNames); tag != "" {
+		return fmt.Errorf("%w: %s", ErrImageTagged, tag)
 	}
 
 	// Callers log a successful removal for notifications, where they can name
@@ -644,12 +677,53 @@ func (c Client) RemoveImageByID(ctx context.Context, imageID container.ImageID, 
 
 	// Log removal details if debug is enabled.
 	if c.logger().GetLevel() <= zerolog.DebugLevel {
-		logImageRemovalDetails(c.logger(), items.Items, imageID, imageName)
+		logImageRemovalDetails(c.logger(), items.Items, imageID, imageNames)
 	}
 
 	clog.Debug().Msg("Cleaned up old image")
 
 	return nil
+}
+
+// unmanagedTag returns a tag of an old image that Watchtower doesn't manage.
+//
+// Watchtower manages the containers' image names and the tags of the images it
+// builds from Git. Containers with different image names can share such an
+// image, so its tags can name more than one repository.
+//
+// Parameters:
+//   - repoTags: Tags of the image.
+//   - imageNames: Image names of the containers that used the image.
+//
+// Returns:
+//   - string: The first such tag, or empty when there is none.
+func unmanagedTag(repoTags, imageNames []string) string {
+	// Docker shortens the names of its default registry and Podman doesn't.
+	own := make(map[string]struct{}, len(imageNames))
+
+	for _, name := range imageNames {
+		ref, err := reference.ParseDockerRef(name)
+		if err == nil {
+			own[ref.String()] = struct{}{}
+		}
+	}
+
+	for _, tag := range repoTags {
+		if provenance.IsGitImageTag(tag) {
+			continue
+		}
+
+		ref, err := reference.ParseDockerRef(tag)
+		if err != nil {
+			return tag
+		}
+
+		if _, isOwn := own[ref.String()]; !isOwn {
+			return tag
+		}
+	}
+
+	return ""
 }
 
 // logImageRemovalDetails logs detailed information about image removal.
@@ -659,8 +733,8 @@ func (c Client) RemoveImageByID(ctx context.Context, imageID container.ImageID, 
 // Parameters:
 //   - items: Response items from the image removal operation.
 //   - imageID: ID of the image that was removed.
-//   - imageName: Name of the image that was removed.
-func logImageRemovalDetails(log *zerolog.Logger, items []dockerImage.DeleteResponse, imageID container.ImageID, imageName string) {
+//   - imageNames: Image names of the containers that used the image.
+func logImageRemovalDetails(log *zerolog.Logger, items []dockerImage.DeleteResponse, imageID container.ImageID, imageNames []string) {
 	deleted := strings.Builder{}
 	untagged := strings.Builder{}
 
@@ -685,7 +759,7 @@ func logImageRemovalDetails(log *zerolog.Logger, items []dockerImage.DeleteRespo
 	log.Debug().
 		Str("deleted", deleted.String()).
 		Str("image_id", imageID.ShortID()).
-		Str("image_name", imageName).
+		Strs("image_names", imageNames).
 		Str("untagged", untagged.String()).
 		Msg("Image removal details")
 }
