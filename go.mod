@@ -17,7 +17,7 @@ require (
 	github.com/docker/go-connections v0.8.2
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/gofiber/contrib/v3/swaggo v1.0.22
-	github.com/gofiber/contrib/v3/zerolog v1.1.17
+	github.com/gofiber/contrib/v3/zerolog v1.1.18
 	github.com/gofiber/fiber/v3 v3.8.0
 	github.com/mattn/go-isatty v0.0.24
 	github.com/maypok86/otter/v2 v2.4.0
@@ -113,8 +113,8 @@ require (
 	github.com/go-openapi/swag/yamlutils v0.31.0 // indirect
 	github.com/go-openapi/validate v1.2.3 // indirect
 	github.com/go-viper/mapstructure/v2 v2.6.0 // indirect
-	github.com/gofiber/schema v1.11.5 // indirect
-	github.com/gofiber/utils/v2 v2.7.0 // indirect
+	github.com/gofiber/schema v1.11.6 // indirect
+	github.com/gofiber/utils/v2 v2.8.0 // indirect
 	github.com/gofrs/flock v0.13.2 // indirect
 	github.com/golang-jwt/jwt/v5 v5.4.0 // indirect
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
