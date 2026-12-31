@@ -266,7 +266,7 @@ tasks:
   docker:build:
     desc: Build a local Docker image from the working tree
     cmds:
-      - docker build -f build/docker/Dockerfile.self-local -t {{.BINARY_NAME}} .
+      - docker build -f build/docker/Dockerfile.self-local --build-arg VERSION="$(git describe --tags --always)" -t {{.BINARY_NAME}} .
 
   docker:run:
     desc: Run the local Docker image

@@ -71,7 +71,7 @@ indent_size = 4
 trim_trailing_whitespace = true
 
 # Git and ignore files
-[{.gitignore,.gitattributes,.dockerignore}]
+[{.gitignore,.gitattributes,*.dockerignore}]
 indent_style = space
 indent_size = 2
 trim_trailing_whitespace = true
