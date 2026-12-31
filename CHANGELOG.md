@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Limit the size of provider API responses by @nicholas-fedor in [#4606](https://github.com/nicholas-fedor/watchtower/pull/4606)
 - Restart containers that a failed update left stopped by @nicholas-fedor in [#4602](https://github.com/nicholas-fedor/watchtower/pull/4602)
 
+### Build
+
+- Keep unneeded files out of the local image build by @nicholas-fedor in [#4632](https://github.com/nicholas-fedor/watchtower/pull/4632)
+
 ### Chores
 
 - Update module mellium.im/xmpp to v0.24.0 by @renovate[bot] in [#4628](https://github.com/nicholas-fedor/watchtower/pull/4628)
