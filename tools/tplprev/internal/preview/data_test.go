@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/nicholas-fedor/tplprev/internal/report"
 )
 
 func TestDataForMessageKnownFields(t *testing.T) {
@@ -54,9 +56,49 @@ func TestDataForMessageKnownFields(t *testing.T) {
 	assert.Equal(t, previewDiskWarn, got["disk_space_warn"])
 }
 
+// TestAddFromStateLatestImage verifies which samples have a newer image than the
+// one they run. The first failed sample stands for a check that hit a rate
+// limit, and the skipped samples stand for skipped checks, so their latest image
+// is the one they run.
+func TestAddFromStateLatestImage(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		// state is the state of both samples.
+		state State
+		// list returns the report's containers in that state.
+		list func(report.Report) []report.ContainerReport
+		// newer tells for each sample whether it has a newer image.
+		newer [2]bool
+	}{
+		{state: UpdatedState, list: report.Report.Updated, newer: [2]bool{true, true}},
+		{state: FailedState, list: report.Report.Failed, newer: [2]bool{false, true}},
+		{state: SkippedState, list: report.Report.Skipped, newer: [2]bool{false, false}},
+		{state: RestartedState, list: report.Report.Restarted, newer: [2]bool{false, false}},
+		{state: StaleState, list: report.Report.Stale, newer: [2]bool{true, true}},
+		{state: FreshState, list: report.Report.Fresh, newer: [2]bool{false, false}},
+	}
+
+	for _, tt := range tests {
+		t.Run(string(tt.state), func(t *testing.T) {
+			t.Parallel()
+
+			generator := New()
+			generator.AddFromState(tt.state)
+			generator.AddFromState(tt.state)
+
+			samples := tt.list(generator.NotificationData().Report)
+			require.Len(t, samples, 2)
+
+			for i, sample := range samples {
+				assert.Equal(t, tt.newer[i], sample.CurrentImageID() != sample.LatestImageID(), "sample %d", i)
+			}
+		})
+	}
+}
+
 // TestAddFromStateCooldown verifies that the first skipped container waits out
-// an image cooldown. It carries its cooldown fields and its running image as
-// the latest. Later skipped containers carry no cooldown fields.
+// an image cooldown and has cooldown fields. Later skipped containers have none.
 func TestAddFromStateCooldown(t *testing.T) {
 	t.Parallel()
 
@@ -69,7 +111,6 @@ func TestAddFromStateCooldown(t *testing.T) {
 
 	held := skipped[0]
 	assert.Equal(t, "image is within cooldown period", held.Error())
-	assert.Equal(t, held.CurrentImageID(), held.LatestImageID())
 	assert.Equal(t, "18 hours", held.CooldownAge())
 	assert.Equal(t, "1 day", held.CooldownDelay())
 	assert.Equal(t, "6 hours", held.CooldownRemaining())
@@ -97,7 +138,6 @@ func TestAddFromStateRateLimit(t *testing.T) {
 
 	limited := failed[0]
 	assert.Contains(t, limited.Error(), "gave up after 16 attempts in 2m41s")
-	assert.Equal(t, limited.CurrentImageID(), limited.LatestImageID())
 	assert.Equal(t, 16, limited.RateLimitAttempts())
 	assert.Equal(t, 161*time.Second, limited.RateLimitElapsed())
 
