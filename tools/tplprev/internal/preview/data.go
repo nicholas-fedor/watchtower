@@ -85,6 +85,13 @@ func (p *PreviewData) AddFromState(state State) {
 	// read the rate limit fields.
 	rateLimited := state == FailedState && len(p.report.failed) == 0
 
+	// Watchtower reports the running image as the latest for a fresh or restarted
+	// container. It does the same when an update check skips the container or hits
+	// a rate limit, which is what the skipped and rate-limited samples stand for.
+	if state == FreshState || state == RestartedState || state == SkippedState || rateLimited {
+		newImageID = oldImageID
+	}
+
 	var err error
 
 	switch {
@@ -124,9 +131,6 @@ func (p *PreviewData) AddFromState(state State) {
 	}
 
 	if inCooldown {
-		// Watchtower records a container that a cooldown holds back with its
-		// running image as the latest.
-		status.newImage = status.oldImage
 		status.cooldownAge = previewImageAge
 		status.cooldownDelay = previewCooldown
 		status.cooldownRemaining = previewEligibleIn
@@ -134,8 +138,6 @@ func (p *PreviewData) AddFromState(state State) {
 	}
 
 	if rateLimited {
-		// The check failed before it found a newer image.
-		status.newImage = status.oldImage
 		status.rateLimitAttempts = previewLimitAttempts
 		status.rateLimitElapsed = previewLimitElapsed
 	}
