@@ -452,7 +452,50 @@ func TestNewUsesProductionRetryBudgets(t *testing.T) {
 	l := New()
 
 	assert.Equal(t, maxRetryElapsed, l.retryElapsed)
-	assert.Equal(t, maxBucketRetryElapsed, l.bucketRetryElapsed)
+	assert.Equal(t, DefaultBackoffWindow, l.bucketRetryElapsed)
+}
+
+// TestWithBackoffWindow verifies that the window bounds the retries of a 429
+// without a usable Retry-After and leaves the budget of a usable one alone.
+func TestWithBackoffWindow(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		window      time.Duration
+		wantRetried bool
+	}{
+		{name: "zero stops at the first throttle", window: 0, wantRetried: false},
+		{name: "longer than the default", window: 10 * time.Minute, wantRetried: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				l := New(WithBackoffWindow(tt.window))
+				assert.Equal(t, maxRetryElapsed, l.retryElapsed)
+
+				attempts := 0
+				started := time.Now()
+
+				err := l.Do(t.Context(), nil, "ghcr.io", func() error {
+					attempts++
+
+					return &Error{RetryAfter: 50 * time.Microsecond}
+				})
+				require.ErrorIs(t, err, ErrRateLimited)
+
+				elapsed := time.Since(started)
+
+				assert.Equal(t, tt.wantRetried, attempts > 1)
+				assert.LessOrEqual(t, elapsed, tt.window)
+				// Retries stop when the next wait of up to 30 seconds would pass the window.
+				assert.GreaterOrEqual(t, elapsed, tt.window-maxHonorWait)
+			})
+		})
+	}
 }
 
 // recoveryHost is the registry host the recovery tests throttle.

@@ -18,11 +18,11 @@ const (
 	// maxRetryElapsed is the production in-cycle bound for honoring a usable
 	// Retry-After, counted from the first throttle.
 	maxRetryElapsed = 30 * time.Second
-	// maxBucketRetryElapsed is the production in-cycle bound for retrying
-	// token-bucket 429s, counted from the first throttle. Shared GHCR org buckets
-	// stay empty for up to two minutes past the hour, and one daemon pull attempt
+	// DefaultBackoffWindow is the default in-cycle bound for retrying a
+	// token-bucket 429, counted from the first throttle. Shared GHCR org buckets
+	// can be empty until two minutes past the hour, and one daemon pull attempt
 	// can take most of a minute to report a 429.
-	maxBucketRetryElapsed = 3 * time.Minute
+	DefaultBackoffWindow = 3 * time.Minute
 	// DefaultBodyLimit is how many response bytes we read when parsing a 429.
 	DefaultBodyLimit = 4096
 	// retryAfterCaptureCount is the expected regex group count for retry-after.

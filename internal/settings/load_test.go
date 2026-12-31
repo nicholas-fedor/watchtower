@@ -660,21 +660,22 @@ func TestLoadFilter(t *testing.T) {
 	})
 }
 
-// TestLoadRegistry verifies that loadRegistry reads the TLS settings from
-// their flags and the cooldown platform from its environment variables, and
-// leaves an unset platform empty so the registry client uses the runtime
-// platform.
+// TestLoadRegistry verifies that loadRegistry reads the TLS settings and the
+// backoff window from their flags and the cooldown platform from its
+// environment variables. An unset platform is empty, which makes the registry
+// client use the runtime platform.
 func TestLoadRegistry(t *testing.T) {
 	t.Run("set", func(t *testing.T) {
 		t.Setenv("WATCHTOWER_COOLDOWN_PLATFORM_OS", "windows")
 		t.Setenv("WATCHTOWER_COOLDOWN_PLATFORM_ARCH", "arm")
 		t.Setenv("WATCHTOWER_COOLDOWN_PLATFORM_VARIANT", "v7")
 
-		values := parsedValues(t, "--registry-tls-skip", "--registry-tls-min-version", "1.3")
+		values := parsedValues(t, "--registry-tls-skip", "--registry-tls-min-version", "1.3", "--registry-backoff-window", "10m")
 
 		assert.Equal(t, registry.Registry{
 			CooldownPlatform: registry.Platform{OS: "windows", Architecture: "arm", Variant: "v7"},
 			TLSMinVersion:    "1.3",
+			BackoffWindow:    10 * time.Minute,
 			TLSSkip:          true,
 		}, loadRegistry(values))
 	})
@@ -691,7 +692,7 @@ func TestLoadRegistry(t *testing.T) {
 
 		values := parsedValues(t)
 
-		assert.Equal(t, registry.Registry{TLSMinVersion: "TLS1.2"}, loadRegistry(values))
+		assert.Equal(t, registry.Registry{TLSMinVersion: "TLS1.2", BackoffWindow: 3 * time.Minute}, loadRegistry(values))
 	})
 }
 

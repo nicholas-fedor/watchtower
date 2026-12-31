@@ -129,7 +129,9 @@ Pulls of a public organization's images can still hit the shared limit.
 
 When a registry returns `429 Too Many Requests` for an update check, a pull, or a cooldown check, Watchtower waits for the time that the response gives and tries again. For a wait of more than 30 seconds, it logs a warning and leaves the image for the next session instead.
 
-If the response has no wait or one under 100 milliseconds, as is common for GHCR, Watchtower chooses its own waits. They start at about 100 milliseconds and get longer, for up to 3 minutes in total. The [Docker Hub](#docker-hub) pull limit is an exception, because Watchtower leaves the image for the next session when that response has no wait.
+If the response has no wait or one under 100 milliseconds, as is common for GHCR, Watchtower chooses its own waits. They start at about 100 milliseconds and get longer, for up to 3 minutes in total. To change that limit, set the [Registry backoff window](../../configuration/registry-and-authentication/#registry-backoff-window). The [Docker Hub](#docker-hub) pull limit is an exception, because Watchtower leaves the image for the next session when that response has no wait.
+
+A longer window can make a session much longer, because each throttled image can wait that long. For the HTTP API, the [check](../../configuration/http-api/#http-api-check-timeout) and [update](../../configuration/http-api/#http-api-update-timeout) timeouts still end a request.
 
 After a `429` response, Watchtower slows down its later requests to that registry.
 When the retries run out, it marks the container as failed and logs one warning that names it. The error gives the number of attempts and their duration, which notification templates can also read as [fields](../../notifications/templates/#rate-limit-fields).

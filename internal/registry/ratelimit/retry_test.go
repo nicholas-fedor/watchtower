@@ -230,7 +230,7 @@ func TestDoRecordsRetryDetails(t *testing.T) {
 		{
 			name:         "token bucket until the budget ends",
 			retryAfter:   50 * time.Microsecond,
-			bucketBudget: maxBucketRetryElapsed,
+			bucketBudget: DefaultBackoffWindow,
 			wantRetried:  true,
 		},
 		{
@@ -242,7 +242,7 @@ func TestDoRecordsRetryDetails(t *testing.T) {
 		{
 			name:         "wait beyond the honor window",
 			retryAfter:   2 * time.Hour,
-			bucketBudget: maxBucketRetryElapsed,
+			bucketBudget: DefaultBackoffWindow,
 			wantRetried:  false,
 		},
 	}

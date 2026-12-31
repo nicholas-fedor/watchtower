@@ -55,29 +55,54 @@ type Limiter struct {
 	serialMu sync.Mutex
 }
 
+// Option changes a setting of a new [Limiter].
+type Option func(*Limiter)
+
 const (
 	// anonSuffix marks limiter keys for unauthenticated GHCR traffic.
 	anonSuffix = "|anon"
 	// throttleRecovery is how long a host stays paced after its 429 cooldown
-	// ends. It matches the token-bucket retry budget, so pacing covers every
-	// retry one update cycle can make, and a later cycle starts unpaced.
-	throttleRecovery = maxBucketRetryElapsed
+	// ends. Each 429 starts it again and a retry waits 30 seconds at most, so
+	// pacing lasts through the retries of an update cycle. A later cycle starts
+	// unpaced.
+	throttleRecovery = 3 * time.Minute
 )
 
-// New returns a Limiter with no recorded throttles and the production retry
-// budgets.
+// New returns a Limiter with no recorded throttles. Its retry budgets are the
+// production defaults unless an option changes them.
+//
+// Parameters:
+//   - options: Changes to the default settings, such as [WithBackoffWindow].
 //
 // Returns:
 //   - *Limiter: Limiter ready for use.
-func New() *Limiter {
-	return &Limiter{
+func New(options ...Option) *Limiter {
+	limiter := &Limiter{
 		hostsMu:            sync.Mutex{},
 		hostStates:         map[string]*hostState{},
 		serialMu:           sync.Mutex{},
 		serialSlots:        map[string]chan struct{}{},
 		retryElapsed:       maxRetryElapsed,
-		bucketRetryElapsed: maxBucketRetryElapsed,
+		bucketRetryElapsed: DefaultBackoffWindow,
 	}
+
+	for _, option := range options {
+		option(limiter)
+	}
+
+	return limiter
+}
+
+// WithBackoffWindow sets how long an operation retries after a 429 whose
+// Retry-After is missing or under 100 milliseconds.
+//
+// Parameters:
+//   - window: Time from the first throttle. Zero stops at that throttle.
+//
+// Returns:
+//   - Option: Option for [New].
+func WithBackoffWindow(window time.Duration) Option {
+	return func(l *Limiter) { l.bucketRetryElapsed = window }
 }
 
 // Scope returns the limiter key for host.
