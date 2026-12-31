@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Correct the latest image of the preview's sample containers by @nicholas-fedor in [#4644](https://github.com/nicholas-fedor/watchtower/pull/4644)
 - Add the missing porcelain JSON keys to the template preview by @nicholas-fedor in [#4642](https://github.com/nicholas-fedor/watchtower/pull/4642)
 - Report an invalid CORS origin instead of crashing by @nicholas-fedor in [#4630](https://github.com/nicholas-fedor/watchtower/pull/4630)
 - Accept all allowed CORS origins on the events stream by @nicholas-fedor in [#4626](https://github.com/nicholas-fedor/watchtower/pull/4626)
