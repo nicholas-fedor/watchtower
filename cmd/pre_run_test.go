@@ -27,6 +27,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/container/ephemeral"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
+	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	"github.com/nicholas-fedor/watchtower/internal/settings"
 	dockerConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/docker"
 	"github.com/nicholas-fedor/watchtower/internal/testutil/containerfixture"
@@ -557,6 +558,25 @@ func TestPreRun_RegistryTLSSettings(t *testing.T) {
 			assert.Equal(t, tt.wantMinVersion, registry.TLSMinVersion)
 		})
 	}
+}
+
+// TestPreRun_RegistryBackoffWindow verifies that the process's rate limiter
+// follows the registry-backoff-window configuration option. With a window of
+// zero, a throttled request without a usable wait runs once.
+func TestPreRun_RegistryBackoffWindow(t *testing.T) {
+	proc := newPreRunProcess(t, mockCmd.NewMockDockerClient(t), selfDetection{})
+	cmd := newTestRootCommand(t, "--registry-backoff-window", "0s")
+
+	require.NoError(t, proc.preRun(cmd, nil))
+
+	attempts := 0
+	err := proc.rateLimiter.Do(t.Context(), nil, "ghcr.io", func() error {
+		attempts++
+
+		return ratelimit.ErrRateLimited
+	})
+	require.ErrorIs(t, err, ratelimit.ErrRateLimited)
+	assert.Equal(t, 1, attempts)
 }
 
 // TestPreRun_PorcelainKeepsExplicitSettings verifies that the porcelain

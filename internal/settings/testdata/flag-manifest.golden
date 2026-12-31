@@ -371,6 +371,14 @@
   list-parse: none
   hidden: false
   deprecated: ""
+--registry-backoff-window
+  shorthand: ""
+  kind: duration
+  default: time.Duration(3m0s)
+  env: WATCHTOWER_REGISTRY_BACKOFF_WINDOW
+  list-parse: none
+  hidden: false
+  deprecated: ""
 --disable-memory-swappiness
   shorthand: ""
   kind: bool

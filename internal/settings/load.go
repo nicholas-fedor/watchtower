@@ -626,8 +626,8 @@ func loadFilter(log *zerolog.Logger, values *flagValues, args []string) (filter.
 
 // loadRegistry reads the registry request settings.
 //
-// The TLS settings come from the flags. The cooldown platform has no flags and
-// comes from the environment only.
+// The TLS settings and the backoff window come from the flags. The cooldown
+// platform has no flags and comes from environment variables.
 //
 // Parameters:
 //   - values: The prepared flags.
@@ -642,6 +642,7 @@ func loadRegistry(values *flagValues) registry.Registry {
 			Variant:      os.Getenv(cooldownPlatformVariantEnv),
 		},
 		TLSMinVersion: values.String("registry-tls-min-version"),
+		BackoffWindow: values.Duration("registry-backoff-window"),
 		TLSSkip:       values.Bool("registry-tls-skip"),
 	}
 }

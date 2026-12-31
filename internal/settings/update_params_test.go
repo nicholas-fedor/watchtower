@@ -90,6 +90,7 @@ func TestUpdateParamsAssignsEveryField(t *testing.T) {
 		Registry: registry.Registry{
 			CooldownPlatform: registry.Platform{OS: "linux", Architecture: "arm", Variant: "v7"},
 			TLSMinVersion:    "TLS1.3",
+			BackoffWindow:    time.Minute,
 			TLSSkip:          true,
 		},
 		Docker: docker.Docker{

@@ -104,6 +104,7 @@ Global Flags:
       --notifications-hostname string                            Custom hostname for notification titles
       --notifications-level string                               The log level used for sending notifications. Possible values: panic, fatal, error, warn, info, debug or trace (default "info")
   -P, --porcelain string                                         Write session results to stdout using a stable versioned format. Supported values: "v1", "json"
+      --registry-backoff-window duration                         How long to retry a registry request that is throttled without a usable wait (e.g., 1m, 10m). Set 0s to turn these retries off (default 3m0s)
       --registry-tls-min-version string                          Minimum TLS version for registry connections (TLS1.2 or TLS1.3); default is TLS1.2 (default "TLS1.2")
       --registry-tls-skip[=true|false]                           Disable TLS verification for registry connections; allows HTTP or insecure TLS registries (use with caution)
       --remove-volumes[=true|false]                              Remove attached volumes before updating

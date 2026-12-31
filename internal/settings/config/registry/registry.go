@@ -1,5 +1,7 @@
 package registry
 
+import "time"
+
 // Registry holds the settings for registry requests.
 type Registry struct {
 	// CooldownPlatform selects the image platform whose creation time the
@@ -8,6 +10,10 @@ type Registry struct {
 	// TLSMinVersion is the minimum TLS version for registry connections, such
 	// as "TLS1.3". Empty means TLS 1.2.
 	TLSMinVersion string
+	// BackoffWindow is how long Watchtower retries a request that the registry
+	// throttles without a usable wait. Zero turns these retries off.
+	// It applies when the process creates its rate limiter.
+	BackoffWindow time.Duration
 	// TLSSkip sends registry requests over plain HTTP and disables TLS
 	// certificate verification.
 	TLSSkip bool

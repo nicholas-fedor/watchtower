@@ -106,6 +106,26 @@ Environment Variable: WATCHTOWER_REGISTRY_TLS_MIN_VERSION
 
 Any other value logs a warning, and Watchtower uses TLS 1.2.
 
+## Registry backoff window
+
+Sets how long Watchtower retries a registry request that gets `429 Too Many Requests` without a usable wait.
+
+```text
+            Argument: --registry-backoff-window
+Environment Variable: WATCHTOWER_REGISTRY_BACKOFF_WINDOW
+                Type: Duration (e.g., 0s, 1m, 10m)
+             Default: 3m
+```
+
+{{< callout type="info" >}}
+- With `0s`, the request fails at the first `429` response without a usable wait.
+- A number without a unit in the environment variable, such as `60`, is in seconds.
+- Watchtower exits at startup if the value is negative.
+
+{{< /callout >}}
+
+See [Throttled requests](../../advanced-features/image-cooldown/#throttled-requests) for what counts as a usable wait and how a longer window affects a session.
+
 ## Proxy configuration
 
 Watchtower connects to registries through a proxy when its container has these [standard environment variables](https://pkg.go.dev/net/http#ProxyFromEnvironment). They have no command-line arguments.
