@@ -207,3 +207,44 @@ func TestRender_porcelainWithoutReport(t *testing.T) {
 		})
 	}
 }
+
+// TestRender_porcelainRateLimit verifies that porcelain JSON has the rate limit
+// keys for the throttled container and for no other.
+func TestRender_porcelainRateLimit(t *testing.T) {
+	t.Parallel()
+
+	generator := New()
+	generator.AddFromState(FailedState)
+	generator.AddFromState(FailedState)
+
+	result, err := Execute(templates.Templates["porcelain.json"], generator.NotificationData(), true)
+	require.NoError(t, err)
+
+	var decoded struct {
+		Containers []map[string]any `json:"containers"`
+	}
+
+	require.NoError(t, json.Unmarshal([]byte(result), &decoded))
+	require.Len(t, decoded.Containers, 2)
+
+	throttled := 0
+
+	for _, container := range decoded.Containers {
+		message, ok := container["error"].(string)
+		require.True(t, ok)
+
+		if strings.Contains(message, "registry rate limited") {
+			throttled++
+
+			assert.InDelta(t, 16, container["rate_limit_attempts"], 0)
+			assert.Equal(t, "2m41s", container["rate_limit_elapsed"])
+
+			continue
+		}
+
+		assert.NotContains(t, container, "rate_limit_attempts")
+		assert.NotContains(t, container, "rate_limit_elapsed")
+	}
+
+	assert.Equal(t, 1, throttled)
+}

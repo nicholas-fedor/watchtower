@@ -20,5 +20,7 @@ LatestImageRevision() string
 LatestImageVersion() string
 Name() string
 NewContainerID() ContainerID
+RateLimitAttempts() int
+RateLimitElapsed() Duration
 Source() string
 State() string

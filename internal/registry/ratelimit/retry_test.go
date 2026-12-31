@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -211,6 +212,95 @@ func TestDoBacksOffExponentiallyForTinyRetryAfter(t *testing.T) {
 
 	for i := 1; i < len(waits); i++ {
 		assert.GreaterOrEqual(t, waits[i], waits[i-1], "wait %d shrank", i)
+	}
+}
+
+// TestDoRecordsRetryDetails checks that the error of a throttled request has the
+// number of attempts and the time they took, rounded up to a whole second. Its
+// text ends with both after a retry. The operation and the caller can wrap it.
+func TestDoRecordsRetryDetails(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		retryAfter   time.Duration
+		bucketBudget time.Duration
+		wantRetried  bool
+	}{
+		{
+			name:         "token bucket until the budget ends",
+			retryAfter:   50 * time.Microsecond,
+			bucketBudget: maxBucketRetryElapsed,
+			wantRetried:  true,
+		},
+		{
+			name:         "retries within a second",
+			retryAfter:   50 * time.Microsecond,
+			bucketBudget: 250 * time.Millisecond,
+			wantRetried:  true,
+		},
+		{
+			name:         "wait beyond the honor window",
+			retryAfter:   2 * time.Hour,
+			bucketBudget: maxBucketRetryElapsed,
+			wantRetried:  false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				l := New()
+				l.bucketRetryElapsed = tt.bucketBudget
+
+				attempts := 0
+
+				var first, last time.Time
+
+				err := l.Do(t.Context(), nil, "ghcr.io", func() error {
+					attempts++
+
+					last = time.Now()
+					if first.IsZero() {
+						first = last
+					}
+
+					return fmt.Errorf("registry request: %w", &Error{RetryAfter: tt.retryAfter})
+				})
+				require.ErrorIs(t, err, ErrRateLimited)
+
+				gotAttempts, gotElapsed := RetryDetails(fmt.Errorf("check: %w", err))
+				assert.Equal(t, attempts, gotAttempts)
+				assert.Equal(t, tt.wantRetried, attempts > 1)
+
+				actual := last.Sub(first)
+
+				assert.Zero(t, gotElapsed%time.Second)
+				assert.GreaterOrEqual(t, gotElapsed, actual)
+				assert.Less(t, gotElapsed, actual+time.Second)
+
+				wantText := fmt.Sprintf("registry request: registry rate limited: retry-after %s", tt.retryAfter)
+				if tt.wantRetried {
+					wantText += fmt.Sprintf(", gave up after %d attempts in %s", attempts, gotElapsed)
+				}
+
+				assert.EqualError(t, err, wantText)
+			})
+		})
+	}
+}
+
+// TestRetryDetails_otherErrors checks that an error without retry details
+// gives zero values.
+func TestRetryDetails_otherErrors(t *testing.T) {
+	t.Parallel()
+
+	for _, err := range []error{nil, ErrRateLimited, context.Canceled} {
+		attempts, elapsed := RetryDetails(err)
+		assert.Zero(t, attempts)
+		assert.Zero(t, elapsed)
 	}
 }
 

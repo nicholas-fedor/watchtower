@@ -32,7 +32,9 @@
       "image_id": "01d210000000",
       "latest_image_id": "d0a210000000",
       "state": "Failed",
-      "error": "pull access denied for org/fail1",
+      "error": "registry rate limited: retry-after 50µs, gave up after 16 attempts in 2m41s",
+      "rate_limit_elapsed": "2m41s",
+      "rate_limit_attempts": 16,
       "update_available": true
     },
     {

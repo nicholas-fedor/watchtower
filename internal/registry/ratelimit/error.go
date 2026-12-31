@@ -47,6 +47,12 @@ type Error struct {
 	Allowed int
 	// AllowedWindow is the period for Allowed. Zero when the registry omitted it.
 	AllowedWindow time.Duration
+	// Attempts is the number of times the request ran before the retries stopped.
+	// Zero until then.
+	Attempts int
+	// Elapsed is the time from the first to the last throttled attempt, rounded
+	// up to a whole second. Zero when the request ran once.
+	Elapsed time.Duration
 }
 
 // Error describes the rate limit for logs and error wrapping.

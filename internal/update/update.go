@@ -1086,13 +1086,18 @@ func recordStalenessCheck(
 			// carry it, and the report template lists the container under
 			// Failed instead. A Retry-After beyond the honor window was
 			// already logged at warn by the retry loop.
+			attempts, elapsed := ratelimit.RetryDetails(result.checkErr)
+
 			if !ratelimit.ExceedsHonorWindow(result.checkErr) {
 				clog.Warn().
 					Err(result.checkErr).
+					Int("attempts", attempts).
+					Stringer("elapsed", elapsed).
 					Msg(logging.RateLimitRetriesExhausted)
 			}
 
 			progress.AddFailed(log, sourceContainer, result.checkErr, config)
+			progress.SetRateLimitInfo(log, sourceContainer.ID(), attempts, elapsed)
 		case isCooldownError:
 			// The cooldown check logged the deferral or the failed lookup.
 			// The *image.CooldownError carries the details for reports and

@@ -19,7 +19,9 @@ import (
 // Retry-After is below the floor, is retried with exponential backoff from the
 // floor toward the honor window for up to the bucket budget. Both budgets are
 // counted from the first throttle, so time spent queued on a pull slot or inside
-// a long attempt before that throttle does not consume them.
+// a long attempt before that throttle does not consume them. When the retries
+// stop at a 429, the returned [Error] carries the attempts and the time they took.
+// After more than one attempt, the error text ends with both.
 //
 // Parameters:
 //   - ctx: Context that bounds the retry loop.
@@ -66,6 +68,7 @@ func (l *Limiter) DoValue[T any](
 	var firstLimitedAt time.Time
 
 	attempt := 0
+	elapsed := time.Duration(0)
 	lastHonoredWait := time.Duration(0)
 	lastRawRetryAfter := time.Duration(0)
 
@@ -113,9 +116,10 @@ func (l *Limiter) DoValue[T any](
 		}
 
 		attempt++
+		elapsed = now.Sub(firstLimitedAt)
 		lastHonoredWait = wait
 
-		if giveUp || now.Sub(firstLimitedAt)+wait > budget {
+		if giveUp || elapsed+wait > budget {
 			return zero, backoff.Permanent(opErr)
 		}
 
@@ -141,11 +145,26 @@ func (l *Limiter) DoValue[T any](
 	}
 
 	err = lastOperationError(err)
+	// Rounding up gives retries within a second a time other than zero.
+	elapsed = (elapsed + time.Second - 1).Truncate(time.Second)
+
+	if info, ok := errors.AsType[*Error](err); ok {
+		info.Attempts = attempt
+		info.Elapsed = elapsed
+
+		// Wrapping the whole error keeps the summary in the text even when the
+		// operation returned the limit inside another error.
+		if attempt > 1 {
+			err = fmt.Errorf("%w, gave up after %d attempts in %s", err, attempt, elapsed)
+		}
+	}
+
 	if log != nil && Is(err) {
 		log.WithLevel(exhaustionLevel(err)).
 			Err(err).
 			Str("host", host).
 			Int("attempts", attempt).
+			Dur("elapsed", elapsed).
 			Dur("honored_wait", lastHonoredWait).
 			Dur("retry_after", lastRawRetryAfter).
 			Msg("Registry rate limited. Stopping retries")
@@ -169,6 +188,24 @@ func ExceedsHonorWindow(err error) bool {
 	info, ok := errors.AsType[*Error](err)
 
 	return ok && info != nil && info.RetryAfter > maxHonorWait
+}
+
+// RetryDetails returns how hard the retry loop tried before it returned err.
+//
+// Parameters:
+//   - err: Error to inspect. It can wrap the rate limit.
+//
+// Returns:
+//   - int: Number of attempts, or zero when err is no rate limit from the loop.
+//   - time.Duration: Time from the first to the last throttled attempt, rounded
+//     up to a whole second. Zero when the request ran once.
+func RetryDetails(err error) (int, time.Duration) {
+	info, ok := errors.AsType[*Error](err)
+	if !ok || info == nil {
+		return 0, 0
+	}
+
+	return info.Attempts, info.Elapsed
 }
 
 // exhaustionLevel chooses the log level when in-cycle 429 retries stop.

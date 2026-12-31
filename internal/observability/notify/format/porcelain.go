@@ -25,6 +25,8 @@ type porcelainContainer struct {
 	LatestImageVersion   string `json:"latest_image_version,omitempty"`
 	CurrentImageRevision string `json:"current_revision,omitempty"`
 	LatestImageRevision  string `json:"latest_revision,omitempty"`
+	RateLimitElapsed     string `json:"rate_limit_elapsed,omitempty"`
+	RateLimitAttempts    int    `json:"rate_limit_attempts,omitempty"`
 	UpdateAvailable      bool   `json:"update_available"`
 }
 
@@ -68,9 +70,14 @@ func toPorcelainReport(sourceReport *state.Report) porcelainReport {
 			LatestImageVersion:   containerReport.LatestImageVersion(),
 			CurrentImageRevision: containerReport.CurrentImageRevision(),
 			LatestImageRevision:  containerReport.LatestImageRevision(),
+			RateLimitAttempts:    containerReport.RateLimitAttempts(),
 		}
 		if err := containerReport.Error(); err != "" {
 			container.Error = err
+		}
+
+		if elapsed := containerReport.RateLimitElapsed(); elapsed > 0 {
+			container.RateLimitElapsed = elapsed.String()
 		}
 
 		report.Containers = append(report.Containers, container)

@@ -30,6 +30,9 @@ type stubContainerError struct {
 	err   string
 	// meta makes each image and Git metadata accessor return its own name.
 	meta bool
+	// attempts and elapsed are the values of the rate limit accessors.
+	attempts int
+	elapsed  time.Duration
 }
 
 func (r stubReport) Scanned() []report.ContainerReport   { return r.scanned }
@@ -70,6 +73,9 @@ func (c stubContainerError) CooldownAge() string           { return "" }
 func (c stubContainerError) CooldownDelay() string         { return "" }
 func (c stubContainerError) CooldownRemaining() string     { return "" }
 func (c stubContainerError) CooldownEligibleAt() time.Time { return time.Time{} }
+
+func (c stubContainerError) RateLimitAttempts() int          { return c.attempts }
+func (c stubContainerError) RateLimitElapsed() time.Duration { return c.elapsed }
 
 // metaValue returns the name of the metadata accessor when meta is set, so a
 // value written under the wrong JSON key is detected, and "" otherwise.
@@ -185,6 +191,9 @@ func TestDataMarshalJSONContainerKeysMatchWatchtower(t *testing.T) {
 		image: "mock/fail1:latest",
 		state: "failed",
 		err:   "execution failed",
+
+		attempts: 16,
+		elapsed:  161 * time.Second,
 	}
 
 	encoded, err := json.Marshal(Data{
@@ -231,4 +240,8 @@ func TestDataMarshalJSONContainerKeysMatchWatchtower(t *testing.T) {
 	} {
 		assert.Equal(t, accessor, updated[key], "key %q", key)
 	}
+
+	require.Len(t, decoded.Report["failed"], 1)
+	assert.InDelta(t, 16, decoded.Report["failed"][0]["rateLimitAttempts"], 0)
+	assert.Equal(t, "2m41s", decoded.Report["failed"][0]["rateLimitElapsed"])
 }

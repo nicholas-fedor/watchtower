@@ -922,6 +922,8 @@ func TestMapText(t *testing.T) {
 		latestImageVersion:   "1.1.0",
 		currentImageRevision: "aaaa",
 		latestImageRevision:  "bbbb",
+		rateLimitAttempts:    16,
+		rateLimitElapsed:     161 * time.Second,
 		state:                UpdatedState,
 		monitorOnly:          true,
 	}

@@ -96,6 +96,14 @@ func marshalReports(reports []*state.ContainerStatus) []jsonMap {
 			jsonReports[i]["error"] = errorMessage
 		}
 
+		if attempts := report.RateLimitAttempts(); attempts > 0 {
+			jsonReports[i]["rateLimitAttempts"] = attempts
+		}
+
+		if elapsed := report.RateLimitElapsed(); elapsed > 0 {
+			jsonReports[i]["rateLimitElapsed"] = elapsed.String()
+		}
+
 		if gitRepo := report.GitRepo(); gitRepo != "" {
 			jsonReports[i]["gitRepo"] = gitRepo
 		}

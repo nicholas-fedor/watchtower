@@ -5,4 +5,4 @@
 - stal1 (mock/stal1:latest): Stale
 - frsh1 (mock/frsh1:latest): Fresh
 - skip1 (mock/skip1:latest): Skipped: container is not running
-- fail1 (mock/fail1:latest): Failed: pull access denied for org/fail1
+- fail1 (mock/fail1:latest): Failed: registry rate limited: retry-after 50µs, gave up after 16 attempts in 2m41s

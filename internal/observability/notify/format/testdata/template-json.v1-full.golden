@@ -354,8 +354,10 @@
     },
     {
       "data": {
+        "attempts": 16,
         "container": "app",
-        "error": "failed to pull image: org/app:latest: registry rate limited: retry-after 347.256µs allowed 44000 per 1m0s",
+        "elapsed": "2m41s",
+        "error": "failed to pull image: org/app:latest: registry rate limited: retry-after 347.256µs allowed 44000 per 1m0s, gave up after 16 attempts in 2m41s",
         "image": "org/app:latest"
       },
       "level": "warning",
@@ -746,11 +748,13 @@
     "failed": [
       {
         "currentImageId": "01d210000000",
-        "error": "pull access denied for org/fail1",
+        "error": "registry rate limited: retry-after 50µs, gave up after 16 attempts in 2m41s",
         "id": "c79210000000",
         "imageName": "mock/fail1:latest",
         "latestImageId": "d0a210000000",
         "name": "fail1",
+        "rateLimitAttempts": 16,
+        "rateLimitElapsed": "2m41s",
         "state": "Failed"
       }
     ],
@@ -803,11 +807,13 @@
       },
       {
         "currentImageId": "01d210000000",
-        "error": "pull access denied for org/fail1",
+        "error": "registry rate limited: retry-after 50µs, gave up after 16 attempts in 2m41s",
         "id": "c79210000000",
         "imageName": "mock/fail1:latest",
         "latestImageId": "d0a210000000",
         "name": "fail1",
+        "rateLimitAttempts": 16,
+        "rateLimitElapsed": "2m41s",
         "state": "Failed"
       },
       {
