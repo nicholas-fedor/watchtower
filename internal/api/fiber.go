@@ -219,8 +219,8 @@ func newApp(
 //
 // Returns:
 //   - fiber.Handler: The CORS middleware.
-//   - error: Non-nil when an allowed origin is invalid. The message includes
-//     the entry with any credentials redacted.
+//   - error: Non-nil when an allowed origin is invalid. The message
+//     identifies the entry without exposing credentials in it.
 func newCORSMiddleware(cfg corsConfig) (fiber.Handler, error) {
 	methods := cfg.AllowedMethods
 	if len(methods) == 0 {
@@ -240,7 +240,11 @@ func newCORSMiddleware(cfg corsConfig) (fiber.Handler, error) {
 		allowCredentials = false
 	}
 
-	for _, origin := range origins {
+	hasAtSign := slices.ContainsFunc(origins, func(origin string) bool {
+		return strings.Contains(origin, "@")
+	})
+
+	for i, origin := range origins {
 		if isValidCORSOrigin(origin) {
 			continue
 		}
@@ -248,7 +252,13 @@ func newCORSMiddleware(cfg corsConfig) (fiber.Handler, error) {
 		// A valid origin has no at sign. The text before one may be a username
 		// and password.
 		if at := strings.LastIndex(origin, "@"); at >= 0 {
-			origin = "xxxxx" + origin[at:]
+			return nil, fmt.Errorf("%w: %q", errInvalidCORSOrigin, "xxxxx"+origin[at:])
+		}
+
+		// The option splits its value at commas and spaces. An entry beside one
+		// with an at sign may be the first part of a password.
+		if hasAtSign {
+			return nil, fmt.Errorf("%w: entry %d", errInvalidCORSOrigin, i+1)
 		}
 
 		return nil, fmt.Errorf("%w: %q", errInvalidCORSOrigin, origin)

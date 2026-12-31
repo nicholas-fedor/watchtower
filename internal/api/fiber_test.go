@@ -159,6 +159,22 @@ func TestNew_CORSWildcard(t *testing.T) {
 	assert.Contains(t, allowMethods, "POST")
 }
 
+// TestNew_CORSSplitCredentials checks that the error gives the position of an
+// invalid entry, not its text, when it may be the first part of a password.
+func TestNew_CORSSplitCredentials(t *testing.T) {
+	t.Parallel()
+
+	// The value https://user:secret,word@app.example.org splits into these entries.
+	origins := []string{"https://user:secret", "word@app.example.org"}
+	corsCfg := corsConfig{AllowedOrigins: origins, AllowedMethods: nil, AllowedHeaders: nil}
+
+	app, err := newApp(newTestLogger(t), 60, proxyConfig{}, corsCfg, true)
+	require.ErrorIs(t, err, errInvalidCORSOrigin)
+	require.ErrorContains(t, err, "entry 1")
+	require.NotContains(t, err.Error(), "secret")
+	assert.Nil(t, app)
+}
+
 // TestNew_CORSOriginValidation checks that the error for an invalid entry
 // includes that entry without its credentials. TestHTTPAPIEventsOrigins covers
 // the other spellings of a valid one.
