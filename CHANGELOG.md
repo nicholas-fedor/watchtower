@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Show registry retry details for throttled checks by @nicholas-fedor in [#4634](https://github.com/nicholas-fedor/watchtower/pull/4634)
+
 ### Fixed
 
 - Report an invalid CORS origin instead of crashing by @nicholas-fedor in [#4630](https://github.com/nicholas-fedor/watchtower/pull/4630)
