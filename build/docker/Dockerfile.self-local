@@ -3,7 +3,7 @@ ARG BASE_IMAGE=golang:alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a8414
 # Builder Stage
 FROM ${BASE_IMAGE} AS builder
 
-RUN apk add --no-cache ca-certificates tzdata git alpine-sdk
+RUN apk add --no-cache ca-certificates tzdata
 
 WORKDIR /watchtower
 
@@ -14,12 +14,14 @@ RUN go mod download
 
 COPY . /watchtower
 
+# Without VERSION, the binary reports the fallback version in the code.
+ARG VERSION=
 RUN CGO_ENABLED=0 GOOS=linux go build \
     -trimpath \
     -a \
     -ldflags "\
     -s -w \
-    -X github.com/nicholas-fedor/watchtower/internal/meta.Version=$(git describe --tags --always) \
+    ${VERSION:+-X github.com/nicholas-fedor/watchtower/internal/meta.Version=${VERSION}} \
     " \
     -o ./bin/watchtower \
     .

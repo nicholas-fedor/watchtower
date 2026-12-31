@@ -1,0 +1,12 @@
+# Exclude everything except the source code of Watchtower
+*
+!cmd/
+!internal/
+!go.mod
+!go.sum
+!main.go
+
+# Exclude tests, test data, and mocks
+**/*_test.go
+**/testdata/
+**/mocks/
