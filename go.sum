@@ -459,8 +459,8 @@ github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 h1:C3w9PqII01/Oq
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822/go.mod h1:+n7T8mK8HuQTcFwEeznm/DIxMOiR9yIdICNftLE1DvQ=
 github.com/natefinch/atomic v1.0.1 h1:ZPYKxkqQOx3KZ+RsbnP/YsgvxWQPGxjC0oBt2AhwV0A=
 github.com/natefinch/atomic v1.0.1/go.mod h1:N/D/ELrljoqDyT3rZrsUmtsuzvHkeB/wWjHV22AZRbM=
-github.com/nicholas-fedor/mqtt-client v0.2.0 h1:+STSookgnYBve6T4aNI3oFPSWnTaSpwTVEbYIo7N6Wg=
-github.com/nicholas-fedor/mqtt-client v0.2.0/go.mod h1:ZJmrqhYbO/8i9dZNIvw58RgquMXgcg2LLHr/N5Hi2Lo=
+github.com/nicholas-fedor/mqtt-client v0.3.0 h1:CKjpFKHIJ0+mll0Oqjj3LYUQyWH2FfdBl5phnPbtsiQ=
+github.com/nicholas-fedor/mqtt-client v0.3.0/go.mod h1:ZJmrqhYbO/8i9dZNIvw58RgquMXgcg2LLHr/N5Hi2Lo=
 github.com/nicholas-fedor/mqtt-client/websocket v0.1.1 h1:uu6g1koHIXqMqtMXF+f659gM/D2vHty8R5MmPDNsfW8=
 github.com/nicholas-fedor/mqtt-client/websocket v0.1.1/go.mod h1:7UuFaVHz4I1XlYE9hVRw8MYiQCSYaeFHdmb9eOWbbcw=
 github.com/nicholas-fedor/shoutrrr v0.29.0 h1:prG5xbMWuhM/qSKnn6tdLHzSBBasDNKRUjRP4p68Jug=
