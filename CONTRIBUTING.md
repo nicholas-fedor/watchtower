@@ -101,7 +101,7 @@ It has generated copies of the following:
 
 * The built-in notification templates
 * The report methods that templates can call
-* The container keys of the JSON output
+* The container keys of the JSON and porcelain JSON output
 * The names of the container states
 
 After you change any of them in Watchtower, do the following:

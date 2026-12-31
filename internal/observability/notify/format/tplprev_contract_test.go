@@ -21,6 +21,7 @@ const (
 	tplprevReportMethodsPath          = "../../../../tools/tplprev/internal/report/testdata/report-methods.txt"
 	tplprevContainerReportMethodsPath = "../../../../tools/tplprev/internal/report/testdata/container-report-methods.txt"
 	tplprevJSONKeysPath               = "../../../../tools/tplprev/internal/notify/testdata/container-json-keys.txt"
+	tplprevPorcelainKeysPath          = "../../../../tools/tplprev/internal/preview/testdata/porcelain-json-keys.txt"
 	tplprevContainerStatesPath        = "../../../../tools/tplprev/internal/preview/testdata/container-states.txt"
 )
 
@@ -114,6 +115,24 @@ func containerJSONKeys(t *testing.T) []string {
 	return slices.Sorted(maps.Keys(keys))
 }
 
+// porcelainJSONKeys returns the sorted container keys of porcelain JSON,
+// collected from a report whose containers set every field.
+func porcelainJSONKeys(t *testing.T) []string {
+	t.Helper()
+
+	var decoded struct {
+		Containers []map[string]any `json:"containers"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(toPorcelainJSON(goldenFullReport())), &decoded))
+
+	keys := map[string]any{}
+	for _, container := range decoded.Containers {
+		maps.Copy(keys, container)
+	}
+
+	return slices.Sorted(maps.Keys(keys))
+}
+
 // containerStates returns the sorted state names a report's containers can
 // carry, read from a report with containers in every state.
 func containerStates() []string {
@@ -133,11 +152,11 @@ func contractList(lines []string) []byte {
 // TestTplprevReportContractInSync fails when one of the template-preview
 // module's contract lists differs from what notifications provide. The lists
 // hold the method signatures of the report and container report types. They
-// also hold the container JSON keys and the container state names. The report
-// and container types are read from the template data. A change to its types
-// changes the lists. The preview module's own tests check its report types,
-// JSON output and state names against these lists. Set UPDATE_GOLDEN=1 to
-// regenerate them.
+// also hold the container keys of the JSON and porcelain JSON output and the
+// container state names. The report and container types come from the template
+// data, so a change to its types changes the lists. The preview module's own
+// tests compare that module with these lists. Set UPDATE_GOLDEN=1 to regenerate
+// them.
 func TestTplprevReportContractInSync(t *testing.T) {
 	reportField, ok := reflect.TypeFor[Data]().FieldByName("Report")
 	require.True(t, ok, "the template data has a report")
@@ -151,6 +170,7 @@ func TestTplprevReportContractInSync(t *testing.T) {
 		tplprevReportMethodsPath:          contractList(methodSignatures(reportField.Type)),
 		tplprevContainerReportMethodsPath: contractList(methodSignatures(containerType)),
 		tplprevJSONKeysPath:               contractList(containerJSONKeys(t)),
+		tplprevPorcelainKeysPath:          contractList(porcelainJSONKeys(t)),
 		tplprevContainerStatesPath:        contractList(containerStates()),
 	}
 

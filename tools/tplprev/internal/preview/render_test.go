@@ -2,6 +2,8 @@ package preview
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/nicholas-fedor/tplprev/internal/notify"
 	"github.com/nicholas-fedor/tplprev/internal/templates"
+	"github.com/nicholas-fedor/tplprev/internal/testutil/contract"
 )
 
 func TestRenderDefaultReport(t *testing.T) {
@@ -205,6 +208,52 @@ func TestRender_porcelainWithoutReport(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, result)
 		})
+	}
+}
+
+// TestRender_porcelainKeysMatchWatchtower verifies that porcelain JSON has the
+// same container keys in the preview as in Watchtower. The task tplprev:gen
+// generates the expected list from Watchtower's porcelain JSON. The updated
+// sample has the image and Git details, while the failed sample has the error
+// and the rate limit details.
+func TestRender_porcelainKeysMatchWatchtower(t *testing.T) {
+	t.Parallel()
+
+	generator := New()
+	generator.AddFromState(UpdatedState)
+	generator.AddFromState(FailedState)
+
+	result, err := Execute(templates.Templates["porcelain.json"], generator.NotificationData(), true)
+	require.NoError(t, err)
+
+	var decoded struct {
+		Containers []map[string]any `json:"containers"`
+	}
+
+	require.NoError(t, json.Unmarshal([]byte(result), &decoded))
+	require.Len(t, decoded.Containers, 2)
+
+	keys := map[string]any{}
+	for _, container := range decoded.Containers {
+		maps.Copy(keys, container)
+	}
+
+	assert.Equal(t, contract.Lines(t, "testdata/porcelain-json-keys.txt"), slices.Sorted(maps.Keys(keys)))
+
+	// Each key has the value of the updated sample's matching detail.
+	for key, value := range map[string]string{
+		"git_repo":              "https://github.com/org/app.git",
+		"git_ref":               "v1.2.4",
+		"changelog":             "https://github.com/org/app/releases/tag/v1.2.4",
+		"oci_source":            "https://github.com/org/app",
+		"image_url":             "https://github.com/org/app/pkgs/container/app",
+		"documentation":         "https://github.com/org/app#readme",
+		"current_image_version": "1.2.3",
+		"latest_image_version":  "1.2.4",
+		"current_revision":      "1111111111",
+		"latest_revision":       "2222222222",
+	} {
+		assert.Equal(t, value, keys[key], "key %q", key)
 	}
 }
 
