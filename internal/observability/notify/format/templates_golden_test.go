@@ -28,7 +28,7 @@ var goldenEntryTime = time.Date(2026, time.October, 7, 12, 0, 0, 0, time.UTC)
 
 // Errors attached to the failed and skipped containers in the golden report.
 var (
-	errGoldenFailure = errors.New("pull access denied for org/fail1")
+	errGoldenFailure = errors.New("registry rate limited: retry-after 50µs, gave up after 16 attempts in 2m41s")
 	errGoldenSkipped = errors.New("container is not running")
 )
 
@@ -223,7 +223,9 @@ func goldenEntryData(message string) map[string]any {
 		return map[string]any{
 			"container": "app",
 			"image":     "org/app:latest",
-			"error":     "failed to pull image: org/app:latest: registry rate limited: retry-after 347.256µs allowed 44000 per 1m0s",
+			"error":     "failed to pull image: org/app:latest: registry rate limited: retry-after 347.256µs allowed 44000 per 1m0s, gave up after 16 attempts in 2m41s",
+			"attempts":  16,
+			"elapsed":   "2m41s",
 		}
 	case logging.ContainerUpdateFailed:
 		return map[string]any{
@@ -445,7 +447,8 @@ func goldenEntries() []*Entry {
 }
 
 // goldenFullReport returns a report with containers in every state. The first
-// updated container carries the full set of image and Git metadata templates can show.
+// updated container carries the full set of image and Git metadata templates can
+// show, and the failed container has the rate limit details.
 func goldenFullReport() *state.Report {
 	nop := zerolog.Nop()
 	log := &nop
@@ -490,6 +493,7 @@ func goldenFullReport() *state.Report {
 	progress.AddScanned(log, stale, staleImage, updateParams.Params{MonitorOnly: true})
 
 	progress.UpdateFailed(log, failures)
+	progress.SetRateLimitInfo(log, failed.ID(), 16, 161*time.Second)
 
 	return progress.Report(log)
 }

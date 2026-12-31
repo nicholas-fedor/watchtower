@@ -33,6 +33,8 @@ type containerStatus struct {
 	cooldownDelay        string
 	cooldownRemaining    string
 	cooldownEligibleAt   time.Time
+	rateLimitAttempts    int
+	rateLimitElapsed     time.Duration
 }
 
 func (u *containerStatus) ID() report.ContainerID {
@@ -129,4 +131,12 @@ func (u *containerStatus) CooldownRemaining() string {
 
 func (u *containerStatus) CooldownEligibleAt() time.Time {
 	return u.cooldownEligibleAt
+}
+
+func (u *containerStatus) RateLimitAttempts() int {
+	return u.rateLimitAttempts
+}
+
+func (u *containerStatus) RateLimitElapsed() time.Duration {
+	return u.rateLimitElapsed
 }

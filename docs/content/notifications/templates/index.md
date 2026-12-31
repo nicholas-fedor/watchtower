@@ -217,7 +217,7 @@ Every container has these keys:
 | `state`          | `Updated`, `Restarted`, `Failed`, `Skipped`, `Stale`, or `Fresh`    |
 | `error`          | The failure or skip reason. Absent when there is none.             |
 
-A container also has the [Git and OCI report fields](#git-and-oci-report-fields) that apply to it.
+A container also has the [Git and OCI report fields](#git-and-oci-report-fields) and the [rate limit fields](#rate-limit-fields) that apply to it.
 
 New releases can add keys to `json.v1` but never remove or rename one, so ignore the keys that you don't know.
 
@@ -357,6 +357,37 @@ A template's `if` counts the zero time as set and would print a date in year 1, 
 ```text
 {{ if not .CooldownEligibleAt.IsZero }}{{ .CooldownEligibleAt.Format "2006-01-02 15:04" }}{{ end }}
 ```
+
+## Rate limit fields
+
+When a registry [throttles a request](../../advanced-features/image-cooldown/#throttled-requests) until Watchtower gives up, the container is in `.Report.Failed`. Its `.Error` ends with the number of attempts and their duration, such as `gave up after 16 attempts in 2m41s`, unless Watchtower tried once.
+Report templates can also read them as fields. On every other container, both are zero.
+
+| Field                | Meaning                                                                                             |
+|----------------------|-----------------------------------------------------------------------------------------------------|
+| `.RateLimitAttempts` | Number of times Watchtower tried the request, such as `16`                                          |
+| `.RateLimitElapsed`  | Time from the first to the last throttled attempt, such as `2m41s`. Zero if Watchtower tried once.  |
+
+```text
+{{- with .Report -}}
+  {{- $sep := "" -}}
+  {{- range .Failed -}}
+    {{- if .RateLimitAttempts -}}
+      {{- $sep }}{{ .Name }}: throttled (attempts: {{ .RateLimitAttempts }}
+      {{- with .RateLimitElapsed }}, time: {{ . }}{{ end }})
+      {{- $sep = "\n" -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+```
+
+```text
+app: throttled (attempts: 16, time: 2m41s)
+```
+
+The [JSON report](#json-report) has the same values under `rateLimitAttempts` and `rateLimitElapsed`. Porcelain JSON uses `rate_limit_attempts` and `rate_limit_elapsed`. A key is absent when its value is zero.
+
+In a simple template, the entry with the message `Registry rate limit retries exhausted. Container failed for this cycle` has them as `.Data.attempts` and `.Data.elapsed`.
 
 ## Text from outside Watchtower
 

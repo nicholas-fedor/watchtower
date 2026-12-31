@@ -83,6 +83,30 @@ func TestAddFromStateCooldown(t *testing.T) {
 	assert.True(t, other.CooldownEligibleAt().IsZero())
 }
 
+// TestAddFromStateRateLimit verifies that the first failed container has rate limit
+// fields that match its error. Later failed containers have none.
+func TestAddFromStateRateLimit(t *testing.T) {
+	t.Parallel()
+
+	generator := New()
+	generator.AddFromState(FailedState)
+	generator.AddFromState(FailedState)
+
+	failed := generator.NotificationData().Report.Failed()
+	require.Len(t, failed, 2)
+
+	limited := failed[0]
+	assert.Contains(t, limited.Error(), "gave up after 16 attempts in 2m41s")
+	assert.Equal(t, limited.CurrentImageID(), limited.LatestImageID())
+	assert.Equal(t, 16, limited.RateLimitAttempts())
+	assert.Equal(t, 161*time.Second, limited.RateLimitElapsed())
+
+	other := failed[1]
+	assert.Contains(t, other.Error(), "execution failed")
+	assert.Zero(t, other.RateLimitAttempts())
+	assert.Zero(t, other.RateLimitElapsed())
+}
+
 // TestAddFromStateSkippedReason verifies that a skipped container without a
 // cooldown names the skip once, followed by one of the sample reasons. Each
 // container gets a random reason. The test also checks every sample directly.

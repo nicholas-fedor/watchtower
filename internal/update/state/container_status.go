@@ -67,6 +67,8 @@ type ContainerStatus struct {
 	latestImageVersion   string                // OCI version annotation of the new image.
 	currentImageRevision string                // OCI revision annotation of the running image.
 	latestImageRevision  string                // OCI revision annotation of the new image.
+	rateLimitAttempts    int                   // Attempts at a request that the registry kept throttling.
+	rateLimitElapsed     time.Duration         // Time from the first to the last throttled attempt.
 	state                State                 // Current state.
 	notificationLevel    zerolog.Level         // Notification level that the container's labels set.
 	ownNotificationLevel bool                  // Whether the container's labels set a notification level.
@@ -227,6 +229,21 @@ func (u *ContainerStatus) CooldownRemaining() string {
 	return u.cooldownRemaining
 }
 
+// RateLimitAttempts returns the number of times Watchtower tried a request that
+// the registry kept throttling.
+//
+// Returns:
+//   - int: Number of attempts, or zero when a rate limit didn't fail the check.
+func (u *ContainerStatus) RateLimitAttempts() int { return u.rateLimitAttempts }
+
+// RateLimitElapsed returns the time from the first to the last throttled
+// attempt.
+//
+// Returns:
+//   - time.Duration: Whole seconds. Zero after one attempt or when a rate limit
+//     didn't fail the check.
+func (u *ContainerStatus) RateLimitElapsed() time.Duration { return u.rateLimitElapsed }
+
 // GitRepo returns the resolved Git repository URL.
 //
 // Returns:
@@ -322,6 +339,8 @@ func (u *ContainerStatus) mapText(mapping func(string) string) *ContainerStatus 
 		latestImageVersion:   mapping(u.latestImageVersion),
 		currentImageRevision: mapping(u.currentImageRevision),
 		latestImageRevision:  mapping(u.latestImageRevision),
+		rateLimitAttempts:    u.rateLimitAttempts,
+		rateLimitElapsed:     u.rateLimitElapsed,
 		state:                u.state,
 		notificationLevel:    u.notificationLevel,
 		ownNotificationLevel: u.ownNotificationLevel,

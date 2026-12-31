@@ -43,6 +43,22 @@ func TestErrorString(t *testing.T) {
 			want: "registry rate limited: toomanyrequests",
 		},
 		{
+			name: "includes the attempts and time of a retried request",
+			err: &Error{
+				RetryAfter:    50127 * time.Nanosecond,
+				Allowed:       44000,
+				AllowedWindow: time.Minute,
+				Attempts:      16,
+				Elapsed:       161 * time.Second,
+			},
+			want: "registry rate limited: retry-after 50.127µs allowed 44000 per 1m0s, gave up after 16 attempts in 2m41s",
+		},
+		{
+			name: "leaves out a single attempt",
+			err:  &Error{RetryAfter: 2 * time.Hour, Attempts: 1},
+			want: "registry rate limited: retry-after 2h0m0s",
+		},
+		{
 			name: "empty fields use the sentinel",
 			err:  &Error{},
 			want: ErrRateLimited.Error(),

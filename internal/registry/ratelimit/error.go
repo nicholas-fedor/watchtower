@@ -47,9 +47,16 @@ type Error struct {
 	Allowed int
 	// AllowedWindow is the period for Allowed. Zero when the registry omitted it.
 	AllowedWindow time.Duration
+	// Attempts is the number of times the request ran before the retries stopped.
+	// Zero until then.
+	Attempts int
+	// Elapsed is the time from the first to the last throttled attempt, rounded
+	// up to a whole second. Zero when the request ran once.
+	Elapsed time.Duration
 }
 
-// Error describes the rate limit for logs and error wrapping.
+// Error describes the rate limit for logs and error wrapping. After
+// more than one attempt, it gives their number and the time they took.
 //
 // Returns:
 //   - string: Human-readable rate-limit error.
@@ -58,25 +65,24 @@ func (e *Error) Error() string {
 		return ErrRateLimited.Error()
 	}
 
-	if e.Allowed > 0 && e.AllowedWindow > 0 {
-		return fmt.Sprintf(
-			"%s: retry-after %s allowed %d per %s",
-			ErrRateLimited.Error(),
-			e.RetryAfter,
-			e.Allowed,
-			e.AllowedWindow,
-		)
+	text := ErrRateLimited.Error()
+
+	switch {
+	case e.Allowed > 0 && e.AllowedWindow > 0:
+		text += fmt.Sprintf(": retry-after %s allowed %d per %s", e.RetryAfter, e.Allowed, e.AllowedWindow)
+	case e.RetryAfter > 0:
+		text += fmt.Sprintf(": retry-after %s", e.RetryAfter)
+	case e.Message != "":
+		text += ": " + e.Message
+	default:
+		// The registry gave no details.
 	}
 
-	if e.RetryAfter > 0 {
-		return fmt.Sprintf("%s: retry-after %s", ErrRateLimited.Error(), e.RetryAfter)
+	if e.Attempts > 1 {
+		text += fmt.Sprintf(", gave up after %d attempts in %s", e.Attempts, e.Elapsed)
 	}
 
-	if e.Message != "" {
-		return fmt.Sprintf("%s: %s", ErrRateLimited.Error(), e.Message)
-	}
-
-	return ErrRateLimited.Error()
+	return text
 }
 
 // Unwrap exposes ErrRateLimited so errors.Is matches.

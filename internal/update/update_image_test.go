@@ -378,6 +378,8 @@ func TestUpdateAction_ImageReferences(t *testing.T) {
 				Allowed:       44000,
 				AllowedWindow: time.Minute,
 				Host:          "ghcr.io",
+				Attempts:      16,
+				Elapsed:       161 * time.Second,
 			}
 
 			var logs bytes.Buffer
@@ -402,6 +404,10 @@ func TestUpdateAction_ImageReferences(t *testing.T) {
 			assert.Contains(t, warning, `"level":"warn"`)
 			assert.NotContains(t, warning, `"notify":"no"`, "The warning must reach log-based notifications")
 			assert.Contains(t, warning, "rate-limited-container")
+			assert.Contains(t, warning, `"attempts":16`)
+			assert.Contains(t, warning, `"elapsed":"2m41s"`)
+			assert.Equal(t, 16, report.Failed()[0].RateLimitAttempts())
+			assert.Equal(t, 161*time.Second, report.Failed()[0].RateLimitElapsed())
 		})
 
 		t.Run("leaves a long Retry-After to the retry loop's warning", func(t *testing.T) {

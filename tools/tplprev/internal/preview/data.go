@@ -31,6 +31,8 @@ const (
 	previewImageAge         = "18 hours"
 	previewEligibleIn       = "6 hours"
 	previewEligibleAfter    = 6 * time.Hour
+	previewLimitAttempts    = 16
+	previewLimitElapsed     = 161 * time.Second
 	previewDiskUsage        = int64(32_000_000_000)
 	previewDiskMax          = int64(40_000_000_000)
 	previewDiskWarn         = int64(32_000_000_000)
@@ -42,6 +44,7 @@ var (
 	errExecutionFailed = errors.New("execution failed")
 	errSkipped         = errors.New("container skipped")
 	errImageCooldown   = errors.New("image is within cooldown period")
+	errRateLimited     = errors.New("registry rate limited: retry-after 347.256µs allowed 44000 per 1m0s")
 
 	// previewStartTime is the fixed session start so generated timestamps stay stable.
 	previewStartTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -78,9 +81,16 @@ func (p *PreviewData) AddFromState(state State) {
 	// read the cooldown fields then have one to render.
 	inCooldown := state == SkippedState && len(p.report.skipped) == 0
 
+	// The first failed container hit a registry rate limit, for templates that
+	// read the rate limit fields.
+	rateLimited := state == FailedState && len(p.report.failed) == 0
+
 	var err error
 
 	switch {
+	case rateLimited:
+		err = fmt.Errorf("failed to pull image: %s: %w, gave up after %d attempts in %s",
+			image, errRateLimited, previewLimitAttempts, previewLimitElapsed)
 	case state == FailedState:
 		err = fmt.Errorf("%w: %s", errExecutionFailed, p.randomEntry(errorMessages))
 	case inCooldown:
@@ -121,6 +131,13 @@ func (p *PreviewData) AddFromState(state State) {
 		status.cooldownDelay = previewCooldown
 		status.cooldownRemaining = previewEligibleIn
 		status.cooldownEligibleAt = p.lastTime.Add(previewEligibleAfter)
+	}
+
+	if rateLimited {
+		// The check failed before it found a newer image.
+		status.newImage = status.oldImage
+		status.rateLimitAttempts = previewLimitAttempts
+		status.rateLimitElapsed = previewLimitElapsed
 	}
 
 	var category *[]report.ContainerReport

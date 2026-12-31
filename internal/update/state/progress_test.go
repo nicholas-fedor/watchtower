@@ -493,6 +493,30 @@ func TestProgress_UpdateFailed(t *testing.T) {
 			},
 		},
 		{
+			name: "new failure clears the rate limit details",
+			m: Progress{
+				"cont1": &ContainerStatus{
+					state:             FailedState,
+					containerID:       "cont1",
+					containerError:    errors.New("registry rate limited"),
+					rateLimitAttempts: 16,
+					rateLimitElapsed:  161 * time.Second,
+				},
+			},
+			args: args{
+				failures: map[container.ContainerID]error{
+					"cont1": errors.New("failed to start container"),
+				},
+			},
+			want: Progress{
+				"cont1": &ContainerStatus{
+					state:          FailedState,
+					containerID:    "cont1",
+					containerError: errors.New("failed to start container"),
+				},
+			},
+		},
+		{
 			name: "update multiple failed containers",
 			m: Progress{
 				"cont1": &ContainerStatus{state: ScannedState, containerID: "cont1"},
@@ -1253,6 +1277,24 @@ func TestProgress_MarkRestarted_Concurrent(t *testing.T) {
 	if m["cont2"].state != RestartedState {
 		t.Errorf("cont2 not marked as restarted")
 	}
+}
+
+// TestProgress_SetRateLimitInfo checks that a container's status gets the rate
+// limit details and that an unknown container stays out of the progress map.
+func TestProgress_SetRateLimitInfo(t *testing.T) {
+	t.Parallel()
+
+	m := Progress{"cont1": &ContainerStatus{containerID: "cont1", state: FailedState}}
+
+	assert.Zero(t, m["cont1"].RateLimitAttempts())
+	assert.Zero(t, m["cont1"].RateLimitElapsed())
+
+	m.SetRateLimitInfo(newTestLogger(t), "cont1", 16, 161*time.Second)
+	m.SetRateLimitInfo(newTestLogger(t), "cont2", 2, time.Second)
+
+	assert.Equal(t, 16, m["cont1"].RateLimitAttempts())
+	assert.Equal(t, 161*time.Second, m["cont1"].RateLimitElapsed())
+	assert.NotContains(t, m, container.ContainerID("cont2"))
 }
 
 func TestProgress_SetCooldownInfo(t *testing.T) {

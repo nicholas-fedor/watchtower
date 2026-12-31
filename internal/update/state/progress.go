@@ -191,6 +191,10 @@ func (m Progress) UpdateFailed(log *zerolog.Logger, failures map[container.Conta
 
 		update.containerError = err
 		update.state = FailedState
+		// Rate limit details from the check belong to the error that err replaces.
+		update.rateLimitAttempts = 0
+		update.rateLimitElapsed = 0
+
 		log.Debug().
 			Err(err).
 			Str("container_id", containerID.ShortID()).
@@ -518,6 +522,33 @@ func (m Progress) SetCooldownInfo(log *zerolog.Logger,
 		Str("cooldown", delay).
 		Str("remaining", remaining).
 		Msg("Set cooldown info on container")
+}
+
+// SetRateLimitInfo sets how hard Watchtower tried a throttled registry request
+// on a container's status.
+//
+// Parameters:
+//   - log: Process logger.
+//   - containerID: Container ID.
+//   - attempts: Number of attempts.
+//   - elapsed: Time from the first to the last throttled attempt.
+func (m Progress) SetRateLimitInfo(
+	log *zerolog.Logger,
+	containerID container.ContainerID,
+	attempts int,
+	elapsed time.Duration,
+) {
+	update, exists := m[containerID]
+	if !exists {
+		log.Debug().
+			Str("container_id", containerID.ShortID()).
+			Msg("Attempted to set rate limit info on non-existent container")
+
+		return
+	}
+
+	update.rateLimitAttempts = attempts
+	update.rateLimitElapsed = elapsed
 }
 
 // Report generates a report from the progress data.
