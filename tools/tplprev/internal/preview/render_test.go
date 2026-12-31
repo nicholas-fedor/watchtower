@@ -220,7 +220,31 @@ func TestRender_porcelainRateLimit(t *testing.T) {
 	result, err := Execute(templates.Templates["porcelain.json"], generator.NotificationData(), true)
 	require.NoError(t, err)
 
-	assert.Equal(t, 1, strings.Count(result, `"rate_limit_attempts": 16`))
-	assert.Equal(t, 1, strings.Count(result, `"rate_limit_elapsed": "2m41s"`))
-	assert.Equal(t, 2, strings.Count(result, `"rate_limit_`))
+	var decoded struct {
+		Containers []map[string]any `json:"containers"`
+	}
+
+	require.NoError(t, json.Unmarshal([]byte(result), &decoded))
+	require.Len(t, decoded.Containers, 2)
+
+	throttled := 0
+
+	for _, container := range decoded.Containers {
+		message, ok := container["error"].(string)
+		require.True(t, ok)
+
+		if strings.Contains(message, "registry rate limited") {
+			throttled++
+
+			assert.InDelta(t, 16, container["rate_limit_attempts"], 0)
+			assert.Equal(t, "2m41s", container["rate_limit_elapsed"])
+
+			continue
+		}
+
+		assert.NotContains(t, container, "rate_limit_attempts")
+		assert.NotContains(t, container, "rate_limit_elapsed")
+	}
+
+	assert.Equal(t, 1, throttled)
 }

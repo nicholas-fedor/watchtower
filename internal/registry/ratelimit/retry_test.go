@@ -216,8 +216,8 @@ func TestDoBacksOffExponentiallyForTinyRetryAfter(t *testing.T) {
 }
 
 // TestDoRecordsRetryDetails checks that the error of a throttled request has the
-// number of attempts and the time they took, rounded up to a whole second. The
-// caller can wrap the error.
+// number of attempts and the time they took, rounded up to a whole second. Its
+// text ends with both after a retry. The operation and the caller can wrap it.
 func TestDoRecordsRetryDetails(t *testing.T) {
 	t.Parallel()
 
@@ -280,6 +280,13 @@ func TestDoRecordsRetryDetails(t *testing.T) {
 				assert.Zero(t, gotElapsed%time.Second)
 				assert.GreaterOrEqual(t, gotElapsed, actual)
 				assert.Less(t, gotElapsed, actual+time.Second)
+
+				wantText := fmt.Sprintf("registry request: registry rate limited: retry-after %s", tt.retryAfter)
+				if tt.wantRetried {
+					wantText += fmt.Sprintf(", gave up after %d attempts in %s", attempts, gotElapsed)
+				}
+
+				assert.EqualError(t, err, wantText)
 			})
 		})
 	}

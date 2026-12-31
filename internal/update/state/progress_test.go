@@ -647,6 +647,9 @@ func TestProgress_UpdateFailed(t *testing.T) {
 						wantStatus.Error(),
 					)
 				}
+
+				assert.Equal(t, wantStatus.RateLimitAttempts(), gotStatus.RateLimitAttempts())
+				assert.Equal(t, wantStatus.RateLimitElapsed(), gotStatus.RateLimitElapsed())
 			}
 		})
 	}

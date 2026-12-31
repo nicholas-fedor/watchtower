@@ -55,8 +55,7 @@ type Error struct {
 	Elapsed time.Duration
 }
 
-// Error describes the rate limit for logs and error wrapping. After
-// more than one attempt, it gives their number and the time they took.
+// Error describes the rate limit for logs and error wrapping.
 //
 // Returns:
 //   - string: Human-readable rate-limit error.
@@ -65,24 +64,25 @@ func (e *Error) Error() string {
 		return ErrRateLimited.Error()
 	}
 
-	text := ErrRateLimited.Error()
-
-	switch {
-	case e.Allowed > 0 && e.AllowedWindow > 0:
-		text += fmt.Sprintf(": retry-after %s allowed %d per %s", e.RetryAfter, e.Allowed, e.AllowedWindow)
-	case e.RetryAfter > 0:
-		text += fmt.Sprintf(": retry-after %s", e.RetryAfter)
-	case e.Message != "":
-		text += ": " + e.Message
-	default:
-		// The registry gave no details.
+	if e.Allowed > 0 && e.AllowedWindow > 0 {
+		return fmt.Sprintf(
+			"%s: retry-after %s allowed %d per %s",
+			ErrRateLimited.Error(),
+			e.RetryAfter,
+			e.Allowed,
+			e.AllowedWindow,
+		)
 	}
 
-	if e.Attempts > 1 {
-		text += fmt.Sprintf(", gave up after %d attempts in %s", e.Attempts, e.Elapsed)
+	if e.RetryAfter > 0 {
+		return fmt.Sprintf("%s: retry-after %s", ErrRateLimited.Error(), e.RetryAfter)
 	}
 
-	return text
+	if e.Message != "" {
+		return fmt.Sprintf("%s: %s", ErrRateLimited.Error(), e.Message)
+	}
+
+	return ErrRateLimited.Error()
 }
 
 // Unwrap exposes ErrRateLimited so errors.Is matches.

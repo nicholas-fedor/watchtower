@@ -21,6 +21,7 @@ import (
 // counted from the first throttle, so time spent queued on a pull slot or inside
 // a long attempt before that throttle does not consume them. When the retries
 // stop at a 429, the returned [Error] carries the attempts and the time they took.
+// After more than one attempt, the error text ends with both.
 //
 // Parameters:
 //   - ctx: Context that bounds the retry loop.
@@ -150,6 +151,12 @@ func (l *Limiter) DoValue[T any](
 	if info, ok := errors.AsType[*Error](err); ok {
 		info.Attempts = attempt
 		info.Elapsed = elapsed
+
+		// Wrapping the whole error keeps the summary in the text even when the
+		// operation returned the limit inside another error.
+		if attempt > 1 {
+			err = fmt.Errorf("%w, gave up after %d attempts in %s", err, attempt, elapsed)
+		}
 	}
 
 	if log != nil && Is(err) {
