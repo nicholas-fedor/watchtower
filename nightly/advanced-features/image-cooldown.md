@@ -129,7 +129,7 @@ When a registry returns `429 Too Many Requests` for an update check, a pull, or 
 If the response has no wait or one under 100 milliseconds, as is common for GHCR, Watchtower chooses its own waits. They start at about 100 milliseconds and get longer, for up to 3 minutes in total. The [Docker Hub](#docker-hub) pull limit is an exception, because Watchtower leaves the image for the next session when that response has no wait.
 
 After a `429` response, Watchtower slows down its later requests to that registry.
-When the retries run out, it marks the container as failed and logs one warning that names it.
+When the retries run out, it marks the container as failed and logs one warning that names it. The error gives the number of attempts and their duration, which notification templates can also read as [fields](../../notifications/templates/#rate-limit-fields).
 
 ## Notifications
 
