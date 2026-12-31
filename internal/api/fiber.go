@@ -249,14 +249,9 @@ func newCORSMiddleware(cfg corsConfig) (fiber.Handler, error) {
 			continue
 		}
 
-		// A valid origin has no at sign. The text before one may be a username
-		// and password.
-		if at := strings.LastIndex(origin, "@"); at >= 0 {
-			return nil, fmt.Errorf("%w: %q", errInvalidCORSOrigin, "xxxxx"+origin[at:])
-		}
-
-		// The option splits its value at commas and spaces. An entry beside one
-		// with an at sign may be the first part of a password.
+		// A valid origin has no at sign, so one suggests a username and password.
+		// The option splits its value at commas and spaces, which can leave parts
+		// of a password in any entry.
 		if hasAtSign {
 			return nil, fmt.Errorf("%w: entry %d", errInvalidCORSOrigin, i+1)
 		}

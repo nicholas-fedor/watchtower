@@ -159,25 +159,41 @@ func TestNew_CORSWildcard(t *testing.T) {
 	assert.Contains(t, allowMethods, "POST")
 }
 
-// TestNew_CORSSplitCredentials checks that the error gives the position of an
-// invalid entry, not its text, when it may be the first part of a password.
-func TestNew_CORSSplitCredentials(t *testing.T) {
+// TestNew_CORSCredentials checks that the error gives the position of an invalid
+// entry, not its text, when an entry has an at sign. The option splits its value
+// at commas, so a password with a comma in it spans two entries.
+func TestNew_CORSCredentials(t *testing.T) {
 	t.Parallel()
 
-	// The value https://user:secret,word@app.example.org splits into these entries.
-	origins := []string{"https://user:secret", "word@app.example.org"}
-	corsCfg := corsConfig{AllowedOrigins: origins, AllowedMethods: nil, AllowedHeaders: nil}
+	tests := []struct {
+		name    string
+		origins []string
+	}{
+		{name: "username and password", origins: []string{"https://user:secret@app.example.org"}},
+		{name: "no scheme", origins: []string{"user:secret@app.example.org"}},
+		{name: "scheme-relative", origins: []string{"//user:secret@app.example.org"}},
+		{name: "comma in the password", origins: []string{"https://user:secret", "word@app.example.org"}},
+		{name: "at sign and comma in the password", origins: []string{"https://user:p@secret", "word@app.example.org"}},
+	}
 
-	app, err := newApp(newTestLogger(t), 60, proxyConfig{}, corsCfg, true)
-	require.ErrorIs(t, err, errInvalidCORSOrigin)
-	require.ErrorContains(t, err, "entry 1")
-	require.NotContains(t, err.Error(), "secret")
-	assert.Nil(t, app)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			corsCfg := corsConfig{AllowedOrigins: tt.origins, AllowedMethods: nil, AllowedHeaders: nil}
+
+			app, err := newApp(newTestLogger(t), 60, proxyConfig{}, corsCfg, true)
+			require.ErrorIs(t, err, errInvalidCORSOrigin)
+			require.ErrorContains(t, err, "entry 1")
+			require.NotContains(t, err.Error(), "secret")
+			assert.Nil(t, app)
+		})
+	}
 }
 
 // TestNew_CORSOriginValidation checks that the error for an invalid entry
-// includes that entry without its credentials. TestHTTPAPIEventsOrigins covers
-// the other spellings of a valid one.
+// includes that entry. TestHTTPAPIEventsOrigins covers the other spellings of a
+// valid one.
 func TestNew_CORSOriginValidation(t *testing.T) {
 	t.Parallel()
 
@@ -191,10 +207,6 @@ func TestNew_CORSOriginValidation(t *testing.T) {
 		{name: "any origin beside an invalid entry", origins: []string{"app.example.org", "*"}, invalid: ""},
 		{name: "no scheme", origins: []string{"app.example.org"}, invalid: "app.example.org"},
 		{name: "path", origins: []string{"https://app.example.org/ui"}, invalid: "https://app.example.org/ui"},
-		{name: "credentials", origins: []string{"https://user:secret@app.example.org"}, invalid: "xxxxx@app.example.org"},
-		{name: "credentials without a scheme", origins: []string{"user:secret@app.example.org"}, invalid: "xxxxx@app.example.org"},
-		{name: "credentials after slashes only", origins: []string{"//user:secret@app.example.org"}, invalid: "xxxxx@app.example.org"},
-		{name: "slash and @ in a password", origins: []string{"https://user:secret/@1@app.example.org"}, invalid: "xxxxx@app.example.org"},
 		{name: "wildcard as the whole host", origins: []string{"https://*"}, invalid: "https://*"},
 		{
 			name:    "invalid entry after a valid one",
@@ -219,7 +231,6 @@ func TestNew_CORSOriginValidation(t *testing.T) {
 
 			require.ErrorIs(t, err, errInvalidCORSOrigin)
 			require.ErrorContains(t, err, strconv.Quote(tt.invalid))
-			require.NotContains(t, err.Error(), "secret")
 			assert.Nil(t, app)
 		})
 	}
