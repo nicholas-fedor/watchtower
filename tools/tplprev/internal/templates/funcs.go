@@ -68,15 +68,25 @@ func toJSON(v any) string {
 
 // porcelainContainer represents a single container in the porcelain JSON report.
 type porcelainContainer struct {
-	Name              string `json:"name"`
-	Image             string `json:"image"`
-	ImageID           string `json:"image_id"`
-	LatestImageID     string `json:"latest_image_id"`
-	State             string `json:"state"`
-	Error             string `json:"error,omitempty"`
-	RateLimitElapsed  string `json:"rate_limit_elapsed,omitempty"`
-	RateLimitAttempts int    `json:"rate_limit_attempts,omitempty"`
-	UpdateAvailable   bool   `json:"update_available"`
+	Name                 string `json:"name"`
+	Image                string `json:"image"`
+	ImageID              string `json:"image_id"`
+	LatestImageID        string `json:"latest_image_id"`
+	State                string `json:"state"`
+	Error                string `json:"error,omitempty"`
+	GitRepo              string `json:"git_repo,omitempty"`
+	GitRef               string `json:"git_ref,omitempty"`
+	Changelog            string `json:"changelog,omitempty"`
+	OCISource            string `json:"oci_source,omitempty"`
+	ImageURL             string `json:"image_url,omitempty"`
+	Documentation        string `json:"documentation,omitempty"`
+	CurrentImageVersion  string `json:"current_image_version,omitempty"`
+	LatestImageVersion   string `json:"latest_image_version,omitempty"`
+	CurrentImageRevision string `json:"current_revision,omitempty"`
+	LatestImageRevision  string `json:"latest_revision,omitempty"`
+	RateLimitElapsed     string `json:"rate_limit_elapsed,omitempty"`
+	RateLimitAttempts    int    `json:"rate_limit_attempts,omitempty"`
+	UpdateAvailable      bool   `json:"update_available"`
 }
 
 // porcelainReport is the top-level JSON structure for porcelain JSON output.
@@ -84,8 +94,13 @@ type porcelainReport struct {
 	Containers []porcelainContainer `json:"containers"`
 }
 
-// toPorcelainJSON marshals a report.Report to an indented JSON string for templates.
-// If marshaling fails, it returns an error message as the string.
+// toPorcelainJSON marshals a session report to an indented JSON string for templates.
+//
+// Parameters:
+//   - v: Source report. A nil value gives an empty container list.
+//
+// Returns:
+//   - string: Indented JSON, or an error message when v is not a report or marshaling fails.
 func toPorcelainJSON(v any) string {
 	if v == nil {
 		return "{\n  \"containers\": []\n}"
@@ -96,19 +111,30 @@ func toPorcelainJSON(v any) string {
 		return "failed to marshal porcelain JSON: input is not a report.Report"
 	}
 
+	allContainers := sourceReport.All()
 	report := porcelainReport{
-		Containers: make([]porcelainContainer, 0, len(sourceReport.All())),
+		Containers: make([]porcelainContainer, 0, len(allContainers)),
 	}
 
-	for _, containerReport := range sourceReport.All() {
+	for _, containerReport := range allContainers {
 		container := porcelainContainer{
-			Name:              containerReport.Name(),
-			Image:             containerReport.ImageName(),
-			ImageID:           containerReport.CurrentImageID().ShortID(),
-			LatestImageID:     containerReport.LatestImageID().ShortID(),
-			State:             containerReport.State(),
-			RateLimitAttempts: containerReport.RateLimitAttempts(),
-			UpdateAvailable:   containerReport.CurrentImageID() != containerReport.LatestImageID(),
+			Name:                 containerReport.Name(),
+			Image:                containerReport.ImageName(),
+			ImageID:              containerReport.CurrentImageID().ShortID(),
+			LatestImageID:        containerReport.LatestImageID().ShortID(),
+			State:                containerReport.State(),
+			UpdateAvailable:      containerReport.CurrentImageID() != containerReport.LatestImageID(),
+			GitRepo:              containerReport.GitRepo(),
+			GitRef:               containerReport.GitRef(),
+			Changelog:            containerReport.Changelog(),
+			OCISource:            containerReport.Source(),
+			ImageURL:             containerReport.ImageURL(),
+			Documentation:        containerReport.Documentation(),
+			CurrentImageVersion:  containerReport.CurrentImageVersion(),
+			LatestImageVersion:   containerReport.LatestImageVersion(),
+			CurrentImageRevision: containerReport.CurrentImageRevision(),
+			LatestImageRevision:  containerReport.LatestImageRevision(),
+			RateLimitAttempts:    containerReport.RateLimitAttempts(),
 		}
 		if err := containerReport.Error(); err != "" {
 			container.Error = err
