@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/nicholas-fedor/mqtt-client to v0.3.0 by @renovate[bot] in [#4636](https://github.com/nicholas-fedor/watchtower/pull/4636)
 - Update module mellium.im/xmpp to v0.24.0 by @renovate[bot] in [#4628](https://github.com/nicholas-fedor/watchtower/pull/4628)
 - Update module github.com/go-openapi/validate to v1.2.3 by @renovate[bot] in [#4620](https://github.com/nicholas-fedor/watchtower/pull/4620)
 - Update module github.com/go-openapi/strfmt to v0.30.0 by @renovate[bot] in [#4618](https://github.com/nicholas-fedor/watchtower/pull/4618)
