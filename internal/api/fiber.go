@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -63,6 +64,12 @@ type corsConfig struct {
 	AllowedHeaders []string
 }
 
+// errInvalidCORSOrigin indicates an http-api-cors-origins entry that the CORS
+// middleware can't use.
+var errInvalidCORSOrigin = errors.New(
+	`invalid http-api-cors-origins: each entry must be "*" or a scheme and host such as https://app.example.org`,
+)
+
 // newApp creates a new Fiber-based API application with the configured middleware
 // stack and lifecycle hooks.
 //
@@ -76,13 +83,14 @@ type corsConfig struct {
 //
 // Returns:
 //   - *fiber.App: Configured Fiber application.
+//   - error: Non-nil when an allowed CORS origin is invalid.
 func newApp(
 	log *zerolog.Logger,
 	rateLimitPerMinute int,
 	proxyCfg proxyConfig,
 	corsCfg corsConfig,
 	noStartupMessage bool,
-) *fiber.App {
+) (*fiber.App, error) {
 	// WriteTimeout stays unset because a server-wide write deadline would cut
 	// off event streams and long synchronous updates. Route timeouts bound
 	// each handler instead.
@@ -110,40 +118,18 @@ func newApp(
 
 	apiServer := fiber.New(fiberCfg)
 
-	corsOrigins := corsCfg.AllowedOrigins
-	enableCORS := len(corsOrigins) > 0
-
-	corsMethods := corsCfg.AllowedMethods
-	if len(corsMethods) == 0 {
-		corsMethods = []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"}
-	}
-
-	corsHeaders := corsCfg.AllowedHeaders
-	if len(corsHeaders) == 0 {
-		corsHeaders = []string{"Origin", "Content-Type", "Accept", "Authorization"}
-	}
-
 	middlewares := []any{
 		fiberRecover.New(),
 		helmet.New(),
 	}
 
-	if enableCORS {
-		allowCredentials := true
-
-		allowedOrigins := corsOrigins
-		if slices.Contains(allowedOrigins, "*") {
-			allowedOrigins = nil
-			allowCredentials = false
+	if len(corsCfg.AllowedOrigins) > 0 {
+		corsMiddleware, err := newCORSMiddleware(corsCfg)
+		if err != nil {
+			return nil, err
 		}
 
-		middlewares = append(middlewares, cors.New(cors.Config{
-			AllowOrigins:     allowedOrigins,
-			AllowMethods:     corsMethods,
-			AllowHeaders:     corsHeaders,
-			AllowCredentials: allowCredentials,
-			MaxAge:           corsMaxAge,
-		}))
+		middlewares = append(middlewares, corsMiddleware)
 	}
 
 	// High-volume request and rate-limit logs must not trigger notification hooks.
@@ -219,7 +205,89 @@ func newApp(
 		return nil
 	})
 
-	return apiServer
+	return apiServer, nil
+}
+
+// newCORSMiddleware creates the middleware that lets the allowed origins call
+// the API from a browser.
+//
+// A list that contains "*" allows every origin without credentials, whatever
+// its other entries say.
+//
+// Parameters:
+//   - cfg: CORS configuration with at least one allowed origin.
+//
+// Returns:
+//   - fiber.Handler: The CORS middleware.
+//   - error: Non-nil when an allowed origin is invalid. The message
+//     identifies the entry without exposing credentials in it.
+func newCORSMiddleware(cfg corsConfig) (fiber.Handler, error) {
+	methods := cfg.AllowedMethods
+	if len(methods) == 0 {
+		methods = []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"}
+	}
+
+	headers := cfg.AllowedHeaders
+	if len(headers) == 0 {
+		headers = []string{"Origin", "Content-Type", "Accept", "Authorization"}
+	}
+
+	origins := cfg.AllowedOrigins
+	allowCredentials := true
+
+	if slices.Contains(origins, "*") {
+		origins = nil
+		allowCredentials = false
+	}
+
+	hasAtSign := slices.ContainsFunc(origins, func(origin string) bool {
+		return strings.Contains(origin, "@")
+	})
+
+	for i, origin := range origins {
+		if isValidCORSOrigin(origin) {
+			continue
+		}
+
+		// A valid origin has no at sign, so one suggests a username and password.
+		// The option splits its value at commas and spaces, which can leave parts
+		// of a password in any entry.
+		if hasAtSign {
+			return nil, fmt.Errorf("%w: entry %d", errInvalidCORSOrigin, i+1)
+		}
+
+		return nil, fmt.Errorf("%w: %q", errInvalidCORSOrigin, origin)
+	}
+
+	return cors.New(cors.Config{
+		AllowOrigins:     origins,
+		AllowMethods:     methods,
+		AllowHeaders:     headers,
+		AllowCredentials: allowCredentials,
+		MaxAge:           corsMaxAge,
+	}), nil
+}
+
+// isValidCORSOrigin reports whether Fiber's CORS middleware accepts origin as
+// an allowed origin.
+//
+// Parameters:
+//   - origin: Origin or subdomain wildcard to check.
+//
+// Returns:
+//   - bool: True when the middleware accepts the origin.
+func isValidCORSOrigin(origin string) (valid bool) { //nolint:nonamedreturns // The deferred recover sets the result.
+	// Fiber doesn't export its origin parser, and its middleware panics on an
+	// invalid origin.
+	defer func() {
+		if recover() != nil {
+			valid = false
+		}
+	}()
+
+	cors.New(cors.Config{AllowOrigins: []string{origin}})
+
+	return true
 }
 
 // writeProblem writes the response for an error raised outside a Huma

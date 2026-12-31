@@ -49,7 +49,7 @@ func TestIntegration_HealthProbes_CustomRoute(t *testing.T) {
 	mc := mockRoutes.NewMockClient(t)
 	mc.EXPECT().ListContainers(mock.Anything).Return([]*container.Container{}, nil)
 
-	app := newApp(newTestLogger(t), 60, proxyConfig{}, corsConfig{}, false)
+	app := newTestApp(t, newTestLogger(t), 60, proxyConfig{}, corsConfig{}, false)
 	app.Get("/health/custom", func(c fiber.Ctx) error {
 		_, err := mc.ListContainers(c.Context())
 		if err != nil {
@@ -308,7 +308,7 @@ func TestIntegration_GetAPIAddr(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestIntegration_ConcurrentRequests(t *testing.T) {
-	app := newApp(newTestLogger(t), 60, proxyConfig{}, corsConfig{}, false)
+	app := newTestApp(t, newTestLogger(t), 60, proxyConfig{}, corsConfig{}, false)
 
 	var wg sync.WaitGroup
 	for range 10 {
@@ -469,7 +469,7 @@ func TestIntegration_CheckDuringUpdate(t *testing.T) {
 
 	updateDone := make(chan struct{})
 
-	app := newApp(newTestLogger(t), 60, proxyConfig{}, corsConfig{}, false)
+	app := newTestApp(t, newTestLogger(t), 60, proxyConfig{}, corsConfig{}, false)
 
 	opts := routes.Options{
 		Token:           "test-token",
@@ -611,7 +611,7 @@ func TestIntegration_APIAndScheduling_ConcurrentWithUnblockHTTPAPI(t *testing.T)
 func TestIntegration_UpdateHonorsReviveStoppedAndComposeDependsOn(t *testing.T) {
 	var captured updateParams.Params
 
-	app := newApp(newTestLogger(t), 60, proxyConfig{}, corsConfig{}, false)
+	app := newTestApp(t, newTestLogger(t), 60, proxyConfig{}, corsConfig{}, false)
 
 	opts := routes.Options{
 		Token:           "test-token",

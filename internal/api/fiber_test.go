@@ -37,8 +37,38 @@ func newTestLogger(t *testing.T) *zerolog.Logger {
 	return new(zerolog.New(w))
 }
 
+// newTestApp creates an API app and fails the test when the
+// configuration is invalid.
+//
+// Parameters:
+//   - t: The test that needs the app.
+//   - log: Logger for the middleware and server lifecycle messages.
+//   - rateLimitPerMinute: Limit of requests per minute per IP.
+//   - proxyCfg: Reverse proxy configuration.
+//   - corsCfg: CORS middleware configuration.
+//   - noStartupMessage: When true, suppresses the startup log entries.
+//
+// Returns:
+//   - *fiber.App: The configured app.
+func newTestApp(
+	t *testing.T,
+	log *zerolog.Logger,
+	rateLimitPerMinute int,
+	proxyCfg proxyConfig,
+	corsCfg corsConfig,
+	noStartupMessage bool,
+) *fiber.App {
+	t.Helper()
+
+	app, err := newApp(log, rateLimitPerMinute, proxyCfg, corsCfg, noStartupMessage)
+	require.NoError(t, err)
+
+	return app
+}
+
 func TestNew_ProxyConfig(t *testing.T) {
-	app := newApp(
+	app := newTestApp(
+		t,
 		newTestLogger(t),
 		60,
 		proxyConfig{
@@ -50,7 +80,8 @@ func TestNew_ProxyConfig(t *testing.T) {
 	)
 	assert.NotNil(t, app)
 
-	app2 := newApp(
+	app2 := newTestApp(
+		t,
 		newTestLogger(t),
 		60,
 		proxyConfig{
@@ -63,7 +94,8 @@ func TestNew_ProxyConfig(t *testing.T) {
 }
 
 func TestNew_CORSConfig(t *testing.T) {
-	app := newApp(
+	app := newTestApp(
+		t,
 		newTestLogger(t),
 		60,
 		proxyConfig{},
@@ -93,7 +125,8 @@ func TestNew_CORSConfig(t *testing.T) {
 }
 
 func TestNew_CORSWildcard(t *testing.T) {
-	app := newApp(
+	app := newTestApp(
+		t,
 		newTestLogger(t),
 		60,
 		proxyConfig{},
@@ -126,8 +159,86 @@ func TestNew_CORSWildcard(t *testing.T) {
 	assert.Contains(t, allowMethods, "POST")
 }
 
+// TestNew_CORSCredentials checks that the error gives the position of an invalid
+// entry, not its text, when an entry has an at sign. The option splits its value
+// at commas, so a password with a comma in it spans two entries.
+func TestNew_CORSCredentials(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		origins []string
+	}{
+		{name: "username and password", origins: []string{"https://user:secret@app.example.org"}},
+		{name: "no scheme", origins: []string{"user:secret@app.example.org"}},
+		{name: "scheme-relative", origins: []string{"//user:secret@app.example.org"}},
+		{name: "comma in the password", origins: []string{"https://user:secret", "word@app.example.org"}},
+		{name: "at sign and comma in the password", origins: []string{"https://user:p@secret", "word@app.example.org"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			corsCfg := corsConfig{AllowedOrigins: tt.origins, AllowedMethods: nil, AllowedHeaders: nil}
+
+			app, err := newApp(newTestLogger(t), 60, proxyConfig{}, corsCfg, true)
+			require.ErrorIs(t, err, errInvalidCORSOrigin)
+			require.ErrorContains(t, err, "entry 1")
+			require.NotContains(t, err.Error(), "secret")
+			assert.Nil(t, app)
+		})
+	}
+}
+
+// TestNew_CORSOriginValidation checks that the error for an invalid entry
+// includes that entry. TestHTTPAPIEventsOrigins covers the other spellings of a
+// valid one.
+func TestNew_CORSOriginValidation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		origins []string
+		// invalid is the entry that the error names, or empty for a valid list.
+		invalid string
+	}{
+		{name: "port", origins: []string{"http://localhost:3000"}, invalid: ""},
+		{name: "any origin beside an invalid entry", origins: []string{"app.example.org", "*"}, invalid: ""},
+		{name: "no scheme", origins: []string{"app.example.org"}, invalid: "app.example.org"},
+		{name: "path", origins: []string{"https://app.example.org/ui"}, invalid: "https://app.example.org/ui"},
+		{name: "wildcard as the whole host", origins: []string{"https://*"}, invalid: "https://*"},
+		{
+			name:    "invalid entry after a valid one",
+			origins: []string{"https://app.example.org", "other.example.org"},
+			invalid: "other.example.org",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			corsCfg := corsConfig{AllowedOrigins: tt.origins, AllowedMethods: nil, AllowedHeaders: nil}
+
+			app, err := newApp(newTestLogger(t), 60, proxyConfig{}, corsCfg, true)
+			if tt.invalid == "" {
+				require.NoError(t, err)
+				assert.NotNil(t, app)
+
+				return
+			}
+
+			require.ErrorIs(t, err, errInvalidCORSOrigin)
+			require.ErrorContains(t, err, strconv.Quote(tt.invalid))
+			assert.Nil(t, app)
+		})
+	}
+}
+
 func TestNew_CORSCustomMethodsHeaders(t *testing.T) {
-	app := newApp(
+	app := newTestApp(
+		t,
 		newTestLogger(t),
 		60,
 		proxyConfig{},
@@ -164,7 +275,8 @@ func TestNew_CORSCustomMethodsHeaders(t *testing.T) {
 }
 
 func TestNew_NoCORSWhenNoOrigins(t *testing.T) {
-	app := newApp(
+	app := newTestApp(
+		t,
 		newTestLogger(t),
 		60,
 		proxyConfig{},
@@ -214,7 +326,7 @@ func TestNew_CookieRequestsFollowConfig(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			log := newTestLogger(t)
-			app := newApp(log, 60, proxyConfig{TrustedProxies: tt.proxies}, corsConfig{AllowedOrigins: tt.origins}, true)
+			app := newTestApp(t, log, 60, proxyConfig{TrustedProxies: tt.proxies}, corsConfig{AllowedOrigins: tt.origins}, true)
 			app.Post("/test", auth.NewAPIMiddleware(log, "token"), func(c fiber.Ctx) error {
 				return c.SendStatus(fiber.StatusOK)
 			})
@@ -259,7 +371,8 @@ func TestNew(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := newApp(
+			got := newTestApp(
+				t,
 				tt.log,
 				tt.rateLimitPerMinute,
 				proxyConfig{},
@@ -280,7 +393,7 @@ func TestNew(t *testing.T) {
 // 429 with a problem details body and the Retry-After header, which the API
 // documents for a 429.
 func TestNew_rateLimit(t *testing.T) {
-	app := newApp(newTestLogger(t), 1, proxyConfig{}, corsConfig{}, true)
+	app := newTestApp(t, newTestLogger(t), 1, proxyConfig{}, corsConfig{}, true)
 	app.Get("/test", func(c fiber.Ctx) error { return c.SendString("ok") })
 
 	send := func() *http.Response {
@@ -378,7 +491,7 @@ func TestTimeoutMiddleware_Timeout_problemDetails(t *testing.T) {
 
 	t.Cleanup(func() { close(release) })
 
-	app := newApp(newTestLogger(t), 60, proxyConfig{}, corsConfig{}, true)
+	app := newTestApp(t, newTestLogger(t), 60, proxyConfig{}, corsConfig{}, true)
 	app.Get("/test", routes.TimeoutMiddleware(10*time.Millisecond), func(fiber.Ctx) error {
 		<-release
 
@@ -406,7 +519,7 @@ func TestNew_OnListenHook(t *testing.T) {
 
 	logger := zerolog.New(&buf).Level(zerolog.DebugLevel)
 
-	app := newApp(&logger, 60, proxyConfig{}, corsConfig{}, false)
+	app := newTestApp(t, &logger, 60, proxyConfig{}, corsConfig{}, false)
 
 	app.Get("/test", func(c fiber.Ctx) error {
 		return c.SendString("ok")
