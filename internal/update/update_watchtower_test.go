@@ -19,10 +19,8 @@ import (
 	containerImage "github.com/nicholas-fedor/watchtower/internal/container/image"
 	"github.com/nicholas-fedor/watchtower/internal/container/labels"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
-	"github.com/nicholas-fedor/watchtower/internal/update/cleanup"
 	mockUpdate "github.com/nicholas-fedor/watchtower/internal/update/mocks"
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
-	"github.com/nicholas-fedor/watchtower/internal/update/state"
 )
 
 // TestWatchtowerContainerHandling verifies how an update handles Watchtower's
@@ -1086,12 +1084,12 @@ func TestWatchtowerContainerHandling(t *testing.T) {
 // the end of a run-once update, which is restarted at once by a restart
 // policy, while a continuous update returns at once and leaves the next
 // attempt to the schedule. A failed cooldown age lookup counts as a failed
-// pull. A cooldown deferral does not. The synctest clock advances by the time
-// slept.
+// pull. A cooldown deferral does not. Canceling the context ends the delay.
+// The synctest clock advances by the time slept.
 func TestSafeguardDelay(t *testing.T) {
 	t.Parallel()
 
-	const delay = 5 * time.Minute
+	const delay = 2 * time.Minute
 
 	pullFailure := errors.New("failed to pull image")
 
@@ -1100,20 +1098,36 @@ func TestSafeguardDelay(t *testing.T) {
 		checkErr error
 		name     string
 		runOnce  bool
-		want     time.Duration
+		// delay is the configured delay. Zero uses the default.
+		delay time.Duration
+		// cancelAfter is the time after which the test cancels the context.
+		// Zero never cancels it.
+		cancelAfter time.Duration
+		want        time.Duration
 	}{
-		{name: "continuous update returns at once", checkErr: pullFailure, runOnce: false, want: 0},
-		{name: "run-once update waits", checkErr: pullFailure, runOnce: true, want: delay},
+		{name: "continuous update returns at once", checkErr: pullFailure, runOnce: false, delay: delay, want: 0},
+		{name: "run-once update waits", checkErr: pullFailure, runOnce: true, delay: delay, want: delay},
+		{name: "run-once update waits five minutes by default", checkErr: pullFailure, runOnce: true, want: 5 * time.Minute},
+		{
+			name:        "run-once update stops waiting when canceled",
+			checkErr:    pullFailure,
+			runOnce:     true,
+			delay:       delay,
+			cancelAfter: 30 * time.Second,
+			want:        30 * time.Second,
+		},
 		{
 			name:     "run-once update waits after a failed cooldown age lookup",
 			checkErr: &containerImage.CooldownError{Delay: "1 day", Cause: pullFailure},
 			runOnce:  true,
+			delay:    delay,
 			want:     delay,
 		},
 		{
 			name:     "run-once update returns at once after a cooldown deferral",
 			checkErr: &containerImage.CooldownError{Age: "2 hours", Delay: "1 day", Remaining: "22 hours"},
 			runOnce:  true,
+			delay:    delay,
 			want:     0,
 		},
 	}
@@ -1150,12 +1164,19 @@ func TestSafeguardDelay(t *testing.T) {
 
 				client.TestData.IsContainerStaleError = tt.checkErr
 
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+
+				if tt.cancelAfter > 0 {
+					time.AfterFunc(tt.cancelAfter, cancel)
+				}
+
 				start := time.Now()
 
-				report, cleanupImageInfos, err := update(newTestLogger(t), t.Context(), client, updateParams.Params{
+				report, cleanupImageInfos, err := update(newTestLogger(t), ctx, client, updateParams.Params{
 					Cleanup:            true,
 					Filter:             filters.WatchtowerContainersFilter,
-					PullFailureDelay:   delay,
+					PullFailureDelay:   tt.delay,
 					RunOnce:            tt.runOnce,
 					CurrentContainerID: "watchtower",
 				}, ratelimit.New(), nil)
@@ -1207,88 +1228,4 @@ func TestUpdate_HostBinaryLeavesWatchtowerContainers(t *testing.T) {
 			assert.Equal(t, int32(1), client.TestData.CreateContainerCount.Load(), "recreated containers")
 		})
 	}
-}
-
-// TestPullFailureDelayContextCancellation verifies that canceling the context
-// ends the delay after a failed Watchtower pull, and that nothing is updated or
-// collected for cleanup.
-func TestPullFailureDelayContextCancellation(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		client := mockUpdate.CreateFakeClientWithContext(
-			ctx,
-			&mockUpdate.TestData{
-				Containers: []*container.Container{
-					mockUpdate.CreateMockContainerWithConfig(
-						"watchtower",
-						"/watchtower",
-						"watchtower:latest",
-						true,
-						false,
-						time.Now(),
-						&dockerContainer.Config{
-							Labels: map[string]string{
-								"com.centurylinklabs.watchtower": "true",
-							},
-						},
-					),
-				},
-				Staleness: map[string]bool{
-					"watchtower": true, // Simulate stale Watchtower
-				},
-			},
-			false,
-			false,
-		)
-
-		// Mock IsContainerStale to return an error (simulating pull failure)
-		client.TestData.IsContainerStaleError = errors.New("failed to pull image")
-
-		done := make(chan struct{})
-
-		var (
-			report            *state.Report
-			cleanupImageInfos []cleanup.RemovedImageInfo
-			err               error
-		)
-
-		go func() {
-			defer close(done)
-
-			report, cleanupImageInfos, err = update(newTestLogger(t), ctx, client, updateParams.Params{
-				Cleanup:          true,
-				Filter:           filters.WatchtowerContainersFilter,
-				PullFailureDelay: 100 * time.Millisecond,
-
-				RunOnce: true,
-			}, ratelimit.New(), nil)
-		}()
-
-		// Let the goroutine reach its first blocking point (PullFailureDelay timer)
-		// before canceling the context.
-		synctest.Wait()
-		cancel()
-
-		// Wait for the update to complete
-		<-done
-
-		synctest.Wait()
-
-		// The update should complete quickly due to context cancellation
-		// We expect either context canceled error or successful completion with no updates
-		if err != nil && !errors.Is(err, context.Canceled) {
-			t.Fatalf("unexpected error: %v", err)
-		}
-
-		// report may be nil if context was canceled before update started
-		if report != nil {
-			if len(report.Updated()) != 0 {
-				t.Fatal("Watchtower should not be updated on pull failure")
-			}
-
-			if len(cleanupImageInfos) != 0 {
-				t.Fatal("No cleanup should occur on pull failure")
-			}
-		}
-	})
 }
