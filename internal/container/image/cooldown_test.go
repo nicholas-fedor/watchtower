@@ -300,6 +300,18 @@ func TestCheckLocalImageCooldown(t *testing.T) {
 		err := CheckLocalImageCooldown(c, updateConfig.Policy{CooldownDelay: 24 * time.Hour})
 		require.NoError(t, err)
 	})
+
+	t.Run("uses the container's age when Docker deleted the image", func(t *testing.T) {
+		t.Parallel()
+
+		policy := updateConfig.Policy{CooldownDelay: 24 * time.Hour}
+
+		recent := modelfixture.ContainerWithoutImageInfo(containerfixture.WithCreated(time.Now().Add(-time.Hour)))
+		require.ErrorIs(t, CheckLocalImageCooldown(recent, policy), ErrImageCooldown)
+
+		old := modelfixture.ContainerWithoutImageInfo(containerfixture.WithCreated(time.Now().Add(-48 * time.Hour)))
+		require.NoError(t, CheckLocalImageCooldown(old, policy))
+	})
 }
 
 // TestCheckLocalImageCooldown_LogsContainer verifies that the local cooldown

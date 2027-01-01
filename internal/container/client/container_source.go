@@ -309,17 +309,6 @@ func listSourceContainers(log *zerolog.Logger,
 
 	imagesInUse.refresh(images.listed, inUse, since)
 
-	// An update needs each container's image, so a missing one is worth a warning.
-	for _, c := range hostContainers {
-		if !c.HasImageInfo() {
-			clog.Warn().
-				Str("container", c.Name()).
-				Str("container_id", string(c.ID())).
-				Str("image", c.ImageName()).
-				Msg("Failed to retrieve image info")
-		}
-	}
-
 	return hostContainers, nil
 }
 

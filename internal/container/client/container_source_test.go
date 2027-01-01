@@ -1,7 +1,6 @@
 package client
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -167,22 +166,6 @@ func Test_listSourceContainers(t *testing.T) {
 	t.Run("image inspection fails", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("should not warn for containers excluded by the filter", func(t *testing.T) {
-			t.Parallel()
-
-			api := newDockerAPI(t)
-			expectListed(api, "running")
-			expectMissingImage(api)
-
-			log, logBuf := logcapture.New(zerolog.WarnLevel)
-			excludeAll := filters.FilterByDisableNames(log, []string{"test-container"}, filters.NoFilter)
-
-			containers, err := listSourceContainers(log, t.Context(), api, ClientOptions{}, excludeAll, &imageInfoStore{})
-			require.NoError(t, err)
-			assert.Empty(t, containers)
-			assert.NotContains(t, logBuf.String(), "Failed to retrieve image info")
-		})
-
 		// The listener gets a container that the filter leaves out.
 		t.Run("should report a container that the filter leaves out", func(t *testing.T) {
 			t.Parallel()
@@ -206,9 +189,11 @@ func Test_listSourceContainers(t *testing.T) {
 			assert.Equal(t, []string{"test-container"}, reported)
 		})
 
-		t.Run("should warn for containers that pass the filter", func(t *testing.T) {
+		t.Run("should not warn about the missing image", func(t *testing.T) {
 			t.Parallel()
 
+			// Not every update needs the image, and a session warns about the
+			// ones that do.
 			api := newDockerAPI(t)
 			expectListed(api, "running")
 			expectMissingImage(api)
@@ -218,12 +203,8 @@ func Test_listSourceContainers(t *testing.T) {
 			containers, err := listSourceContainers(log, t.Context(), api, ClientOptions{}, nil, &imageInfoStore{})
 			require.NoError(t, err)
 			require.Len(t, containers, 1)
-
-			logged := logBuf.String()
-			assert.Contains(t, logged, "Failed to retrieve image info")
-			// The warning must identify the container by name and image, not just by ID.
-			assert.Contains(t, logged, "test-container")
-			assert.Contains(t, logged, "test-image:latest")
+			assert.False(t, containers[0].HasImageInfo())
+			assert.Empty(t, logBuf.String())
 		})
 	})
 }
@@ -1383,8 +1364,7 @@ func newListingAPI(t *testing.T, imageID string, err error, otherImagesInUse ...
 
 // TestListSourceContainers_ImageInspectFailure verifies that a canceled or
 // timed-out image inspect ends the listing with a listing error, while other
-// failures leave the container without image info. Ending the listing keeps an
-// interrupted scan from warning about every remaining container.
+// failures leave the container without image info.
 func TestListSourceContainers_ImageInspectFailure(t *testing.T) {
 	t.Parallel()
 
@@ -1420,18 +1400,14 @@ func TestListSourceContainers_ImageInspectFailure(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			var out bytes.Buffer
-
-			log := zerolog.New(&out).Level(zerolog.WarnLevel)
 			api := newListingAPI(t, "sha256:image", tt.inspectErr)
 
-			containers, err := listSourceContainers(&log, t.Context(), api, ClientOptions{}, nil, &imageInfoStore{})
+			containers, err := listSourceContainers(newTestLogger(t), t.Context(), api, ClientOptions{}, nil, &imageInfoStore{})
 
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 				require.ErrorIs(t, err, errListContainersFailed)
 				assert.Empty(t, containers)
-				assert.NotContains(t, out.String(), "Failed to retrieve image info")
 
 				return
 			}
@@ -1439,7 +1415,6 @@ func TestListSourceContainers_ImageInspectFailure(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, containers, 1)
 			assert.False(t, containers[0].HasImageInfo())
-			assert.Contains(t, out.String(), "Failed to retrieve image info")
 		})
 	}
 }

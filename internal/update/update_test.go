@@ -130,6 +130,51 @@ func vpnNetworkTestContainer(name, id string, containerLabels map[string]string)
 	)
 }
 
+// Test_checkStaleness_gitWithoutImageInfo verifies which Git-watched containers
+// a session updates when Docker has deleted their image. Compose recreates a
+// container from its project files. The session skips a container built from a
+// Git URL, since Watchtower needs the image to recreate it.
+func Test_checkStaleness_gitWithoutImageInfo(t *testing.T) {
+	t.Parallel()
+
+	repoDir, branch, _ := initGitRepoWithCommit(t)
+	config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+
+	tests := []struct {
+		name        string
+		composeDir  string
+		wantSkipped int
+	}{
+		{name: "local Compose project", composeDir: repoDir, wantSkipped: 0},
+		{name: "Git URL", composeDir: "", wantSkipped: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			app := modelfixture.ContainerWithoutImageInfo(
+				containerfixture.WithName("/app"),
+				containerfixture.WithLabels(map[string]string{
+					labels.GitRepo:       repoDir,
+					labels.GitRef:        branch,
+					labels.GitLastCommit: "0123456789abcdef0123456789abcdef01234567",
+					labels.ComposeDir:    tt.composeDir,
+				}),
+			)
+			session := rebuild.NewSession(git.New(newTestLogger(t), git.Options{Timeout: 5 * time.Second}), nil)
+			progress := &state.Progress{}
+
+			_, err := checkStaleness(newTestLogger(t), t.Context(), newMockClient(t), config,
+				auth.NewSession(registryConfig.Registry{}, ratelimit.New()), session, progress, []*container.Container{app})
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.wantSkipped == 0, app.IsStale())
+			assert.Len(t, progress.Report(newTestLogger(t)).Skipped(), tt.wantSkipped)
+		})
+	}
+}
+
 // TestUpdate_ListingFailure checks that a session ends with the client's own
 // error when its container listing fails, so the "Update execution failed"
 // line does not repeat the listing prefix.

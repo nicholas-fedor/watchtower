@@ -259,8 +259,8 @@ func logClockSkew(imageAge, delay time.Duration, clog *zerolog.Logger) {
 
 // CheckLocalImageCooldown applies cooldown-delay using the local image Created time.
 //
-// Unlike the registry path, this does not contact a registry. Missing image
-// info skips the check so a session is not failed.
+// Unlike the registry path, this does not contact a registry. An unknown
+// creation time skips the check so a session is not failed.
 //
 // Parameters:
 //   - c: Container whose local image age is evaluated.
@@ -286,6 +286,9 @@ func CheckLocalImageCooldown(c *container.Container, policy updateConfig.Policy)
 
 // localImageCreated returns the creation time of the container's local image.
 //
+// Docker can delete an image that a container still runs. The creation time of
+// the container then stands in, since the image is at least as old.
+//
 // Parameters:
 //   - c: The container whose image to read.
 //
@@ -293,12 +296,16 @@ func CheckLocalImageCooldown(c *container.Container, policy updateConfig.Policy)
 //   - time.Time: The creation time, zero when unknown.
 //   - bool: True when the image has a valid creation time.
 func localImageCreated(c *container.Container) (time.Time, bool) {
-	if c == nil || !c.HasImageInfo() {
+	if c == nil {
 		return time.Time{}, false
 	}
 
 	info := c.ImageInfo()
-	if info == nil || info.Created == "" {
+	if info == nil {
+		return c.CreatedAt()
+	}
+
+	if info.Created == "" {
 		return time.Time{}, false
 	}
 

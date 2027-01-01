@@ -708,8 +708,8 @@ func (s *Session) appliesProjectOf(c *container.Container, all []*container.Cont
 	})
 }
 
-// hasProjectDir reports whether a Git update of a container goes through its
-// local Compose project. Without a readable project directory, it doesn't.
+// hasProjectDir reports whether the session can apply the local Compose project
+// of a container, which takes a readable project directory.
 //
 // Parameters:
 //   - c: Git-watched container.
@@ -807,6 +807,22 @@ func (s *Session) reuseUnrestartedBuild(
 //   - bool: True when neither no-pull nor monitor-only applies.
 func Allowed(c *container.Container, policy updateConfig.Policy) bool {
 	return !c.IsNoPull(policy) && !c.IsMonitorOnly(policy)
+}
+
+// ViaCompose reports whether a Git update of a container goes through a local
+// Compose project, so Watchtower never recreates the container itself.
+//
+// Parameters:
+//   - c: Git-watched container.
+//   - params: Update parameters.
+//
+// Returns:
+//   - bool: True when the container has a project directory. An unreadable one
+//     counts too, since the update then fails instead of using the Git URL.
+func ViaCompose(c *container.Container, params updateParams.Params) bool {
+	ref, err := composeProject.ResolveProjectDir(containerLabels(c), params.ComposeProjects)
+
+	return err != nil || ref.Dir != ""
 }
 
 // reportGitImage records an image built from Git as the container's latest

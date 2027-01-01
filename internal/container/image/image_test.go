@@ -1029,7 +1029,9 @@ func TestImageClient_IsContainerStale_noPull(t *testing.T) {
 // engine's error. The engine reports a denied pull as not found, so after the
 // registry denied the digest check access to an image with repo digests, the
 // not-found pull returns the engine's error too, while a pull that succeeds
-// after such a denial reports the pulled image.
+// after such a denial reports the pulled image. A not-found pull also returns
+// the engine's error for a container whose image Docker deleted, since nothing
+// shows that this image is current.
 // An image without repo digests is pulled when the registry has its tag. When
 // the registry does not serve the tag, the image is compared with its local
 // tag without a pull.
@@ -1256,7 +1258,7 @@ func TestImageClient_IsContainerStale_pull(t *testing.T) {
 				c := newTestImageClient(api, log, registryConfig.Registry{}, ratelimit.New())
 
 				_, _, _, err := c.IsContainerStale(t.Context(), noImageInfo, updateConfig.Policy{}, tt.strategy)
-				require.NoError(t, err)
+				requirePullError(t, err, image, "manifest unknown")
 				assert.Regexp(t, fmt.Sprintf(`level=%s msg="Digest retrieval failed, falling back to full pull".* notify=no`, tt.level), logbuf.String())
 			})
 		}
