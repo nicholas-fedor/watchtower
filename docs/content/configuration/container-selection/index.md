@@ -39,6 +39,8 @@ Requires the [include-stopped](#include-stopped-containers) configuration option
 
 A stopped container whose own image didn't change stays stopped, even when Watchtower recreates it because of an update of a container it depends on.
 
+Watchtower postpones the update of a stopped container while [a container that it needs](../../advanced-features/linked-containers/) isn't running.
+
 The `com.centurylinklabs.watchtower.revive-stopped` label sets this option for one container.
 See [Stopped containers by label](../../getting-started/container-selection/#stopped-containers-by-label) and [Label precedence](../../getting-started/container-selection/#label-precedence).
 

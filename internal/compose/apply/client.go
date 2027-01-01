@@ -69,6 +69,8 @@ type Container struct {
 	// nil for a container that didn't run or that Docker couldn't inspect, and
 	// after a build-only apply.
 	Inspected *container.Container
+	// Project is the name of the Compose project the container belongs to.
+	Project string
 	// Service is the Compose service the container belongs to.
 	Service string
 	// Name is the container name from compose ps, used to match replicas.
@@ -82,7 +84,8 @@ type Container struct {
 	// container does not run that image yet. It is empty when the ID is not
 	// known.
 	ImageID container.ImageID
-	// Running reports whether the container ran when Compose listed it.
+	// Running reports whether the container ran when Compose listed it. A paused
+	// container counts, since others can still join it.
 	Running bool
 }
 
@@ -1005,11 +1008,12 @@ func listApplied(
 	for _, summary := range summaries {
 		applied := Container{
 			Inspected: nil,
+			Project:   project.Name,
 			Service:   summary.Service,
 			Name:      summary.Name,
 			ID:        container.ContainerID(summary.ID),
 			ImageID:   appliedImageID(summary, images),
-			Running:   summary.State == dockerContainer.StateRunning,
+			Running:   summary.State == dockerContainer.StateRunning || summary.State == dockerContainer.StatePaused,
 		}
 
 		if applied.Running {
@@ -1082,11 +1086,12 @@ func listBuilt(
 	for _, summary := range summaries {
 		out = append(out, Container{
 			Inspected: nil,
+			Project:   project.Name,
 			Service:   summary.Service,
 			Name:      summary.Name,
 			ID:        container.ContainerID(summary.ID),
 			ImageID:   built[summary.Service],
-			Running:   summary.State == dockerContainer.StateRunning,
+			Running:   summary.State == dockerContainer.StateRunning || summary.State == dockerContainer.StatePaused,
 		})
 	}
 

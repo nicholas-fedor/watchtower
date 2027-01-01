@@ -390,7 +390,7 @@ func replaceContainer(
 	// An ephemeral self-update returns no container ID, because the
 	// orchestrator creates the new container later. Docker doesn't check the
 	// health of a replacement left stopped.
-	if newContainerID != "" && replacementStarts(c, config) {
+	if newContainerID != "" && config.StartsReplacement(c) {
 		waitErr := client.WaitForContainerHealthy(
 			ctx,
 			newContainerID,
@@ -973,7 +973,7 @@ func restartStaleContainer(
 		}
 	}
 
-	if replacementStarts(sourceContainer, config) {
+	if config.StartsReplacement(sourceContainer) {
 		// The start and the post-update hook run on a detached context and
 		// finish even when a stop signal cancels the update.
 		detachedCtx, cancelDetached := context.WithTimeout(context.WithoutCancel(ctx), config.CreateStartTimeout())
@@ -1063,7 +1063,7 @@ func replaceWatchtower(
 		return "", predecessor.HasOldName(), err
 	}
 
-	if replacementStarts(sourceContainer, config) {
+	if config.StartsReplacement(sourceContainer) {
 		err := startReplacement(log, detachedCtx, client, sourceContainer, newContainerID, config, fields)
 		if err != nil {
 			// A Watchtower container renamed for this self-update still runs
@@ -1133,7 +1133,7 @@ func shouldRecreate(c *container.Container, wasStopped bool, containers, restart
 // Returns:
 //   - bool: True when the replacement or its recreation started.
 func replacementRuns(c *container.Container, config updateParams.Params, err error) bool {
-	return (err == nil || errors.Is(err, errRebound)) && replacementStarts(c, config)
+	return (err == nil || errors.Is(err, errRebound)) && config.StartsReplacement(c)
 }
 
 // runsUpdateHooks reports whether a container's pre- and post-update hooks
@@ -1151,30 +1151,6 @@ func replacementRuns(c *container.Container, config updateParams.Params, err err
 //   - bool: True when lifecycle hooks are enabled and c is not rebound.
 func runsUpdateHooks(c *container.Container, config updateParams.Params) bool {
 	return config.LifecycleHooks && !c.IsRebinding()
-}
-
-// replacementStarts reports whether a container's replacement is started.
-//
-// A replacement starts when its container was running, when an earlier session
-// left the container stopped, or when the revive-stopped configuration option
-// or label applies to the container. A container recreated because of another
-// container keeps its state, since revive-stopped applies to containers with an
-// update of their own. The no-restart configuration option leaves every
-// replacement stopped except Watchtower's own.
-//
-// Parameters:
-//   - c: The container the replacement is created from.
-//   - config: Update options controlling restart behavior.
-//
-// Returns:
-//   - bool: True when the replacement is started.
-func replacementStarts(c *container.Container, config updateParams.Params) bool {
-	if config.NoRestart && !c.IsWatchtower() {
-		return false
-	}
-
-	return c.IsRunning() || c.IsLeftStopped() ||
-		(!c.RestartsForAnother() && c.IsRevivedWhenStopped(config.ReviveStopped, config.LabelPrecedence))
 }
 
 // startReplacement starts the replacement container and runs its post-update

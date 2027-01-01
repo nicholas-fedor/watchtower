@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	cerrdefs "github.com/containerd/errdefs"
 	dockerContainer "github.com/moby/moby/api/types/container"
 	dockerNetwork "github.com/moby/moby/api/types/network"
 
@@ -1608,6 +1609,7 @@ func TestUpdate_restartsContainerLeftStopped(t *testing.T) {
 	client = newMockClient(t)
 	client.EXPECT().ListContainers(mock.Anything, mock.Anything).RunAndReturn(listContainers())
 	client.EXPECT().GetContainer(mock.Anything, oldApp).Return(app(oldApp, "vpn-id", false), nil).Once()
+	client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(nil, cerrdefs.ErrNotFound).Once()
 
 	_, _, err := update(newTestLogger(t), t.Context(), client, params, ratelimit.New(), record)
 	require.NoError(t, err)
@@ -1745,7 +1747,7 @@ func torrentLeftStopped(t *testing.T) *restart.LeftStopped {
 		Return(joiningContainer("torrent", "container:removed-id", false), nil).Once()
 
 	record := &restart.LeftStopped{}
-	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{torrent})
+	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{torrent}, nil, nil)
 
 	return record
 }

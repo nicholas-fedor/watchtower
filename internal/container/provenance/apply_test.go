@@ -435,3 +435,38 @@ func TestAssociation_Labels(t *testing.T) {
 		assert.ElementsMatch(t, associationLabelKeys, slices.Collect(maps.Keys(got)))
 	})
 }
+
+// TestDiscardUpdate verifies that a container gets its own image name back and,
+// after a Git build, its own commit label. A container doesn't get back a commit
+// label that an update to a registry image removed.
+func TestDiscardUpdate(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		// commit is the commit that the update stamps, empty for a registry image.
+		commit     string
+		wantCommit string
+	}{
+		{name: "git build", commit: "new", wantCommit: "old"},
+		{name: "registry image"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := modelfixture.Container(containerfixture.WithLabels(map[string]string{labels.GitLastCommit: "old"}))
+			name := c.ImageName()
+
+			c.SetImageName("app:git-new")
+			c.SetReplacementImage("sha256:new")
+			ApplyGitStamp(c, tt.commit, "")
+
+			DiscardUpdate(c)
+
+			commit, _ := LastStamp(c)
+			assert.Equal(t, tt.wantCommit, commit)
+			assert.Equal(t, name, c.ImageName())
+			assert.Empty(t, c.ReplacementImage())
+		})
+	}
+}

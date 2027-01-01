@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -121,13 +122,17 @@ func staleGitTestContainer(
 //
 // Returns:
 //   - *container.Container: The container.
-func vpnNetworkTestContainer(name, id string, containerLabels map[string]string) *container.Container {
-	return modelfixture.Container(
-		containerfixture.WithName("/"+name),
+func vpnNetworkTestContainer(
+	name, id string,
+	containerLabels map[string]string,
+	updates ...containerfixture.Update,
+) *container.Container {
+	return modelfixture.Container(append([]containerfixture.Update{
+		containerfixture.WithName("/" + name),
 		containerfixture.WithID(id),
 		containerfixture.WithNetworkMode("container:vpn"),
 		containerfixture.WithLabels(containerLabels),
-	)
+	}, updates...)...)
 }
 
 // Test_checkStaleness_gitWithoutImageInfo verifies which Git-watched containers
@@ -1144,6 +1149,529 @@ func TestPlanRestarts_holdsComposeReplicas(t *testing.T) {
 	assert.Contains(t, logs.String(), logging.ReplicaNotRecreated)
 }
 
+// TestPlanRestarts_neededNotRunning verifies that the plan leaves out a stale
+// container that couldn't start again because the container whose network it
+// joins is down. The report must name that container. The session inspects a
+// container that its listing lacks, since a paused one still accepts others.
+func TestPlanRestarts_neededNotRunning(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// state is the state of vpn on inspection. Nil means that Docker
+		// doesn't return it.
+		state *dockerContainer.State
+		// inspectErr is the error of the inspection.
+		inspectErr error
+		// wantSkipped reports whether app waits.
+		wantSkipped bool
+		// wantErr is the error of a session that ends during the inspection.
+		wantErr error
+	}{
+		{name: "paused", state: &dockerContainer.State{Running: true, Paused: true, Status: dockerContainer.StatePaused}},
+		{name: "stopped", state: &dockerContainer.State{Status: dockerContainer.StateExited}, wantSkipped: true},
+		{name: "removed", inspectErr: cerrdefs.ErrNotFound, wantSkipped: true},
+		{name: "not inspected", inspectErr: errors.New("inspect failed"), wantSkipped: true},
+		{name: "canceled", inspectErr: context.Canceled, wantErr: context.Canceled},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			config := updateParams.Params{}
+
+			// The ID is unique to the subtest, since the process logs the
+			// warning once per container.
+			app := vpnNetworkTestContainer("app", "needs-"+tt.name+"-id", nil)
+			all := []*container.Container{app}
+
+			var vpn *container.Container
+			if tt.state != nil {
+				vpn = modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithContainerState(*tt.state))
+			}
+
+			log, logs := logcapture.NewJSON(zerolog.DebugLevel)
+			graph, err := sorter.NewDependencyGraph(log, all, nil, false)
+			require.NoError(t, err)
+
+			client := mockUpdate.NewMockClient(t)
+			client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return(nil, nil)
+			client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(vpn, tt.inspectErr)
+			client.EXPECT().VerifyUpdateImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+				Return("", nil).Maybe()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			if tt.wantErr != nil {
+				cancel()
+			}
+
+			// The second session finds the same problem again.
+			for range 2 {
+				progress := &state.Progress{}
+
+				app.SetStale(true)
+				progress.AddScanned(log, app, container.ImageID("sha256:new"), config)
+
+				restarts, _, err := planRestarts(log, ctx, client, config, nil,
+					rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), nil, progress,
+					graph, all, all, nil)
+				require.ErrorIs(t, err, tt.wantErr)
+
+				switch {
+				case tt.wantErr != nil:
+				case tt.wantSkipped:
+					assert.Empty(t, restarts)
+					assert.Equal(t, map[string]string{"app": "a container that it needs is not running: vpn"},
+						reportErrors(progress.Report(log).Skipped()))
+				default:
+					assert.Equal(t, all, restarts)
+					assert.Empty(t, progress.Report(log).Skipped())
+				}
+			}
+
+			if tt.wantSkipped {
+				assert.Equal(t, 2, strings.Count(logs.String(), logging.NeededNotRunning))
+				assert.Equal(t, 1, strings.Count(logs.String(), `"level":"warn"`), "only the first session warns")
+			}
+		})
+	}
+}
+
+// TestInspectNeeded_references verifies that the session inspects a container
+// once when another one refers to it by both its ID and its name.
+func TestInspectNeeded_references(t *testing.T) {
+	t.Parallel()
+
+	vpn := skipTestContainer("references-vpn-id", "vpn", nil)
+	app := modelfixture.Container(containerfixture.WithName("/app"),
+		containerfixture.WithNetworkMode("container:references-vpn-id"), containerfixture.WithLinks([]string{"/vpn:/app/vpn"}))
+
+	client := mockUpdate.NewMockClient(t)
+	client.EXPECT().GetContainer(mock.Anything, mock.Anything).Return(vpn, nil).Once()
+
+	got, err := inspectNeeded(newTestLogger(t), t.Context(), client, []*container.Container{app})
+	require.NoError(t, err)
+	assert.Equal(t, []*container.Container{vpn}, got)
+}
+
+// TestPlanRestarts_skipsIdleInspections verifies that the session doesn't
+// inspect the network container of a stopped container that it won't start.
+func TestPlanRestarts_skipsIdleInspections(t *testing.T) {
+	t.Parallel()
+
+	log := newTestLogger(t)
+	web := skipTestContainer("idle-web-id", "web", nil)
+	web.SetStale(true)
+
+	all := []*container.Container{web}
+	idle := vpnNetworkTestContainer("idle", "idle-id", nil,
+		containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited}))
+
+	graph, err := sorter.NewDependencyGraph(log, all, nil, false)
+	require.NoError(t, err)
+
+	// The mock fails the test on a call to GetContainer.
+	client := mockUpdate.NewMockClient(t)
+	client.EXPECT().ListDependents(mock.Anything, mock.Anything).Return([]*container.Container{idle}, nil).Once()
+	client.EXPECT().VerifyUpdateImage(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Return("", nil).Maybe()
+
+	restarts, _, err := planRestarts(log, t.Context(), client, updateParams.Params{}, nil,
+		rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), nil, &state.Progress{}, graph, all, all, nil)
+	require.NoError(t, err)
+	assert.Equal(t, all, restarts)
+}
+
+// TestPlanRestarts_rebindsWaitingContainer verifies that a stopped container
+// that waits for one that is down still follows an updated container to its
+// replacement, which leaves it stopped. It isn't updated then, since it keeps
+// its image.
+func TestPlanRestarts_rebindsWaitingContainer(t *testing.T) {
+	t.Parallel()
+
+	log := newTestLogger(t)
+	config := updateParams.Params{ReviveStopped: true}
+	progress := &state.Progress{}
+	stopped := containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited})
+
+	vpn := skipTestContainer("waiting-vpn-id", "vpn", nil)
+	db := modelfixture.Container(containerfixture.WithName("/db"), containerfixture.WithID("waiting-db-id"), stopped)
+	app := vpnNetworkTestContainer("app", "waiting-app-id", nil, containerfixture.WithLinks([]string{"/db:/app/db"}), stopped)
+
+	for _, c := range []*container.Container{vpn, app} {
+		c.SetStale(true)
+		progress.AddScanned(log, c, container.ImageID("sha256:new"), config)
+	}
+
+	all := []*container.Container{vpn, db, app}
+	graph, err := sorter.NewDependencyGraph(log, all, nil, false)
+	require.NoError(t, err)
+
+	client := newMockClient(t)
+
+	restarts, _, err := planRestarts(log, t.Context(), client, config, nil,
+		rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), nil, progress, graph, all, all, nil)
+	require.NoError(t, err)
+
+	assert.Equal(t, []*container.Container{vpn, app}, restarts)
+	assert.True(t, app.IsRebinding())
+	assert.False(t, app.IsStale(), "the restart phase would report a stale container as updated")
+	assert.Equal(t, map[string]string{"app": "a container that it needs is not running: db"},
+		reportErrors(progress.Report(log).Skipped()))
+}
+
+// TestPlanRestarts_waitsAfterFailedApply verifies that a stopped container
+// waits when the Compose apply fails that would have started the container whose
+// network it joins. It doesn't wait when the apply started that container before
+// it failed.
+func TestPlanRestarts_waitsAfterFailedApply(t *testing.T) {
+	t.Parallel()
+
+	applyErr := errors.New("apply failed")
+
+	for _, tt := range []struct {
+		name     string
+		applyErr error
+		// starts reports the container as started by the apply.
+		starts bool
+		// uninspected reports that Docker couldn't inspect the started container.
+		uninspected bool
+	}{
+		{name: "applied", starts: true},
+		{name: "applied without an inspection", starts: true, uninspected: true},
+		{name: "failed before the start", applyErr: applyErr},
+		{name: "failed after the start", applyErr: applyErr, starts: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			log := newTestLogger(t)
+			config := updateParams.Params{ReviveStopped: true, Git: gitConfig.Defaults{Enable: true}}
+			progress := &state.Progress{}
+
+			started := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("new-vpn-id"))
+
+			var created []composeApply.Container
+			if tt.starts {
+				created = []composeApply.Container{
+					{Service: "vpn", Name: "vpn", ID: started.ID(), Running: true, Inspected: started},
+				}
+			}
+
+			// Compose keeps the container. Its listed data shows it as stopped.
+			if tt.uninspected {
+				created[0].ID = "vpn-id"
+				created[0].Inspected = nil
+			}
+
+			applier := mockRebuild.NewMockApplier(t)
+			applier.EXPECT().Apply(mock.Anything, mock.Anything).Return(created, tt.applyErr).Once()
+
+			members, session := staleComposeServices(t, config, progress, applier, composeService{name: "vpn", stopped: true})
+
+			app := vpnNetworkTestContainer("app", "failed-apply-app-id", nil,
+				containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited}))
+			app.SetStale(true)
+			progress.AddScanned(log, app, container.ImageID("sha256:new"), config)
+
+			all := append(slices.Clone(members), app)
+			graph, err := sorter.NewDependencyGraph(log, all, nil, false)
+			require.NoError(t, err)
+
+			client := newMockClient(t)
+			client.EXPECT().GetContainer(mock.Anything, started.ID()).Return(started, nil).Maybe()
+			client.EXPECT().GetContainer(mock.Anything, members[0].ID()).Return(started, nil).Maybe()
+
+			restarts, _, err := planRestarts(log, t.Context(), client, config, nil, session, nil, progress,
+				graph, all, all, nil)
+			require.NoError(t, err)
+
+			if tt.starts {
+				assert.Contains(t, restarts, app)
+				assert.Empty(t, progress.Report(log).Skipped())
+
+				return
+			}
+
+			assert.NotContains(t, restarts, app)
+			assert.Equal(t, map[string]string{"app": "a container that it needs is not running: vpn"},
+				reportErrors(progress.Report(log).Skipped()))
+		})
+	}
+}
+
+// TestPlanRestarts_recoversWithPausedNetwork verifies that a session inspects
+// the network container of a container left stopped when the listing lacks it,
+// even without an update. A paused one lets the container start again.
+func TestPlanRestarts_recoversWithPausedNetwork(t *testing.T) {
+	t.Parallel()
+
+	paused := dockerContainer.State{Running: true, Paused: true, Status: dockerContainer.StatePaused}
+
+	for _, tt := range []struct {
+		name string
+		// state is the state of vpn on inspection.
+		state dockerContainer.State
+		// stale gives db an update, which app links to. worker depends on app.
+		stale bool
+		want  []string
+	}{
+		{name: "paused", state: paused, want: []string{"app"}},
+		{name: "paused, with an update of the link target", state: paused, stale: true, want: []string{"db", "app", "worker"}},
+		{name: "stopped", state: dockerContainer.State{Status: dockerContainer.StateExited}, want: []string{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			log := newTestLogger(t)
+
+			db := skipTestContainer("recover-db-id", "db", nil)
+			db.SetStale(tt.stale)
+
+			app := vpnNetworkTestContainer("app", "recover-app-id", nil, containerfixture.WithLinks([]string{"/db:/app/db"}),
+				containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited}))
+			app.SetLeftStopped(true)
+
+			worker := skipTestContainer("recover-worker-id", "worker", map[string]string{labels.DependsOn: "app"})
+			all := []*container.Container{db, app, worker}
+
+			graph, err := sorter.NewDependencyGraph(log, all, nil, false)
+			require.NoError(t, err)
+
+			client := newMockClient(t)
+			client.EXPECT().GetContainer(mock.Anything, container.ContainerID("vpn")).Return(modelfixture.Container(
+				containerfixture.WithName("/vpn"), containerfixture.WithID("recover-vpn-id"), containerfixture.WithContainerState(tt.state),
+			), nil).Once()
+
+			restarts, _, err := planRestarts(log, t.Context(), client, updateParams.Params{}, nil,
+				rebuild.NewSession(nil, composeApply.NewClient(dockerConfig.Docker{})), nil, &state.Progress{}, graph, all, all, nil)
+			require.NoError(t, err)
+
+			names := make([]string, 0, len(restarts))
+			for _, c := range restarts {
+				names = append(names, c.Name())
+			}
+
+			assert.Equal(t, tt.want, names)
+		})
+	}
+}
+
+// TestPlanRestarts_pausedNetworkReplaced verifies what happens to a running
+// container when a Compose apply replaces its paused network container, which
+// the listing lacks. The session rebinds the container to a running
+// replacement, even if its network mode has the ID of the old one. It leaves
+// the container in place when the replacement doesn't run.
+func TestPlanRestarts_pausedNetworkReplaced(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		// reference is the name or ID of the paused container in the network mode.
+		reference string
+		// stale gives the container an update of its own.
+		stale bool
+		// runs reports whether the replacement runs.
+		runs bool
+	}{
+		{name: "running replacement, stale", reference: "vpn", stale: true, runs: true},
+		{name: "running replacement, current", reference: "vpn", runs: true},
+		{name: "running replacement of an ID, stale", reference: "paused-vpn-id", stale: true, runs: true},
+		{name: "running replacement of an ID, current", reference: "paused-vpn-id", runs: true},
+		{name: "stopped replacement, stale", reference: "vpn", stale: true},
+		{name: "stopped replacement, current", reference: "vpn"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			log := newTestLogger(t)
+			config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+			progress := &state.Progress{}
+
+			paused := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("paused-vpn-id"),
+				containerfixture.WithContainerState(dockerContainer.State{Running: true, Paused: true, Status: dockerContainer.StatePaused}))
+
+			applier := mockRebuild.NewMockApplier(t)
+			applier.EXPECT().Apply(mock.Anything, mock.Anything).Return([]composeApply.Container{
+				{Project: "webstack", Service: "api", Name: "/api", ID: "new-api-id", Running: true},
+				{Project: "webstack", Service: "vpn", Name: "/vpn", ID: "new-vpn-id", Running: tt.runs},
+			}, errors.New("apply failed")).Once()
+
+			members, session := staleComposeServices(t, config, progress, applier, composeService{name: "api"})
+
+			app := modelfixture.Container(containerfixture.WithName("/app"), containerfixture.WithID("paused-network-app-id"),
+				containerfixture.WithNetworkMode("container:"+tt.reference))
+			app.SetStale(tt.stale)
+			progress.AddScanned(log, app, container.ImageID("sha256:new"), config)
+
+			all := append(slices.Clone(members), app)
+			graph, err := sorter.NewDependencyGraph(log, all, nil, false)
+			require.NoError(t, err)
+
+			client := newMockClient(t)
+			client.EXPECT().GetContainer(mock.Anything, container.ContainerID(tt.reference)).Return(paused, nil).Once()
+			client.EXPECT().GetContainer(mock.Anything, mock.Anything).
+				RunAndReturn(func(_ context.Context, id container.ContainerID) (*container.Container, error) {
+					return skipTestContainer(string(id), strings.TrimSuffix(strings.TrimPrefix(string(id), "new-"), "-id"), nil), nil
+				}).Maybe()
+
+			restarts, _, err := planRestarts(log, t.Context(), client, config, nil, session, nil, progress, graph, all, all, nil)
+			require.NoError(t, err)
+
+			if tt.runs {
+				assert.Equal(t, []*container.Container{app}, restarts)
+				assert.Equal(t, "vpn", app.NetworkContainer())
+				assert.Empty(t, progress.Report(log).Skipped())
+
+				return
+			}
+
+			assert.Empty(t, restarts)
+			assert.Equal(t, map[string]string{"app": "a container that it needs is not running: " + tt.reference},
+				reportErrors(progress.Report(log).Skipped()))
+		})
+	}
+}
+
+// TestPlanRestarts_keepsRunningAfterPartialApply verifies that a running
+// container isn't rebound after a Compose apply that replaced its network
+// container but didn't start its link target. A rebind would stop the
+// container, which couldn't start again. The report doesn't show the replaced
+// network container as skipped.
+func TestPlanRestarts_keepsRunningAfterPartialApply(t *testing.T) {
+	t.Parallel()
+
+	applyErr := errors.New("apply failed")
+
+	for _, tt := range []struct {
+		name string
+		// stale reports whether the running container has an update of its own.
+		stale    bool
+		applyErr error
+	}{
+		{name: "failed apply, stale", stale: true, applyErr: applyErr},
+		{name: "failed apply, current", applyErr: applyErr},
+		{name: "link target missing from the result, stale", stale: true},
+		{name: "link target missing from the result, current"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			log := newTestLogger(t)
+			config := updateParams.Params{ReviveStopped: true, Git: gitConfig.Defaults{Enable: true}}
+			progress := &state.Progress{}
+
+			replaced := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("new-vpn-id"))
+			applier := mockRebuild.NewMockApplier(t)
+			applier.EXPECT().Apply(mock.Anything, mock.Anything).Return([]composeApply.Container{
+				{Service: "vpn", Name: "vpn", ID: replaced.ID(), Running: true, Inspected: replaced},
+			}, tt.applyErr).Once()
+
+			members, session := staleComposeServices(t, config, progress, applier,
+				composeService{name: "vpn"}, composeService{name: "db", stopped: true})
+
+			app := vpnNetworkTestContainer("app", "partial-apply-app-id", nil, containerfixture.WithLinks([]string{"/db:/app/db"}))
+			app.SetStale(tt.stale)
+			progress.AddScanned(log, app, container.ImageID("sha256:new"), config)
+
+			all := append(slices.Clone(members), app)
+			graph, err := sorter.NewDependencyGraph(log, all, nil, false)
+			require.NoError(t, err)
+
+			client := newMockClient(t)
+			client.EXPECT().GetContainer(mock.Anything, replaced.ID()).Return(replaced, nil).Maybe()
+
+			restarts, _, err := planRestarts(log, t.Context(), client, config, nil, session, nil, progress, graph, all, all, nil)
+			require.NoError(t, err)
+
+			assert.NotContains(t, restarts, app)
+			assert.Equal(t, map[string]string{"app": "a container that it needs is not running: db"},
+				reportErrors(progress.Report(log).Skipped()))
+		})
+	}
+}
+
+// TestPlanRestarts_waitsForRemovedReplica verifies that a running container with
+// an update stays in place after a Compose apply removed the unmonitored replica
+// whose network it joins. The container couldn't start again without the
+// replica.
+func TestPlanRestarts_waitsForRemovedReplica(t *testing.T) {
+	t.Parallel()
+
+	log := newTestLogger(t)
+	config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+	progress := &state.Progress{}
+
+	replaced := modelfixture.Container(containerfixture.WithName("/api"), containerfixture.WithID("new-api-id"))
+	applier := mockRebuild.NewMockApplier(t)
+	applier.EXPECT().Apply(mock.Anything, mock.Anything).Return([]composeApply.Container{
+		{Project: "webstack", Service: "api", Name: "api", ID: replaced.ID(), Running: true, Inspected: replaced},
+	}, nil).Once()
+
+	members, session := staleComposeServices(t, config, progress, applier, composeService{name: "api"})
+
+	replica := modelfixture.Container(
+		containerfixture.WithName("/vpn"),
+		containerfixture.WithID("removed-replica-id"),
+		containerfixture.WithLabels(map[string]string{
+			composeLabels.ComposeProjectLabel: "webstack",
+			composeLabels.ComposeServiceLabel: "api",
+		}),
+	)
+
+	app := vpnNetworkTestContainer("app", "removed-replica-app-id", nil)
+	app.SetStale(true)
+	progress.AddScanned(log, app, container.ImageID("sha256:new"), config)
+
+	monitored := append(slices.Clone(members), app)
+	graph, err := sorter.NewDependencyGraph(log, monitored, []*container.Container{replica}, false)
+	require.NoError(t, err)
+
+	client := newMockClient(t)
+	client.EXPECT().GetContainer(mock.Anything, replaced.ID()).Return(replaced, nil).Maybe()
+
+	restarts, _, err := planRestarts(log, t.Context(), client, config, nil, session, nil, progress,
+		graph, append(slices.Clone(monitored), replica), monitored, nil)
+	require.NoError(t, err)
+
+	assert.Empty(t, restarts)
+	assert.Equal(t, map[string]string{"app": "a container that it needs is not running: vpn"},
+		reportErrors(progress.Report(log).Skipped()))
+}
+
+// TestPlanRestarts_waitsLeftStopped verifies that the session leaves a container
+// left stopped alone when the container whose network it joins is down after a
+// Compose apply. Its replacement couldn't start.
+func TestPlanRestarts_waitsLeftStopped(t *testing.T) {
+	t.Parallel()
+
+	log := newTestLogger(t)
+	config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+	progress := &state.Progress{}
+
+	applier := mockRebuild.NewMockApplier(t)
+	applier.EXPECT().Apply(mock.Anything, mock.Anything).Return([]composeApply.Container{
+		{Project: "webstack", Service: "vpn", Name: "vpn", ID: "new-vpn-id", Running: false},
+	}, errors.New("apply failed")).Once()
+
+	members, session := staleComposeServices(t, config, progress, applier, composeService{name: "vpn"})
+
+	app := vpnNetworkTestContainer("app", "waits-left-stopped-app-id", nil,
+		containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited}))
+	app.SetLeftStopped(true)
+
+	all := append(slices.Clone(members), app)
+	graph, err := sorter.NewDependencyGraph(log, all, nil, false)
+	require.NoError(t, err)
+
+	restarts, _, err := planRestarts(log, t.Context(), newMockClient(t), config, nil, session, nil, progress, graph, all, all, nil)
+	require.NoError(t, err)
+	assert.Empty(t, restarts)
+}
+
 // TestPlanRestarts_checksImagesAfterRebuilds verifies that the image under a
 // stale container's tag is checked after the Git rebuilds, which can write
 // that tag, and that a container whose image is refused then leaves the
@@ -1431,8 +1959,9 @@ func TestPlanRestarts_holdsForUninspectedReplacement(t *testing.T) {
 		unknown   = "a container that may depend on it could not be inspected: app"
 	)
 
-	joinsVPN := startedTestContainer("app", time.Now(), containerfixture.WithNetworkMode("container:vpn-id"))
-	ownNetwork := startedTestContainer("app", time.Now())
+	newID := containerfixture.WithID("new-app-id")
+	joinsVPN := startedTestContainer("app", time.Now(), newID, containerfixture.WithNetworkMode("container:vpn-id"))
+	ownNetwork := startedTestContainer("app", time.Now(), newID)
 
 	tests := []struct {
 		name string
@@ -1810,11 +2339,12 @@ func TestPlanRestarts_keepsComposeServicesRunning(t *testing.T) {
 // The replaced container stays out of the restarts. The session leaves the
 // other container alone when a failed apply reports the applied container
 // under its old ID, under its replacement's temporary name, or not at all,
-// since no replacement it could join is running then. It also leaves it alone
-// when a successful apply kept the applied container, unless the apply started
-// or restarted that container and so gave it a new network namespace. While a
-// third container uses the IPC namespace of the other one, only a replacement
-// causes the rebind.
+// since no replacement it could join is running then. A replacement that the
+// failed apply didn't start doesn't cause a rebind either. The session also
+// leaves the other container alone when a successful apply kept the applied
+// container, unless the apply started or restarted that container and so gave
+// it a new network namespace. While a third container uses the IPC namespace of
+// the other one, a replacement still causes the rebind but a restart doesn't.
 func TestPlanRestarts_rebindsToComposeReplacements(t *testing.T) {
 	t.Parallel()
 
@@ -1834,22 +2364,27 @@ func TestPlanRestarts_rebindsToComposeReplacements(t *testing.T) {
 	}{
 		{
 			name:        "an apply that failed after replacing it",
-			applied:     []composeApply.Container{{Service: "vpn", Name: "/vpn", ID: "new-vpn-id"}},
+			applied:     []composeApply.Container{{Service: "vpn", Name: "/vpn", ID: "new-vpn-id", Running: true}},
 			err:         upFailed,
 			wantRebound: true,
 		},
 		{
 			name:        "a failed apply that replaced it while the IPC namespace is in use",
-			applied:     []composeApply.Container{{Service: "vpn", Name: "/vpn", ID: "new-vpn-id"}},
+			applied:     []composeApply.Container{{Service: "vpn", Name: "/vpn", ID: "new-vpn-id", Running: true}},
 			err:         upFailed,
 			ipcMode:     "container:app-id",
 			wantRebound: true,
 		},
 		{
 			name:        "an apply that ran out of its own time after replacing it",
-			applied:     []composeApply.Container{{Service: "vpn", Name: "/vpn", ID: "new-vpn-id"}},
+			applied:     []composeApply.Container{{Service: "vpn", Name: "/vpn", ID: "new-vpn-id", Running: true}},
 			err:         fmt.Errorf("compose up: %w", context.DeadlineExceeded),
 			wantRebound: true,
+		},
+		{
+			name:    "a failed apply that replaced it but didn't start the replacement",
+			applied: []composeApply.Container{{Service: "vpn", Name: "/vpn", ID: "new-vpn-id"}},
+			err:     upFailed,
 		},
 		{
 			// Compose creates a replacement under a temporary name and starts
@@ -1992,8 +2527,8 @@ func TestPlanRestarts_canceledAfterComposeApply(t *testing.T) {
 			cancel()
 
 			return []composeApply.Container{
-				{Service: "vpn", Name: "/vpn", ID: "new-vpn-id"},
-				{Service: "proxy", Name: "/proxy", ID: "new-proxy-id"},
+				{Service: "vpn", Name: "/vpn", ID: "new-vpn-id", Running: true},
+				{Service: "proxy", Name: "/proxy", ID: "new-proxy-id", Running: true},
 			}, nil
 		}).Once()
 
@@ -2053,7 +2588,7 @@ func TestPlanRestarts_canceledDuringComposeApply(t *testing.T) {
 		RunAndReturn(func(ctx context.Context, _ composeApply.Request) ([]composeApply.Container, error) {
 			stop()
 
-			return []composeApply.Container{{Service: "vpn", Name: "/vpn", ID: "new-vpn-id"}}, ctx.Err()
+			return []composeApply.Container{{Service: "vpn", Name: "/vpn", ID: "new-vpn-id", Running: true}}, ctx.Err()
 		}).Once()
 
 	config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}

@@ -254,23 +254,19 @@ func (c *Container) NeedsOthersRunning() bool {
 	return len(startReferences(c)) > 0
 }
 
-// CanStartWith reports whether every container that this one needs to start is
-// among the containers passed in and runs. A container that keeps restarting
-// doesn't count as running.
+// MissingToStart returns the containers that this one needs to start and that
+// the available ones lack.
 //
 // Parameters:
-//   - others: The containers to look in.
-//   - starting: Containers that count as running whatever their state, because
-//     they start before this one.
+//   - available: The containers that run or start before this one. Their state
+//     isn't checked.
 //
 // Returns:
-//   - bool: True when the network container and all legacy link targets run.
-func (c *Container) CanStartWith(others []*Container, starting ...*Container) bool {
-	return !slices.ContainsFunc(startReferences(c), func(reference string) bool {
-		return !slices.ContainsFunc(starting, func(other *Container) bool { return other.isNamed(reference) }) &&
-			!slices.ContainsFunc(others, func(other *Container) bool {
-				return other.isNamed(reference) && other.IsRunning() && !other.IsRestarting()
-			})
+//   - []string: The names or IDs of the missing containers. Empty when the
+//     network container and all legacy link targets are available.
+func (c *Container) MissingToStart(available []*Container) []string {
+	return slices.DeleteFunc(startReferences(c), func(reference string) bool {
+		return slices.ContainsFunc(available, func(other *Container) bool { return other.isNamed(reference) })
 	})
 }
 

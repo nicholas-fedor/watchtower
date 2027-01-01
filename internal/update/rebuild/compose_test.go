@@ -823,6 +823,7 @@ func TestSession_applyCompose(t *testing.T) {
 		progress.AddScanned(&log, c, container.ImageID("git:new"), params)
 		progress.AddScanned(&log, fresh, fresh.ImageID(), params)
 		progress.AddScanned(&log, dependency, dependency.ImageID(), params)
+		sess.KeepRunning(nil, []*container.Container{c, fresh, dependency})
 		sess.PrepareRebuilds(&log, t.Context(), docker, []*container.Container{c}, params, progress, failed)
 		progress.UpdateFailed(&log, failed)
 

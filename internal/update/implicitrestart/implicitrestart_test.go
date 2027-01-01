@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"maps"
 	"slices"
 	"sort"
@@ -27,6 +28,9 @@ import (
 	updateParams "github.com/nicholas-fedor/watchtower/internal/update/params"
 	"github.com/nicholas-fedor/watchtower/internal/update/sorter"
 )
+
+// stopped makes a container an exited one.
+var stopped = containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited})
 
 // testGraph returns the dependency graph of the monitored containers, with the
 // unmonitored ones outside it.
@@ -72,6 +76,41 @@ func namedContainer(name, networkMode string, updates ...containerfixture.Update
 		containerfixture.WithID(name + "-id"),
 		containerfixture.WithNetworkMode(networkMode),
 	}, updates...)...)
+}
+
+// heldReasons describes why each container has to wait, in order. An entry reads
+// "vpn by app" for a dependent and "app needs db" for a missing container.
+//
+// Parameters:
+//   - entries: Held containers.
+//
+// Returns:
+//   - []string: The descriptions.
+func heldReasons(entries []Held) []string {
+	reasons := make([]string, 0, len(entries))
+
+	for _, h := range entries {
+		if h.Missing != "" {
+			reasons = append(reasons, h.Container.Name()+" needs "+h.Missing)
+		} else {
+			reasons = append(reasons, h.Container.Name()+" by "+h.Dependent.Name())
+		}
+	}
+
+	return reasons
+}
+
+// runningOf returns the containers that run and don't keep restarting.
+//
+// Parameters:
+//   - containers: Containers to check.
+//
+// Returns:
+//   - []*container.Container: The running ones, in order.
+func runningOf(containers []*container.Container) []*container.Container {
+	return slices.DeleteFunc(slices.Clone(containers), func(c *container.Container) bool {
+		return !c.IsRunning() || c.IsRestarting()
+	})
 }
 
 // containerNames returns the names of containers, in order.
@@ -1031,17 +1070,6 @@ func TestRebind(t *testing.T) {
 func TestExcludeHeld(t *testing.T) {
 	t.Parallel()
 
-	// held formats each entry as "container by dependent" and keeps their order.
-	held := func(entries []Held) []string {
-		pairs := make([]string, 0, len(entries))
-		for _, h := range entries {
-			pairs = append(pairs, h.Container.Name()+" by "+h.Dependent.Name())
-		}
-
-		return pairs
-	}
-
-	stopped := containerfixture.WithContainerState(dockerContainer.State{Status: "exited"})
 	restarting := containerfixture.WithContainerState(dockerContainer.State{Status: "restarting", Restarting: true})
 
 	t.Run("keeps a container that a running network dependent outside the plan joins", func(t *testing.T) {
@@ -1055,7 +1083,7 @@ func TestExcludeHeld(t *testing.T) {
 		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, db, job}, nil, nil)
 
 		assert.Equal(t, []string{"db"}, containerNames(kept))
-		assert.Equal(t, []string{"vpn by job"}, held(got))
+		assert.Equal(t, []string{"vpn by job"}, heldReasons(got))
 		assert.Equal(t, []string{"vpn", "db"}, containerNames(plan), "the plan passed in is unchanged")
 	})
 
@@ -1073,7 +1101,7 @@ func TestExcludeHeld(t *testing.T) {
 			plan, []*container.Container{db, reader, job}, nil, nil)
 
 		assert.Empty(t, kept, "the rebinding container that links to db leaves the plan with it")
-		assert.Equal(t, []string{"db by job"}, held(got))
+		assert.Equal(t, []string{"db by job"}, heldReasons(got))
 		assert.False(t, reader.IsRebinding())
 	})
 
@@ -1086,7 +1114,7 @@ func TestExcludeHeld(t *testing.T) {
 		kept, got := ExcludeHeld(testGraph(t, []*container.Container{vpn}, nil), []*container.Container{vpn}, []*container.Container{vpn, job}, nil, nil)
 
 		assert.Empty(t, kept)
-		assert.Equal(t, []string{"vpn by job"}, held(got))
+		assert.Equal(t, []string{"vpn by job"}, heldReasons(got))
 	})
 
 	t.Run("a stopped dependent holds nothing", func(t *testing.T) {
@@ -1133,7 +1161,7 @@ func TestExcludeHeld(t *testing.T) {
 		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, proxy, app, db, job}, nil, nil)
 
 		assert.Equal(t, []string{"db"}, containerNames(kept))
-		assert.Equal(t, []string{"vpn by job"}, held(got))
+		assert.Equal(t, []string{"vpn by job"}, heldReasons(got))
 		assert.False(t, proxy.IsRebinding())
 		assert.False(t, app.IsRebinding())
 	})
@@ -1151,7 +1179,7 @@ func TestExcludeHeld(t *testing.T) {
 		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, proxy, job}, nil, nil)
 
 		assert.Empty(t, kept)
-		assert.Equal(t, []string{"vpn by proxy"}, held(got),
+		assert.Equal(t, []string{"vpn by proxy"}, heldReasons(got),
 			"only the container that was not rebinding is reported")
 		assert.False(t, proxy.IsRebinding())
 	})
@@ -1171,7 +1199,7 @@ func TestExcludeHeld(t *testing.T) {
 			plan, []*container.Container{vpn, db, proxy, job}, nil, nil)
 
 		assert.Empty(t, kept)
-		assert.ElementsMatch(t, []string{"vpn by proxy", "db by proxy"}, held(got))
+		assert.ElementsMatch(t, []string{"vpn by proxy", "db by proxy"}, heldReasons(got))
 	})
 
 	t.Run("a stale container that joins a held one stays in the plan", func(t *testing.T) {
@@ -1185,7 +1213,7 @@ func TestExcludeHeld(t *testing.T) {
 		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, []*container.Container{vpn, app, job}, nil, nil)
 
 		assert.Equal(t, []string{"app"}, containerNames(kept))
-		assert.Equal(t, []string{"vpn by job"}, held(got))
+		assert.Equal(t, []string{"vpn by job"}, heldReasons(got))
 	})
 
 	t.Run("a dependent that started after the listing holds a container", func(t *testing.T) {
@@ -1202,7 +1230,7 @@ func TestExcludeHeld(t *testing.T) {
 		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, plan, []*container.Container{app, web, reader}, nil)
 
 		assert.Equal(t, []string{"db", "reader"}, containerNames(kept))
-		assert.Equal(t, []string{"vpn by app"}, held(got))
+		assert.Equal(t, []string{"vpn by app"}, heldReasons(got))
 	})
 
 	t.Run("a dependent without a host config holds every container that isn't rebinding", func(t *testing.T) {
@@ -1224,7 +1252,7 @@ func TestExcludeHeld(t *testing.T) {
 		kept, got := ExcludeHeld(testGraph(t, plan, nil), plan, plan, []*container.Container{unknown}, nil)
 
 		assert.Equal(t, []string{"torrent"}, containerNames(kept))
-		assert.Equal(t, []string{"vpn by web", "db by web"}, held(got))
+		assert.Equal(t, []string{"vpn by web", "db by web"}, heldReasons(got))
 		assert.False(t, reader.IsRebinding())
 	})
 }
@@ -1233,15 +1261,6 @@ func TestExcludeHeld(t *testing.T) {
 // including the restarting containers a held container depends on.
 func TestHold(t *testing.T) {
 	t.Parallel()
-
-	held := func(entries []Held) []string {
-		pairs := make([]string, 0, len(entries))
-		for _, h := range entries {
-			pairs = append(pairs, h.Container.Name()+" by "+h.Dependent.Name())
-		}
-
-		return pairs
-	}
 
 	jobRun := containerfixture.WithLabels(map[string]string{labels.JobID: "backup"})
 
@@ -1256,9 +1275,9 @@ func TestHold(t *testing.T) {
 		all := []*container.Container{vpn, job}
 
 		got := Hold(newTestLogger(t), testGraph(t, monitored, []*container.Container{job}),
-			all, monitored, updateParams.Params{}, nil, nil, all, nil)
+			all, monitored, updateParams.Params{}, nil, nil, all, runningOf(all), nil, nil)
 
-		assert.Equal(t, []string{"vpn by job"}, held(got))
+		assert.Equal(t, []string{"vpn by job"}, heldReasons(got))
 	})
 
 	t.Run("a held container holds the restarting container it links to", func(t *testing.T) {
@@ -1273,9 +1292,9 @@ func TestHold(t *testing.T) {
 		all := []*container.Container{db, vpn, job}
 
 		got := Hold(newTestLogger(t), testGraph(t, monitored, []*container.Container{job}),
-			all, monitored, updateParams.Params{}, nil, nil, all, nil)
+			all, monitored, updateParams.Params{}, nil, nil, all, runningOf(all), nil, nil)
 
-		assert.Equal(t, []string{"vpn by job", "db by vpn"}, held(got))
+		assert.Equal(t, []string{"vpn by job", "db by vpn"}, heldReasons(got))
 	})
 
 	t.Run("a container that is not recreated holds the container it joins", func(t *testing.T) {
@@ -1292,9 +1311,9 @@ func TestHold(t *testing.T) {
 
 		got := Hold(newTestLogger(t), testGraph(t, monitored, nil),
 			monitored, monitored, updateParams.Params{}, nil,
-			map[container.ContainerID]struct{}{build.ID(): {}}, monitored, nil)
+			map[container.ContainerID]struct{}{build.ID(): {}}, monitored, runningOf(monitored), nil, nil)
 
-		assert.Equal(t, []string{"vpn by build"}, held(got))
+		assert.Equal(t, []string{"vpn by build"}, heldReasons(got))
 	})
 
 	t.Run("a held replica holds the rest of its service and what they depend on", func(t *testing.T) {
@@ -1314,12 +1333,12 @@ func TestHold(t *testing.T) {
 		replicas := map[container.ContainerID][]*container.Container{first.ID(): {second}, second.ID(): {first}}
 
 		got := Hold(newTestLogger(t), testGraph(t, monitored, []*container.Container{job}),
-			all, monitored, updateParams.Params{}, nil, nil, all, replicas)
+			all, monitored, updateParams.Params{}, nil, nil, all, runningOf(all), nil, replicas)
 
 		assert.Equal(t, []Held{
-			{Container: second, Dependent: job, Replica: nil},
-			{Container: first, Dependent: job, Replica: second},
-			{Container: db, Dependent: first, Replica: nil},
+			{Container: second, Dependent: job, Replica: nil, Missing: ""},
+			{Container: first, Dependent: job, Replica: second, Missing: ""},
+			{Container: db, Dependent: first, Replica: nil, Missing: ""},
 		}, got)
 	})
 
@@ -1336,9 +1355,9 @@ func TestHold(t *testing.T) {
 		replicas := map[container.ContainerID][]*container.Container{first.ID(): {second}}
 
 		got := Hold(newTestLogger(t), testGraph(t, monitored, []*container.Container{second, job}),
-			all, monitored, updateParams.Params{}, nil, nil, all, replicas)
+			all, monitored, updateParams.Params{}, nil, nil, all, runningOf(all), nil, replicas)
 
-		assert.Equal(t, []Held{{Container: first, Dependent: job, Replica: second}}, got)
+		assert.Equal(t, []Held{{Container: first, Dependent: job, Replica: second, Missing: ""}}, got)
 	})
 
 	t.Run("a dependent of an unmonitored replica that can be rebound holds nothing", func(t *testing.T) {
@@ -1354,7 +1373,7 @@ func TestHold(t *testing.T) {
 		replicas := map[container.ContainerID][]*container.Container{first.ID(): {second}}
 
 		got := Hold(newTestLogger(t), testGraph(t, monitored, []*container.Container{second, sidecar}),
-			all, monitored, updateParams.Params{}, nil, nil, all, replicas)
+			all, monitored, updateParams.Params{}, nil, nil, all, runningOf(all), nil, replicas)
 
 		assert.Empty(t, got)
 	})
@@ -1370,9 +1389,9 @@ func TestHold(t *testing.T) {
 		monitored := []*container.Container{vpn, watchtower}
 
 		got := Hold(newTestLogger(t), testGraph(t, monitored, nil),
-			monitored, monitored, updateParams.Params{SkipSelfUpdate: true}, nil, nil, monitored, nil)
+			monitored, monitored, updateParams.Params{SkipSelfUpdate: true}, nil, nil, monitored, runningOf(monitored), nil, nil)
 
-		assert.Equal(t, []string{"vpn by watchtower"}, held(got))
+		assert.Equal(t, []string{"vpn by watchtower"}, heldReasons(got))
 	})
 
 	t.Run("the session's own unmonitored Watchtower container holds nothing", func(t *testing.T) {
@@ -1387,7 +1406,7 @@ func TestHold(t *testing.T) {
 		all := []*container.Container{vpn, watchtower}
 
 		got := Hold(newTestLogger(t), testGraph(t, monitored, []*container.Container{watchtower}),
-			all, monitored, updateParams.Params{CurrentContainerID: watchtower.ID()}, nil, nil, all, nil)
+			all, monitored, updateParams.Params{CurrentContainerID: watchtower.ID()}, nil, nil, all, runningOf(all), nil, nil)
 
 		assert.Empty(t, got)
 	})
@@ -1403,11 +1422,248 @@ func TestHold(t *testing.T) {
 		all := []*container.Container{vpn, app}
 
 		got := Hold(newTestLogger(t), testGraph(t, monitored, []*container.Container{app}),
-			all, monitored, updateParams.Params{}, nil, nil, all, nil)
+			all, monitored, updateParams.Params{}, nil, nil, all, runningOf(all), nil, nil)
 
 		assert.Empty(t, got)
 		assert.False(t, app.IsRebinding(), "the hold clears the rebinding marks it sets")
 	})
+}
+
+// TestHold_neededNotRunning verifies which containers stay in place because a
+// container that they need to start doesn't run.
+func TestHold_neededNotRunning(t *testing.T) {
+	t.Parallel()
+
+	crashing := containerfixture.WithContainerState(
+		dockerContainer.State{Status: dockerContainer.StateRestarting, Running: true, Restarting: true},
+	)
+	linked := containerfixture.WithLinks([]string{"/vpn:/app/vpn"})
+	revive := updateParams.Params{ReviveStopped: true}
+
+	tests := []struct {
+		name string
+		// stale and current hold the listed containers with and without an update.
+		stale, current []*container.Container
+		// running holds the containers outside the listing that run.
+		running []*container.Container
+		params  updateParams.Params
+		// compose names the containers that Compose recreates.
+		compose []string
+		// want names each container that waits and the one that it lacks.
+		want []string
+	}{
+		{
+			name:    "a revived container waits for its stopped network",
+			stale:   []*container.Container{namedContainer("app", "container:vpn", stopped)},
+			current: []*container.Container{namedContainer("vpn", "bridge", stopped)},
+			params:  revive,
+			want:    []string{"app needs vpn"},
+		},
+		{
+			name:    "a stopped container that stays stopped doesn't wait",
+			stale:   []*container.Container{namedContainer("app", "container:vpn", stopped)},
+			current: []*container.Container{namedContainer("vpn", "bridge", stopped)},
+		},
+		{
+			name: "a network revived in the same session counts",
+			stale: []*container.Container{
+				namedContainer("vpn", "bridge", stopped),
+				namedContainer("app", "container:vpn", stopped),
+			},
+			params: revive,
+		},
+		{
+			name:    "a running container waits for its stopped network",
+			stale:   []*container.Container{namedContainer("app", "container:vpn")},
+			current: []*container.Container{namedContainer("vpn", "bridge", stopped)},
+			want:    []string{"app needs vpn"},
+		},
+		{
+			name:    "a running container waits for its crashing network",
+			stale:   []*container.Container{namedContainer("app", "container:vpn")},
+			current: []*container.Container{namedContainer("vpn", "bridge", crashing)},
+			want:    []string{"app needs vpn"},
+		},
+		{
+			name:  "a running container waits for its removed network",
+			stale: []*container.Container{namedContainer("app", "container:removed-id")},
+			want:  []string{"app needs removed-id"},
+		},
+		{
+			name:    "a running container waits for its stopped link",
+			stale:   []*container.Container{namedContainer("app", "bridge", linked)},
+			current: []*container.Container{namedContainer("vpn", "bridge", stopped)},
+			want:    []string{"app needs vpn"},
+		},
+		{
+			name:    "a running network outside the listing counts",
+			stale:   []*container.Container{namedContainer("app", "container:vpn")},
+			running: []*container.Container{namedContainer("vpn", "bridge")},
+		},
+		{
+			name: "a container that needs a waiting one waits too",
+			stale: []*container.Container{
+				namedContainer("app", "container:vpn", stopped),
+				namedContainer("web", "bridge", stopped, containerfixture.WithLinks([]string{"/app:/web/app"})),
+			},
+			current: []*container.Container{namedContainer("vpn", "bridge", stopped)},
+			params:  revive,
+			want:    []string{"app needs vpn", "web needs app"},
+		},
+		{
+			name:    "no container waits when none is started again",
+			stale:   []*container.Container{namedContainer("app", "container:vpn")},
+			current: []*container.Container{namedContainer("vpn", "bridge", stopped)},
+			params:  updateParams.Params{NoRestart: true},
+		},
+		{
+			name:    "a container that Compose recreates doesn't wait",
+			stale:   []*container.Container{namedContainer("app", "container:vpn")},
+			current: []*container.Container{namedContainer("vpn", "bridge", stopped)},
+			compose: []string{"app"},
+		},
+		{
+			name: "a stopped container that Compose starts counts",
+			stale: []*container.Container{
+				namedContainer("vpn", "bridge", stopped),
+				namedContainer("app", "container:vpn"),
+			},
+			compose: []string{"vpn"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			for _, c := range tt.stale {
+				c.SetStale(true)
+			}
+
+			all := slices.Concat(tt.stale, tt.current)
+
+			replicas := make(map[container.ContainerID][]*container.Container)
+			for _, name := range tt.compose {
+				replicas[container.ContainerID(name+"-id")] = nil
+			}
+
+			held := Hold(newTestLogger(t), testGraph(t, all, nil), all, all, tt.params, nil, nil, all,
+				slices.Concat(runningOf(all), tt.running), nil, replicas)
+
+			assert.ElementsMatch(t, tt.want, heldReasons(held))
+		})
+	}
+}
+
+// TestHold_neededNotRunningKeepsOthers verifies what happens to an updated
+// container when another one needs both it and a stopped container. A running
+// one keeps the updated container in place, since it couldn't start again. A
+// stopped one doesn't, since a rebind leaves it stopped.
+func TestHold_neededNotRunningKeepsOthers(t *testing.T) {
+	t.Parallel()
+
+	linked := containerfixture.WithLinks([]string{"/db:/app/db"})
+
+	for _, tt := range []struct {
+		name string
+		app  *container.Container
+		want []string
+	}{
+		{name: "running", app: namedContainer("app", "container:vpn", linked), want: []string{"app needs db", "vpn by app"}},
+		{name: "stopped", app: namedContainer("app", "container:vpn", linked, stopped)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			vpn := namedContainer("vpn", "bridge")
+			vpn.SetStale(true)
+
+			monitored := []*container.Container{vpn}
+			unmonitored := []*container.Container{tt.app, namedContainer("db", "bridge", stopped)}
+			all := slices.Concat(monitored, unmonitored)
+
+			held := Hold(newTestLogger(t), testGraph(t, monitored, unmonitored),
+				all, monitored, updateParams.Params{}, nil, nil, all, runningOf(all), nil, nil)
+
+			assert.ElementsMatch(t, tt.want, heldReasons(held))
+			assert.False(t, tt.app.IsRebinding(), "the hold clears the rebinding marks it sets")
+		})
+	}
+}
+
+// TestHold_neededNotRunningStoppedBetween verifies that a running container
+// keeps its stopped link target in place along with the updated container
+// whose network that target joins. Rebinding the target would stop the running
+// container, which couldn't start again.
+func TestHold_neededNotRunningStoppedBetween(t *testing.T) {
+	t.Parallel()
+
+	vpn := namedContainer("vpn", "bridge")
+	app := namedContainer("app", "container:vpn", stopped, containerfixture.WithLinks([]string{"/db:/app/db"}))
+
+	for _, c := range []*container.Container{vpn, app} {
+		c.SetStale(true)
+	}
+
+	all := []*container.Container{
+		vpn, app,
+		namedContainer("db", "bridge", stopped),
+		namedContainer("web", "bridge", containerfixture.WithLinks([]string{"/app:/web/app"})),
+	}
+
+	held := Hold(newTestLogger(t), testGraph(t, all, nil), all, all,
+		updateParams.Params{ReviveStopped: true}, nil, nil, all, runningOf(all), nil, nil)
+
+	assert.Equal(t, []string{"app needs db", "web needs app", "vpn by app"}, heldReasons(held))
+}
+
+// TestHold_neededNotRunningLeftStopped verifies that a container left stopped
+// waits and isn't rebound when the session updates the container that it needs
+// without starting it.
+func TestHold_neededNotRunningLeftStopped(t *testing.T) {
+	t.Parallel()
+
+	vpn := namedContainer("vpn", "bridge", stopped)
+	vpn.SetStale(true)
+
+	app := namedContainer("app", "container:vpn", stopped)
+	app.SetLeftStopped(true)
+
+	all := []*container.Container{vpn, app}
+
+	held := Hold(newTestLogger(t), testGraph(t, all, nil), all, all, updateParams.Params{}, nil, nil, all, runningOf(all), nil, nil)
+
+	require.Equal(t, []string{"app needs vpn"}, heldReasons(held))
+	assert.False(t, held[0].MayRebind(), "a rebind would try to start the container")
+	assert.False(t, app.IsRebinding(), "the hold clears the rebinding marks it sets")
+}
+
+// TestHold_neededNotRunningReplica verifies that a service doesn't wait for a
+// stopped container that an unmonitored replica needs, since Compose recreates
+// that replica. This includes a replica with an update of its own.
+func TestHold_neededNotRunningReplica(t *testing.T) {
+	t.Parallel()
+
+	for _, stale := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stale=%t", stale), func(t *testing.T) {
+			t.Parallel()
+
+			first := namedContainer("api-1", "bridge")
+			first.SetStale(true)
+
+			second := namedContainer("api-2", "container:vpn")
+			second.SetStale(stale)
+
+			vpn := namedContainer("vpn", "bridge", stopped)
+			monitored := []*container.Container{first}
+			unmonitored := []*container.Container{second, vpn}
+			all := slices.Concat(monitored, unmonitored)
+			replicas := map[container.ContainerID][]*container.Container{first.ID(): {second}}
+
+			assert.Empty(t, Hold(newTestLogger(t), testGraph(t, monitored, unmonitored),
+				all, monitored, updateParams.Params{}, nil, nil, all, runningOf(all), nil, replicas))
+		})
+	}
 }
 
 // TestKeepRunning verifies which containers must not restart because of a
@@ -1417,7 +1673,6 @@ func TestKeepRunning(t *testing.T) {
 
 	jobRun := containerfixture.WithLabels(map[string]string{labels.JobID: "backup"})
 	watchtower := containerfixture.WithLabels(map[string]string{labels.Watchtower: "true"})
-	stopped := containerfixture.WithContainerState(dockerContainer.State{Status: "exited"})
 	restarting := containerfixture.WithContainerState(dockerContainer.State{Status: "restarting", Restarting: true})
 
 	tests := []struct {
@@ -1496,7 +1751,6 @@ func TestKeepNamespaces(t *testing.T) {
 			c.HostConfig.PidMode = dockerContainer.PidMode("container:" + name)
 		}
 	}
-	stopped := containerfixture.WithContainerState(dockerContainer.State{Status: dockerContainer.StateExited})
 
 	vpn := namedContainer("vpn", "bridge")
 	proxy := namedContainer("proxy", "container:vpn-id")

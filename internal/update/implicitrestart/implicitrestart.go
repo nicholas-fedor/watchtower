@@ -11,16 +11,33 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/update/sorter"
 )
 
-// Held is a container kept in place for a dependent that is not recreated.
+// Held is a container kept in place, either for a dependent that is not
+// recreated or because its replacement couldn't start.
 type Held struct {
 	// Container is the held container.
 	Container *container.Container
-	// Dependent is the dependent that is not recreated.
+	// Dependent is the dependent that is not recreated. Nil when the
+	// container's replacement couldn't start.
 	Dependent *container.Container
 	// Replica is the replica of the container's Compose service that the
 	// dependent keeps in place. Nil when the dependent needs the container
 	// itself.
 	Replica *container.Container
+	// Missing is the name or ID of the container that the replacement needs to
+	// start and that doesn't run. Empty when a dependent keeps the container in place.
+	Missing string
+}
+
+// MayRebind reports whether the container may follow a container it needs to its
+// replacement, although it has to wait for another one.
+//
+// A rebind leaves a stopped container stopped. It would take a running one down
+// and fail to start one that an earlier session left stopped.
+//
+// Returns:
+//   - bool: True for a waiting container that a rebind leaves stopped.
+func (h Held) MayRebind() bool {
+	return h.Missing != "" && !h.Container.IsRunning() && !h.Container.IsLeftStopped()
 }
 
 // markImplicitRestarts marks each container that depends on a restarting
@@ -260,12 +277,12 @@ func ExcludeHeld(
 				unknown && !c.IsRebinding(),
 				left && keepsUsing(graph, out, c):
 				if !c.IsRebinding() {
-					held = append(held, Held{Container: c, Dependent: out, Replica: nil})
+					held = append(held, Held{Container: c, Dependent: out, Replica: nil, Missing: ""})
 					heldFor[c.ID()] = out
 				}
 			case left && slices.Contains(replicas[c.ID()], out):
 				dependent := heldFor[out.ID()]
-				held = append(held, Held{Container: c, Dependent: dependent, Replica: out})
+				held = append(held, Held{Container: c, Dependent: dependent, Replica: out, Missing: ""})
 				heldFor[c.ID()] = dependent
 			case left && c.IsRebinding() && c.NeedsRunning(out):
 				// A rebinding container leaves with the container it needs,
@@ -388,9 +405,11 @@ func KeepNamespaces(recreated, candidates []*container.Container) map[container.
 }
 
 // Hold returns the containers that must stay in place this session, each with
-// a dependent that is not recreated.
+// a dependent that is not recreated or a container that it needs and that
+// doesn't run.
 //
 // The caller works out its restarts again without the held containers.
+// [Held.MayRebind] tells which of them it may still rebind.
 //
 // Parameters:
 //   - log: Process logger.
@@ -403,28 +422,46 @@ func KeepNamespaces(recreated, candidates []*container.Container) map[container.
 //     such as the session's no-restart builds.
 //   - candidates: Containers that may need one that restarts, including
 //     those that restart.
+//   - running: Every container that runs, whatever its state in candidates.
+//   - applied: Candidates that Compose already replaced or started again in this
+//     session. They are never held, although the containers that need them
+//     are rebound.
 //   - replicas: The other replicas that Compose recreates with a container, by
-//     its ID.
+//     its ID. It has an entry for every container that Compose recreates.
 //
 // Returns:
-//   - []Held: The containers to keep in place, each with a dependent that is
-//     not recreated. It leaves out a replica that wouldn't restart on its own.
+//   - []Held: The containers to keep in place. It leaves out a replica that
+//     wouldn't restart on its own. It includes a container without an update
+//     that couldn't start after a rebind.
 func Hold(
 	log *zerolog.Logger,
 	graph *sorter.DependencyGraph,
 	allContainers, containers []*container.Container,
 	params updateParams.Params,
 	excluded, notRecreated map[container.ContainerID]struct{},
-	candidates []*container.Container,
+	candidates, running, applied []*container.Container,
 	replicas map[container.ContainerID][]*container.Container,
 ) []Held {
 	heldIDs := make(map[container.ContainerID]struct{})
 
+	// waitingIDs lists the stopped containers whose update has to wait.
+	waitingIDs := make(map[container.ContainerID]struct{})
+
+	isApplied := func(c *container.Container) bool { return slices.Contains(applied, c) }
+	holdable := slices.DeleteFunc(slices.Clone(candidates), isApplied)
+
+	clearRebinding := func() {
+		for _, c := range candidates {
+			c.SetRebinding(false)
+		}
+	}
+
 	var held []Held
 
 	// Each pass plans the restarts and rebinds without the containers held so
-	// far, then adds the containers that a dependent outside the plan keeps in
-	// place. The loop ends when a pass adds none.
+	// far. It then adds the containers that couldn't start again or, when there
+	// are none, those that a dependent outside the plan keeps in place. The loop
+	// ends when a pass adds none.
 	for {
 		// Held containers and those not recreated are neither restarted nor
 		// rebound. Cycle members are rebound but do not restart.
@@ -437,6 +474,7 @@ func Hold(
 
 		noRestart := maps.Clone(stay)
 		maps.Copy(noRestart, excluded)
+		maps.Copy(noRestart, waitingIDs)
 
 		plan := Reconcile(log, graph, allContainers, containers, params, noRestart)
 
@@ -444,16 +482,52 @@ func Hold(
 		// ones that the plan lacks, such as an unmonitored replica.
 		var unplanned []*container.Container
 
+		byCompose := make(map[container.ContainerID]bool)
+
 		for _, c := range plan {
-			for _, replica := range replicas[c.ID()] {
+			others, recreated := replicas[c.ID()]
+			if recreated {
+				byCompose[c.ID()] = true
+			}
+
+			for _, replica := range others {
+				byCompose[replica.ID()] = true
+
 				if !slices.Contains(plan, replica) && !slices.Contains(unplanned, replica) {
 					unplanned = append(unplanned, replica)
 				}
 			}
 		}
 
+		for _, c := range applied {
+			if !slices.Contains(plan, c) && !slices.Contains(unplanned, c) {
+				unplanned = append(unplanned, c)
+			}
+		}
+
+		// The applied containers join the plan to find what needs a rebind. They
+		// leave it again because Compose already recreated them.
 		plan = Rebind(log, graph, slices.Concat(plan, unplanned), candidates, params, stay)
-		kept, found := ExcludeHeld(graph, plan, candidates, nil, replicas)
+		plan = slices.DeleteFunc(plan, isApplied)
+
+		waiting := waitingToStart(plan, running, params, byCompose)
+		for _, hold := range waiting {
+			if hold.MayRebind() {
+				waitingIDs[hold.Container.ID()] = struct{}{}
+			} else {
+				heldIDs[hold.Container.ID()] = struct{}{}
+			}
+		}
+
+		held = append(held, waiting...)
+
+		if len(waiting) > 0 {
+			clearRebinding()
+
+			continue
+		}
+
+		kept, found := ExcludeHeld(graph, plan, holdable, nil, replicas)
 
 		for _, h := range found {
 			if !slices.Contains(unplanned, h.Container) {
@@ -477,14 +551,54 @@ func Hold(
 			}
 		}
 
-		for _, c := range candidates {
-			c.SetRebinding(false)
-		}
+		clearRebinding()
 
 		if !added {
 			return held
 		}
 	}
+}
+
+// waitingToStart returns the containers of a plan that the session would start
+// again but that couldn't start, because a container that they need doesn't run.
+//
+// Stopping such a container would take it down, since Docker couldn't start the
+// old one again either. The result leaves out the containers that Compose
+// recreates, because Compose starts what its services need. It also leaves out a
+// container that needs a waiting one.
+//
+// Parameters:
+//   - plan: Containers to restart.
+//   - running: Every container that runs, whatever its inspect data says.
+//   - params: Update parameters.
+//   - byCompose: The IDs of the containers that Compose recreates.
+//
+// Returns:
+//   - []Held: The containers, each with the first container that it lacks.
+func waitingToStart(
+	plan, running []*container.Container,
+	params updateParams.Params,
+	byCompose map[container.ContainerID]bool,
+) []Held {
+	starting := slices.DeleteFunc(slices.Clone(plan), func(c *container.Container) bool {
+		return !byCompose[c.ID()] && !params.StartsReplacement(c)
+	})
+
+	available := slices.Concat(starting, running)
+
+	var waiting []Held
+
+	for _, c := range starting {
+		if byCompose[c.ID()] {
+			continue
+		}
+
+		if missing := c.MissingToStart(available); len(missing) > 0 {
+			waiting = append(waiting, Held{Container: c, Dependent: nil, Replica: nil, Missing: missing[0]})
+		}
+	}
+
+	return waiting
 }
 
 // markRebound marks the candidates that can't start without a container in
@@ -602,7 +716,9 @@ func markRebound(
 //   - bool: True when every container that c needs runs or starts before it.
 //     False when c needs a Watchtower container.
 func canRecover(c *container.Container, others, restarting []*container.Container) bool {
-	others = slices.DeleteFunc(slices.Clone(others), (*container.Container).IsWatchtower)
+	running := slices.DeleteFunc(slices.Clone(others), func(other *container.Container) bool {
+		return other.IsWatchtower() || !other.IsRunning() || other.IsRestarting()
+	})
 
 	// The self-update replaces Watchtower's container too late for c. Recreating
 	// a stopped container because of another one doesn't start it.
@@ -610,7 +726,7 @@ func canRecover(c *container.Container, others, restarting []*container.Containe
 		return other.IsWatchtower() || (other.RestartsForAnother() && !other.IsRunning() && !other.IsLeftStopped())
 	})
 
-	return c.CanStartWith(others, starting...)
+	return len(c.MissingToStart(slices.Concat(running, starting))) == 0
 }
 
 // canRebind reports whether the session can rebind a container to another

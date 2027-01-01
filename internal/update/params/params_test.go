@@ -163,6 +163,77 @@ func TestParams_AllowsRecreate(t *testing.T) {
 	}
 }
 
+// TestParams_StartsReplacement verifies when the session starts a container's
+// replacement. It does so for a running container and for one that an earlier
+// session left stopped. Any other stopped container must have an update of its
+// own while the revive-stopped configuration option or its own label applies.
+// The no-restart configuration option leaves every replacement stopped except
+// Watchtower's own.
+func TestParams_StartsReplacement(t *testing.T) {
+	t.Parallel()
+
+	running := dockerContainer.State{Running: true, Status: dockerContainer.StateRunning}
+	exited := dockerContainer.State{Status: dockerContainer.StateExited}
+	reviveOn := map[string]string{labels.ReviveStopped: "true"}
+	watchtower := map[string]string{labels.Watchtower: "true"}
+	reviveOff := map[string]string{labels.ReviveStopped: "false"}
+
+	tests := []struct {
+		name   string
+		state  dockerContainer.State
+		labels map[string]string
+		// forAnother recreates the container because of another container.
+		forAnother bool
+		// leftStopped marks the container as left stopped by an earlier session.
+		leftStopped bool
+		params      Params
+		want        bool
+	}{
+		{name: "running", state: running, want: true},
+		{name: "stopped", state: exited},
+		{name: "stopped with the option", state: exited, params: Params{ReviveStopped: true}, want: true},
+		{name: "stopped with the label", state: exited, labels: reviveOn, want: true},
+		{
+			name:   "stopped with the option and the label off",
+			state:  exited,
+			labels: reviveOff,
+			params: Params{ReviveStopped: true},
+			want:   true,
+		},
+		{
+			name:   "stopped with the option and the label off under label precedence",
+			state:  exited,
+			labels: reviveOff,
+			params: Params{ReviveStopped: true, LabelPrecedence: true},
+		},
+		{name: "stopped with the label, recreated for another container", state: exited, labels: reviveOn, forAnother: true},
+		{
+			name:   "stopped with the label under no-restart",
+			state:  exited,
+			labels: reviveOn,
+			params: Params{NoRestart: true},
+		},
+		{name: "left stopped, recreated for another container", state: exited, forAnother: true, leftStopped: true, want: true},
+		{name: "left stopped under no-restart", state: exited, leftStopped: true, params: Params{NoRestart: true}},
+		{name: "Watchtower under no-restart", state: running, labels: watchtower, params: Params{NoRestart: true}, want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := modelfixture.Container(
+				containerfixture.WithContainerState(tt.state),
+				containerfixture.WithLabels(tt.labels),
+			)
+			c.SetLinkedToRestarting(tt.forAnother)
+			c.SetLeftStopped(tt.leftStopped)
+
+			assert.Equal(t, tt.want, tt.params.StartsReplacement(c))
+		})
+	}
+}
+
 // TestParams_Targets checks that the session targets every container unless it
 // has a selector, which then decides.
 func TestParams_Targets(t *testing.T) {

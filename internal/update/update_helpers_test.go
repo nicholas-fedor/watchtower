@@ -231,11 +231,18 @@ func getLinkedTestData(withImageInfo bool) *mockUpdate.TestData {
 }
 
 func getNetworkModeTestData() *mockUpdate.TestData {
-	staleContainer := mockUpdate.CreateMockContainer(
+	staleContainer := mockUpdate.CreateMockContainerWithConfig(
 		"network-dependency",
 		"/network-dependency",
 		"fake-image:latest",
+		true,
+		false,
 		time.Now().AddDate(0, 0, -1),
+		&dockerContainer.Config{
+			Image:        "fake-image:latest",
+			Labels:       make(map[string]string),
+			ExposedPorts: dockerNetwork.PortSet{},
+		},
 	)
 
 	dependentContainer := mockUpdate.CreateMockContainerWithConfig(

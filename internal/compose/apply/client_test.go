@@ -354,8 +354,8 @@ services:
 		Services: []string{"app"},
 	})
 	assert.Equal(t, []Container{
-		{Service: "app", Name: "project-app-1", ID: "app-id"},
-		{Service: "db", Name: "project-db-1", ID: "db-id"},
+		{Project: "project", Service: "app", Name: "project-app-1", ID: "app-id"},
+		{Project: "project", Service: "db", Name: "project-db-1", ID: "db-id"},
 	}, containers, "the result includes the dependency, which the apply can start")
 
 	assert.ElementsMatch(t, []string{"app", "db"}, upProject.ServiceNames())
@@ -759,9 +759,9 @@ services:
 			})
 			require.NoError(t, err)
 			assert.Equal(t, []Container{
-				{Service: "app", Name: "project-app-1", ID: "app-1", ImageID: "sha256:built"},
-				{Service: "app", Name: "project-app-2", ID: "app-2", ImageID: "sha256:built"},
-				{Service: "worker", Name: "project-worker-1", ID: "worker-1", ImageID: tt.wantImage},
+				{Project: "project", Service: "app", Name: "project-app-1", ID: "app-1", ImageID: "sha256:built"},
+				{Project: "project", Service: "app", Name: "project-app-2", ID: "app-2", ImageID: "sha256:built"},
+				{Project: "project", Service: "worker", Name: "project-worker-1", ID: "worker-1", ImageID: tt.wantImage},
 			}, containers)
 		})
 	}
@@ -786,7 +786,7 @@ func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 
 	// reported is the container that Apply reports, without its inspection.
 	reported := []Container{{
-		Service: "app", Name: "project-app-1", ID: "new-app", ImageID: "sha256:new", Running: true,
+		Project: "project", Service: "app", Name: "project-app-1", ID: "new-app", ImageID: "sha256:new", Running: true,
 	}}
 
 	// liveAndBounded matches a context that has a deadline and has not ended.
@@ -802,6 +802,8 @@ func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 		listErr error
 		wantErr error
 		want    []Container
+		// paused makes the listing show the container as paused.
+		paused bool
 		// state is the container's state after a successful compose up.
 		state dockerContainer.State
 		// inspectErr is the error of every inspection.
@@ -810,6 +812,7 @@ func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 		canceled bool
 	}{
 		{name: "compose up fails", upErr: upFailed, wantErr: upFailed, want: reported},
+		{name: "compose up fails on a paused container", upErr: upFailed, wantErr: upFailed, want: reported, paused: true},
 		{name: "compose up fails after the context ends", upErr: upFailed, wantErr: upFailed, want: reported, canceled: true},
 		{name: "compose up succeeds after the context ends", want: reported, canceled: true},
 		{name: "compose up and the listing fail", upErr: upFailed, wantErr: upFailed, listErr: listFailed},
@@ -837,9 +840,15 @@ func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 
 					return tt.upErr
 				}).Once()
+
+			listedState := dockerContainer.StateRunning
+			if tt.paused {
+				listedState = dockerContainer.StatePaused
+			}
+
 			service.EXPECT().Ps(liveAndBounded, "project", mock.Anything).
 				Return([]api.ContainerSummary{
-					{Service: "app", Name: "project-app-1", ID: "new-app", State: dockerContainer.StateRunning},
+					{Service: "app", Name: "project-app-1", ID: "new-app", State: listedState},
 					{
 						Service: "app", Name: "migrate", ID: "one-off", State: dockerContainer.StateRunning,
 						Labels: map[string]string{api.OneoffLabel: "True"},

@@ -456,30 +456,24 @@ func TestContainer_SetStartBindings(t *testing.T) {
 	assert.Equal(t, StartBindings{}, bare.StartBindings())
 }
 
-// TestContainer_CanStartWith verifies that a container can start when both the
-// container whose network it joins and the one it links to run.
-func TestContainer_CanStartWith(t *testing.T) {
+// TestContainer_MissingToStart verifies that a container lacks the container
+// whose network it joins and the one it links to until both are available,
+// whatever their state.
+func TestContainer_MissingToStart(t *testing.T) {
 	t.Parallel()
 
-	named := func(name string, state dockerContainer.State) *Container {
-		return MockContainer(
-			containerfixture.WithName("/"+name),
-			containerfixture.WithID(name+"-id"),
-			containerfixture.WithContainerState(state),
-		)
-	}
-
-	vpn := named("vpn", dockerContainer.State{Running: true})
-	db := named("db", dockerContainer.State{Running: true})
+	vpn := MockContainer(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"))
+	db := MockContainer(
+		containerfixture.WithName("/db"),
+		containerfixture.WithID("db-id"),
+		containerfixture.WithContainerState(dockerContainer.State{}),
+	)
 	app := MockContainer(
 		containerfixture.WithNetworkMode("container:vpn"),
 		containerfixture.WithLinks([]string{"/db:/app/db"}),
 	)
 
-	assert.True(t, app.CanStartWith([]*Container{vpn, db}))
-	assert.False(t, app.CanStartWith([]*Container{vpn}))
-	assert.False(t, app.CanStartWith(nil))
-	assert.True(t, app.CanStartWith([]*Container{vpn}, named("db", dockerContainer.State{})))
-	assert.False(t, app.CanStartWith([]*Container{vpn, named("db", dockerContainer.State{})}))
-	assert.False(t, app.CanStartWith([]*Container{vpn, named("db", dockerContainer.State{Running: true, Restarting: true})}))
+	assert.Empty(t, app.MissingToStart([]*Container{vpn, db}))
+	assert.Equal(t, []string{"db"}, app.MissingToStart([]*Container{vpn}))
+	assert.Equal(t, []string{"db", "vpn"}, app.MissingToStart(nil))
 }

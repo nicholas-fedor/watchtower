@@ -16,7 +16,9 @@ import (
 )
 
 // LeftStopped remembers the containers that update sessions stopped and
-// couldn't start again because a container they need didn't run.
+// couldn't start again because a container they need didn't run. It also
+// remembers the running ones that Watchtower kept in place after Compose
+// replaced a container they need.
 //
 // The record is necessary because Docker doesn't show whether a user or a failed
 // update stopped a container. Docker also refers to a removed container by an ID
@@ -24,40 +26,46 @@ import (
 // concurrent use. A nil record doesn't remember any container.
 type LeftStopped struct {
 	// containers maps the ID of each container to what a later session needs to
-	// start it.
-	containers map[container.ContainerID]stoppedContainer
+	// start or recreate it.
+	containers map[container.ContainerID]leftContainer
 	// mu guards containers.
 	mu sync.Mutex
 }
 
-// stoppedContainer holds what the record keeps about one container.
-type stoppedContainer struct {
+// leftContainer holds what the record keeps about one container.
+type leftContainer struct {
 	// started is the container's last start by the Docker daemon's clock, which
 	// can differ from Watchtower's. A failed start doesn't change it, so another
 	// time means that someone started the container since.
 	started time.Time
 	// bindings bind the container to the ones it needs.
 	bindings container.StartBindings
+	// running reports whether the session left the container running.
+	running bool
 }
 
 // Record updates the record after a session's restart phase.
 //
 // It leaves out a container that runs again and one that can start on its own,
-// because a change to another container wouldn't let that one run again.
+// because a change to another container wouldn't let that one run again. It keeps
+// a running container that didn't go through the restart phase although Compose
+// replaced one that it needs.
 //
-// It inspects each container that it keeps, also after ctx ends, for up to the
-// stop timeout plus 30 seconds.
+// It inspects each stopped container that it keeps, also after ctx ends, for up
+// to the stop timeout plus 30 seconds.
 //
 // Parameters:
 //   - ctx: The session's context.
 //   - client: Container client for the inspections.
 //   - config: Update parameters holding the stop timeout.
 //   - containers: The containers that went through the restart phase.
+//   - applied: The containers that Compose replaced or started again.
+//   - listed: The containers the session listed.
 func (l *LeftStopped) Record(
 	ctx context.Context,
 	client hooks.Client,
 	config updateParams.Params,
-	containers []*container.Container,
+	containers, applied, listed []*container.Container,
 ) {
 	if l == nil {
 		return
@@ -66,15 +74,24 @@ func (l *LeftStopped) Record(
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	if l.containers == nil {
+		l.containers = make(map[container.ContainerID]leftContainer)
+	}
+
+	// The loop after this one drops the containers that the session restarted.
+	// Restore forgets the ones that Compose replaced or restarted.
+	for _, c := range listed {
+		if c.IsRunning() && slices.ContainsFunc(applied, c.NeedsRunning) {
+			started, _ := c.StartedAt()
+			l.containers[c.ID()] = leftContainer{started: started, bindings: c.StartBindings(), running: true}
+		}
+	}
+
 	for _, c := range containers {
 		if !c.IsLeftStopped() || !c.NeedsOthersRunning() {
 			delete(l.containers, c.ID())
 
 			continue
-		}
-
-		if l.containers == nil {
-			l.containers = make(map[container.ContainerID]stoppedContainer)
 		}
 
 		// A Compose apply can start the container after the session listed it, so
@@ -93,15 +110,16 @@ func (l *LeftStopped) Record(
 		}
 
 		started, _ := latest.StartedAt()
-		l.containers[c.ID()] = stoppedContainer{started: started, bindings: c.StartBindings()}
+		l.containers[c.ID()] = leftContainer{started: started, bindings: c.StartBindings(), running: false}
 	}
 }
 
-// Restore marks the remembered containers in a new session as left stopped and
-// makes their replacements join the containers they needed before.
+// Restore makes the replacements of the remembered containers join the
+// containers they needed before. It marks the ones that an earlier session
+// stopped as left stopped.
 //
-// It forgets a container that has started again or no longer exists. It
-// doesn't mark a container that still has its temporary name.
+// It forgets a container that has started or stopped since or no longer exists.
+// It doesn't mark a container that still has its temporary name.
 //
 // Call Restore before building the session's dependency graph, because it
 // changes which containers the listed ones depend on.
@@ -152,12 +170,18 @@ func (l *LeftStopped) Restore(
 			}
 		}
 
-		stopped := l.containers[containerID]
+		left := l.containers[containerID]
 
 		// Someone who started the container since also stopped it on purpose.
 		started, _ := c.StartedAt()
-		if c.IsRunning() || c.IsRestarting() || !started.Equal(stopped.started) {
+		if c.IsRunning() != left.running || c.IsRestarting() || !started.Equal(left.started) {
 			delete(l.containers, containerID)
+
+			continue
+		}
+
+		if left.running {
+			c.SetStartBindings(left.bindings)
 
 			continue
 		}
@@ -168,7 +192,7 @@ func (l *LeftStopped) Restore(
 			continue
 		}
 
-		c.SetStartBindings(stopped.bindings)
+		c.SetStartBindings(left.bindings)
 		c.SetLeftStopped(true)
 
 		if i < 0 {

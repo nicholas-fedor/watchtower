@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -68,9 +69,6 @@ type Session struct {
 	// including one whose result matched no instance and one a failed apply
 	// replaced before it failed.
 	applied map[container.ContainerID]struct{}
-	// started holds the start time of each container that ran after a Compose
-	// apply, including one that failed. The time is zero when it is not known.
-	started map[container.ContainerID]time.Time
 	// keepRunning holds the IDs of the containers that no Compose apply may
 	// restart.
 	keepRunning map[container.ContainerID]struct{}
@@ -80,7 +78,8 @@ type Session struct {
 	// are about to update to.
 	reserved map[string]struct{}
 	// created holds the containers Compose reported after the session's
-	// applies that recreate containers.
+	// applies that recreate containers. The latest report on a service replaces
+	// the earlier ones.
 	created []composeApply.Container
 	// mu guards the session's maps and the list of created containers, since
 	// the session's Git checks run in parallel.
@@ -103,7 +102,6 @@ func NewSession(client *git.Client, apply Applier) *Session {
 		results:  make(map[container.ContainerID]git.CheckResult),
 		built:    make(map[container.ContainerID]container.ImageID),
 		applied:  make(map[container.ContainerID]struct{}),
-		started:  make(map[container.ContainerID]time.Time),
 		reserved: make(map[string]struct{}),
 	}
 }
@@ -266,7 +264,8 @@ func (s *Session) PrepareRebuilds(
 //   - containerIDs: IDs of the containers.
 //   - listed: Containers the session listed. A running one also keeps the
 //     container running whose IPC or PID namespace it uses, unless Compose
-//     restarts both.
+//     restarts both. The applies look among them for the ones that Compose
+//     replaced.
 func (s *Session) KeepRunning(containerIDs map[container.ContainerID]struct{}, listed []*container.Container) {
 	if s == nil {
 		return
@@ -301,7 +300,7 @@ func (s *Session) ExcludeApplied(containers []*container.Container) []*container
 		// A container that ran before is recreated the same way after a
 		// restart, so its inspect data still serves.
 		_, replaced := s.applied[c.ID()]
-		_, runs := s.started[c.ID()]
+		_, runs := s.startAfterApply(c.ID())
 
 		if replaced || (runs && !c.IsRunning()) {
 			continue
@@ -358,7 +357,7 @@ func (s *Session) IncludeApplied(
 		// the session listed it. An unknown start time counts as a new start,
 		// because the containers that need this one may have lost their network.
 		_, replaced := s.applied[c.ID()]
-		started, runs := s.started[c.ID()]
+		started, runs := s.startAfterApply(c.ID())
 		listedStart, _ := c.StartedAt()
 
 		if replaced || (runs && (started.IsZero() || !started.Equal(listedStart))) ||
@@ -457,7 +456,8 @@ func (s *Session) BuildOnlyIDs(
 // session applies the service of a container.
 //
 // The result includes replicas outside the session, since Compose finds them by
-// their labels.
+// their labels. It has an entry for every container that Compose recreates, also
+// for one without other replicas.
 //
 // Parameters:
 //   - containers: Containers to check.
@@ -485,6 +485,7 @@ func (s *Session) ComposeReplicas(
 		}
 
 		name := composeLabels.GetProjectName(containerLabels(c))
+		replicas[c.ID()] = nil
 
 		for _, other := range listed {
 			if other.ID() != c.ID() && other.ComposeService() == service &&
@@ -550,15 +551,11 @@ func (s *Session) ComposeContainerIDs() []container.ContainerID {
 // and its name.
 //
 // Parameters:
-//   - containerIDs: IDs of the reported containers to return.
 //   - listed: Containers the session listed.
 //
 // Returns:
 //   - []*container.Container: The containers, in apply order.
-func (s *Session) RunningCompose(
-	containerIDs map[container.ContainerID]struct{},
-	listed []*container.Container,
-) []*container.Container {
+func (s *Session) RunningCompose(listed []*container.Container) []*container.Container {
 	if s == nil {
 		return nil
 	}
@@ -569,7 +566,7 @@ func (s *Session) RunningCompose(
 	var running []*container.Container
 
 	for _, item := range s.created {
-		if _, wanted := containerIDs[item.ID]; !wanted || !item.Running {
+		if !item.Running {
 			continue
 		}
 
@@ -586,6 +583,30 @@ func (s *Session) RunningCompose(
 		}
 
 		running = append(running, c)
+	}
+
+	return running
+}
+
+// Running returns the containers that run after the session's Compose applies.
+//
+// A container that Compose replaced counts while its replacement runs, so that a
+// reference to the old ID still leads to a running container. A container that
+// keeps restarting doesn't count.
+//
+// Parameters:
+//   - listed: Containers the session listed.
+//
+// Returns:
+//   - []*container.Container: The listed containers that run, followed by the
+//     running ones that Compose reported and the session didn't list.
+func (s *Session) Running(listed []*container.Container) []*container.Container {
+	running := slices.DeleteFunc(slices.Clone(listed), func(c *container.Container) bool { return !s.stillRuns(c) })
+
+	for _, c := range s.RunningCompose(listed) {
+		if !slices.ContainsFunc(listed, func(known *container.Container) bool { return known.ID() == c.ID() }) {
+			running = append(running, c)
+		}
 	}
 
 	return running
@@ -631,6 +652,46 @@ func (s *Session) result(containerID container.ContainerID) (git.CheckResult, bo
 	return result, ok
 }
 
+// stillRuns reports whether a listed container or its replacement runs after the
+// session's Compose applies.
+//
+// Parameters:
+//   - c: A container the session listed.
+//
+// Returns:
+//   - bool: The state from the latest Compose report. Without a report on the
+//     container's service, it's the listed state.
+func (s *Session) stillRuns(c *container.Container) bool {
+	listedRuns := c.IsRunning() && !c.IsRestarting()
+	if s == nil {
+		return listedRuns
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	i := slices.IndexFunc(s.created, func(item composeApply.Container) bool { return item.ID == c.ID() })
+	if i < 0 {
+		i = slices.IndexFunc(s.created, func(item composeApply.Container) bool {
+			return strings.TrimPrefix(item.Name, "/") == c.Name()
+		})
+	}
+
+	if i >= 0 {
+		return s.created[i].Running
+	}
+
+	// A report lists every container of a service, so Compose removed one that is
+	// missing from it. One-off containers aren't listed and have no service here.
+	// Without a report, the listed state stays, since the listing can fail after
+	// an apply that worked.
+	removed := slices.ContainsFunc(s.created, func(item composeApply.Container) bool {
+		return item.Service == c.ComposeService() && item.Project == composeLabels.GetProjectName(containerLabels(c))
+	})
+
+	return listedRuns && !removed
+}
+
 // cutsOff reports whether a running container has lost the network it joins
 // because the container that provides it started again. The caller holds the
 // session's lock.
@@ -656,6 +717,30 @@ func (s *Session) cutsOff(c *container.Container, all []*container.Container) bo
 	})
 }
 
+// startAfterApply returns the start time of a container that ran after a Compose
+// apply, including one that failed. The caller holds the session's lock.
+//
+// Parameters:
+//   - containerID: ID of the container.
+//
+// Returns:
+//   - time.Time: The start time. Zero when it isn't known.
+//   - bool: False when Compose didn't report the container as running.
+func (s *Session) startAfterApply(containerID container.ContainerID) (time.Time, bool) {
+	i := slices.IndexFunc(s.created, func(item composeApply.Container) bool { return item.ID == containerID && item.Running })
+	if i < 0 {
+		return time.Time{}, false
+	}
+
+	if s.created[i].Inspected == nil {
+		return time.Time{}, true
+	}
+
+	started, _ := s.created[i].Inspected.StartedAt()
+
+	return started, true
+}
+
 // runningSince returns when a running container last started, after any Compose
 // apply of the session. The caller holds the session's lock.
 //
@@ -671,7 +756,7 @@ func (s *Session) runningSince(c *container.Container) (time.Time, bool) {
 		return time.Time{}, false
 	}
 
-	if started, runs := s.started[c.ID()]; runs {
+	if started, runs := s.startAfterApply(c.ID()); runs {
 		return started, !started.IsZero()
 	}
 

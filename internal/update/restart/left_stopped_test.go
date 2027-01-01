@@ -60,7 +60,7 @@ func recordLeftStopped(t *testing.T, client *mockRestart.MockClient) *LeftStoppe
 		Return(joined("removed-id", dockerContainer.State{StartedAt: startedAt}), nil).Once()
 
 	record := &LeftStopped{}
-	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{c})
+	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{c}, nil, nil)
 
 	return record
 }
@@ -79,21 +79,6 @@ func Test_startAgain_leftStopped(t *testing.T) {
 		require.ErrorIs(t, startAgain(t.Context(), c, client, updateParams.Params{}), startErr)
 		assert.Equal(t, startErr != nil, c.IsLeftStopped())
 	}
-}
-
-// Test_replacementStarts_leftStopped verifies that the replacement of a
-// container left stopped starts, unless the no-restart configuration option
-// applies.
-func Test_replacementStarts_leftStopped(t *testing.T) {
-	t.Parallel()
-
-	c := joined("vpn", dockerContainer.State{})
-	c.SetRebinding(true)
-	assert.False(t, replacementStarts(c, updateParams.Params{}))
-
-	c.SetLeftStopped(true)
-	assert.True(t, replacementStarts(c, updateParams.Params{}))
-	assert.False(t, replacementStarts(c, updateParams.Params{NoRestart: true}))
 }
 
 // TestLeftStopped_Restore verifies whether a later session gets a container
@@ -210,27 +195,110 @@ func TestLeftStopped_Record(t *testing.T) {
 
 	var record LeftStopped
 
-	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{app, web})
+	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{app, web}, nil, nil)
 	require.Len(t, record.containers, 1)
 	assert.Equal(t, app.StartBindings(), record.containers[app.ID()].bindings)
 
 	client.EXPECT().GetContainer(mock.Anything, app.ID()).Return(joined("vpn", dockerContainer.State{Running: true}), nil).Once()
-	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{app})
+	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{app}, nil, nil)
 	assert.Empty(t, record.containers)
 
 	client.EXPECT().GetContainer(mock.Anything, app.ID()).Return(nil, errors.New("inspect failed")).Once()
-	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{app})
+	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{app}, nil, nil)
 	assert.Len(t, record.containers, 1)
 
 	app.SetLeftStopped(false)
-	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{app})
+	record.Record(t.Context(), client, updateParams.Params{}, []*container.Container{app}, nil, nil)
 	assert.Empty(t, record.containers)
 
 	var none *LeftStopped
 
-	none.Record(t.Context(), nil, updateParams.Params{}, []*container.Container{web})
+	none.Record(t.Context(), nil, updateParams.Params{}, []*container.Container{web}, nil, nil)
 
 	unlisted, err := none.Restore(t.Context(), nil, []*container.Container{web})
 	require.NoError(t, err)
 	assert.Empty(t, unlisted)
+}
+
+// TestLeftStopped_keptRunning verifies that the record keeps the names that a
+// running container needs after Compose replaced its network container and the
+// session left it in place. A later session then finds the replacement by name.
+// The record never marks the container as left stopped and forgets it once
+// someone stops or restarts it.
+func TestLeftStopped_keptRunning(t *testing.T) {
+	t.Parallel()
+
+	running := dockerContainer.State{Running: true, StartedAt: startedAt}
+	restarted := dockerContainer.State{Running: true, StartedAt: "2026-01-01T00:00:01Z"}
+
+	tests := []struct {
+		name string
+		// restarting puts the container through the restart phase.
+		restarting bool
+		// unrelated leaves the network container out of those that Compose
+		// replaced.
+		unrelated bool
+		// state is the container's state in the later session.
+		state dockerContainer.State
+		// unlisted leaves the container out of the later listing, as a paused
+		// one is.
+		unlisted bool
+		// inspectErr fails the inspection of an unlisted container.
+		inspectErr error
+		// want is the network container in the later session.
+		want string
+		// wantKept reports whether the record still has the container.
+		wantKept bool
+	}{
+		{name: "still runs", state: running, want: "vpn", wantKept: true},
+		{name: "still runs but isn't listed", state: running, unlisted: true, want: "vpn", wantKept: true},
+		{name: "stopped since", state: dockerContainer.State{StartedAt: startedAt}, want: "removed-id"},
+		{name: "restarted since", state: restarted, want: "removed-id"},
+		{name: "gone", state: running, unlisted: true, inspectErr: cerrdefs.ErrNotFound, want: "removed-id"},
+		{name: "went through the restart phase", restarting: true, state: running, want: "removed-id"},
+		{name: "needs no replaced container", unrelated: true, state: running, want: "removed-id"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("vpn-id"))
+			web := modelfixture.Container(containerfixture.WithName("/web"), containerfixture.WithID("web-id"))
+			app := joined("vpn", running)
+
+			applied := []*container.Container{vpn}
+			if tt.unrelated {
+				applied = []*container.Container{web}
+			}
+
+			var restarts []*container.Container
+			if tt.restarting {
+				restarts = []*container.Container{app}
+			}
+
+			var record LeftStopped
+
+			// The mock fails the test on an inspection that it doesn't expect.
+			client := mockRestart.NewMockClient(t)
+			record.Record(t.Context(), client, updateParams.Params{}, restarts, applied, []*container.Container{vpn, web, app})
+
+			later := joined("removed-id", tt.state)
+			listed := []*container.Container{web}
+
+			if tt.unlisted {
+				client.EXPECT().GetContainer(mock.Anything, later.ID()).Return(later, tt.inspectErr).Once()
+			} else {
+				listed = append(listed, later)
+			}
+
+			unlisted, err := record.Restore(t.Context(), client, listed)
+			require.NoError(t, err)
+
+			assert.Empty(t, unlisted)
+			assert.Equal(t, tt.want, later.NetworkContainer())
+			assert.False(t, later.IsLeftStopped())
+			assert.Equal(t, tt.wantKept, len(record.containers) == 1)
+		})
+	}
 }

@@ -729,6 +729,15 @@
     },
     {
       "data": {
+        "container": "torrent",
+        "needs": "vpn"
+      },
+      "level": "info",
+      "message": "Skipping container update (a container that it needs is not running)",
+      "time": "2026-10-07T12:01:16Z"
+    },
+    {
+      "data": {
         "alpha": "one",
         "beta": 2
       },
