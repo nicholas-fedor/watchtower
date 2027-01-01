@@ -1,13 +1,17 @@
 package apply
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +19,7 @@ import (
 	"time"
 
 	"github.com/docker/compose/v5/pkg/api"
+	"github.com/docker/compose/v5/pkg/compose"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -448,11 +453,245 @@ services:
 	}
 }
 
+// TestClientApplyBuildsSharedImagesOnce verifies which services an apply builds.
+// Services with the same image name, platform, and build settings get one build,
+// always by the first of them in the file by name. That one builds even when the
+// apply leaves it out, as a retry does with a stopped service. Any difference
+// keeps the builds apart.
+func TestClientApplyBuildsSharedImagesOnce(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(`
+services:
+  api:
+    image: registry.example.com/app:dev
+    build: .
+  web:
+    image: registry.example.com/app:dev
+    build: .
+  worker:
+    image: registry.example.com/app:dev
+    build: .
+  args:
+    image: registry.example.com/app:dev
+    build:
+      context: .
+      args:
+        MODE: args
+  platform:
+    image: registry.example.com/app:dev
+    platform: linux/arm64
+    build: .
+  named:
+    image: registry.example.com/named:dev
+    build: .
+  unnamed:
+    build: .
+  backend:
+    image: registry.example.com/backend:dev
+    build: .
+  frontend:
+    image: registry.example.com/backend:dev
+    build: .
+    depends_on:
+      - backend
+  database:
+    image: postgres:18
+`), 0o600))
+
+	tests := []struct {
+		name     string
+		services []string
+		want     []string
+	}{
+		{
+			name:     "all services of a shared image",
+			services: []string{"worker", "web", "api"},
+			want:     []string{"api"},
+		},
+		{
+			name:     "without the service that builds the shared image",
+			services: []string{"web", "worker"},
+			want:     []string{"api"},
+		},
+		{
+			name:     "other build settings or another platform",
+			services: []string{"args", "platform", "web"},
+			want:     []string{"api", "args", "platform"},
+		},
+		{
+			name:     "other image names",
+			services: []string{"named", "unnamed", "web"},
+			want:     []string{"api", "named", "unnamed"},
+		},
+		{
+			name:     "a dependency builds the shared image",
+			services: []string{"frontend"},
+			want:     []string{"backend"},
+		},
+		{
+			name:     "a service without a build section",
+			services: []string{"database"},
+			want:     []string{"database"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			project, options, _ := applyUp(t, Request{
+				Ref:      composeProject.ProjectRef{Dir: dir, Name: "project"},
+				Services: tt.services,
+			})
+			assert.Equal(t, tt.want, options.Create.Build.Services)
+			assert.ElementsMatch(t, tt.services, options.Create.Services)
+
+			// Compose skips the build of an image that exists locally unless the
+			// building service has the build pull policy. The policy also keeps
+			// Compose from pulling the image of a service that shares the build.
+			all := project.AllServices()
+			for _, name := range slices.Concat(tt.services, tt.want) {
+				if all[name].Build != nil {
+					assert.Equal(t, composeTypes.PullPolicyBuild, all[name].PullPolicy, name)
+				}
+			}
+		})
+	}
+}
+
+// TestClientApplyBuildsSharedContextsOnce verifies what Compose builds when a
+// service uses the image of another one as a build context. Compose adds the
+// context's service to the build, which must not build a shared image again.
+//
+// A service of an inactive profile can build for the others, even when one of
+// its dependencies belongs to another inactive profile.
+func TestClientApplyBuildsSharedContextsOnce(t *testing.T) {
+	// Without this, Compose asks the daemon whether it has BuildKit.
+	t.Setenv("DOCKER_BUILDKIT", "1")
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(`
+services:
+  a:
+    image: registry.example.com/base:dev
+    build: .
+  b:
+    image: registry.example.com/base:dev
+    build: .
+  c:
+    image: registry.example.com/app:dev
+    build:
+      context: .
+      additional_contexts:
+        base: service:b
+        files: ./files
+  d:
+    image: registry.example.com/nested:dev
+    build:
+      context: .
+      additional_contexts:
+        base: service:a
+  e:
+    image: registry.example.com/nested:dev
+    build:
+      context: .
+      additional_contexts:
+        base: service:b
+  f:
+    image: registry.example.com/last:dev
+    build:
+      context: .
+      additional_contexts:
+        nested: service:e
+  tools:
+    image: registry.example.com/tools:dev
+    build: .
+    profiles: [tools]
+    depends_on:
+      - cache
+  cache:
+    image: redis:8
+    profiles: [cache]
+  users:
+    image: registry.example.com/tools:dev
+    build: .
+  web:
+    image: registry.example.com/web:dev
+    build:
+      context: .
+      additional_contexts:
+        tools: service:users
+`), 0o600))
+
+	tests := []struct {
+		name     string
+		services []string
+		want     []string
+	}{
+		{
+			name:     "a context that shares its image",
+			services: []string{"b", "c"},
+			want:     []string{"a", "c"},
+		},
+		{
+			name:     "a retry without the service of the context",
+			services: []string{"c"},
+			want:     []string{"a", "c"},
+		},
+		{
+			name:     "contexts that share an image make two services equal",
+			services: []string{"b", "d", "e", "f"},
+			want:     []string{"a", "d", "f"},
+		},
+		{
+			name:     "a service of an inactive profile builds the image",
+			services: []string{"users"},
+			want:     []string{"tools"},
+		},
+		{
+			name:     "a service of an inactive profile builds the context",
+			services: []string{"web"},
+			want:     []string{"tools", "web"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := Request{Ref: composeProject.ProjectRef{Dir: dir, Name: "project"}, Services: tt.services}
+
+			project, options, _ := applyUp(t, req)
+			assert.Equal(t, tt.want, composeTargets(t, project, *options.Create.Build))
+
+			var buildOptions api.BuildOptions
+
+			service := mockCompose.NewMockCompose(t)
+			service.EXPECT().Build(mock.Anything, mock.Anything, mock.Anything).
+				RunAndReturn(func(_ context.Context, received *composeTypes.Project, options api.BuildOptions) error {
+					project = received
+					buildOptions = options
+
+					return errors.New("stop after the build")
+				}).Once()
+
+			req.BuildOnly = true
+			client := &Client{service: service, engine: mockContainer.NewMockAPIClient(t)}
+			_, err := client.Apply(t.Context(), req)
+			require.Error(t, err)
+			assert.Equal(t, tt.want, composeTargets(t, project, buildOptions))
+		})
+	}
+}
+
 // TestClientApplyBuildOnlyReportsBuiltImages verifies that a build-only apply
 // reports the image each service's tag names after the build. The containers
 // keep running their old image, which compose images would report, so the
 // test fails on any call to it. A tag that cannot be inspected leaves its
 // service's image ID empty. A container of docker compose run isn't reported.
+//
+// The consumer service builds the image it shares with the worker, although the
+// apply leaves it out. The worker still gets the ID of that image.
 func TestClientApplyBuildOnlyReportsBuiltImages(t *testing.T) {
 	t.Parallel()
 
@@ -461,40 +700,71 @@ func TestClientApplyBuildOnlyReportsBuiltImages(t *testing.T) {
 services:
   app:
     build: .
+  consumer:
+    image: registry.example.com/worker:dev
+    build: .
   worker:
     image: registry.example.com/worker:dev
     build: .
 `), 0o600))
 
-	service := mockCompose.NewMockCompose(t)
-	service.EXPECT().Build(mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
-	service.EXPECT().Ps(mock.Anything, "project", mock.Anything).
-		Return([]api.ContainerSummary{
-			{Service: "app", Name: "project-app-1", ID: "app-1", Image: "sha256:old"},
-			{Service: "app", Name: "project-app-2", ID: "app-2", Image: "sha256:old"},
-			{Service: "app", Name: "migrate", ID: "one-off", Labels: map[string]string{api.OneoffLabel: "True"}},
-			{Service: "worker", Name: "project-worker-1", ID: "worker-1", Image: "sha256:old"},
-		}, nil).Once()
+	tests := []struct {
+		name       string
+		inspected  dockerClient.ImageInspectResult
+		inspectErr error
+		wantImage  container.ImageID
+	}{
+		{
+			name:       "inspected shared image",
+			inspected:  dockerClient.ImageInspectResult{ID: "sha256:shared"},
+			inspectErr: nil,
+			wantImage:  "sha256:shared",
+		},
+		{
+			name:       "failed inspection of the shared image",
+			inspected:  dockerClient.ImageInspectResult{},
+			inspectErr: errors.New("no such image"),
+			wantImage:  "",
+		},
+	}
 
-	// A service without an image key is tagged with the project and service names.
-	engine := mockContainer.NewMockAPIClient(t)
-	engine.EXPECT().ImageInspect(mock.Anything, "project-app").
-		Return(dockerClient.ImageInspectResult{ID: "sha256:built"}, nil).Once()
-	engine.EXPECT().ImageInspect(mock.Anything, "registry.example.com/worker:dev").
-		Return(dockerClient.ImageInspectResult{}, errors.New("no such image")).Once()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	client := &Client{service: service, engine: engine}
-	containers, err := client.Apply(t.Context(), Request{
-		Ref:       composeProject.ProjectRef{Dir: dir, Name: "project"},
-		Services:  []string{"app", "worker"},
-		BuildOnly: true,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, []Container{
-		{Service: "app", Name: "project-app-1", ID: "app-1", ImageID: "sha256:built"},
-		{Service: "app", Name: "project-app-2", ID: "app-2", ImageID: "sha256:built"},
-		{Service: "worker", Name: "project-worker-1", ID: "worker-1"},
-	}, containers)
+			service := mockCompose.NewMockCompose(t)
+			service.EXPECT().Build(mock.Anything, mock.Anything, mock.MatchedBy(func(options api.BuildOptions) bool {
+				return slices.Equal(options.Services, []string{"app", "consumer"})
+			})).Return(nil).Once()
+			service.EXPECT().Ps(mock.Anything, "project", mock.Anything).
+				Return([]api.ContainerSummary{
+					{Service: "app", Name: "project-app-1", ID: "app-1", Image: "sha256:old"},
+					{Service: "app", Name: "project-app-2", ID: "app-2", Image: "sha256:old"},
+					{Service: "app", Name: "migrate", ID: "one-off", Labels: map[string]string{api.OneoffLabel: "True"}},
+					{Service: "worker", Name: "project-worker-1", ID: "worker-1", Image: "sha256:old"},
+				}, nil).Once()
+
+			// The project and service names tag the image of a service without an image key.
+			engine := mockContainer.NewMockAPIClient(t)
+			engine.EXPECT().ImageInspect(mock.Anything, "project-app").
+				Return(dockerClient.ImageInspectResult{ID: "sha256:built"}, nil).Once()
+			engine.EXPECT().ImageInspect(mock.Anything, "registry.example.com/worker:dev").
+				Return(tt.inspected, tt.inspectErr).Once()
+
+			client := &Client{service: service, engine: engine}
+			containers, err := client.Apply(t.Context(), Request{
+				Ref:       composeProject.ProjectRef{Dir: dir, Name: "project"},
+				Services:  []string{"app", "worker"},
+				BuildOnly: true,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, []Container{
+				{Service: "app", Name: "project-app-1", ID: "app-1", ImageID: "sha256:built"},
+				{Service: "app", Name: "project-app-2", ID: "app-2", ImageID: "sha256:built"},
+				{Service: "worker", Name: "project-worker-1", ID: "worker-1", ImageID: tt.wantImage},
+			}, containers)
+		})
+	}
 }
 
 // TestClientApplyReportsContainersAfterUp verifies that Apply returns the
@@ -1541,6 +1811,55 @@ func applyUp(t *testing.T, req Request) (*composeTypes.Project, api.UpOptions, [
 	require.NotNil(t, upProject)
 
 	return upProject, upOptions, containers
+}
+
+// composeTargets returns the services that Compose builds when no image exists
+// locally. Compose prints its build plan and doesn't connect to a daemon.
+//
+// Parameters:
+//   - t: Test that receives the failures.
+//   - project: Project passed to Compose.
+//   - options: Build options passed to Compose.
+//
+// Returns:
+//   - []string: Sorted service names.
+func composeTargets(t *testing.T, project *composeTypes.Project, options api.BuildOptions) []string {
+	t.Helper()
+
+	dockerCLI, err := NewClient(dockerConfig.Docker{
+		Host: "tcp://127.0.0.1:1", APIVersion: "", CertPath: "", TLSVerify: false,
+	}).newDockerCLI()
+	require.NoError(t, err)
+
+	// Compose prints the plan after it has found the Buildx plugin. An empty file
+	// is enough, because Compose accepts a plugin that doesn't run.
+	plugins := t.TempDir()
+	plugin := filepath.Join(plugins, "docker-buildx")
+
+	if runtime.GOOS == "windows" {
+		plugin += ".exe"
+	}
+
+	require.NoError(t, os.WriteFile(plugin, nil, 0o600))
+
+	dockerCLI.ConfigFile().CLIPluginsExtraDirs = []string{plugins}
+
+	var out bytes.Buffer
+
+	service, err := compose.NewComposeService(dockerCLI, compose.WithStreams(&out, io.Discard, bytes.NewReader(nil)))
+	require.NoError(t, err)
+
+	options.Print = true
+	require.NoError(t, service.Build(t.Context(), project, options))
+
+	var plan struct {
+		Group map[string]struct {
+			Targets []string `json:"targets"`
+		} `json:"group"`
+	}
+	require.NoError(t, json.Unmarshal(out.Bytes(), &plan), out.String())
+
+	return slices.Sorted(slices.Values(plan.Group["default"].Targets))
 }
 
 // assertComposeIdentity checks the labels compose start uses to find service containers.

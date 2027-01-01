@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -186,9 +187,11 @@ func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 		return nil, err
 	}
 
+	builders := prepareBuilds(project, req.Services)
+
 	if req.BuildOnly {
 		err = svc.Build(ctx, project, api.BuildOptions{
-			Services: req.Services,
+			Services: builders,
 			Quiet:    true,
 			Progress: "quiet",
 		})
@@ -209,12 +212,10 @@ func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 		return nil, err
 	}
 
-	forceBuilds(project, req.Services)
-
 	err = svc.Up(ctx, project, api.UpOptions{
 		Create: api.CreateOptions{
 			Build: &api.BuildOptions{
-				Services: req.Services,
+				Services: builders,
 				Quiet:    true,
 				Progress: "quiet",
 			},
@@ -760,30 +761,125 @@ func namespaceServices(service *composeTypes.ServiceConfig) []string {
 	return names
 }
 
-// forceBuilds sets the build pull policy on each named service of project
-// that has a build section, so compose up rebuilds its image as
-// docker compose up --build does.
-//
-// Compose up builds a service's image only when it is missing locally, unless
-// the service's pull policy is build. Without this, an apply after the first
-// build would recreate the containers from the image of an older commit.
-// Dependencies keep their own policy because the apply neither builds nor
-// recreates them, so compose up can still pull a missing dependency image
-// when it has to create that container.
+// prepareBuilds changes the project so that an apply rebuilds each image of its
+// services once, and returns the services to build.
 //
 // Parameters:
-//   - project: Project about to be started, changed in place.
-//   - services: Services the apply builds and brings up.
-func forceBuilds(project *composeTypes.Project, services []string) {
-	for _, name := range services {
-		service, ok := project.Services[name]
-		if !ok || service.Build == nil {
-			continue
-		}
+//   - project: Project scoped to the services of the apply, changed in place.
+//   - services: Services the apply builds.
+//
+// Returns:
+//   - []string: Sorted service names without duplicates. A service that the
+//     scoped project disables can build the image of an enabled one.
+func prepareBuilds(project *composeTypes.Project, services []string) []string {
+	shareBuildContexts(project)
 
-		service.PullPolicy = composeTypes.PullPolicyBuild
-		project.Services[name] = service
+	// Compose builds every service when the list is empty, so a service without
+	// a build section stays in it.
+	builders := make([]string, 0, len(services))
+	for _, name := range services {
+		builders = append(builders, imageBuilder(project, name))
 	}
+
+	slices.Sort(builders)
+	builders = slices.Compact(builders)
+
+	// Compose up skips the build of an image that exists locally, unless the
+	// service's pull policy is build. Without this, an apply after the first
+	// build would recreate the containers from the image of an older commit.
+	// A dependency that builds no image for the apply isn't changed, so compose up
+	// can still pull its missing image when it has to create that container.
+	for _, name := range slices.Concat(services, builders) {
+		for _, group := range []composeTypes.Services{project.Services, project.DisabledServices} {
+			if service, ok := group[name]; ok && service.Build != nil {
+				service.PullPolicy = composeTypes.PullPolicyBuild
+				group[name] = service
+			}
+		}
+	}
+
+	// A service that the apply leaves out can build an image too. Compose then
+	// fails when one of its dependencies belongs to an inactive profile, although
+	// a build needs none of them.
+	for name, service := range project.DisabledServices {
+		service.DependsOn = nil
+		project.DisabledServices[name] = service
+	}
+
+	return builders
+}
+
+// shareBuildContexts replaces each service that a build uses as a context with
+// the service that builds its image.
+//
+// Compose adds these services to the build. Without the replacement, it could
+// build an image a second time with another service that shares it.
+//
+// Parameters:
+//   - project: Loaded project, changed in place.
+func shareBuildContexts(project *composeTypes.Project) {
+	// A replacement can make the build settings of two services equal, so they
+	// share an image from then on and the contexts need another pass. The passes
+	// end because each replacement comes earlier in the order of names.
+	for changed := true; changed; {
+		changed = false
+
+		for _, service := range project.AllServices() {
+			if service.Build == nil {
+				continue
+			}
+
+			for key, source := range service.Build.AdditionalContexts {
+				name, ok := strings.CutPrefix(source, composeTypes.ServicePrefix)
+				if !ok {
+					continue
+				}
+
+				if builder := imageBuilder(project, name); builder != name {
+					service.Build.AdditionalContexts[key] = composeTypes.ServicePrefix + builder
+					changed = true
+				}
+			}
+		}
+	}
+}
+
+// imageBuilder returns the service that builds the image of a service.
+//
+// Services with the same image name, platform, and build settings share one
+// build. Compose writes the service's name into each image it builds, so
+// separate builds give different images. The image name then refers to the last
+// one built, and compose up recreates the containers that run another one.
+//
+// Parameters:
+//   - project: Loaded project.
+//   - name: Service that needs the image.
+//
+// Returns:
+//   - string: The first of these services by name, or the service itself when it
+//     has no build section.
+func imageBuilder(project *composeTypes.Project, name string) string {
+	// Services that the apply leaves out count too. A retry can leave out a
+	// stopped service, and that must not change the builder.
+	all := project.AllServices()
+
+	service := all[name]
+	if service.Build == nil {
+		return name
+	}
+
+	builder := name
+
+	for other, candidate := range all {
+		if other < builder &&
+			candidate.Platform == service.Platform &&
+			api.GetImageNameOrDefault(candidate, project.Name) == api.GetImageNameOrDefault(service, project.Name) &&
+			reflect.DeepEqual(candidate.Build, service.Build) {
+			builder = other
+		}
+	}
+
+	return builder
 }
 
 // composeService returns the docker/compose service and its Docker API client,
