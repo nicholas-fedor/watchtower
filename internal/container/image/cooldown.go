@@ -13,6 +13,7 @@ import (
 	"github.com/nicholas-fedor/watchtower/internal/registry"
 	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/digest"
+	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
 	updateConfig "github.com/nicholas-fedor/watchtower/internal/settings/config/update"
 	"github.com/nicholas-fedor/watchtower/internal/settings/units"
 )
@@ -169,15 +170,24 @@ func fetchImageCreationTime(
 		session,
 	)
 	if err != nil {
-		clog.Info().
+		cooldown := units.FormatDuration(delay)
+
+		// A rate limit gets its own warning, which reaches notifications.
+		level := zerolog.InfoLevel
+		if ratelimit.Is(err) {
+			level = zerolog.DebugLevel
+		}
+
+		clog.WithLevel(level).
 			Err(err).
+			Str("cooldown", cooldown).
 			Msg(logging.CooldownUnavailable)
 
 		return time.Time{}, &CooldownError{
-			Delay: units.FormatDuration(delay),
+			Delay: cooldown,
 			Cause: fmt.Errorf(
 				"could not determine image age (cooldown: %s): %w",
-				units.FormatDuration(delay),
+				cooldown,
 				err,
 			),
 		}

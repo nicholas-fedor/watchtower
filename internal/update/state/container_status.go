@@ -54,8 +54,8 @@ type ContainerStatus struct {
 	containerName        string                // Container name.
 	imageName            string                // Image name with tag.
 	newContainerID       container.ContainerID // New container ID after update.
-	cooldownAge          string                // Human-readable image age (e.g., "47 days, 11 hours").
-	cooldownDelay        string                // Human-readable cooldown duration (e.g., "24 hours").
+	cooldownAge          string                // Human-readable image age (such as "1 month 2 weeks 3 days").
+	cooldownDelay        string                // Human-readable cooldown duration (such as "1 day").
 	cooldownRemaining    string                // Human-readable remaining time (empty when the image age is unavailable).
 	gitRepo              string                // Resolved Git repository URL.
 	gitRef               string                // Resolved Git ref.

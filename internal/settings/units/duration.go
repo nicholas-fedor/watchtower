@@ -32,7 +32,7 @@ type timeUnit struct {
 //
 // It breaks down the duration into months, weeks, days, hours, minutes, and seconds, formatting each unit
 // with appropriate grammar (singular or plural) and returning a string like
-// "1 week, 2 days, 3 hours" or "0 seconds" if the duration is zero.
+// "1 week 2 days 3 hours" or "0 seconds" if the duration is zero.
 //
 // Parameters:
 //   - duration: The time.Duration to convert into a readable string.
