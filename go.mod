@@ -111,7 +111,7 @@ require (
 	github.com/go-openapi/swag/stringutils v0.33.0 // indirect
 	github.com/go-openapi/swag/typeutils v0.33.0 // indirect
 	github.com/go-openapi/swag/yamlutils v0.33.0 // indirect
-	github.com/go-openapi/validate v1.2.3 // indirect
+	github.com/go-openapi/validate v1.3.0 // indirect
 	github.com/go-viper/mapstructure/v2 v2.6.0 // indirect
 	github.com/gofiber/schema v1.11.6 // indirect
 	github.com/gofiber/utils/v2 v2.8.0 // indirect
