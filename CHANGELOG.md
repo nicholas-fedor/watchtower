@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update peter-evans/create-pull-request action to v8.1.6 by @renovate[bot] in [#4663](https://github.com/nicholas-fedor/watchtower/pull/4663)
+- Update go-openapi packages by @renovate[bot] in [#4662](https://github.com/nicholas-fedor/watchtower/pull/4662)
 - Update go-openapi packages to v0.32.0 by @renovate[bot] in [#4652](https://github.com/nicholas-fedor/watchtower/pull/4652)
 - Update dependency hugo to v0.174.0 by @renovate[bot] in [#4651](https://github.com/nicholas-fedor/watchtower/pull/4651)
 - Update module github.com/gofiber/contrib/v3/swaggo to v1.0.23 by @renovate[bot] in [#4648](https://github.com/nicholas-fedor/watchtower/pull/4648)
