@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/go-openapi/validate to v1.3.0 by @renovate[bot] in [#4668](https://github.com/nicholas-fedor/watchtower/pull/4668)
+- Update github.com/sigstore/protobuf-specs digest to 813e720 by @renovate[bot] in [#4667](https://github.com/nicholas-fedor/watchtower/pull/4667)
 - Update peter-evans/create-pull-request action to v8.1.6 by @renovate[bot] in [#4663](https://github.com/nicholas-fedor/watchtower/pull/4663)
 - Update go-openapi packages by @renovate[bot] in [#4662](https://github.com/nicholas-fedor/watchtower/pull/4662)
 - Update go-openapi packages to v0.32.0 by @renovate[bot] in [#4652](https://github.com/nicholas-fedor/watchtower/pull/4652)
