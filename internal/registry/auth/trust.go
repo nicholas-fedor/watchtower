@@ -520,14 +520,28 @@ func registryCredentials(
 	configFile *dockerConfigConfigfile.ConfigFile,
 	server string,
 ) (dockerConfig.AuthConfig, error) {
-	credentials, err := configFile.GetAuthConfig(server)
+	var (
+		credentials dockerConfig.AuthConfig
+		err         error
+	)
 
-	// The lookup uses the URL under which "docker login" saves Docker Hub
-	// credentials. Other tools and handwritten files can use the host name. A
-	// helper can fail for the name it doesn't know, so a failure for the host name
-	// leaves the result for the URL in place.
-	if server == hosts.DockerRegistryHost && (err != nil || !hasUsableRegistryCredentials(credentials)) {
-		hostCredentials, hostErr := configFile.GetCredentialsStore(server).Get(server)
+	// With an empty file, a lookup finds the credentials in DOCKER_AUTH_CONFIG. It
+	// comes first so that they override the file under both Docker Hub names.
+	for _, source := range []*dockerConfigConfigfile.ConfigFile{dockerConfigConfigfile.New(""), configFile} {
+		credentials, err = source.GetAuthConfig(server)
+		if err == nil && hasUsableRegistryCredentials(credentials) {
+			return credentials, nil
+		}
+
+		if server != hosts.DockerRegistryHost {
+			continue
+		}
+
+		// The lookup uses the URL under which "docker login" saves Docker Hub
+		// credentials. Other tools and handwritten files can use the host name. A
+		// helper can fail for the name it doesn't know, so a failure for the host
+		// name leaves the result for the URL in place.
+		hostCredentials, hostErr := source.GetCredentialsStore(server).Get(server)
 		if hostErr == nil && hasUsableRegistryCredentials(hostCredentials) {
 			return hostCredentials, nil
 		}

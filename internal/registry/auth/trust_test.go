@@ -537,9 +537,13 @@ func TestEncodedConfigCredentials_CredentialHelpers(t *testing.T) {
 		t.Skip("The test helpers are shell scripts")
 	}
 
-	// fileAuth is a registry entry with the user name "file" and the password
-	// "secret" in base64.
-	const fileAuth = `{"auth":"ZmlsZTpzZWNyZXQ="}`
+	// Registry entries with a user name and the password "secret" in base64.
+	const (
+		// fileAuth has "file" as the user name.
+		fileAuth = `{"auth":"ZmlsZTpzZWNyZXQ="}`
+		// envAuth has "env" as the user name.
+		envAuth = `{"auth":"ZW52OnNlY3JldA=="}`
+	)
 
 	tests := []struct {
 		name       string
@@ -619,10 +623,17 @@ func TestEncodedConfigCredentials_CredentialHelpers(t *testing.T) {
 		{
 			name:       "DOCKER_AUTH_CONFIG before a helper",
 			config:     `{"credHelpers":{"ghcr.io":"ghcr"}}`,
-			authConfig: `{"auths":{"ghcr.io":` + fileAuth + `}}`,
+			authConfig: `{"auths":{"ghcr.io":` + envAuth + `}}`,
 			helpers:    map[string]string{"ghcr": "ghcr.io"},
 			image:      "ghcr.io/org/app:latest",
-			wantUser:   "file",
+			wantUser:   "env",
+		},
+		{
+			name:       "DOCKER_AUTH_CONFIG with the Docker Hub host name before a file entry with its URL",
+			config:     `{"auths":{"` + dockerHubURL + `":` + fileAuth + `}}`,
+			authConfig: `{"auths":{"index.docker.io":` + envAuth + `}}`,
+			image:      "org/app:latest",
+			wantUser:   "env",
 		},
 	}
 
