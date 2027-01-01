@@ -48,8 +48,8 @@ type leftContainer struct {
 //
 // It leaves out a container that runs again and one that can start on its own,
 // because a change to another container wouldn't let that one run again. It keeps
-// a running container that didn't go through the restart phase although Compose
-// replaced one that it needs.
+// a running container that needs one that Compose replaced. Restore forgets that
+// container after its replacement takes over.
 //
 // It inspects each stopped container that it keeps, also after ctx ends, for up
 // to the stop timeout plus 30 seconds.
@@ -79,8 +79,6 @@ func (l *LeftStopped) Record(
 		l.containers = make(map[container.ContainerID]leftContainer)
 	}
 
-	// The loop after this one drops the containers that the session restarted.
-	// Restore forgets the ones that Compose replaced or restarted.
 	for _, c := range listed {
 		if c.IsRunning() && slices.ContainsFunc(applied, c.NeedsRunning) {
 			started, _ := c.StartedAt()
@@ -90,7 +88,11 @@ func (l *LeftStopped) Record(
 
 	for _, c := range containers {
 		if !c.IsLeftStopped() || !c.NeedsOthersRunning() {
-			delete(l.containers, c.ID())
+			// The restart phase can fail before it stops a running container. A
+			// later session then needs the bindings for another attempt.
+			if !l.containers[c.ID()].running {
+				delete(l.containers, c.ID())
+			}
 
 			continue
 		}

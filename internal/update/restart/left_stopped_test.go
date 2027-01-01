@@ -223,8 +223,9 @@ func TestLeftStopped_Record(t *testing.T) {
 // TestLeftStopped_keptRunning verifies that the record keeps the names that a
 // running container needs after Compose replaced its network container and the
 // session left it in place. A later session then finds the replacement by name.
-// The record never marks the container as left stopped and forgets it once
-// someone stops or restarts it.
+// That also works after a failed attempt to replace the container. The record
+// never marks the container as left stopped. It forgets the container once
+// someone stops, restarts, or replaces it.
 func TestLeftStopped_keptRunning(t *testing.T) {
 	t.Parallel()
 
@@ -255,7 +256,8 @@ func TestLeftStopped_keptRunning(t *testing.T) {
 		{name: "stopped since", state: dockerContainer.State{StartedAt: startedAt}, want: "removed-id"},
 		{name: "restarted since", state: restarted, want: "removed-id"},
 		{name: "gone", state: running, unlisted: true, inspectErr: cerrdefs.ErrNotFound, want: "removed-id"},
-		{name: "went through the restart phase", restarting: true, state: running, want: "removed-id"},
+		{name: "its replacement failed", restarting: true, state: running, want: "vpn", wantKept: true},
+		{name: "replaced", restarting: true, state: running, unlisted: true, inspectErr: cerrdefs.ErrNotFound, want: "removed-id"},
 		{name: "needs no replaced container", unrelated: true, state: running, want: "removed-id"},
 	}
 
