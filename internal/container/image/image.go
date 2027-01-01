@@ -855,7 +855,7 @@ func (c Client) pullLatestImage(
 ) (bool, container.ImageID, string, error) {
 	// Check the cooldown first, so Watchtower doesn't download any layer of
 	// an image inside its cooldown window.
-	_, err := c.isOutsideCooldown(ctx, sourceContainer, policy)
+	_, err := c.isOutsideCooldown(ctx, sourceContainer, policy, opts.RegistryAuth)
 	if err != nil {
 		if errors.Is(err, ErrImageCooldown) {
 			clog.Debug().
