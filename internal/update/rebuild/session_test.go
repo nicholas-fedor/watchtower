@@ -1602,3 +1602,55 @@ func TestAllowed(t *testing.T) {
 		})
 	}
 }
+
+// TestViaCompose verifies which Git updates go through a local Compose project.
+// A directory that Watchtower can't read counts too, since the container then
+// isn't rebuilt from its Git URL.
+func TestViaCompose(t *testing.T) {
+	t.Parallel()
+
+	projectDir := writeComposeProjectDir(t)
+	webProject := map[string]string{composeLabels.ComposeProjectLabel: "web"}
+
+	tests := []struct {
+		name     string
+		labels   map[string]string
+		projects map[string]string
+		want     bool
+	}{
+		{
+			name:     "compose-dir label",
+			labels:   map[string]string{labels.ComposeDir: projectDir},
+			projects: nil,
+			want:     true,
+		},
+		{
+			name:     "compose-project configuration option",
+			labels:   webProject,
+			projects: map[string]string{"web": projectDir},
+			want:     true,
+		},
+		{
+			name:     "unreadable directory",
+			labels:   map[string]string{labels.ComposeDir: filepath.Join(projectDir, "missing")},
+			projects: nil,
+			want:     true,
+		},
+		{
+			name:     "Compose container without a project directory",
+			labels:   webProject,
+			projects: map[string]string{"blog": projectDir},
+			want:     false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := gitAssociatedContainer("app", "/app", "myapp:latest", tt.labels)
+
+			assert.Equal(t, tt.want, ViaCompose(c, updateParams.Params{ComposeProjects: tt.projects}))
+		})
+	}
+}

@@ -315,11 +315,14 @@ func (c Client) IsContainerStale(
 	stale, latestID, latestDigest, err := c.pullLatestImage(ctx, sourceContainer, opts, policy, remoteDigest, clog)
 
 	// Moby reports a denied pull as not found, so a not-found pull fails the
-	// check when the registry also denied the digest check access. Otherwise
-	// the running image is current. The container client sets the pull
-	// error's engine later, so this line logs the engine's own error.
+	// check when the registry also denied the digest check access. It fails the
+	// check too when Docker has deleted the running image, since the digest check
+	// can't run without it. Otherwise the running image is current. The container
+	// client sets the pull error's engine later, so this line logs the engine's
+	// own error.
 	pullErr, isPullError := errors.AsType[*PullError](err)
-	if isPullError && cerrdefs.IsNotFound(pullErr.Err) && !errors.Is(digestErr, digest.ErrAccessDenied) {
+	if isPullError && cerrdefs.IsNotFound(pullErr.Err) && !errors.Is(digestErr, digest.ErrAccessDenied) &&
+		sourceContainer.HasImageInfo() {
 		clog.Debug().
 			Err(pullErr.Err).
 			Msg("Image not found in any registry - treating as up-to-date")

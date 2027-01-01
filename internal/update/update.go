@@ -1003,8 +1003,10 @@ func checkContainerStaleness(
 	}
 
 	// Verify the container's configuration if it's slated for update to
-	// ensure recreation is possible.
-	if result.checkErr == nil && shouldUpdate {
+	// ensure recreation is possible. Compose recreates a container from its
+	// project files, even when Docker has deleted the container's image.
+	if result.checkErr == nil && shouldUpdate &&
+		(!gitWatched || !rebuild.ViaCompose(sourceContainer, config)) {
 		result.verifyErr = sourceContainer.VerifyConfiguration()
 	}
 
