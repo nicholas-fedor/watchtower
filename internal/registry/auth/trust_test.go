@@ -126,6 +126,7 @@ func TestEncodedAuth_LimitsEnvironmentCredentialsToRegistry(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("DOCKER_CONFIG", t.TempDir())
+			t.Setenv("DOCKER_AUTH_CONFIG", "")
 			t.Setenv("REPO_USER", "watchtower-user")
 			t.Setenv("REPO_PASS", "watchtower-pass")
 			t.Setenv("REPO_REGISTRY", tt.registry)
@@ -199,6 +200,7 @@ func TestCheckEnvironment(t *testing.T) {
 // does not contain a valid config file.
 func TestEncodedConfigAuth_ReturnsEmptyCredentialsWhenFileNotPresent(t *testing.T) {
 	t.Setenv("DOCKER_CONFIG", "/nonexistent/watchtower-test-path")
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 
 	credentials, err := encodedConfigCredentials(newTestLogger(t), "docker.io/library/nginx:latest")
 	require.NoError(t, err)
@@ -211,6 +213,7 @@ func TestEncodedConfigAuth_ReturnsEmptyCredentialsWhenFileNotPresent(t *testing.
 // registry has no config entry.
 func TestEncodedAuth_ReferenceWithoutRegistryHost(t *testing.T) {
 	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("REPO_USER", "")
 	t.Setenv("REPO_PASS", "")
 
@@ -242,6 +245,7 @@ func TestEncodedConfigCredentials_FileStoreNoUsername(t *testing.T) {
 	require.NoError(t, writeErr)
 
 	t.Setenv("DOCKER_CONFIG", tempDir)
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("HOME", tempDir)
 	dockerCliConfig.SetDir(tempDir)
 
@@ -277,6 +281,7 @@ func TestEncodedConfigCredentials_FileStoreUsernameOnly(t *testing.T) {
 	require.NoError(t, writeErr)
 
 	t.Setenv("DOCKER_CONFIG", tempDir)
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("HOME", tempDir)
 	dockerCliConfig.SetDir(tempDir)
 
@@ -311,6 +316,7 @@ func TestEncodedConfigCredentials_IdentityToken(t *testing.T) {
 	require.NoError(t, os.WriteFile(configPath, configContent, 0o600))
 
 	t.Setenv("DOCKER_CONFIG", tempDir)
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("HOME", tempDir)
 	dockerCliConfig.SetDir(tempDir)
 
@@ -354,6 +360,7 @@ func TestEncodedConfigCredentials_RegistryTokenOnlyRejected(t *testing.T) {
 	require.NoError(t, os.WriteFile(configPath, configContent, 0o600))
 
 	t.Setenv("DOCKER_CONFIG", tempDir)
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("HOME", tempDir)
 	dockerCliConfig.SetDir(tempDir)
 
@@ -383,6 +390,7 @@ func TestEncodedConfigCredentials_PasswordOnly(t *testing.T) {
 	require.NoError(t, os.WriteFile(configPath, configContent, 0o600))
 
 	t.Setenv("DOCKER_CONFIG", tempDir)
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("HOME", tempDir)
 	dockerCliConfig.SetDir(tempDir)
 
@@ -417,6 +425,7 @@ func TestEncodedConfigCredentials_FileStoreValidCredentials(t *testing.T) {
 	require.NoError(t, writeErr)
 
 	t.Setenv("DOCKER_CONFIG", tempDir)
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("HOME", tempDir)
 	dockerCliConfig.SetDir(tempDir)
 
@@ -437,6 +446,7 @@ func TestEncodedConfigCredentials_FileStoreValidCredentials(t *testing.T) {
 // does not exist, since the file store gracefully handles missing config files.
 func TestEncodedConfigCredentials_NoConfigFile(t *testing.T) {
 	t.Setenv("DOCKER_CONFIG", "/nonexistent/watchtower-test-path")
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	dockerCliConfig.SetDir("/nonexistent/watchtower-test-path")
 
 	credentials, err := encodedConfigCredentials(newTestLogger(t), "ghcr.io/test/image:latest")
@@ -602,7 +612,7 @@ func TestEncodedConfigCredentials_CredentialHelpers(t *testing.T) {
 			wantUser: "default",
 		},
 		{
-			name:     "default store with Docker Hub under its host name",
+			name:     "default store with Docker Hub under its hostname",
 			config:   `{"credsStore":"default"}`,
 			helpers:  map[string]string{"default": "index.docker.io"},
 			image:    "org/app:latest",
@@ -615,7 +625,7 @@ func TestEncodedConfigCredentials_CredentialHelpers(t *testing.T) {
 			wantUser: "file",
 		},
 		{
-			name:     "file entry with Docker Hub under its host name",
+			name:     "file entry with Docker Hub under its hostname",
 			config:   `{"auths":{"index.docker.io":` + fileAuth + `}}`,
 			image:    "org/app:latest",
 			wantUser: "file",
@@ -629,7 +639,7 @@ func TestEncodedConfigCredentials_CredentialHelpers(t *testing.T) {
 			wantUser:   "env",
 		},
 		{
-			name:       "DOCKER_AUTH_CONFIG with the Docker Hub host name before a file entry with its URL",
+			name:       "DOCKER_AUTH_CONFIG with the Docker Hub hostname before a file entry with its URL",
 			config:     `{"auths":{"` + dockerHubURL + `":` + fileAuth + `}}`,
 			authConfig: `{"auths":{"index.docker.io":` + envAuth + `}}`,
 			image:      "org/app:latest",
@@ -697,18 +707,18 @@ func TestEncodedConfigCredentials_DockerHubHelperFailure(t *testing.T) {
 		wantErr  error
 	}{
 		{
-			name:     "credentials under the host name after a failure for the URL",
+			name:     "credentials under the hostname after a failure for the URL",
 			forURL:   helperFailure,
 			forHost:  helperCredentials("hub"),
 			wantUser: "hub",
 		},
 		{
-			name:    "no credentials under the URL and a failure for the host name",
+			name:    "no credentials under the URL and a failure for the hostname",
 			forURL:  helperNotFound,
 			forHost: helperFailure,
 		},
 		{
-			name:    "failure for the URL and no credentials under the host name",
+			name:    "failure for the URL and no credentials under the hostname",
 			forURL:  helperFailure,
 			forHost: helperNotFound,
 			wantErr: errFailedGetCredentials,
@@ -977,6 +987,7 @@ func TestEncodedAuth_TraceLogsOmitSecrets(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(tempDir, "config.json"), configContent, 0o600))
 
 		t.Setenv("DOCKER_CONFIG", tempDir)
+		t.Setenv("DOCKER_AUTH_CONFIG", "")
 		t.Setenv("HOME", tempDir)
 		dockerCliConfig.SetDir(tempDir)
 
@@ -1072,6 +1083,7 @@ func TestEncodedConfigCredentials_FailedLookupNotCached(t *testing.T) {
 	require.NoError(t, os.WriteFile(configPath, []byte("{"), 0o600))
 
 	t.Setenv("DOCKER_CONFIG", tempDir)
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("HOME", tempDir)
 	dockerCliConfig.SetDir(tempDir)
 

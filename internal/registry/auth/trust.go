@@ -538,9 +538,9 @@ func registryCredentials(
 		}
 
 		// The lookup uses the URL under which "docker login" saves Docker Hub
-		// credentials. Other tools and handwritten files can use the host name. A
-		// helper can fail for the name it doesn't know, so a failure for the host
-		// name leaves the result for the URL in place.
+		// credentials. Other tools and handwritten files can use the hostname. A
+		// helper can fail for the name it doesn't know, so a failure for the
+		// hostname leaves the result for the URL in place.
 		hostCredentials, hostErr := source.GetCredentialsStore(server).Get(server)
 		if hostErr == nil && hasUsableRegistryCredentials(hostCredentials) {
 			return hostCredentials, nil
