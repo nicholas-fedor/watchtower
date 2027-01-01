@@ -333,7 +333,7 @@ services:
 | [Monitor only](../../configuration/update-behavior/#monitor-only) | Watchtower reports a new commit but doesn't build it. |
 | [Disable image pulling](../../configuration/update-behavior/#disable-image-pulling) | As with monitor-only mode. The [`/v1/check`](../../http-api/endpoints/check/) endpoint doesn't report updates. |
 | [Disable container restart](../../configuration/update-behavior/#disable-container-restart) | Watchtower builds the image but doesn't recreate the container. It reports the container as out of date until you recreate it. |
-| [Cooldown delay](../../configuration/image-cooldown/#cooldown-delay) | The running image has to be this old before Watchtower rebuilds it. If Docker deletes that image before Watchtower has read its creation time, then Watchtower uses the age of the container instead. |
+| [Cooldown delay](../../configuration/image-cooldown/#cooldown-delay) | The running image has to be this old before Watchtower rebuilds it. If Docker has deleted that image and Watchtower hasn't read its creation time since it started, then Watchtower uses the age of the container instead. |
 
 A container with a pinned image digest is rebuilt from Git as well.
 
