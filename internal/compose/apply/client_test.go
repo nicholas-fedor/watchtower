@@ -691,7 +691,7 @@ services:
 // service's image ID empty. A container of docker compose run isn't reported.
 //
 // The consumer service builds the image it shares with the worker, although the
-// apply leaves it out.
+// apply leaves it out. The worker still gets the ID of that image.
 func TestClientApplyBuildOnlyReportsBuiltImages(t *testing.T) {
 	t.Parallel()
 
@@ -708,37 +708,63 @@ services:
     build: .
 `), 0o600))
 
-	service := mockCompose.NewMockCompose(t)
-	service.EXPECT().Build(mock.Anything, mock.Anything, mock.MatchedBy(func(options api.BuildOptions) bool {
-		return slices.Equal(options.Services, []string{"app", "consumer"})
-	})).Return(nil).Once()
-	service.EXPECT().Ps(mock.Anything, "project", mock.Anything).
-		Return([]api.ContainerSummary{
-			{Service: "app", Name: "project-app-1", ID: "app-1", Image: "sha256:old"},
-			{Service: "app", Name: "project-app-2", ID: "app-2", Image: "sha256:old"},
-			{Service: "app", Name: "migrate", ID: "one-off", Labels: map[string]string{api.OneoffLabel: "True"}},
-			{Service: "worker", Name: "project-worker-1", ID: "worker-1", Image: "sha256:old"},
-		}, nil).Once()
+	tests := []struct {
+		name       string
+		inspected  dockerClient.ImageInspectResult
+		inspectErr error
+		wantImage  container.ImageID
+	}{
+		{
+			name:       "inspected shared image",
+			inspected:  dockerClient.ImageInspectResult{ID: "sha256:shared"},
+			inspectErr: nil,
+			wantImage:  "sha256:shared",
+		},
+		{
+			name:       "failed inspection of the shared image",
+			inspected:  dockerClient.ImageInspectResult{},
+			inspectErr: errors.New("no such image"),
+			wantImage:  "",
+		},
+	}
 
-	// A service without an image key is tagged with the project and service names.
-	engine := mockContainer.NewMockAPIClient(t)
-	engine.EXPECT().ImageInspect(mock.Anything, "project-app").
-		Return(dockerClient.ImageInspectResult{ID: "sha256:built"}, nil).Once()
-	engine.EXPECT().ImageInspect(mock.Anything, "registry.example.com/worker:dev").
-		Return(dockerClient.ImageInspectResult{}, errors.New("no such image")).Once()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	client := &Client{service: service, engine: engine}
-	containers, err := client.Apply(t.Context(), Request{
-		Ref:       composeProject.ProjectRef{Dir: dir, Name: "project"},
-		Services:  []string{"app", "worker"},
-		BuildOnly: true,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, []Container{
-		{Service: "app", Name: "project-app-1", ID: "app-1", ImageID: "sha256:built"},
-		{Service: "app", Name: "project-app-2", ID: "app-2", ImageID: "sha256:built"},
-		{Service: "worker", Name: "project-worker-1", ID: "worker-1"},
-	}, containers)
+			service := mockCompose.NewMockCompose(t)
+			service.EXPECT().Build(mock.Anything, mock.Anything, mock.MatchedBy(func(options api.BuildOptions) bool {
+				return slices.Equal(options.Services, []string{"app", "consumer"})
+			})).Return(nil).Once()
+			service.EXPECT().Ps(mock.Anything, "project", mock.Anything).
+				Return([]api.ContainerSummary{
+					{Service: "app", Name: "project-app-1", ID: "app-1", Image: "sha256:old"},
+					{Service: "app", Name: "project-app-2", ID: "app-2", Image: "sha256:old"},
+					{Service: "app", Name: "migrate", ID: "one-off", Labels: map[string]string{api.OneoffLabel: "True"}},
+					{Service: "worker", Name: "project-worker-1", ID: "worker-1", Image: "sha256:old"},
+				}, nil).Once()
+
+			// The project and service names tag the image of a service without an image key.
+			engine := mockContainer.NewMockAPIClient(t)
+			engine.EXPECT().ImageInspect(mock.Anything, "project-app").
+				Return(dockerClient.ImageInspectResult{ID: "sha256:built"}, nil).Once()
+			engine.EXPECT().ImageInspect(mock.Anything, "registry.example.com/worker:dev").
+				Return(tt.inspected, tt.inspectErr).Once()
+
+			client := &Client{service: service, engine: engine}
+			containers, err := client.Apply(t.Context(), Request{
+				Ref:       composeProject.ProjectRef{Dir: dir, Name: "project"},
+				Services:  []string{"app", "worker"},
+				BuildOnly: true,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, []Container{
+				{Service: "app", Name: "project-app-1", ID: "app-1", ImageID: "sha256:built"},
+				{Service: "app", Name: "project-app-2", ID: "app-2", ImageID: "sha256:built"},
+				{Service: "worker", Name: "project-worker-1", ID: "worker-1", ImageID: tt.wantImage},
+			}, containers)
+		})
+	}
 }
 
 // TestClientApplyReportsContainersAfterUp verifies that Apply returns the
