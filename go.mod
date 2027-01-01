@@ -32,7 +32,7 @@ require (
 	github.com/prometheus/client_model v0.6.3
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/rs/zerolog v1.35.1
-	github.com/sigstore/protobuf-specs v0.5.3-0.20261223205345-fd8255b00789
+	github.com/sigstore/protobuf-specs v0.5.3-0.20270101192323-813e720e1ad9
 	github.com/sigstore/sigstore v1.11.4
 	github.com/sigstore/sigstore-go v1.4.2
 	github.com/spf13/cobra v1.10.2
