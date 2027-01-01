@@ -74,6 +74,8 @@ Replace *`HOME_DIR`* with the absolute path of your home directory, such as `/ho
 
 If `docker login` stored the credentials in a credential store of the host, such as the one of Docker Desktop, the file doesn't contain them. Create the file manually instead.
 
+The file can also name [credential helpers](#credential-helpers) under `credsStore` or `credHelpers`. Update checks fail for a registry whose helper isn't in the Watchtower container.
+
 ### Creating the file manually
 
 Save this file outside your `.docker` directory, because `docker login` keeps its own `config.json` there:
@@ -136,13 +138,17 @@ This example uses the [Amazon ECR credential helper](https://github.com/awslabs/
       go install github.com/awslabs/amazon-ecr-credential-helper/ecr-login/cli/docker-credential-ecr-login@latest
     ```
 
-2. Create a `config.json` with the name of the helper. Watchtower reads `credsStore` and ignores `credHelpers`.
+2. Create a `config.json` with the helper for your registry:
 
     ```json {filename="config.json"}
     {
-        "credsStore": "ecr-login"
+        "credHelpers": {
+            "REGISTRY_NAME": "ecr-login"
+        }
     }
     ```
+
+    Replace *`REGISTRY_NAME`* with the registry's host as it appears in the image name, such as `123456789012.dkr.ecr.us-east-1.amazonaws.com`.
 
 3. Mount both, along with your AWS credentials:
 
@@ -165,5 +171,7 @@ This example uses the [Amazon ECR credential helper](https://github.com/awslabs/
     ```
 
     Replace *`HOME_DIR`* with the absolute path of your home directory.
+
+`credHelpers` can have an entry for each registry. For Docker Hub, use `https://index.docker.io/v1/` as the name. To use one helper for every registry without an entry, set `credsStore` to its name.
 
 You can set the `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` environment variables instead of mounting `.aws`. On an EC2 instance with a role that can read the registry, you may not need either of them.
