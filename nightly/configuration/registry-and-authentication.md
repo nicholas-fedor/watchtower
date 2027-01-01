@@ -42,7 +42,7 @@ For Docker Hub, use `docker.io`. The Docker daemon's [registry mirrors](../../ad
 
 For `lscr.io` images, use `ghcr.io`. The credentials then apply to the images of both hosts.
 
-If you mount a Docker configuration file as well, make sure that it works. When Watchtower can't read the file or run its credential helper, update checks fail for images from every other registry.
+If you mount a Docker configuration file as well, make sure that it works. When Watchtower can't read the file, update checks fail for images from every other registry. When it can't run a [credential helper](../../advanced-features/private-registries/#credential-helpers), they fail for the other registries that use the helper.
 
 ## DOCKER_CONFIG
 
@@ -56,6 +56,8 @@ Environment Variable: DOCKER_CONFIG
 ```
 
 See [Docker configuration file](../../advanced-features/private-registries/#docker-configuration-file) for how to create and mount the file.
+
+Docker's `DOCKER_AUTH_CONFIG` environment variable works as well. Its value is the JSON of a configuration file that has an `auths` section and no other settings. Credentials in the variable override the ones in the file.
 
 For `lscr.io` images, set credentials for `ghcr.io`, as [GitHub Container Registry](../../advanced-features/image-cooldown/#github-container-registry-ghcrio) describes.
 
