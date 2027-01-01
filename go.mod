@@ -92,25 +92,25 @@ require (
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-openapi/analysis v1.1.2 // indirect
-	github.com/go-openapi/core/json v0.0.5 // indirect
+	github.com/go-openapi/core/json v0.0.6 // indirect
 	github.com/go-openapi/errors v0.23.0 // indirect
-	github.com/go-openapi/go-yaml v0.1.0 // indirect
+	github.com/go-openapi/go-yaml v0.2.0 // indirect
 	github.com/go-openapi/jsonpointer v1.0.6 // indirect
 	github.com/go-openapi/jsonreference v1.0.5 // indirect
 	github.com/go-openapi/loads v0.27.1 // indirect
 	github.com/go-openapi/runtime v0.36.0 // indirect
 	github.com/go-openapi/runtime/server-middleware v0.36.0 // indirect
-	github.com/go-openapi/spec v1.0.5 // indirect
+	github.com/go-openapi/spec v1.0.6 // indirect
 	github.com/go-openapi/strfmt v0.30.0 // indirect
-	github.com/go-openapi/swag/conv v0.32.0 // indirect
-	github.com/go-openapi/swag/fileutils v0.32.0 // indirect
-	github.com/go-openapi/swag/jsonutils v0.32.0 // indirect
-	github.com/go-openapi/swag/loading v0.32.0 // indirect
-	github.com/go-openapi/swag/mangling v0.32.0 // indirect
-	github.com/go-openapi/swag/pools v0.32.0 // indirect
-	github.com/go-openapi/swag/stringutils v0.32.0 // indirect
-	github.com/go-openapi/swag/typeutils v0.32.0 // indirect
-	github.com/go-openapi/swag/yamlutils v0.32.0 // indirect
+	github.com/go-openapi/swag/conv v0.33.0 // indirect
+	github.com/go-openapi/swag/fileutils v0.33.0 // indirect
+	github.com/go-openapi/swag/jsonutils v0.33.0 // indirect
+	github.com/go-openapi/swag/loading v0.33.0 // indirect
+	github.com/go-openapi/swag/mangling v0.33.0 // indirect
+	github.com/go-openapi/swag/pools v0.33.0 // indirect
+	github.com/go-openapi/swag/stringutils v0.33.0 // indirect
+	github.com/go-openapi/swag/typeutils v0.33.0 // indirect
+	github.com/go-openapi/swag/yamlutils v0.33.0 // indirect
 	github.com/go-openapi/validate v1.2.3 // indirect
 	github.com/go-viper/mapstructure/v2 v2.6.0 // indirect
 	github.com/gofiber/schema v1.11.6 // indirect
