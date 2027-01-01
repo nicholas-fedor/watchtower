@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep services that share an image running on apply retries by @nicholas-fedor in [#4660](https://github.com/nicholas-fedor/watchtower/pull/4660)
 - Send one accurate notification when a cooldown check fails by @nicholas-fedor in [#4653](https://github.com/nicholas-fedor/watchtower/pull/4653)
 - Correct the latest image of the preview's sample containers by @nicholas-fedor in [#4644](https://github.com/nicholas-fedor/watchtower/pull/4644)
 - Add the missing porcelain JSON keys to the template preview by @nicholas-fedor in [#4642](https://github.com/nicholas-fedor/watchtower/pull/4642)
