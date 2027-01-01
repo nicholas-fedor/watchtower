@@ -80,21 +80,22 @@ func TestCooldownError(t *testing.T) {
 	})
 }
 
-// notFoundRegistry starts a stub registry that answers every request with 404,
-// so fetching an image's creation time from it fails.
+// statusRegistry starts a stub registry that answers every request with an
+// error status, so fetching an image's creation time from it fails.
 //
 // Parameters:
 //   - t: Test that owns the registry.
+//   - status: HTTP status of every answer.
 //
 // Returns:
 //   - string: Host and port of the registry.
-func notFoundRegistry(t *testing.T) string {
+func statusRegistry(t *testing.T, status int) string {
 	t.Helper()
 
 	server := httpstub.New(t)
-	notFound := httpstub.RespondWith(http.StatusNotFound, "not found", nil)
-	server.RouteToHandler(http.MethodGet, httpstub.PathRegexp(".*"), notFound)
-	server.RouteToHandler(http.MethodHead, httpstub.PathRegexp(".*"), notFound)
+	failure := httpstub.RespondWith(status, http.StatusText(status), nil)
+	server.RouteToHandler(http.MethodGet, httpstub.PathRegexp(".*"), failure)
+	server.RouteToHandler(http.MethodHead, httpstub.PathRegexp(".*"), failure)
 
 	return server.Addr()
 }
@@ -187,7 +188,7 @@ func Test_isOutsideCooldown(t *testing.T) {
 			// The test registry serves plain HTTP.
 			i := newTestImageClient(newImageAPI(t), newTestLogger(t), registryConfig.Registry{TLSSkip: true}, ratelimit.New())
 
-			outside, err := i.isOutsideCooldown(t.Context(), modelfixture.Container(containerfixture.WithImageName(notFoundRegistry(t)+"/test:latest")), updateConfig.Policy{
+			outside, err := i.isOutsideCooldown(t.Context(), modelfixture.Container(containerfixture.WithImageName(statusRegistry(t, http.StatusNotFound)+"/test:latest")), updateConfig.Policy{
 				CooldownDelay: 1 * time.Hour,
 			})
 			assert.False(t, outside)
@@ -196,6 +197,60 @@ func Test_isOutsideCooldown(t *testing.T) {
 			require.ErrorAs(t, err, &cooldownErr)
 		})
 	})
+}
+
+// TestIsOutsideCooldown_LookupFailureLog verifies that a failed age lookup logs
+// one line with the fields its notification shows. A rate limit moves the line
+// to debug, because the rate limit has its own warning.
+func TestIsOutsideCooldown_LookupFailureLog(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// status is the registry's answer to every request.
+		status int
+		// wantLevel is the level of the logged line.
+		wantLevel string
+	}{
+		{name: "missing manifest", status: http.StatusNotFound, wantLevel: "info"},
+		{name: "rate limit", status: http.StatusTooManyRequests, wantLevel: "debug"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			log, buf := logcapture.NewJSON(zerolog.DebugLevel)
+			imageName := statusRegistry(t, tt.status) + "/test:latest"
+
+			// The test registry serves plain HTTP. A zero window turns off
+			// retries of the rate limit.
+			limiter := ratelimit.New(ratelimit.WithBackoffWindow(0))
+			client := newTestImageClient(newImageAPI(t), log, registryConfig.Registry{TLSSkip: true}, limiter)
+
+			_, err := client.isOutsideCooldown(
+				t.Context(),
+				modelfixture.Container(containerfixture.WithName("app"), containerfixture.WithImageName(imageName)),
+				updateConfig.Policy{CooldownDelay: 24 * time.Hour},
+			)
+			require.Error(t, err)
+
+			var lines []logcapture.Entry
+
+			for _, entry := range logcapture.Entries[logcapture.Entry](t, buf.String()) {
+				if entry["message"] == logging.CooldownUnavailable {
+					lines = append(lines, entry)
+				}
+			}
+
+			require.Len(t, lines, 1)
+			assert.Equal(t, tt.wantLevel, lines[0]["level"])
+			assert.Equal(t, "app", lines[0]["container"])
+			assert.Equal(t, imageName, lines[0]["image"])
+			assert.Equal(t, "1 day", lines[0]["cooldown"])
+			assert.NotEmpty(t, lines[0]["error"])
+		})
+	}
 }
 
 // TestIsOutsideCooldown_NilLogger verifies that a client built without a
@@ -208,7 +263,7 @@ func TestIsOutsideCooldown_NilLogger(t *testing.T) {
 
 	outside, err := client.isOutsideCooldown(
 		t.Context(),
-		modelfixture.Container(containerfixture.WithImageName(notFoundRegistry(t)+"/test:latest")),
+		modelfixture.Container(containerfixture.WithImageName(statusRegistry(t, http.StatusNotFound)+"/test:latest")),
 		updateConfig.Policy{CooldownDelay: time.Hour},
 	)
 	assert.False(t, outside)

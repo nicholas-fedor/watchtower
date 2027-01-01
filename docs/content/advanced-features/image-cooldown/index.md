@@ -140,8 +140,8 @@ When the retries run out, it marks the container as failed and logs one warning 
 
 Notifications show how the cooldown applies to an image:
 
-```
-nickfedor/watchtower:latest created more than 24 hours ago - eligible for update
-nickfedor/watchtower:latest created less than 24 hours ago - eligible in 18 hours, 23 minutes
-nickfedor/watchtower:latest creation time unavailable (cooldown: 24 hours) - deferring update for safety
+```text
+nickfedor/watchtower:latest created more than 1 day ago - eligible for update
+nickfedor/watchtower:latest created less than 1 day ago - eligible in 18 hours 23 minutes (Fri, 02 Jan 2026 21:23:00 UTC)
+nickfedor/watchtower:latest creation time unavailable (cooldown: 1 day) - update check unavailable
 ```

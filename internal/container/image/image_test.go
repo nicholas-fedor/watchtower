@@ -103,23 +103,6 @@ func pullResponse(t *testing.T, waitErr error) *mockContainer.MockImagePullRespo
 	return response
 }
 
-// failingRegistry starts a stub registry that answers every request with 500, so
-// a digest check against it fails and the pull goes ahead.
-//
-// Parameters:
-//   - t: Test that owns the registry.
-//
-// Returns:
-//   - string: Host and port of the registry.
-func failingRegistry(t *testing.T) string {
-	t.Helper()
-
-	server := httpstub.New(t)
-	server.AllowUnhandledRequests()
-
-	return server.Addr()
-}
-
 // digestRegistry starts a stub registry that needs no authentication and reports
 // remoteDigest for the latest tag of test/image.
 //
@@ -1115,6 +1098,14 @@ func TestImageClient_IsContainerStale_pull(t *testing.T) {
 			return unservedRegistry(t, response.status, response.header).Addr()
 		}
 
+		// failingRegistry returns the address of a registry that fails every
+		// request with a 500, so the digest check fails and the pull goes ahead.
+		failingRegistry := func(t *testing.T) string {
+			t.Helper()
+
+			return statusRegistry(t, http.StatusInternalServerError)
+		}
+
 		// tokenDenyingRegistry returns the address of a registry whose token
 		// service denies the token request, as GHCR does.
 		tokenDenyingRegistry := func(t *testing.T) string {
@@ -1270,7 +1261,7 @@ func TestImageClient_IsContainerStale_pull(t *testing.T) {
 
 	t.Run("the daemon's registry mirror configuration", func(t *testing.T) {
 		t.Run("should use canonical host when mirror Info() returns no mirrors", func(t *testing.T) {
-			image := failingRegistry(t) + "/app:latest"
+			image := statusRegistry(t, http.StatusInternalServerError) + "/app:latest"
 
 			api := newImageAPI(t)
 			api.EXPECT().ImagePull(mock.Anything, image, mock.Anything).
@@ -1283,7 +1274,7 @@ func TestImageClient_IsContainerStale_pull(t *testing.T) {
 		})
 
 		t.Run("should handle Info() API failure gracefully and fall back to canonical", func(t *testing.T) {
-			image := failingRegistry(t) + "/app:latest"
+			image := statusRegistry(t, http.StatusInternalServerError) + "/app:latest"
 
 			api := mockContainer.NewMockAPIClient(t)
 			api.EXPECT().Info(mock.Anything, mock.Anything).Return(dockerClient.SystemInfoResult{}, errors.New("daemon error")).Maybe()
@@ -1444,7 +1435,7 @@ func TestImageClient_IsContainerStale_cooldown(t *testing.T) {
 			registry: func(t *testing.T) string {
 				t.Helper()
 
-				return notFoundRegistry(t) + "/org/app:1.0"
+				return statusRegistry(t, http.StatusNotFound) + "/org/app:1.0"
 			},
 			message:  "Image age unavailable - pull skipped",
 			absent:   "Cooldown active - pull skipped",
