@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -172,7 +170,7 @@ func Test_isOutsideCooldown(t *testing.T) {
 
 				i := newTestImageClient(newImageAPI(t), newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
 
-				outside, err := i.isOutsideCooldown(t.Context(), modelfixture.Container(containerfixture.WithImageName("test:latest")), tt.policy)
+				outside, err := i.isOutsideCooldown(t.Context(), modelfixture.Container(containerfixture.WithImageName("test:latest")), tt.policy, "")
 				require.NoError(t, err)
 				assert.True(t, outside)
 			})
@@ -190,7 +188,7 @@ func Test_isOutsideCooldown(t *testing.T) {
 
 			outside, err := i.isOutsideCooldown(t.Context(), modelfixture.Container(containerfixture.WithImageName(statusRegistry(t, http.StatusNotFound)+"/test:latest")), updateConfig.Policy{
 				CooldownDelay: 1 * time.Hour,
-			})
+			}, "")
 			assert.False(t, outside)
 
 			var cooldownErr *CooldownError
@@ -232,6 +230,7 @@ func TestIsOutsideCooldown_LookupFailureLog(t *testing.T) {
 				t.Context(),
 				modelfixture.Container(containerfixture.WithName("app"), containerfixture.WithImageName(imageName)),
 				updateConfig.Policy{CooldownDelay: 24 * time.Hour},
+				"",
 			)
 			require.Error(t, err)
 
@@ -265,6 +264,7 @@ func TestIsOutsideCooldown_NilLogger(t *testing.T) {
 		t.Context(),
 		modelfixture.Container(containerfixture.WithImageName(statusRegistry(t, http.StatusNotFound)+"/test:latest")),
 		updateConfig.Policy{CooldownDelay: time.Hour},
+		"",
 	)
 	assert.False(t, outside)
 
@@ -272,37 +272,8 @@ func TestIsOutsideCooldown_NilLogger(t *testing.T) {
 	require.ErrorAs(t, err, &cooldownErr)
 }
 
-// Test_isOutsideCooldown_pullOptionsFailure verifies that when the registry
-// credentials cannot be read, the cooldown gate holds the pull back with a
-// CooldownError for the pull options failure, before any registry request.
-//
-// The test sets environment variables, so it does not run in parallel.
-func Test_isOutsideCooldown_pullOptionsFailure(t *testing.T) {
-	t.Run("GetPullOptions fails (registry auth unavailable)", func(t *testing.T) {
-		t.Run("returns false with a CooldownError wrapping the pull options error", func(t *testing.T) {
-			// A Docker config that cannot be parsed, with no environment
-			// credentials to fall back on, makes the credential lookup fail.
-			configDir := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(configDir, "config.json"), []byte("{not json"), 0o600))
-			t.Setenv("DOCKER_CONFIG", configDir)
-			t.Setenv("REPO_USER", "")
-			t.Setenv("REPO_PASS", "")
-
-			i := newTestImageClient(newImageAPI(t), newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
-
-			outside, err := i.isOutsideCooldown(t.Context(), modelfixture.Container(containerfixture.WithImageName("registry.example.com/app:latest")), updateConfig.Policy{
-				CooldownDelay: 1 * time.Hour,
-			})
-			assert.False(t, outside)
-
-			var cooldownErr *CooldownError
-			require.ErrorAs(t, err, &cooldownErr)
-			assert.NotEmpty(t, cooldownErr.Delay)
-			assert.Contains(t, cooldownErr.Error(), "could not get pull options for")
-		})
-	})
-}
-
+// TestCheckLocalImageCooldown verifies that the local check defers an image
+// younger than the cooldown and accepts an older one.
 func TestCheckLocalImageCooldown(t *testing.T) {
 	t.Parallel()
 
@@ -369,13 +340,13 @@ func TestIsOutsideCooldown_RegistrySettings(t *testing.T) {
 
 	plain := NewClient(nil, newTestLogger(t), auth.NewSession(registryConfig.Registry{TLSSkip: true}, ratelimit.New()), nil)
 
-	outside, err := plain.isOutsideCooldown(t.Context(), c, policy)
+	outside, err := plain.isOutsideCooldown(t.Context(), c, policy, "")
 	require.NoError(t, err)
 	assert.True(t, outside, "an image older than the cooldown was deferred")
 
 	secure := NewClient(nil, newTestLogger(t), auth.NewSession(registryConfig.Registry{}, ratelimit.New()), nil)
 
-	outside, err = secure.isOutsideCooldown(t.Context(), c, policy)
+	outside, err = secure.isOutsideCooldown(t.Context(), c, policy, "")
 	require.Error(t, err, "an HTTPS request reached the plain HTTP registry")
 	assert.False(t, outside)
 }

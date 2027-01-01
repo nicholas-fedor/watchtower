@@ -2,9 +2,12 @@ package image
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -1482,6 +1485,51 @@ func TestImageClient_IsContainerStale_cooldown(t *testing.T) {
 	}
 }
 
+// TestImageClient_IsContainerStale_cooldownCredentials verifies that the
+// image age lookup sends the registry credentials of the staleness check.
+//
+// It changes the environment, so it does not run in parallel.
+func TestImageClient_IsContainerStale_cooldownCredentials(t *testing.T) {
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	t.Setenv("REPO_USER", "user")
+	t.Setenv("REPO_PASS", "secret")
+	t.Setenv("REPO_REGISTRY", "")
+
+	credentials := http.Header{"Authorization": {"Basic " + base64.StdEncoding.EncodeToString([]byte("user:secret"))}}
+	manifest := httpstub.Path("/v2/test/image/manifests/latest")
+
+	// The registry reports a new digest for the HEAD request. It answers 404
+	// to the GET request of the age lookup, which ends the check.
+	registry := httpstub.New(t)
+	registry.RouteToHandler(http.MethodGet, httpstub.Path("/v2/"),
+		httpstub.RespondWith(http.StatusUnauthorized, "", http.Header{"WWW-Authenticate": {`Basic realm="registry"`}}))
+	registry.RouteToHandler(http.MethodHead, manifest, httpstub.CombineHandlers(
+		httpstub.VerifyHeader(t, credentials),
+		httpstub.RespondWith(http.StatusOK, "", http.Header{digest.ContentDigestHeader: {"sha256:" + containerfixture.RandomID()}}),
+	))
+	registry.RouteToHandler(http.MethodGet, manifest, httpstub.CombineHandlers(
+		httpstub.VerifyHeader(t, credentials),
+		httpstub.RespondWith(http.StatusNotFound, "", nil),
+	))
+
+	target := runningImage(registry.Addr()+"/test/image:latest", "sha256:"+containerfixture.RandomID(),
+		registry.Addr()+"/test/image@sha256:"+containerfixture.RandomID())
+
+	// ImagePull has no expectation. A pull fails the test.
+	c := newTestImageClient(newImageAPI(t), newTestLogger(t), registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+
+	stale, _, _, err := c.IsContainerStale(t.Context(), target, updateConfig.Policy{CooldownDelay: time.Hour}, warnAuto)
+	assert.False(t, stale)
+
+	var cooldownErr *CooldownError
+	require.ErrorAs(t, err, &cooldownErr)
+
+	requests := registry.ReceivedRequests()
+	require.NotEmpty(t, requests)
+	assert.Equal(t, http.MethodGet, requests[len(requests)-1].Method)
+	assert.Equal(t, "/v2/test/image/manifests/latest", requests[len(requests)-1].URL.Path)
+}
+
 // TestIsImagePinnedByDigest verifies which image references are pinned by a
 // content digest, alone or with a repository, registry, port, or tag.
 func TestIsImagePinnedByDigest(t *testing.T) {
@@ -1724,6 +1772,44 @@ func TestImageClient_CheckContainerUpdate(t *testing.T) {
 	})
 }
 
+// TestImageClient_credentialsFailure verifies that a failed credential lookup
+// stops both update checks before any registry request.
+//
+// It changes the environment, so it does not run in parallel.
+func TestImageClient_credentialsFailure(t *testing.T) {
+	// Invalid JSON in the Docker config makes the credential lookup fail,
+	// because the environment has no credentials to fall back on.
+	configDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(configDir, "config.json"), []byte("{not json"), 0o600))
+	t.Setenv("DOCKER_CONFIG", configDir)
+	t.Setenv("REPO_USER", "")
+	t.Setenv("REPO_PASS", "")
+
+	// The registry has no handlers. A request fails the test.
+	image := httpstub.New(t).Addr() + "/test/image:latest"
+	currentImageID := "sha256:" + containerfixture.RandomID()
+	target := runningImage(image, currentImageID)
+
+	// ImagePull has no expectation. A pull fails the test.
+	c := newTestImageClient(newImageAPI(t), newTestLogger(t), registryConfig.Registry{TLSSkip: true}, ratelimit.New())
+
+	t.Run("check that pulls", func(t *testing.T) {
+		stale, latestID, _, err := c.IsContainerStale(t.Context(), target, updateConfig.Policy{}, warnAuto)
+		require.ErrorIs(t, err, errPullImageFailed)
+		require.ErrorContains(t, err, "failed to get authentication credentials")
+		assert.False(t, stale)
+		assert.Equal(t, container.ImageID(currentImageID), latestID)
+	})
+
+	t.Run("check that does not pull", func(t *testing.T) {
+		available, latestID, _, err := c.CheckContainerUpdate(t.Context(), target, updateConfig.Policy{})
+		require.ErrorIs(t, err, errFailedToLoadPullOptions)
+		require.ErrorContains(t, err, "failed to get authentication credentials")
+		assert.False(t, available)
+		assert.Equal(t, container.ImageID(currentImageID), latestID)
+	})
+}
+
 // TestExtractImageDigest verifies that the digest reported for an image comes
 // from the repo digest matching the image's repository, falling back to the
 // first valid repo digest, and is empty when no repo digest has one.
@@ -1860,44 +1946,6 @@ func TestLocalDigest(t *testing.T) {
 			assert.Equal(t, tt.want, LocalDigest(tt.container))
 		})
 	}
-}
-
-// TestImageClient_isOutsideCooldown_beforePull verifies that the cooldown gate
-// before a pull lets the pull go ahead without registry calls when no cooldown
-// is configured, and when the container is monitor-only or no-pull.
-func TestImageClient_isOutsideCooldown_beforePull(t *testing.T) {
-	t.Parallel()
-
-	t.Run("no cooldown delay is configured", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("returns true (safe to pull) with no registry calls", func(t *testing.T) {
-			t.Parallel()
-
-			i := newTestImageClient(nil, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
-
-			outside, err := i.isOutsideCooldown(t.Context(), modelfixture.Container(containerfixture.WithImageName("test:latest")), updateConfig.Policy{})
-			require.NoError(t, err)
-			assert.True(t, outside)
-		})
-	})
-
-	t.Run("container is monitor-only or no-pull", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("returns true (bypasses cooldown check)", func(t *testing.T) {
-			t.Parallel()
-
-			i := newTestImageClient(nil, newTestLogger(t), registryConfig.Registry{}, ratelimit.New())
-
-			outside, err := i.isOutsideCooldown(t.Context(), modelfixture.Container(containerfixture.WithImageName("test:latest")), updateConfig.Policy{
-				MonitorOnly:   true,
-				CooldownDelay: 24 * time.Hour,
-			})
-			require.NoError(t, err)
-			assert.True(t, outside)
-		})
-	})
 }
 
 // newImageAPI returns a mock Docker API whose daemon reports no registry mirrors.

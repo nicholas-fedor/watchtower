@@ -10,7 +10,6 @@ import (
 
 	"github.com/nicholas-fedor/watchtower/internal/container"
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
-	"github.com/nicholas-fedor/watchtower/internal/registry"
 	"github.com/nicholas-fedor/watchtower/internal/registry/auth"
 	"github.com/nicholas-fedor/watchtower/internal/registry/digest"
 	"github.com/nicholas-fedor/watchtower/internal/registry/ratelimit"
@@ -77,6 +76,7 @@ func (e *CooldownError) Is(target error) bool {
 //   - ctx: Context for cancellation and timeouts.
 //   - sourceContainer: Container whose image age to evaluate.
 //   - policy: Update policy with the global cooldown, no-pull and monitor-only settings.
+//   - registryAuth: Registry authentication credentials.
 //
 // Returns:
 //   - bool: true if safe to pull/update, false if deferred.
@@ -85,6 +85,7 @@ func (c Client) isOutsideCooldown(
 	ctx context.Context,
 	sourceContainer *container.Container,
 	policy updateConfig.Policy,
+	registryAuth string,
 ) (bool, error) {
 	delay, skip := shouldCheckCooldown(sourceContainer, policy)
 	if skip {
@@ -97,6 +98,7 @@ func (c Client) isOutsideCooldown(
 		ctx,
 		sourceContainer,
 		delay,
+		registryAuth,
 		c.session,
 		clog,
 	)
@@ -126,13 +128,14 @@ func shouldCheckCooldown(sourceContainer *container.Container, policy updateConf
 	return delay, false
 }
 
-// fetchImageCreationTime resolves pull options and retrieves the image
-// creation time from the registry. It returns a CooldownError on any failure.
+// fetchImageCreationTime retrieves the image creation time from the registry.
+// It returns a CooldownError on any failure.
 //
 // Parameters:
 //   - ctx: Context for cancellation and timeouts.
 //   - sourceContainer: Container whose image creation time to fetch.
 //   - delay: Cooldown delay for error formatting.
+//   - registryAuth: Registry authentication credentials.
 //   - session: The scan's registry session.
 //   - clog: Logger entry with container/image fields.
 //
@@ -143,30 +146,14 @@ func fetchImageCreationTime(
 	ctx context.Context,
 	sourceContainer *container.Container,
 	delay time.Duration,
+	registryAuth string,
 	session *auth.Session,
 	clog *zerolog.Logger,
 ) (time.Time, error) {
-	pullOpts, err := registry.GetPullOptions(clog, sourceContainer.ImageName())
-	if err != nil {
-		clog.Info().
-			Err(err).
-			Msg("Failed to get pull options for cooldown check - update check unavailable")
-
-		return time.Time{}, &CooldownError{
-			Delay: units.FormatDuration(delay),
-			Cause: fmt.Errorf(
-				"could not get pull options for %s (cooldown: %s): %w",
-				sourceContainer.ImageName(),
-				units.FormatDuration(delay),
-				err,
-			),
-		}
-	}
-
 	creationTime, err := digest.FetchImageCreationTime(clog,
 		ctx,
 		sourceContainer,
-		pullOpts.RegistryAuth,
+		registryAuth,
 		session,
 	)
 	if err != nil {
@@ -297,6 +284,14 @@ func CheckLocalImageCooldown(c *container.Container, policy updateConfig.Policy)
 	return err
 }
 
+// localImageCreated returns the creation time of the container's local image.
+//
+// Parameters:
+//   - c: The container whose image to read.
+//
+// Returns:
+//   - time.Time: The creation time, zero when unknown.
+//   - bool: True when the image has a valid creation time.
 func localImageCreated(c *container.Container) (time.Time, bool) {
 	if c == nil || !c.HasImageInfo() {
 		return time.Time{}, false
