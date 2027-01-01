@@ -294,7 +294,7 @@ func (s *Session) runComposeApply(
 	s.mu.Unlock()
 
 	applyCtx, cancelApply := context.WithTimeout(log.WithContext(ctx), rebuildTimeout)
-	applied, err := s.apply.Apply(applyCtx, composeApply.Request{
+	report, err := s.apply.Apply(applyCtx, composeApply.Request{
 		Ref:         batch.ref,
 		Services:    services.names,
 		Labels:      services.labels,
@@ -304,6 +304,8 @@ func (s *Session) runComposeApply(
 	})
 
 	cancelApply()
+
+	applied := report.Containers
 
 	// A container that Compose recreates here and that joins one Watchtower
 	// recreates later in the session must be rebound, so the containers it
@@ -315,10 +317,12 @@ func (s *Session) runComposeApply(
 		// files. This report lists every container of the service, while the
 		// ones from the earlier report may no longer exist or run.
 		s.created = slices.DeleteFunc(s.created, func(earlier composeApply.Container) bool {
-			return slices.ContainsFunc(applied, func(item composeApply.Container) bool {
-				return item.Project == earlier.Project && item.Service == earlier.Service
-			})
+			return earlier.Project == report.Project && slices.Contains(report.Services, earlier.Service)
 		})
+
+		for _, name := range report.Services {
+			s.reported[composeService{project: report.Project, name: name}] = struct{}{}
+		}
 
 		for _, item := range applied {
 			if item.ID == "" {

@@ -349,14 +349,16 @@ services:
     image: cache
 `), 0o600))
 
-	upProject, upOptions, containers := applyUp(t, Request{
+	upProject, upOptions, report := applyUp(t, Request{
 		Ref:      composeProject.ProjectRef{Dir: dir, Name: "project"},
 		Services: []string{"app"},
 	})
+	assert.Equal(t, "project", report.Project)
+	assert.ElementsMatch(t, []string{"app", "db"}, report.Services)
 	assert.Equal(t, []Container{
 		{Project: "project", Service: "app", Name: "project-app-1", ID: "app-id"},
 		{Project: "project", Service: "db", Name: "project-db-1", ID: "db-id"},
-	}, containers, "the result includes the dependency, which the apply can start")
+	}, report.Containers, "the result includes the dependency, which the apply can start")
 
 	assert.ElementsMatch(t, []string{"app", "db"}, upProject.ServiceNames())
 	assert.NotContains(t, upProject.ServiceNames(), "cache")
@@ -752,17 +754,19 @@ services:
 				Return(tt.inspected, tt.inspectErr).Once()
 
 			client := &Client{service: service, engine: engine}
-			containers, err := client.Apply(t.Context(), Request{
+			report, err := client.Apply(t.Context(), Request{
 				Ref:       composeProject.ProjectRef{Dir: dir, Name: "project"},
 				Services:  []string{"app", "worker"},
 				BuildOnly: true,
 			})
 			require.NoError(t, err)
+			assert.Equal(t, "project", report.Project)
+			assert.Equal(t, []string{"app", "worker"}, report.Services)
 			assert.Equal(t, []Container{
 				{Project: "project", Service: "app", Name: "project-app-1", ID: "app-1", ImageID: "sha256:built"},
 				{Project: "project", Service: "app", Name: "project-app-2", ID: "app-2", ImageID: "sha256:built"},
 				{Project: "project", Service: "worker", Name: "project-worker-1", ID: "worker-1", ImageID: tt.wantImage},
-			}, containers)
+			}, report.Containers)
 		})
 	}
 }
@@ -873,25 +877,26 @@ func TestClientApplyReportsContainersAfterUp(t *testing.T) {
 			}
 
 			client := &Client{service: service, engine: engine}
-			containers, err := client.Apply(ctx, Request{
+			report, err := client.Apply(ctx, Request{
 				Ref:      composeProject.ProjectRef{Dir: dir, Name: "project"},
 				Services: []string{"app"},
 			})
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.Equal(t, tt.canceled && tt.upErr != nil, errors.Is(err, context.Canceled))
 
-			for i := range containers {
+			for i := range report.Containers {
 				if tt.inspectErr == nil {
-					require.NotNil(t, containers[i].Inspected)
+					require.NotNil(t, report.Containers[i].Inspected)
 
-					startedAt, _ := containers[i].Inspected.StartedAt()
+					startedAt, _ := report.Containers[i].Inspected.StartedAt()
 					assert.Equal(t, started, startedAt)
 
-					containers[i].Inspected = nil
+					report.Containers[i].Inspected = nil
 				}
 			}
 
-			assert.Equal(t, tt.want, containers)
+			assert.Equal(t, tt.want, report.Containers)
+			assert.Equal(t, tt.listErr == nil, slices.Equal([]string{"app"}, report.Services))
 		})
 	}
 }
@@ -1777,8 +1782,8 @@ func TestStampComposeIdentity(t *testing.T) {
 // Returns:
 //   - *composeTypes.Project: Project passed to compose up.
 //   - api.UpOptions: Options passed to compose up.
-//   - []Container: Containers Apply returned.
-func applyUp(t *testing.T, req Request) (*composeTypes.Project, api.UpOptions, []Container) {
+//   - Report: The report Apply returned.
+func applyUp(t *testing.T, req Request) (*composeTypes.Project, api.UpOptions, Report) {
 	t.Helper()
 
 	var (
@@ -1815,11 +1820,11 @@ func applyUp(t *testing.T, req Request) (*composeTypes.Project, api.UpOptions, [
 		Return(inspectedRunning(), nil)
 
 	client := &Client{service: service, engine: engine}
-	containers, err := client.Apply(t.Context(), req)
+	report, err := client.Apply(t.Context(), req)
 	require.NoError(t, err)
 	require.NotNil(t, upProject)
 
-	return upProject, upOptions, containers
+	return upProject, upOptions, report
 }
 
 // composeTargets returns the services that Compose builds when no image exists

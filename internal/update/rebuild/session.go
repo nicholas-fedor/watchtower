@@ -36,18 +36,26 @@ type Applier interface {
 	//   - req: Project, services, labels, and build-only flag.
 	//
 	// Returns:
-	//   - []composeApply.Container: Instances of the services and their
-	//     dependencies after apply. After a failed compose up, the instances
-	//     compose ps still reports. A build-only apply leaves the dependencies
-	//     out. Nil when the listing fails.
+	//   - composeApply.Report: The services and their dependencies after apply.
+	//     After a failed compose up, it has the instances compose ps still
+	//     reports. A build-only apply leaves the dependencies out. Empty when
+	//     the listing fails.
 	//   - error: Non-nil when load, compose up, or a build-only apply fails, or
 	//     when a started container fails or is missing. A cancellation that
 	//     ends the wait for ready containers is not an error.
-	Apply(ctx context.Context, req composeApply.Request) ([]composeApply.Container, error)
+	Apply(ctx context.Context, req composeApply.Request) (composeApply.Report, error)
 }
 
 // The Compose client applies the projects that a session checks out.
 var _ Applier = (*composeApply.Client)(nil)
+
+// composeService identifies a service of a Compose project.
+type composeService struct {
+	// project is the name of the Compose project.
+	project string
+	// name is the name of the service.
+	name string
+}
 
 // Session holds watcher results for one Update() invocation.
 type Session struct {
@@ -77,6 +85,9 @@ type Session struct {
 	// reserved holds the image names that containers outside Git monitoring
 	// are about to update to.
 	reserved map[string]struct{}
+	// reported holds the Compose services that the session's applies reported,
+	// including the ones that have no containers left.
+	reported map[composeService]struct{}
 	// created holds the containers Compose reported after the session's
 	// applies that recreate containers. The latest report on a service replaces
 	// the earlier ones.
@@ -103,6 +114,7 @@ func NewSession(client *git.Client, apply Applier) *Session {
 		built:    make(map[container.ContainerID]container.ImageID),
 		applied:  make(map[container.ContainerID]struct{}),
 		reserved: make(map[string]struct{}),
+		reported: make(map[composeService]struct{}),
 	}
 }
 
@@ -179,7 +191,7 @@ func (s *Session) PrepareRebuilds(
 			continue
 		}
 
-		if !s.needsApply(c, params) {
+		if !s.NeedsRebuild(c, params) {
 			continue
 		}
 
@@ -444,7 +456,7 @@ func (s *Session) BuildOnlyIDs(
 	ids := make(map[container.ContainerID]struct{})
 
 	for _, c := range containers {
-		if s.needsApply(c, params) {
+		if s.NeedsRebuild(c, params) {
 			ids[c.ID()] = struct{}{}
 		}
 	}
@@ -479,17 +491,14 @@ func (s *Session) ComposeReplicas(
 	replicas := make(map[container.ContainerID][]*container.Container)
 
 	for _, c := range containers {
-		service := c.ComposeService()
-		if service == "" || !s.needsApply(c, params) || !hasProjectDir(c, params) {
+		if c.ComposeService() == "" || !s.NeedsRebuild(c, params) || !hasProjectDir(c, params) {
 			continue
 		}
 
-		name := composeLabels.GetProjectName(containerLabels(c))
 		replicas[c.ID()] = nil
 
 		for _, other := range listed {
-			if other.ID() != c.ID() && other.ComposeService() == service &&
-				composeLabels.GetProjectName(containerLabels(other)) == name {
+			if other.ID() != c.ID() && serviceOf(other) == serviceOf(c) {
 				replicas[c.ID()] = append(replicas[c.ID()], other)
 			}
 		}
@@ -612,6 +621,27 @@ func (s *Session) Running(listed []*container.Container) []*container.Container 
 	return running
 }
 
+// NeedsRebuild reports whether a container is a stale Git-associated container that may be rebuilt.
+//
+// Parameters:
+//   - c: Candidate container.
+//   - params: Update parameters.
+//
+// Returns:
+//   - bool: True when a Git apply backend should run.
+func (s *Session) NeedsRebuild(c *container.Container, params updateParams.Params) bool {
+	if c == nil || !c.IsStale() {
+		return false
+	}
+
+	result, ok := s.result(c.ID())
+	if !ok || !result.Stale {
+		return false
+	}
+
+	return Allowed(c, params.Policy)
+}
+
 // store records the Git check result of a container.
 //
 // Parameters:
@@ -685,9 +715,7 @@ func (s *Session) stillRuns(c *container.Container) bool {
 	// missing from it. One-off containers aren't listed and have no service here.
 	// Without a report, the listed state stays, since the listing can fail after
 	// an apply that worked.
-	removed := slices.ContainsFunc(s.created, func(item composeApply.Container) bool {
-		return item.Service == c.ComposeService() && item.Project == composeLabels.GetProjectName(containerLabels(c))
-	})
+	_, removed := s.reported[serviceOf(c)]
 
 	return listedRuns && !removed
 }
@@ -793,6 +821,18 @@ func (s *Session) appliesProjectOf(c *container.Container, all []*container.Cont
 	})
 }
 
+// serviceOf returns the Compose service that a container belongs to.
+//
+// Parameters:
+//   - c: A container.
+//
+// Returns:
+//   - composeService: The service. Its name is empty for a one-off container and
+//     for one that Compose didn't create.
+func serviceOf(c *container.Container) composeService {
+	return composeService{project: composeLabels.GetProjectName(containerLabels(c)), name: c.ComposeService()}
+}
+
 // hasProjectDir reports whether the session can apply the local Compose project
 // of a container, which takes a readable project directory.
 //
@@ -806,27 +846,6 @@ func hasProjectDir(c *container.Container, params updateParams.Params) bool {
 	ref, err := composeProject.ResolveProjectDir(containerLabels(c), params.ComposeProjects)
 
 	return err == nil && ref.Dir != ""
-}
-
-// needsApply reports whether a container is a stale Git-associated container that may be rebuilt.
-//
-// Parameters:
-//   - c: Candidate container.
-//   - params: Update parameters.
-//
-// Returns:
-//   - bool: True when a Git apply backend should run.
-func (s *Session) needsApply(c *container.Container, params updateParams.Params) bool {
-	if c == nil || !c.IsStale() {
-		return false
-	}
-
-	result, ok := s.result(c.ID())
-	if !ok || !result.Stale {
-		return false
-	}
-
-	return Allowed(c, params.Policy)
 }
 
 // reuseUnrestartedBuild records an image an earlier session built from the

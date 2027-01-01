@@ -60,7 +60,8 @@ type leftContainer struct {
 //   - config: Update parameters holding the stop timeout.
 //   - containers: The containers that went through the restart phase.
 //   - applied: The containers that Compose replaced or started again.
-//   - listed: The containers the session listed.
+//   - listed: The containers the session listed or found outside its listing,
+//     such as a paused one.
 func (l *LeftStopped) Record(
 	ctx context.Context,
 	client hooks.Client,
@@ -131,8 +132,8 @@ func (l *LeftStopped) Record(
 //   - listed: The containers the session listed.
 //
 // Returns:
-//   - []*container.Container: The marked containers that the session didn't
-//     list.
+//   - []*container.Container: The marked and the running containers that the
+//     session didn't list, such as a paused one.
 //   - error: Non-nil when an inspection fails for a reason other than a missing
 //     container.
 func (l *LeftStopped) Restore(
@@ -180,20 +181,14 @@ func (l *LeftStopped) Restore(
 			continue
 		}
 
-		if left.running {
-			c.SetStartBindings(left.bindings)
-
-			continue
-		}
-
 		// The replacement would take the temporary name and keep it, since
 		// nothing renames it afterward.
-		if _, temporary := c.NameBeforeReplacement(); temporary {
+		if _, temporary := c.NameBeforeReplacement(); temporary && !left.running {
 			continue
 		}
 
 		c.SetStartBindings(left.bindings)
-		c.SetLeftStopped(true)
+		c.SetLeftStopped(!left.running)
 
 		if i < 0 {
 			unlisted = append(unlisted, c)

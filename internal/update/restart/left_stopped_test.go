@@ -295,7 +295,12 @@ func TestLeftStopped_keptRunning(t *testing.T) {
 			unlisted, err := record.Restore(t.Context(), client, listed)
 			require.NoError(t, err)
 
-			assert.Empty(t, unlisted)
+			if tt.unlisted && tt.wantKept {
+				assert.Equal(t, []*container.Container{later}, unlisted)
+			} else {
+				assert.Empty(t, unlisted)
+			}
+
 			assert.Equal(t, tt.want, later.NetworkContainer())
 			assert.False(t, later.IsLeftStopped())
 			assert.Equal(t, tt.wantKept, len(record.containers) == 1)

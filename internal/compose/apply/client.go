@@ -89,6 +89,18 @@ type Container struct {
 	Running bool
 }
 
+// Report describes the services of a project after an apply.
+type Report struct {
+	// Project is the name of the Compose project.
+	Project string
+	// Services holds the names of the services that the report covers. One that
+	// has no entry in Containers has no containers. It's empty when the listing
+	// failed.
+	Services []string
+	// Containers holds the instances of the services.
+	Containers []Container
+}
+
 const (
 	// upListTimeout bounds the listing of the containers after compose up, which
 	// runs even when the context of compose up has ended.
@@ -148,46 +160,45 @@ func ExportConnection(settings dockerConfig.Docker) error {
 //   - req: Project, services, labels, and build-only flag.
 //
 // Returns:
-//   - []Container: Instances of the services and their dependencies after
-//     apply. After a failed compose up, the instances compose ps still reports.
-//     A build-only apply leaves the dependencies out. Nil when the listing
-//     fails.
+//   - Report: The services and their dependencies after apply. After a failed
+//     compose up, it has the instances compose ps still reports. A build-only
+//     apply leaves the dependencies out. Empty when the listing fails.
 //   - error: Non-nil when load, compose up, the restart of a detached service,
 //     or a build-only apply fails, or when a started container fails or is
 //     missing. It wraps ctx's error when ctx had ended by then. A cancellation
 //     that ends the wait for ready containers is not an error.
-func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
+func (c *Client) Apply(ctx context.Context, req Request) (Report, error) {
 	if req.Ref.Dir == "" {
-		return nil, composeProject.ErrEmptyProjectDir
+		return Report{}, composeProject.ErrEmptyProjectDir
 	}
 
 	if len(req.Services) == 0 {
-		return nil, errNoComposeServices
+		return Report{}, errNoComposeServices
 	}
 
 	project, err := composeProject.Load(ctx, req.Ref)
 	if err != nil {
-		return nil, fmt.Errorf("load compose project: %w", err)
+		return Report{}, fmt.Errorf("load compose project: %w", err)
 	}
 
 	project, err = scopeComposeProject(project, req.Services)
 	if err != nil {
-		return nil, fmt.Errorf("select compose services: %w", err)
+		return Report{}, fmt.Errorf("select compose services: %w", err)
 	}
 
 	project, err = injectLabels(project, req.Labels)
 	if err != nil {
-		return nil, fmt.Errorf("inject compose labels: %w", err)
+		return Report{}, fmt.Errorf("inject compose labels: %w", err)
 	}
 
 	project, err = stampComposeIdentity(project)
 	if err != nil {
-		return nil, err
+		return Report{}, err
 	}
 
 	svc, engine, err := c.composeService()
 	if err != nil {
-		return nil, err
+		return Report{}, err
 	}
 
 	builders := prepareBuilds(project, req.Services)
@@ -199,7 +210,7 @@ func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 			Progress: "quiet",
 		})
 		if err != nil {
-			return nil, fmt.Errorf("compose build: %w", withContextError(ctx, err))
+			return Report{}, fmt.Errorf("compose build: %w", withContextError(ctx, err))
 		}
 
 		return listBuilt(ctx, svc, engine, project, req.Services)
@@ -207,12 +218,12 @@ func (c *Client) Apply(ctx context.Context, req Request) ([]Container, error) {
 
 	before, err := serviceContainers(ctx, svc, project, project.ServiceNames())
 	if err != nil {
-		return nil, err
+		return Report{}, err
 	}
 
 	err = repairRecreations(ctx, engine, project, before)
 	if err != nil {
-		return nil, err
+		return Report{}, err
 	}
 
 	err = svc.Up(ctx, project, api.UpOptions{
@@ -981,19 +992,19 @@ func (c *Client) newDockerCLI() (*command.DockerCli, error) {
 //   - project: The applied services and their dependencies.
 //
 // Returns:
-//   - []Container: Service instances.
+//   - Report: The services and their instances.
 //   - error: Non-nil when compose ps fails.
 func listApplied(
 	ctx context.Context,
 	svc api.Compose,
 	engine dockerClient.APIClient,
 	project *composeTypes.Project,
-) ([]Container, error) {
+) (Report, error) {
 	services := project.ServiceNames()
 
 	summaries, err := serviceContainers(ctx, svc, project, services)
 	if err != nil {
-		return nil, err
+		return Report{}, err
 	}
 
 	images, err := svc.Images(ctx, project.Name, api.ImagesOptions{Services: services})
@@ -1028,7 +1039,7 @@ func listApplied(
 		out = append(out, applied)
 	}
 
-	return out, nil
+	return Report{Project: project.Name, Services: services, Containers: out}, nil
 }
 
 // listBuilt returns the service containers after compose build, each with the
@@ -1046,7 +1057,7 @@ func listApplied(
 //   - services: Service names that were built.
 //
 // Returns:
-//   - []Container: Service instances.
+//   - Report: The services and their instances.
 //   - error: Non-nil when compose ps fails.
 func listBuilt(
 	ctx context.Context,
@@ -1054,10 +1065,10 @@ func listBuilt(
 	engine dockerClient.APIClient,
 	project *composeTypes.Project,
 	services []string,
-) ([]Container, error) {
+) (Report, error) {
 	summaries, err := serviceContainers(ctx, svc, project, services)
 	if err != nil {
-		return nil, err
+		return Report{}, err
 	}
 
 	built := make(map[string]container.ImageID, len(services))
@@ -1095,7 +1106,7 @@ func listBuilt(
 		})
 	}
 
-	return out, nil
+	return Report{Project: project.Name, Services: services, Containers: out}, nil
 }
 
 // serviceContainers returns the containers of the services, running or not,

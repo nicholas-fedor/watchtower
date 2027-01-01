@@ -554,7 +554,7 @@ func TestSession_PrepareRebuilds_reportsItsEnd(t *testing.T) {
 
 				applier := mockRebuild.NewMockApplier(t)
 				applier.EXPECT().Apply(mock.Anything, mock.Anything).
-					RunAndReturn(func(_ context.Context, req composeApply.Request) ([]composeApply.Container, error) {
+					RunAndReturn(func(_ context.Context, req composeApply.Request) (composeApply.Report, error) {
 						err := tt.applyErrs[applies]
 						applies++
 
@@ -564,7 +564,7 @@ func TestSession_PrepareRebuilds_reportsItsEnd(t *testing.T) {
 
 						service := req.Services[0]
 
-						return []composeApply.Container{{Service: service, Name: service, ID: container.ContainerID("new-" + service)}}, err
+						return composeApply.Report{Containers: []composeApply.Container{{Service: service, Name: service, ID: container.ContainerID("new-" + service)}}}, err
 					}).Times(len(tt.applyErrs))
 
 				sess := NewSession(gitTestClient(t), applier)
@@ -620,12 +620,12 @@ func TestSession_PrepareRebuilds_reportsItsEndForReplicas(t *testing.T) {
 
 		applier := mockRebuild.NewMockApplier(t)
 		applier.EXPECT().Apply(mock.Anything, mock.Anything).
-			Return(replicas, errors.New("port is already allocated")).Once()
+			Return(composeApply.Report{Containers: replicas}, errors.New("port is already allocated")).Once()
 		applier.EXPECT().Apply(mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, _ composeApply.Request) ([]composeApply.Container, error) {
+			RunAndReturn(func(ctx context.Context, _ composeApply.Request) (composeApply.Report, error) {
 				time.Sleep(2 * time.Minute)
 
-				return replicas, ctx.Err()
+				return composeApply.Report{Containers: replicas}, ctx.Err()
 			}).Once()
 
 		sess := NewSession(gitTestClient(t), applier)
@@ -739,12 +739,12 @@ func TestSession_PrepareRebuilds_endAfterFailedStep(t *testing.T) {
 				applier := mockRebuild.NewMockApplier(t)
 				if tt.apply != nil {
 					applier.EXPECT().Apply(mock.Anything, mock.Anything).
-						RunAndReturn(func(ctx context.Context, _ composeApply.Request) ([]composeApply.Container, error) {
+						RunAndReturn(func(ctx context.Context, _ composeApply.Request) (composeApply.Report, error) {
 							err := tt.apply(ctx)
 
 							time.Sleep(20 * time.Second)
 
-							return nil, err
+							return composeApply.Report{}, err
 						}).Once()
 				}
 
@@ -844,10 +844,10 @@ func TestSession_PrepareRebuilds_memberFailureBeforeItsEnd(t *testing.T) {
 
 		applier := mockRebuild.NewMockApplier(t)
 		applier.EXPECT().Apply(mock.Anything, mock.Anything).
-			RunAndReturn(func(context.Context, composeApply.Request) ([]composeApply.Container, error) {
+			RunAndReturn(func(context.Context, composeApply.Request) (composeApply.Report, error) {
 				time.Sleep(2 * time.Minute)
 
-				return []composeApply.Container{{Service: "api", Name: "api", ID: "new-api"}}, nil
+				return composeApply.Report{Containers: []composeApply.Container{{Service: "api", Name: "api", ID: "new-api"}}}, nil
 			}).Once()
 
 		sess := NewSession(gitTestClient(t), applier)
@@ -1359,7 +1359,7 @@ func TestSession_ComposeContainerIDs(t *testing.T) {
 
 			dir := writeComposeProjectDir(t)
 			applier := mockRebuild.NewMockApplier(t)
-			applier.EXPECT().Apply(mock.Anything, mock.Anything).Return(reported, tt.applyErr).Once()
+			applier.EXPECT().Apply(mock.Anything, mock.Anything).Return(composeApply.Report{Containers: reported}, tt.applyErr).Once()
 
 			sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
 			sess.apply = applier
@@ -1483,9 +1483,12 @@ func TestSession_Running(t *testing.T) {
 		name string
 		// listed is the container from the listing.
 		listed *container.Container
-		// reported is what Compose reports. Nil means no report.
+		// reported is the container that Compose reports for its service. Nil
+		// means no report.
 		reported *composeApply.Container
-		want     []container.ContainerID
+		// emptied makes Compose report the vpn service without a container.
+		emptied bool
+		want    []container.ContainerID
 	}{
 		{name: "runs", listed: listedContainer("vpn", "vpn", up, ""), want: []container.ContainerID{"vpn-id"}},
 		{name: "is stopped", listed: listedContainer("vpn", "vpn", down, "")},
@@ -1517,6 +1520,13 @@ func TestSession_Running(t *testing.T) {
 			listed:   listedContainer("vpn-2", "vpn", up, ""),
 			reported: &composeApply.Container{Project: "webstack", Service: "vpn", Name: "/vpn-1", ID: "new-id"},
 		},
+		{name: "removed by Compose with its whole service", listed: listedContainer("vpn", "vpn", up, ""), emptied: true},
+		{
+			name:    "another service of the project",
+			listed:  listedContainer("db", "db", up, ""),
+			emptied: true,
+			want:    []container.ContainerID{"db-id"},
+		},
 		{
 			name:     "one-off container of the service",
 			listed:   listedContainer("job", "vpn", up, "True"),
@@ -1538,6 +1548,11 @@ func TestSession_Running(t *testing.T) {
 			sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
 			if tt.reported != nil {
 				sess.created = []composeApply.Container{*tt.reported}
+				sess.reported[composeService{project: tt.reported.Project, name: tt.reported.Service}] = struct{}{}
+			}
+
+			if tt.emptied {
+				sess.reported[composeService{project: "webstack", name: "vpn"}] = struct{}{}
 			}
 
 			var got []container.ContainerID
@@ -1561,30 +1576,39 @@ func TestSession_Running(t *testing.T) {
 }
 
 // TestSession_latestReport verifies that the session keeps the latest report on
-// a service and drops the earlier one when two applies cover it, which happens for one project
-// with two sets of config files. The second apply stops db, replaces cache and
-// removes worker-2. The session counts cache as replaced although its progress
-// lacks it.
+// a service and drops the earlier one when two applies cover it, which happens
+// for one project with two sets of config files. The second apply stops db
+// and replaces cache. It also removes worker-2 and the whole queue service.
+// The session counts cache as replaced although its progress lacks it. The db
+// service of another project keeps its report.
 func TestSession_latestReport(t *testing.T) {
 	t.Parallel()
 
 	applier := mockRebuild.NewMockApplier(t)
-	applier.EXPECT().Apply(mock.Anything, mock.Anything).Return([]composeApply.Container{
-		{Project: "webstack", Service: "db", Name: "/db", ID: "db-id", Running: true},
-		{Project: "webstack", Service: "cache", Name: "/cache", ID: "cache-id", Running: true},
-		{Project: "webstack", Service: "worker", Name: "/worker-1", ID: "worker-1-id", Running: true},
-		{Project: "webstack", Service: "worker", Name: "/worker-2", ID: "worker-2-id", Running: true},
-		{Project: "webstack", Service: "api", Name: "/api", ID: "new-api-id", Running: true},
-	}, nil).Once()
-	applier.EXPECT().Apply(mock.Anything, mock.Anything).Return([]composeApply.Container{
-		{Project: "webstack", Service: "db", Name: "/db", ID: "db-id"},
-		{Project: "webstack", Service: "cache", Name: "/cache", ID: "new-cache-id", Running: true},
-		{Project: "webstack", Service: "worker", Name: "/worker-1", ID: "worker-1-id", Running: true},
-		{Project: "webstack", Service: "web", Name: "/web", ID: "new-web-id", Running: true},
-	}, errors.New("compose up: db failed")).Once()
+	applier.EXPECT().
+		Apply(mock.Anything, mock.Anything).
+		Return(composeApply.Report{Project: "webstack", Services: []string{"api", "cache", "db", "queue", "worker"}, Containers: []composeApply.Container{
+			{Project: "webstack", Service: "db", Name: "/db", ID: "db-id", Running: true},
+			{Project: "webstack", Service: "cache", Name: "/cache", ID: "cache-id", Running: true},
+			{Project: "webstack", Service: "worker", Name: "/worker-1", ID: "worker-1-id", Running: true},
+			{Project: "webstack", Service: "worker", Name: "/worker-2", ID: "worker-2-id", Running: true},
+			{Project: "webstack", Service: "queue", Name: "/queue", ID: "queue-id", Running: true},
+			{Project: "webstack", Service: "api", Name: "/api", ID: "new-api-id", Running: true},
+		}}, nil).
+		Once()
+	applier.EXPECT().
+		Apply(mock.Anything, mock.Anything).
+		Return(composeApply.Report{Project: "webstack", Services: []string{"cache", "db", "queue", "web", "worker"}, Containers: []composeApply.Container{
+			{Project: "webstack", Service: "db", Name: "/db", ID: "db-id"},
+			{Project: "webstack", Service: "cache", Name: "/cache", ID: "new-cache-id", Running: true},
+			{Project: "webstack", Service: "worker", Name: "/worker-1", ID: "worker-1-id", Running: true},
+			{Project: "webstack", Service: "web", Name: "/web", ID: "new-web-id", Running: true},
+		}}, errors.New("compose up: db failed")).
+		Once()
 
 	sess := NewSession(gitTestClient(t), applier)
 	sess.checkout = func(context.Context, string, string, project.CheckoutOptions) error { return nil }
+	sess.created = []composeApply.Container{{Project: "other", Service: "db", Name: "/other-db", ID: "other-db-id", Running: true}}
 
 	members := make([]*container.Container, 0, 2)
 
@@ -1606,12 +1630,12 @@ func TestSession_latestReport(t *testing.T) {
 	require.NoError(t, sess.PrepareRebuilds(newTestLogger(t), t.Context(), mockRebuild.NewMockImageBuilder(t), members,
 		updateParams.Params{Git: gitConfig.Defaults{Enable: true}}, nil, map[container.ContainerID]error{}))
 
-	running := make([]container.ContainerID, 0, 4)
+	running := make([]container.ContainerID, 0, 5)
 	for _, c := range sess.RunningCompose(nil) {
 		running = append(running, c.ID())
 	}
 
-	assert.Equal(t, []container.ContainerID{"new-api-id", "new-cache-id", "worker-1-id", "new-web-id"}, running)
+	assert.Equal(t, []container.ContainerID{"other-db-id", "new-api-id", "new-cache-id", "worker-1-id", "new-web-id"}, running)
 	assert.Equal(t, listed, sess.Replaced(listed))
 }
 
@@ -1691,7 +1715,7 @@ func TestSession_reuseUnrestartedBuild(t *testing.T) {
 		applier := mockRebuild.NewMockApplier(t)
 		applier.EXPECT().
 			Apply(mock.Anything, mock.Anything).
-			Return([]composeApply.Container{{Service: "api", ImageID: "sha256:built"}}, nil).
+			Return(composeApply.Report{Containers: []composeApply.Container{{Service: "api", ImageID: "sha256:built"}}}, nil).
 			Once()
 
 		// Each session lists the container fresh. The applier allows one build.

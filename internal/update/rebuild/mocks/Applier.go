@@ -48,24 +48,22 @@ func (_m *MockApplier) EXPECT() *MockApplier_Expecter {
 }
 
 // Apply provides a mock function for the type MockApplier
-func (_mock *MockApplier) Apply(ctx context.Context, req apply.Request) ([]apply.Container, error) {
+func (_mock *MockApplier) Apply(ctx context.Context, req apply.Request) (apply.Report, error) {
 	ret := _mock.Called(ctx, req)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Apply")
 	}
 
-	var r0 []apply.Container
+	var r0 apply.Report
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, apply.Request) ([]apply.Container, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, apply.Request) (apply.Report, error)); ok {
 		return returnFunc(ctx, req)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, apply.Request) []apply.Container); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, apply.Request) apply.Report); ok {
 		r0 = returnFunc(ctx, req)
 	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]apply.Container)
-		}
+		r0 = ret.Get(0).(apply.Report)
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context, apply.Request) error); ok {
 		r1 = returnFunc(ctx, req)
@@ -105,12 +103,12 @@ func (_c *MockApplier_Apply_Call) Run(run func(ctx context.Context, req apply.Re
 	return _c
 }
 
-func (_c *MockApplier_Apply_Call) Return(containers []apply.Container, err error) *MockApplier_Apply_Call {
-	_c.Call.Return(containers, err)
+func (_c *MockApplier_Apply_Call) Return(report apply.Report, err error) *MockApplier_Apply_Call {
+	_c.Call.Return(report, err)
 	return _c
 }
 
-func (_c *MockApplier_Apply_Call) RunAndReturn(run func(ctx context.Context, req apply.Request) ([]apply.Container, error)) *MockApplier_Apply_Call {
+func (_c *MockApplier_Apply_Call) RunAndReturn(run func(ctx context.Context, req apply.Request) (apply.Report, error)) *MockApplier_Apply_Call {
 	_c.Call.Return(run)
 	return _c
 }
