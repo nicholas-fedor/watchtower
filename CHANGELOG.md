@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/gofiber/contrib/v3/zerolog to v1.1.18 by @renovate[bot] in [#4649](https://github.com/nicholas-fedor/watchtower/pull/4649)
 - Update module github.com/nicholas-fedor/mqtt-client/websocket to v0.2.0 by @renovate[bot] in [#4637](https://github.com/nicholas-fedor/watchtower/pull/4637)
 - Update module github.com/nicholas-fedor/mqtt-client to v0.3.0 by @renovate[bot] in [#4636](https://github.com/nicholas-fedor/watchtower/pull/4636)
 - Update module mellium.im/xmpp to v0.24.0 by @renovate[bot] in [#4628](https://github.com/nicholas-fedor/watchtower/pull/4628)
