@@ -20,8 +20,9 @@ import (
 
 	dockerCliConfig "github.com/docker/cli/cli/config"
 	dockerConfigConfigfile "github.com/docker/cli/cli/config/configfile"
-	dockerConfigCredentials "github.com/docker/cli/cli/config/credentials"
 	dockerConfig "github.com/docker/cli/cli/config/types"
+
+	"github.com/nicholas-fedor/watchtower/internal/registry/hosts"
 )
 
 const (
@@ -424,10 +425,7 @@ func encodedConfigCredentials(log *zerolog.Logger, imageRef string) (string, err
 		return "", fmt.Errorf("%w: %w", errFailedLoadDockerConfig, err)
 	}
 
-	// Retrieve credentials from the config store.
-	credStore := credentialsStore(*configFile)
-
-	credentials, err := credStore.Get(server)
+	credentials, err := registryCredentials(configFile, server)
 	if err != nil {
 		log.Debug().
 			Err(err).
@@ -435,7 +433,7 @@ func encodedConfigCredentials(log *zerolog.Logger, imageRef string) (string, err
 			Str("server", server).
 			Msg("Failed to get registry credentials")
 
-		return "", fmt.Errorf("%w: %w", errFailedGetCredentials, err)
+		return "", err
 	}
 
 	// Empty AuthConfig is a miss. Cache it so later lookups skip Load.
@@ -505,23 +503,55 @@ func hasUsableRegistryCredentials(credentials dockerConfig.AuthConfig) bool {
 	return false
 }
 
-// credentialsStore returns a new credentials store based on the configuration file settings.
+// registryCredentials returns a registry's credentials from the Docker config file.
 //
-// It selects a native or file-based store depending on the config.
+// A registry with its own credential helper in the file uses that helper. Other
+// registries use the default credential store or, without one, the entries in the
+// file. Credentials in the DOCKER_AUTH_CONFIG environment variable override these.
 //
 // Parameters:
 //   - configFile: Docker configuration file.
+//   - server: Registry address in the form [GetRegistryAddress] returns.
 //
 // Returns:
-//   - dockerConfigCredentials.Store: Configured credentials store.
-func credentialsStore(configFile dockerConfigConfigfile.ConfigFile) dockerConfigCredentials.Store {
-	// Use native store if a credentials store is specified.
-	if configFile.CredentialsStore != "" {
-		return dockerConfigCredentials.NewNativeStore(&configFile, configFile.CredentialsStore)
+//   - dockerConfig.AuthConfig: The credentials, empty if there are none.
+//   - error: Non-nil if the credential helper fails.
+func registryCredentials(
+	configFile *dockerConfigConfigfile.ConfigFile,
+	server string,
+) (dockerConfig.AuthConfig, error) {
+	var (
+		credentials dockerConfig.AuthConfig
+		err         error
+	)
+
+	// With an empty file, a lookup finds the credentials in DOCKER_AUTH_CONFIG. It
+	// comes first so that they override the file under both Docker Hub names.
+	for _, source := range []*dockerConfigConfigfile.ConfigFile{dockerConfigConfigfile.New(""), configFile} {
+		credentials, err = source.GetAuthConfig(server)
+		if err == nil && hasUsableRegistryCredentials(credentials) {
+			return credentials, nil
+		}
+
+		if server != hosts.DockerRegistryHost {
+			continue
+		}
+
+		// The lookup uses the URL under which "docker login" saves Docker Hub
+		// credentials. Other tools and handwritten files can use the hostname. A
+		// helper can fail for the name it doesn't know, so a failure for the
+		// hostname leaves the result for the URL in place.
+		hostCredentials, hostErr := source.GetCredentialsStore(server).Get(server)
+		if hostErr == nil && hasUsableRegistryCredentials(hostCredentials) {
+			return hostCredentials, nil
+		}
 	}
 
-	// Default to file-based store otherwise.
-	return dockerConfigCredentials.NewFileStore(&configFile)
+	if err != nil {
+		return dockerConfig.AuthConfig{}, fmt.Errorf("%w: %w", errFailedGetCredentials, err)
+	}
+
+	return credentials, nil
 }
 
 // encodeCredentials Base64 encodes an AuthConfig struct for HTTP transmission.

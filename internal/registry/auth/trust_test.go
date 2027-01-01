@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,18 @@ import (
 	dockerCliConfig "github.com/docker/cli/cli/config"
 
 	"github.com/nicholas-fedor/watchtower/internal/observability/logging"
+)
+
+// dockerHubURL is the server address under which "docker login" saves Docker Hub
+// credentials.
+const dockerHubURL = "https://index.docker.io/v1/"
+
+// Shell commands for the replies of a test credential helper.
+const (
+	// helperNotFound reports that the helper has no credentials for the server.
+	helperNotFound = `echo "credentials not found in native keychain"; exit 1`
+	// helperFailure reports any other error.
+	helperFailure = `echo "unsupported server"; exit 1`
 )
 
 // TestEncodedEnvAuth_ReturnsCredentialsWhenSet verifies that encodedEnvAuth
@@ -113,6 +126,7 @@ func TestEncodedAuth_LimitsEnvironmentCredentialsToRegistry(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("DOCKER_CONFIG", t.TempDir())
+			t.Setenv("DOCKER_AUTH_CONFIG", "")
 			t.Setenv("REPO_USER", "watchtower-user")
 			t.Setenv("REPO_PASS", "watchtower-pass")
 			t.Setenv("REPO_REGISTRY", tt.registry)
@@ -186,6 +200,7 @@ func TestCheckEnvironment(t *testing.T) {
 // does not contain a valid config file.
 func TestEncodedConfigAuth_ReturnsEmptyCredentialsWhenFileNotPresent(t *testing.T) {
 	t.Setenv("DOCKER_CONFIG", "/nonexistent/watchtower-test-path")
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 
 	credentials, err := encodedConfigCredentials(newTestLogger(t), "docker.io/library/nginx:latest")
 	require.NoError(t, err)
@@ -198,6 +213,7 @@ func TestEncodedConfigAuth_ReturnsEmptyCredentialsWhenFileNotPresent(t *testing.
 // registry has no config entry.
 func TestEncodedAuth_ReferenceWithoutRegistryHost(t *testing.T) {
 	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("REPO_USER", "")
 	t.Setenv("REPO_PASS", "")
 
@@ -229,6 +245,7 @@ func TestEncodedConfigCredentials_FileStoreNoUsername(t *testing.T) {
 	require.NoError(t, writeErr)
 
 	t.Setenv("DOCKER_CONFIG", tempDir)
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("HOME", tempDir)
 	dockerCliConfig.SetDir(tempDir)
 
@@ -264,6 +281,7 @@ func TestEncodedConfigCredentials_FileStoreUsernameOnly(t *testing.T) {
 	require.NoError(t, writeErr)
 
 	t.Setenv("DOCKER_CONFIG", tempDir)
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("HOME", tempDir)
 	dockerCliConfig.SetDir(tempDir)
 
@@ -298,6 +316,7 @@ func TestEncodedConfigCredentials_IdentityToken(t *testing.T) {
 	require.NoError(t, os.WriteFile(configPath, configContent, 0o600))
 
 	t.Setenv("DOCKER_CONFIG", tempDir)
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("HOME", tempDir)
 	dockerCliConfig.SetDir(tempDir)
 
@@ -341,6 +360,7 @@ func TestEncodedConfigCredentials_RegistryTokenOnlyRejected(t *testing.T) {
 	require.NoError(t, os.WriteFile(configPath, configContent, 0o600))
 
 	t.Setenv("DOCKER_CONFIG", tempDir)
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("HOME", tempDir)
 	dockerCliConfig.SetDir(tempDir)
 
@@ -370,6 +390,7 @@ func TestEncodedConfigCredentials_PasswordOnly(t *testing.T) {
 	require.NoError(t, os.WriteFile(configPath, configContent, 0o600))
 
 	t.Setenv("DOCKER_CONFIG", tempDir)
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("HOME", tempDir)
 	dockerCliConfig.SetDir(tempDir)
 
@@ -404,6 +425,7 @@ func TestEncodedConfigCredentials_FileStoreValidCredentials(t *testing.T) {
 	require.NoError(t, writeErr)
 
 	t.Setenv("DOCKER_CONFIG", tempDir)
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("HOME", tempDir)
 	dockerCliConfig.SetDir(tempDir)
 
@@ -424,6 +446,7 @@ func TestEncodedConfigCredentials_FileStoreValidCredentials(t *testing.T) {
 // does not exist, since the file store gracefully handles missing config files.
 func TestEncodedConfigCredentials_NoConfigFile(t *testing.T) {
 	t.Setenv("DOCKER_CONFIG", "/nonexistent/watchtower-test-path")
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	dockerCliConfig.SetDir("/nonexistent/watchtower-test-path")
 
 	credentials, err := encodedConfigCredentials(newTestLogger(t), "ghcr.io/test/image:latest")
@@ -511,6 +534,214 @@ func TestEncodedConfigCredentials_MultipleRegistries(t *testing.T) {
 			authConfig := decodeEncodedAuth(t, credentials)
 			assert.Equal(t, tt.wantUser, authConfig["username"])
 			assert.Equal(t, tt.wantPass, authConfig["password"])
+		})
+	}
+}
+
+// TestEncodedConfigCredentials_CredentialHelpers verifies which credential
+// helper encodedConfigCredentials asks for a registry, and the names it uses for
+// Docker Hub. Each helper holds credentials for one server, and its name is the
+// user name it returns.
+func TestEncodedConfigCredentials_CredentialHelpers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("The test helpers are shell scripts")
+	}
+
+	// Registry entries with a user name and the password "secret" in base64.
+	const (
+		// fileAuth has "file" as the user name.
+		fileAuth = `{"auth":"ZmlsZTpzZWNyZXQ="}`
+		// envAuth has "env" as the user name.
+		envAuth = `{"auth":"ZW52OnNlY3JldA=="}`
+	)
+
+	tests := []struct {
+		name       string
+		config     string
+		authConfig string
+		helpers    map[string]string
+		image      string
+		wantUser   string
+	}{
+		{
+			name:     "helper for the registry without a default store",
+			config:   `{"credHelpers":{"ghcr.io":"ghcr"}}`,
+			helpers:  map[string]string{"ghcr": "ghcr.io"},
+			image:    "ghcr.io/org/app:latest",
+			wantUser: "ghcr",
+		},
+		{
+			name:     "helper for the registry instead of the default store",
+			config:   `{"credsStore":"default","credHelpers":{"ghcr.io":"ghcr"}}`,
+			helpers:  map[string]string{"default": "ghcr.io", "ghcr": "ghcr.io"},
+			image:    "ghcr.io/org/app:latest",
+			wantUser: "ghcr",
+		},
+		{
+			name:     "default store for an unlisted registry",
+			config:   `{"credsStore":"default","credHelpers":{"ghcr.io":"ghcr"}}`,
+			helpers:  map[string]string{"default": "registry.example.com", "ghcr": "ghcr.io"},
+			image:    "registry.example.com/app:latest",
+			wantUser: "default",
+		},
+		{
+			name:     "file entry for an unlisted registry without a default store",
+			config:   `{"auths":{"registry.example.com":` + fileAuth + `},"credHelpers":{"ghcr.io":"ghcr"}}`,
+			helpers:  map[string]string{"ghcr": "ghcr.io"},
+			image:    "registry.example.com/app:latest",
+			wantUser: "file",
+		},
+		{
+			name:    "helper without credentials for the registry",
+			config:  `{"credHelpers":{"ghcr.io":"ghcr"}}`,
+			helpers: map[string]string{"ghcr": "other.example.com"},
+			image:   "ghcr.io/org/app:latest",
+		},
+		{
+			name:     "Docker Hub helper",
+			config:   `{"credHelpers":{"` + dockerHubURL + `":"hub"}}`,
+			helpers:  map[string]string{"hub": dockerHubURL},
+			image:    "org/app:latest",
+			wantUser: "hub",
+		},
+		{
+			name:     "default store with Docker Hub under its URL",
+			config:   `{"credsStore":"default"}`,
+			helpers:  map[string]string{"default": dockerHubURL},
+			image:    "org/app:latest",
+			wantUser: "default",
+		},
+		{
+			name:     "default store with Docker Hub under its hostname",
+			config:   `{"credsStore":"default"}`,
+			helpers:  map[string]string{"default": "index.docker.io"},
+			image:    "org/app:latest",
+			wantUser: "default",
+		},
+		{
+			name:     "file entry with Docker Hub under its URL",
+			config:   `{"auths":{"` + dockerHubURL + `":` + fileAuth + `}}`,
+			image:    "org/app:latest",
+			wantUser: "file",
+		},
+		{
+			name:     "file entry with Docker Hub under its hostname",
+			config:   `{"auths":{"index.docker.io":` + fileAuth + `}}`,
+			image:    "org/app:latest",
+			wantUser: "file",
+		},
+		{
+			name:       "DOCKER_AUTH_CONFIG before a helper",
+			config:     `{"credHelpers":{"ghcr.io":"ghcr"}}`,
+			authConfig: `{"auths":{"ghcr.io":` + envAuth + `}}`,
+			helpers:    map[string]string{"ghcr": "ghcr.io"},
+			image:      "ghcr.io/org/app:latest",
+			wantUser:   "env",
+		},
+		{
+			name:       "DOCKER_AUTH_CONFIG with the Docker Hub hostname before a file entry with its URL",
+			config:     `{"auths":{"` + dockerHubURL + `":` + fileAuth + `}}`,
+			authConfig: `{"auths":{"index.docker.io":` + envAuth + `}}`,
+			image:      "org/app:latest",
+			wantUser:   "env",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := writeTestDockerConfigFile(t, tt.config)
+			t.Setenv("DOCKER_AUTH_CONFIG", tt.authConfig)
+			t.Setenv("PATH", dir)
+
+			for name, server := range tt.helpers {
+				writeTestCredentialHelper(t, dir, name, server, helperCredentials(name), helperNotFound)
+			}
+
+			credentials, err := encodedConfigCredentials(newTestLogger(t), tt.image)
+			require.NoError(t, err)
+
+			if tt.wantUser == "" {
+				assert.Empty(t, credentials)
+
+				return
+			}
+
+			require.NotEmpty(t, credentials)
+
+			decoded := decodeEncodedAuth(t, credentials)
+			assert.Equal(t, tt.wantUser, decoded["username"])
+			assert.Equal(t, "secret", decoded["password"])
+		})
+	}
+}
+
+// TestEncodedConfigCredentials_MissingCredentialHelper verifies that a helper
+// that isn't installed fails the lookup for its registry and no other.
+func TestEncodedConfigCredentials_MissingCredentialHelper(t *testing.T) {
+	dir := writeTestDockerConfigFile(t, `{"credHelpers":{"ghcr.io":"missing"}}`)
+	t.Setenv("PATH", dir)
+
+	credentials, err := encodedConfigCredentials(newTestLogger(t), "ghcr.io/org/app:latest")
+	require.ErrorIs(t, err, errFailedGetCredentials)
+	require.ErrorContains(t, err, "docker-credential-missing")
+	assert.Empty(t, credentials)
+
+	credentials, err = encodedConfigCredentials(newTestLogger(t), "registry.example.com/app:latest")
+	require.NoError(t, err)
+	assert.Empty(t, credentials)
+}
+
+// TestEncodedConfigCredentials_DockerHubHelperFailure verifies the Docker Hub
+// lookup with a helper that fails for one of the two names instead of reporting
+// that it has no credentials.
+func TestEncodedConfigCredentials_DockerHubHelperFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("The test helpers are shell scripts")
+	}
+
+	tests := []struct {
+		name     string
+		forURL   string
+		forHost  string
+		wantUser string
+		wantErr  error
+	}{
+		{
+			name:     "credentials under the hostname after a failure for the URL",
+			forURL:   helperFailure,
+			forHost:  helperCredentials("hub"),
+			wantUser: "hub",
+		},
+		{
+			name:    "no credentials under the URL and a failure for the hostname",
+			forURL:  helperNotFound,
+			forHost: helperFailure,
+		},
+		{
+			name:    "failure for the URL and no credentials under the hostname",
+			forURL:  helperFailure,
+			forHost: helperNotFound,
+			wantErr: errFailedGetCredentials,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := writeTestDockerConfigFile(t, `{"credsStore":"hub"}`)
+			t.Setenv("PATH", dir)
+			writeTestCredentialHelper(t, dir, "hub", dockerHubURL, tt.forURL, tt.forHost)
+
+			credentials, err := encodedConfigCredentials(newTestLogger(t), "org/app:latest")
+			require.ErrorIs(t, err, tt.wantErr)
+
+			if tt.wantUser == "" {
+				assert.Empty(t, credentials)
+
+				return
+			}
+
+			require.NotEmpty(t, credentials)
+			assert.Equal(t, tt.wantUser, decodeEncodedAuth(t, credentials)["username"])
 		})
 	}
 }
@@ -756,6 +987,7 @@ func TestEncodedAuth_TraceLogsOmitSecrets(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(tempDir, "config.json"), configContent, 0o600))
 
 		t.Setenv("DOCKER_CONFIG", tempDir)
+		t.Setenv("DOCKER_AUTH_CONFIG", "")
 		t.Setenv("HOME", tempDir)
 		dockerCliConfig.SetDir(tempDir)
 
@@ -851,6 +1083,7 @@ func TestEncodedConfigCredentials_FailedLookupNotCached(t *testing.T) {
 	require.NoError(t, os.WriteFile(configPath, []byte("{"), 0o600))
 
 	t.Setenv("DOCKER_CONFIG", tempDir)
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("HOME", tempDir)
 	dockerCliConfig.SetDir(tempDir)
 
@@ -878,10 +1111,8 @@ func TestEncodedConfigCredentials_FailedLookupNotCached(t *testing.T) {
 	require.NotEmpty(t, got)
 }
 
-// writeTestDockerConfig writes a Docker config.json with the given auths map
-// into a temporary directory and points DOCKER_CONFIG and HOME at it. The test
-// framework removes the directory and restores both variables when the test
-// ends.
+// writeTestDockerConfig writes a Docker config.json with registry entries and
+// makes the test use it.
 //
 // Parameters:
 //   - t: Test that owns the directory.
@@ -892,22 +1123,75 @@ func TestEncodedConfigCredentials_FailedLookupNotCached(t *testing.T) {
 func writeTestDockerConfig(t *testing.T, auths map[string]map[string]string) string {
 	t.Helper()
 
-	tempDir := t.TempDir()
-
-	configContent, err := json.Marshal(map[string]any{
+	content, err := json.Marshal(map[string]any{
 		"auths": auths,
 	})
 	require.NoError(t, err)
 
-	configPath := filepath.Join(tempDir, "config.json")
-	writeErr := os.WriteFile(configPath, configContent, 0o600)
-	require.NoError(t, writeErr)
+	return writeTestDockerConfigFile(t, string(content))
+}
+
+// writeTestDockerConfigFile writes a Docker config.json into a temporary
+// directory and points DOCKER_CONFIG and HOME at it. It empties
+// DOCKER_AUTH_CONFIG, whose credentials would override the file. The test
+// framework removes the directory and restores the variables when the test ends.
+//
+// Parameters:
+//   - t: Test that uses the config.
+//   - content: JSON content of the file.
+//
+// Returns:
+//   - string: Path of the directory holding config.json.
+func writeTestDockerConfigFile(t *testing.T, content string) string {
+	t.Helper()
+
+	tempDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "config.json"), []byte(content), 0o600))
 
 	t.Setenv("DOCKER_CONFIG", tempDir)
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
 	t.Setenv("HOME", tempDir)
 	dockerCliConfig.SetDir(tempDir)
 
 	return tempDir
+}
+
+// helperCredentials returns the shell command with which a test credential helper
+// replies with credentials. The reply has "secret" as the password.
+//
+// Parameters:
+//   - username: User name in the reply.
+//
+// Returns:
+//   - string: The shell command.
+func helperCredentials(username string) string {
+	return `echo '{"Username":"` + username + `","Secret":"secret"}'`
+}
+
+// writeTestCredentialHelper writes a Docker credential helper as a shell script
+// that treats one server differently from all others.
+//
+// Parameters:
+//   - t: Test that uses the helper.
+//   - dir: Directory for the program. The test has to add it to PATH.
+//   - name: Name of the helper in a Docker config file.
+//   - server: Server address that gets its own reply.
+//   - reply: Shell command for a request about the server.
+//   - otherReply: Shell command for a request about any other server.
+func writeTestCredentialHelper(t *testing.T, dir, name, server, reply, otherReply string) {
+	t.Helper()
+
+	script := `#!/bin/sh
+read -r server
+if [ "$server" = "` + server + `" ]; then
+	` + reply + `
+else
+	` + otherReply + `
+fi
+`
+
+	path := filepath.Join(dir, "docker-credential-"+name)
+	require.NoError(t, os.WriteFile(path, []byte(script), 0o700))
 }
 
 // decodeEncodedAuth decodes a base64-encoded auth string and unmarshals it
