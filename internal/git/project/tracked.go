@@ -83,16 +83,44 @@ func resetTracked(
 
 	// Delete first, because a commit can change the case of a name. On a file
 	// system that ignores case, deleting the old name last deletes the new file.
-	for _, files := range [][]string{dropped, written} {
-		if len(files) == 0 {
-			// Without a file list, a hard reset covers the whole directory.
-			continue
-		}
+	err = resetFiles(worktree, hash, dropped)
+	if err != nil {
+		return err
+	}
 
-		err = worktree.Reset(&goGit.ResetOptions{Commit: hash, Mode: goGit.HardReset, Files: files})
-		if err != nil {
-			return fmt.Errorf("reset files: %w", err)
-		}
+	root, err := os.OpenRoot(worktree.Filesystem.Root())
+	if err != nil {
+		return fmt.Errorf("open project root: %w", err)
+	}
+	defer root.Close()
+
+	err = renameChangedCase(root, tracked, contained)
+	if err != nil {
+		return err
+	}
+
+	return resetFiles(worktree, hash, written)
+}
+
+// resetFiles writes files as they are in a commit and deletes those that the
+// commit doesn't contain.
+//
+// Parameters:
+//   - worktree: The repository's worktree, with its index at the commit.
+//   - hash: The commit.
+//   - files: Slash-separated paths.
+//
+// Returns:
+//   - error: Why changing the files failed.
+func resetFiles(worktree *goGit.Worktree, hash plumbing.Hash, files []string) error {
+	if len(files) == 0 {
+		// Without a file list, a hard reset covers the whole directory.
+		return nil
+	}
+
+	err := worktree.Reset(&goGit.ResetOptions{Commit: hash, Mode: goGit.HardReset, Files: files})
+	if err != nil {
+		return fmt.Errorf("reset files: %w", err)
 	}
 
 	return nil
@@ -267,32 +295,12 @@ func isUnmodified(
 
 	for other := range tracked {
 		_, isLocal = local[other]
-		if !isLocal && strings.EqualFold(other, name) && isSameFile(root, other, name) {
+		if !isLocal && strings.EqualFold(other, name) && isSameEntry(root, other, name) {
 			return true
 		}
 	}
 
 	return false
-}
-
-// isSameFile reports whether two paths lead to the same file on disk.
-//
-// Parameters:
-//   - root: Worktree root.
-//   - first: Slash-separated path.
-//   - second: Slash-separated path to compare it with.
-//
-// Returns:
-//   - bool: False for different files and when reading a path fails.
-func isSameFile(root *os.Root, first, second string) bool {
-	firstInfo, err := fs.Lstat(root.FS(), first)
-	if err != nil {
-		return false
-	}
-
-	secondInfo, err := fs.Lstat(root.FS(), second)
-
-	return err == nil && os.SameFile(firstInfo, secondInfo)
 }
 
 // fileAt finds the file on disk that occupies a path.

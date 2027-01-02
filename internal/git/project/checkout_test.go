@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1216,8 +1217,122 @@ func TestCheckoutCaseOnlyRename(t *testing.T) {
 	}
 }
 
+// TestCheckoutCaseOnlyRenameKeepsLocalFiles verifies that a directory with
+// local files follows a commit that changes the case of its name. Otherwise the
+// project counts as dirty and rejects the next update.
+func TestCheckoutCaseOnlyRenameKeepsLocalFiles(t *testing.T) {
+	t.Parallel()
+
+	if !foldsCase(t) {
+		t.Skip("the file system tells names apart by case")
+	}
+
+	const ignore = "*.env\n"
+
+	old := map[string]string{".gitignore": ignore, "conf/sub/app": "first", "conf/keep": "first"}
+	renamed := map[string]string{".gitignore": ignore, "CONF/Sub/app": "second", "CONF/keep": "first"}
+
+	setup := func(t *testing.T) (string, string, string) {
+		t.Helper()
+
+		dir := t.TempDir()
+
+		_, err := goGit.PlainInit(dir, false)
+		require.NoError(t, err)
+
+		second := commitTree(t, dir, renamed)
+		first := commitTree(t, dir, old)
+		writeFile(t, dir, "conf/sub/x.env", "local")
+
+		return dir, first, second
+	}
+
+	t.Run("next update and way back", func(t *testing.T) {
+		t.Parallel()
+
+		dir, first, second := setup(t)
+		before := readTree(t, dir)
+
+		require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{}))
+
+		want := maps.Clone(renamed)
+		want["CONF/Sub/x.env"] = "local"
+		assert.Equal(t, want, readTree(t, dir))
+
+		require.NoError(t, RestoreHead(dir, first))
+		assert.Equal(t, before, readTree(t, dir))
+
+		// Both updates fail if a name keeps its old case.
+		require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{}))
+		require.NoError(t, Checkout(t.Context(), dir, first, CheckoutOptions{}))
+		assert.Equal(t, before, readTree(t, dir))
+	})
+
+	t.Run("rollback", func(t *testing.T) {
+		t.Parallel()
+
+		dir, first, second := setup(t)
+		before := readTree(t, dir)
+
+		checkout, err := openCheckout(t.Context(), dir, CheckoutOptions{})
+		require.NoError(t, err)
+
+		hash := plumbing.NewHash(second)
+		require.NoError(t, checkout.captureLocal(hash))
+		require.NoError(t, checkout.switchTo(t.Context(), hash))
+		require.ErrorIs(t, checkout.abort(assert.AnError), assert.AnError)
+
+		assert.Equal(t, first, headOf(t, dir))
+		assert.Equal(t, before, readTree(t, dir))
+		require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{}))
+	})
+
+	t.Run("edited file", func(t *testing.T) {
+		t.Parallel()
+
+		dir, first, second := setup(t)
+		writeFile(t, dir, "conf/sub/app", "edited")
+
+		before := readTree(t, dir)
+
+		require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{Stash: true}))
+
+		want := maps.Clone(renamed)
+		want["CONF/Sub/x.env"] = "local"
+		want["CONF/Sub/app"] = "edited"
+		assert.Equal(t, want, readTree(t, dir))
+
+		require.NoError(t, RestoreHead(dir, first))
+		assert.Equal(t, before, readTree(t, dir))
+	})
+
+	t.Run("symlink in place of directory", func(t *testing.T) {
+		t.Parallel()
+
+		if runtime.GOOS == "windows" {
+			t.Skip("creating a symlink needs extra rights on Windows")
+		}
+
+		dir, first, second := setup(t)
+		storage := filepath.Join(dir, "storage")
+		writeFile(t, storage, "sub/app", "local")
+
+		require.NoError(t, os.RemoveAll(filepath.Join(dir, "conf")))
+		require.NoError(t, os.Symlink("storage", filepath.Join(dir, "conf")))
+
+		before := readTree(t, storage)
+
+		require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{Stash: true}))
+		assert.Equal(t, before, readTree(t, storage))
+
+		require.NoError(t, RestoreHead(dir, first))
+		assert.Equal(t, before, readTree(t, storage))
+	})
+}
+
 // TestCheckoutKeepsFileWithOtherCase verifies that an ignored file counts as
-// local when the file system tells it apart from a tracked file by case.
+// local when the file system tells it apart from a tracked file by case. This
+// includes a hard link to the tracked file, which has a name of its own.
 func TestCheckoutKeepsFileWithOtherCase(t *testing.T) {
 	t.Parallel()
 
@@ -1225,15 +1340,28 @@ func TestCheckoutKeepsFileWithOtherCase(t *testing.T) {
 		t.Skip("the file system ignores case")
 	}
 
-	dir := t.TempDir()
+	for _, linked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("hard link %t", linked), func(t *testing.T) {
+			t.Parallel()
 
-	_, err := goGit.PlainInit(dir, false)
-	require.NoError(t, err)
+			dir := t.TempDir()
 
-	second := commitTree(t, dir, map[string]string{"notes": "second"})
-	commitTree(t, dir, map[string]string{"NOTES": "first", ".gitignore": "notes\n"})
-	writeFile(t, dir, "notes", "local")
+			_, err := goGit.PlainInit(dir, false)
+			require.NoError(t, err)
 
-	require.ErrorIs(t, Checkout(t.Context(), dir, second, CheckoutOptions{}), ErrDirty)
-	assert.Equal(t, "local", readTree(t, dir)["notes"])
+			second := commitTree(t, dir, map[string]string{"notes": "second"})
+			commitTree(t, dir, map[string]string{"NOTES": "first", ".gitignore": "notes\n"})
+
+			if linked {
+				require.NoError(t, os.Link(filepath.Join(dir, "NOTES"), filepath.Join(dir, "notes")))
+			} else {
+				writeFile(t, dir, "notes", "local")
+			}
+
+			before := readTree(t, dir)
+
+			require.ErrorIs(t, Checkout(t.Context(), dir, second, CheckoutOptions{}), ErrDirty)
+			assert.Equal(t, before, readTree(t, dir))
+		})
+	}
 }
