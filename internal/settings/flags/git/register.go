@@ -93,7 +93,7 @@ func Specs() []spec.FlagSpec {
 			Kind:    spec.KindBool,
 			Default: false,
 			EnvKeys: []string{"WATCHTOWER_GIT_COMPOSE_STASH"},
-			Help:    "Save and restore local Compose project changes (for example an untracked .env) around checkout",
+			Help:    "Keep local Compose project changes (for example an untracked .env) when checking out a new commit",
 		},
 		{
 			Name:      "compose-project",

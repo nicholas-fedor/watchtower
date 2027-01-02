@@ -26,7 +26,7 @@ Global Flags:
       --ephemeral-self-update[=true|false]                       Use an ephemeral container to orchestrate Watchtower self-updates
       --git-auth-token string                                    Git authentication token (HTTPS). Takes priority over username/password and SSH
       --git-ca-bundle string                                     Path to a PEM CA bundle for Git HTTPS (clone, ls-remote, REST probes, and local path project checkout)
-      --git-compose-stash[=true|false]                           Save and restore local Compose project changes (for example an untracked .env) around checkout
+      --git-compose-stash[=true|false]                           Keep local Compose project changes (for example an untracked .env) when checking out a new commit
       --git-context string                                       Default subdirectory of a Git URL context used as the Docker build context (empty means the repository root)
       --git-dockerfile string                                    Default Dockerfile path relative to the build context (empty means Dockerfile)
       --git-enable[=true|false]                                  Use Git ref change detection as the staleness signal for associated containers (process-wide watch default)

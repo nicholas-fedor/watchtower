@@ -1,0 +1,377 @@
+package project
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
+	"github.com/go-git/go-git/v5/plumbing/object"
+
+	goGit "github.com/go-git/go-git/v5"
+)
+
+// resetTracked detaches HEAD at a commit and resets the files Git tracks to it.
+//
+// It never touches the local files and anything below them, or an untracked or
+// ignored file at a path that the commit doesn't contain.
+//
+// Parameters:
+//   - repository: Open project.
+//   - worktree: The repository's worktree.
+//   - hash: The commit to check out.
+//   - local: Slash-separated paths to leave alone.
+//
+// Returns:
+//   - error: Why reading the commit or index, or changing the worktree, failed.
+func resetTracked(
+	repository *goGit.Repository,
+	worktree *goGit.Worktree,
+	hash plumbing.Hash,
+	local map[string]struct{},
+) error {
+	tracked, err := trackedFiles(repository)
+	if err != nil {
+		return err
+	}
+
+	contained, err := commitFiles(repository, hash)
+	if err != nil {
+		return err
+	}
+
+	files := slices.Collect(maps.Keys(contained))
+
+	for name, mode := range tracked {
+		// go-git deletes the whole directory of a submodule that the commit
+		// drops. Without its path here, the directory stays, as with Git.
+		if mode != filemode.Submodule {
+			files = append(files, name)
+		}
+	}
+
+	files = slices.DeleteFunc(files, func(name string) bool {
+		_, isLocal := atOrAbove(local, name)
+
+		return isLocal
+	})
+
+	// A forced go-git checkout also deletes every untracked and ignored file.
+	// Keep moves HEAD and leaves the index and the files to the resets below.
+	err = worktree.Checkout(&goGit.CheckoutOptions{Hash: hash, Keep: true})
+	if err != nil {
+		return fmt.Errorf("move HEAD: %w", err)
+	}
+
+	// The index must match the commit for every path, including those that the
+	// file list omits.
+	err = worktree.Reset(&goGit.ResetOptions{Commit: hash, Mode: goGit.MixedReset})
+	if err != nil {
+		return fmt.Errorf("reset index: %w", err)
+	}
+
+	if len(files) == 0 {
+		// Without a file list, a hard reset covers the whole directory.
+		return nil
+	}
+
+	err = worktree.Reset(&goGit.ResetOptions{Commit: hash, Mode: goGit.HardReset, Files: files})
+	if err != nil {
+		return fmt.Errorf("reset files: %w", err)
+	}
+
+	return nil
+}
+
+// localFiles finds the files and symlinks on disk that a checkout of a commit
+// must leave alone.
+//
+// These are the modified and untracked files, and the ignored files that the
+// commit would overwrite. It omits deleted files, which a checkout writes again.
+//
+// Parameters:
+//   - repository: Open project.
+//   - root: Worktree root.
+//   - status: The worktree's status.
+//   - hash: The commit to check out.
+//
+// Returns:
+//   - map[string]struct{}: Slash-separated paths.
+//   - error: [ErrDirty] when the commit would overwrite a file of a submodule
+//     or a directory with local files. Otherwise why reading the commit, index,
+//     or disk failed.
+func localFiles(
+	repository *goGit.Repository,
+	root string,
+	status goGit.Status,
+	hash plumbing.Hash,
+) (map[string]struct{}, error) {
+	tracked, err := trackedFiles(repository)
+	if err != nil {
+		return nil, err
+	}
+
+	contained, err := commitFiles(repository, hash)
+	if err != nil {
+		return nil, err
+	}
+
+	opened, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, fmt.Errorf("open project root: %w", err)
+	}
+	defer opened.Close()
+
+	local := make(map[string]struct{})
+
+	for name := range status {
+		found, err := fileAt(opened, name)
+		if err != nil {
+			return nil, err
+		}
+
+		if found == name {
+			local[name] = struct{}{}
+		}
+	}
+
+	for name, mode := range contained {
+		found, err := fileAt(opened, name)
+		if err != nil {
+			return nil, err
+		}
+
+		if found == "" {
+			// A submodule is a directory itself and fits into an existing one.
+			if mode != filemode.Submodule {
+				err = checkBlockingDir(opened, name, tracked, local)
+				if err != nil {
+					return nil, err
+				}
+			}
+
+			continue
+		}
+
+		_, isTracked := tracked[found]
+		_, isLocal := local[found]
+
+		if isTracked || isLocal {
+			continue
+		}
+
+		// Keeping a file from a submodule would hide the version in the commit.
+		parent, hasParent := atOrAbove(tracked, found)
+		if hasParent && tracked[parent] == filemode.Submodule {
+			return nil, fmt.Errorf("%w: submodule %s contains %s", ErrDirty, parent, found)
+		}
+
+		local[found] = struct{}{}
+	}
+
+	return local, nil
+}
+
+// checkBlockingDir checks that a checkout can replace a directory with a file.
+//
+// A checkout removes the unmodified tracked files in the directory. Any other
+// file blocks the replacement.
+//
+// Parameters:
+//   - root: Worktree root.
+//   - name: Slash-separated path of a file in the commit.
+//   - tracked: Modes of the files in the index by path.
+//   - local: Modified and untracked files.
+//
+// Returns:
+//   - error: [ErrDirty] when a directory at the path contains a local file.
+//     Otherwise why reading the disk failed. Nil when nothing exists there.
+func checkBlockingDir(
+	root *os.Root,
+	name string,
+	tracked map[string]filemode.FileMode,
+	local map[string]struct{},
+) error {
+	_, ok := localizeWorktreePath(name)
+	if !ok {
+		return nil
+	}
+
+	err := fs.WalkDir(root.FS(), name, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+
+			return err
+		}
+
+		if entry.IsDir() {
+			return nil
+		}
+
+		_, isTracked := tracked[path]
+		_, isLocal := local[path]
+
+		if !isTracked || isLocal {
+			return fmt.Errorf("%w: %s blocks the file %s in the commit", ErrDirty, path, name)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("replace directory %s: %w", name, err)
+	}
+
+	return nil
+}
+
+// fileAt finds the file on disk that occupies a path.
+//
+// Parameters:
+//   - root: Worktree root.
+//   - name: Slash-separated path.
+//
+// Returns:
+//   - string: The path, or its first parent that is a file or symlink. Empty
+//     when nothing or a directory exists there.
+//   - error: Why reading the disk failed.
+func fileAt(root *os.Root, name string) (string, error) {
+	for end := range len(name) + 1 {
+		if end < len(name) && name[end] != '/' {
+			continue
+		}
+
+		local, ok := localizeWorktreePath(name[:end])
+		if !ok {
+			return "", nil
+		}
+
+		info, err := root.Lstat(local)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+
+		if err != nil {
+			return "", fmt.Errorf("check local file %s: %w", name[:end], err)
+		}
+
+		if !info.IsDir() {
+			return name[:end], nil
+		}
+	}
+
+	return "", nil
+}
+
+// atOrAbove finds a path or its closest parent in a set of paths.
+//
+// Parameters:
+//   - paths: Slash-separated paths.
+//   - name: Slash-separated path to look up.
+//
+// Returns:
+//   - string: The path found.
+//   - bool: False when the set has no such path.
+func atOrAbove[V any](paths map[string]V, name string) (string, bool) {
+	for {
+		_, ok := paths[name]
+		if ok {
+			return name, true
+		}
+
+		end := strings.LastIndexByte(name, '/')
+		if end < 0 {
+			return "", false
+		}
+
+		name = name[:end]
+	}
+}
+
+// trackedFiles lists the files and submodules in the index.
+//
+// Parameters:
+//   - repository: Open project.
+//
+// Returns:
+//   - map[string]filemode.FileMode: Modes by slash-separated path.
+//   - error: Why reading the index failed.
+func trackedFiles(repository *goGit.Repository) (map[string]filemode.FileMode, error) {
+	idx, err := repository.Storer.Index()
+	if err != nil {
+		return nil, fmt.Errorf("read project index: %w", err)
+	}
+
+	tracked := make(map[string]filemode.FileMode, len(idx.Entries))
+	for _, entry := range idx.Entries {
+		tracked[entry.Name] = entry.Mode
+	}
+
+	return tracked, nil
+}
+
+// commitFiles lists the files and submodules in a commit.
+//
+// Parameters:
+//   - repository: Open project.
+//   - hash: The commit to read.
+//
+// Returns:
+//   - map[string]filemode.FileMode: Modes by slash-separated path.
+//   - error: Why reading the commit or one of its trees failed.
+func commitFiles(repository *goGit.Repository, hash plumbing.Hash) (map[string]filemode.FileMode, error) {
+	commit, err := repository.CommitObject(hash)
+	if err != nil {
+		return nil, fmt.Errorf("read commit %s: %w", hash, err)
+	}
+
+	tree, err := commit.Tree()
+	if err != nil {
+		return nil, fmt.Errorf("read commit %s: %w", hash, err)
+	}
+
+	walker := object.NewTreeWalker(tree, true, nil)
+	defer walker.Close()
+
+	files := make(map[string]filemode.FileMode)
+
+	for {
+		name, entry, err := walker.Next()
+		if errors.Is(err, io.EOF) {
+			return files, nil
+		}
+
+		if err != nil {
+			return nil, fmt.Errorf("read commit %s: %w", hash, err)
+		}
+
+		if entry.Mode != filemode.Dir {
+			files[name] = entry.Mode
+		}
+	}
+}
+
+// localizeWorktreePath converts a go-git status path into a local path under the root.
+//
+// Parameters:
+//   - rel: Slash-separated path from go-git status.
+//
+// Returns:
+//   - string: Path below the root with the separators of the operating system.
+//   - bool: False when the path is empty, absolute, or escapes the root.
+func localizeWorktreePath(rel string) (string, bool) {
+	local, err := filepath.Localize(filepath.ToSlash(rel))
+	if err != nil {
+		return "", false
+	}
+
+	return local, true
+}
