@@ -146,7 +146,7 @@ Environment Variable: WATCHTOWER_GIT_CONTEXT
 
 ## Git Compose stash
 
-Keeps [local files](../../advanced-features/git-monitoring/#local-files) in a Compose project directory, such as an `.env` file that's neither in Git nor listed in `.gitignore`. Watchtower saves them before it checks out the new commit and writes them back afterward.
+Keeps [local files](../../advanced-features/git-monitoring/#local-files) in a Compose project directory, such as an `.env` file that's neither in Git nor listed in `.gitignore`. When Watchtower checks out a new commit, it leaves these files as they are.
 Without this option, it doesn't apply a project that has such files.
 
 ```text

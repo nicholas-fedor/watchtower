@@ -187,7 +187,11 @@ The apply succeeds once the applied services and the services they depend on are
 
 ### Local files
 
-Watchtower doesn't apply a project whose directory has changed or untracked files, such as an `.env` file that's neither in Git nor listed in `.gitignore`. Turn on the [Git Compose stash](../../configuration/git-monitoring/#git-compose-stash) configuration option to keep changed and untracked files through the checkout.
+Watchtower doesn't apply a project whose directory has changed or untracked files, such as an `.env` file that's neither in Git nor listed in `.gitignore`. Turn on the [Git Compose stash](../../configuration/git-monitoring/#git-compose-stash) configuration option to keep changed and untracked files through the checkout. An edited file then keeps its local version, even if the new commit changes it.
+
+Files that Git ignores, such as a data directory listed in `.gitignore`, stay in place. If a new commit adds a file at the path of an ignored file, then Watchtower treats the ignored file like an untracked one. If a new commit adds a file at the path of a directory with ignored or untracked files, then Watchtower doesn't apply the commit, even with the stash turned on. The directory and its files stay as they are.
+
+Watchtower doesn't update Git submodules in the project directory. If a new commit removes a submodule, then delete its directory yourself, because Watchtower treats the files in it as untracked.
 
 ## Failed builds
 
