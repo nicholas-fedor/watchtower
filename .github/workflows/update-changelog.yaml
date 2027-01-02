@@ -53,7 +53,7 @@ jobs:
 
       - name: Create Pull Request for Changelog
         id: create_pr
-        uses: peter-evans/create-pull-request@9f65713476493cc4f5e5936bffc153e912e103d6 # v8.1.6
+        uses: peter-evans/create-pull-request@ed93a59139395e0bda6bede05b747788823fdab4 # v8.1.7
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           branch: docs/update-changelog
