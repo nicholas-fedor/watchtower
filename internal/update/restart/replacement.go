@@ -512,18 +512,10 @@ func (r *containerReplacement) rebind(
 
 	// The running image doesn't match the labels and image name that the
 	// update set for its new image.
-	commit, _ := provenance.LastStamp(r.source)
-	r.source.DiscardUpdate()
-
-	// An update to a registry image leaves the container without a Git commit
-	// label. With that label, a container created from an image ID counts as
-	// pinned to its Git build and gets no more registry updates.
-	if commit == "" {
-		provenance.ApplyGitStamp(r.source, "", "")
-	}
+	provenance.DiscardUpdate(r.source)
 
 	err = r.create(log, ctx, client, config, r.source.Name())
-	if err == nil && replacementStarts(r.source, config) {
+	if err == nil && config.StartsReplacement(r.source) {
 		startCtx, cancelStart := context.WithTimeout(context.WithoutCancel(ctx), config.CreateStartTimeout())
 		err = client.StartContainerByID(startCtx, r.newID)
 

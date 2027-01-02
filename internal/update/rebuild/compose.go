@@ -8,7 +8,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/rs/zerolog"
 
@@ -295,7 +294,7 @@ func (s *Session) runComposeApply(
 	s.mu.Unlock()
 
 	applyCtx, cancelApply := context.WithTimeout(log.WithContext(ctx), rebuildTimeout)
-	applied, err := s.apply.Apply(applyCtx, composeApply.Request{
+	report, err := s.apply.Apply(applyCtx, composeApply.Request{
 		Ref:         batch.ref,
 		Services:    services.names,
 		Labels:      services.labels,
@@ -306,23 +305,42 @@ func (s *Session) runComposeApply(
 
 	cancelApply()
 
+	applied := report.Containers
+
 	// A container that Compose recreates here and that joins one Watchtower
 	// recreates later in the session must be rebound, so the containers it
 	// reports are recorded even when the apply failed partway.
 	if !params.NoRestart {
 		s.mu.Lock()
+
+		// An earlier apply can have covered the same service with other config
+		// files. This report lists every container of the service, while the
+		// ones from the earlier report may no longer exist or run.
+		s.created = slices.DeleteFunc(s.created, func(earlier composeApply.Container) bool {
+			return earlier.Project == report.Project && slices.Contains(report.Services, earlier.Service)
+		})
+
+		for _, name := range report.Services {
+			s.reported[composeService{project: report.Project, name: name}] = struct{}{}
+		}
+
 		for _, item := range applied {
-			if item.ID != "" {
-				s.created = append(s.created, item)
+			if item.ID == "" {
+				continue
 			}
 
-			if item.Running {
-				var started time.Time
-				if item.Inspected != nil {
-					started, _ = item.Inspected.StartedAt()
-				}
+			s.created = append(s.created, item)
 
-				s.started[item.ID] = started
+			// Compose can replace containers before it fails. A replacement
+			// counts once it has its container's name. Compose renames a
+			// replacement from its temporary name before compose up starts any
+			// container, so one that still has that name never ran and nothing
+			// can join it. The containers that need a paused or unmonitored one
+			// still have to be rebound, although the session's progress lacks it.
+			for _, c := range listed {
+				if item.ID != c.ID() && strings.TrimPrefix(item.Name, "/") == c.Name() {
+					s.applied[c.ID()] = struct{}{}
+				}
 			}
 		}
 		s.mu.Unlock()
@@ -331,10 +349,6 @@ func (s *Session) runComposeApply(
 	if err != nil {
 		applyErr := composeApplyError(params, markStepTimeout(ctx, applyCtx, err))
 
-		// Compose can replace containers before it fails. A replacement counts
-		// once it has its container's name. Compose renames a replacement from
-		// its temporary name before compose up starts any container, so one
-		// that still has that name never ran and nothing can join it.
 		// The result also contains the services' dependencies, which the apply
 		// doesn't update.
 		reported := make(map[string]container.ContainerID, len(applied))
@@ -344,26 +358,7 @@ func (s *Session) runComposeApply(
 			}
 		}
 
-		replaced := markComposeResultFailures(log, reported, progress, failed, applyErr)
-
-		if !params.NoRestart {
-			// The batch's members count even when progress lacks them. The
-			// session rebinds the containers that need any container Compose
-			// replaced.
-			for _, member := range batch.members {
-				c := member.container
-				if newID := reported[c.Name()]; newID != "" && newID != c.ID() {
-					replaced = append(replaced, c.ID())
-				}
-			}
-
-			s.mu.Lock()
-			for _, id := range replaced {
-				s.applied[id] = struct{}{}
-			}
-			s.mu.Unlock()
-		}
-
+		markComposeResultFailures(log, reported, progress, failed, applyErr)
 		failComposeBatchWithRuntime(log, batch, params, failed, applyErr, !params.NoRestart)
 
 		return nil, applyErr
@@ -593,21 +588,16 @@ func (s *Session) recordComposeApply(
 //   - progress: Session progress, or nil.
 //   - failed: Map to record errors.
 //   - err: Failure to record for each matching tracked container.
-//
-// Returns:
-//   - []container.ContainerID: The tracked containers Compose replaced.
 func markComposeResultFailures(
 	log *zerolog.Logger,
 	reported map[string]container.ContainerID,
 	progress *state.Progress,
 	failed map[container.ContainerID]error,
 	err error,
-) []container.ContainerID {
+) {
 	if progress == nil {
-		return nil
+		return
 	}
-
-	var replaced []container.ContainerID
 
 	for trackedID, status := range *progress {
 		if status == nil {
@@ -623,12 +613,8 @@ func markComposeResultFailures(
 
 		if newID != "" && newID != trackedID {
 			progress.SetNewContainerID(log, trackedID, newID)
-
-			replaced = append(replaced, trackedID)
 		}
 	}
-
-	return replaced
 }
 
 // recordComposeReplicas records successful Compose results for tracked replicas that were not already matched.

@@ -142,6 +142,9 @@ var (
 	// errReplicaNotRecreated indicates a container waits with another replica
 	// of its Compose service, whose dependent is not recreated.
 	errReplicaNotRecreated = errors.New("a container that depends on another replica of its service is not recreated")
+	// errNeededNotRunning indicates a container waits because it couldn't start
+	// again without a container that doesn't run.
+	errNeededNotRunning = errors.New("a container that it needs is not running")
 	// errDependentUninspected indicates a container is held for one that may
 	// depend on it, because Docker couldn't inspect that one.
 	errDependentUninspected = errors.New("a container that may depend on it could not be inspected")
@@ -247,7 +250,7 @@ func update(
 
 	// Restoring comes before the dependency graph, which reads the containers
 	// that each one needs.
-	unlistedStopped, err := leftStopped.Restore(ctx, client, allContainers)
+	restored, err := leftStopped.Restore(ctx, client, allContainers)
 	if err != nil {
 		return nil, cleanupImageInfos, err //nolint:wrapcheck // The error already names the failed inspection.
 	}
@@ -287,10 +290,11 @@ func update(
 	// down, since the replacement couldn't start. One that the dependency phase
 	// skipped keeps that status.
 	targets := make([]*container.Container, 0, len(filteredContainers))
+	running := gitSession.Running(allContainers)
 
 	for _, c := range filteredContainers {
 		_, isSkipped := skipped[c.ID()]
-		waits := !isSkipped && c.IsLeftStopped() && !c.CanStartWith(allContainers)
+		waits := !isSkipped && c.IsLeftStopped() && len(c.MissingToStart(running)) > 0
 
 		if config.Targets(c) && !waits {
 			targets = append(targets, c)
@@ -326,14 +330,14 @@ func update(
 		return progress.Report(log), cleanupImageInfos, err
 	}
 
-	allContainersToRestart, applied, planErr := planRestarts(
+	allContainersToRestart, applied, listed, planErr := planRestarts(
 		log,
 		ctx,
 		client,
 		config,
 		registrySession,
 		gitSession,
-		unlistedStopped,
+		restored,
 		progress,
 		graph,
 		allContainers,
@@ -357,7 +361,7 @@ func update(
 		progress,
 	)
 
-	leftStopped.Record(ctx, client, config, allContainersToRestart)
+	leftStopped.Record(ctx, client, config, allContainersToRestart, applied, listed)
 	gitSession.AcceptReplaced(allContainersToRestart, progress)
 
 	// A replaced container without image cleanup keeps the image it ran, also
@@ -1335,7 +1339,9 @@ func skipFailedUpdateCheck(
 // and places it after that container, whatever the container's state and
 // selection. That includes a container that Compose created in the
 // rebuilds. A container that an earlier session left stopped is rebound once
-// every container that it needs runs again.
+// every container that it needs runs again. The session skips
+// a container whose replacement couldn't start because one that it needs
+// doesn't run.
 //
 // When ctx ends during the Git rebuilds or the image checks, planRestarts
 // still returns the plan with the error. The containers it didn't check keep
@@ -1347,12 +1353,12 @@ func skipFailedUpdateCheck(
 //   - ctx: Context for cancellation and timeouts.
 //   - client: Container client for the Git image builds, the listing of
 //     dependents outside the session's listing, and the inspection of the
-//     containers Compose created.
+//     containers that others need and that Compose created.
 //   - config: Update parameters.
 //   - registrySession: The scan's registry session.
 //   - gitSession: The session's Git monitor.
-//   - unlistedStopped: The containers that earlier sessions left stopped and
-//     that the session didn't list.
+//   - restored: The containers that earlier sessions left stopped or cut off
+//     from a replaced container and that the session didn't list.
 //   - progress: Session progress that receives the rebuild results.
 //   - graph: The session's dependency graph.
 //   - allContainers: Every listed container.
@@ -1362,13 +1368,17 @@ func skipFailedUpdateCheck(
 //
 // Returns:
 //   - restarts: The containers to restart, in restart order. Nil when a
-//     dependency sort or the listing of network dependents fails.
+//     dependency sort or the listing of network dependents fails, or when ctx
+//     ends before the Git rebuilds.
 //   - applied: The containers that a Compose apply replaced or started again,
 //     including dependents outside the session's listing. One that started
 //     again before this session counts while a container is still cut off.
+//   - listed: Every listed container and the ones found outside the session's
+//     listing. Those are the restored containers, the dependents, and the
+//     needed containers. Nil when planning fails before the Git rebuilds.
 //   - err: Non-nil when a dependency sort or the listing of network
-//     dependents fails, or when the end of ctx cuts a Git rebuild or the
-//     image checks short.
+//     dependents fails, or when the end of ctx cuts the inspections, a Git
+//     rebuild, or the image checks short.
 //
 //nolint:nonamedreturns // Same-type returns need names.
 func planRestarts(
@@ -1378,12 +1388,12 @@ func planRestarts(
 	config updateParams.Params,
 	registrySession *auth.Session,
 	gitSession *rebuild.Session,
-	unlistedStopped []*container.Container,
+	restored []*container.Container,
 	progress *state.Progress,
 	graph *sorter.DependencyGraph,
 	allContainers, filteredContainers []*container.Container,
 	skipped map[container.ContainerID]struct{},
-) (restarts, applied []*container.Container, err error) {
+) (restarts, applied, listed []*container.Container, err error) {
 	// Sort containers by dependencies to ensure correct update and restart order.
 	// Skipped containers are placed after the others. Cycle members cannot be
 	// ordered at all.
@@ -1403,7 +1413,7 @@ func planRestarts(
 
 	err = graph.Sort(log, sortable)
 	if err != nil {
-		return nil, nil, sortFailed(log, "Failed to sort containers by dependencies", err)
+		return nil, nil, nil, sortFailed(log, "Failed to sort containers by dependencies", err)
 	}
 
 	// Write the order back, with the skipped containers last.
@@ -1423,7 +1433,7 @@ func planRestarts(
 	// Sort containers to restart by dependencies to ensure correct update and restart order.
 	err = graph.Sort(log, allContainersToRestart)
 	if err != nil {
-		return nil, nil, sortFailed(log, "Failed to sort all containers to restart by dependencies", err)
+		return nil, nil, nil, sortFailed(log, "Failed to sort all containers to restart by dependencies", err)
 	}
 
 	// Log the number of containers prepared for restart.
@@ -1436,23 +1446,40 @@ func planRestarts(
 	// listed first. A failed listing then leaves every container as it was.
 	// The rebuilds never add a container to the plan. An empty plan can skip the
 	// listing, except when an earlier session left containers to rebind or start.
-	listed := slices.Concat(allContainers, unlistedStopped)
-	startable := func(c *container.Container) bool { return c.IsLeftStopped() && c.CanStartWith(listed) }
+	listed = slices.Concat(allContainers, restored)
+
+	// A container left stopped may start unless the listing shows that one it
+	// needs is down. The inspections below settle the ones that it lacks.
+	startable := func(c *container.Container) bool {
+		return c.IsLeftStopped() && !slices.ContainsFunc(listed, func(other *container.Container) bool {
+			return c.NeedsRunning(other) && (!other.IsRunning() || other.IsRestarting())
+		})
+	}
 
 	if len(allContainersToRestart) > 0 || slices.ContainsFunc(listed, startable) ||
-		len(gitSession.IncludeApplied(nil, allContainers, config)) > 0 {
+		len(gitSession.IncludeApplied(nil, listed, config)) > 0 {
 		unlistedDependents, err := client.ListDependents(ctx, listed)
 		if err != nil {
-			return nil, nil, err //nolint:wrapcheck // The client's error already names the failed listing.
+			return nil, nil, nil, err //nolint:wrapcheck // The client's error already names the failed listing.
 		}
 
 		listed = slices.Concat(listed, unlistedDependents)
+
+		unlistedNeeded, err := inspectNeeded(log, ctx, client, listed)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+
+		allContainers = slices.Concat(allContainers, unlistedNeeded)
+		listed = slices.Concat(listed, unlistedNeeded)
 	}
 
 	// A container stays in place while a dependent that is not recreated, such
 	// as a job run in its network namespace, depends on it. Recreating it would
-	// leave the dependent on a removed namespace, link, or volume. The holds come
-	// before the rebuilds, so a Compose apply leaves a held container alone too.
+	// leave the dependent on a removed namespace, link, or volume. A container
+	// that couldn't start again without one that is down stays in place too. The
+	// holds come before the rebuilds because a Compose apply must leave a held
+	// container alone too.
 	held := implicitrestart.Hold(log,
 		graph,
 		allContainers,
@@ -1461,29 +1488,37 @@ func planRestarts(
 		skipped,
 		gitSession.BuildOnlyIDs(allContainersToRestart, config),
 		listed,
+		gitSession.Running(listed),
+		nil,
 		gitSession.ComposeReplicas(allContainersToRestart, listed, config),
 	)
 
-	heldIDs := make(map[container.ContainerID]struct{}, len(held))
-	for _, h := range held {
-		heldIDs[h.Container.ID()] = struct{}{}
-	}
-
-	excluded := make(map[container.ContainerID]struct{}, len(skipped)+len(heldIDs))
+	notRebound := make(map[container.ContainerID]struct{}, len(held))
+	excluded := make(map[container.ContainerID]struct{}, len(skipped)+len(held))
 	maps.Copy(excluded, skipped)
-	maps.Copy(excluded, heldIDs)
+
+	exclude := func(held []implicitrestart.Held) {
+		for _, h := range held {
+			excluded[h.Container.ID()] = struct{}{}
+
+			if !h.MayRebind() {
+				notRebound[h.Container.ID()] = struct{}{}
+			}
+		}
+	}
+	exclude(held)
 
 	if len(held) > 0 {
 		allContainersToRestart = implicitrestart.Reconcile(log, graph, allContainers, filteredContainers, config, excluded)
 
 		err = graph.Sort(log, allContainersToRestart)
 		if err != nil {
-			return nil, nil, sortFailed(log, "Failed to sort all containers to restart by dependencies", err)
+			return nil, nil, nil, sortFailed(log, "Failed to sort all containers to restart by dependencies", err)
 		}
 	}
 
 	// A Compose apply can also restart containers that are not in the plan.
-	gitSession.KeepRunning(implicitrestart.KeepRunning(listed, config, heldIDs), listed)
+	gitSession.KeepRunning(implicitrestart.KeepRunning(listed, config, notRebound), listed)
 
 	// The plan is still completed when the session's end cuts a rebuild short,
 	// because a Compose apply may already have replaced containers.
@@ -1507,18 +1542,46 @@ func planRestarts(
 	// name of the service, which a registry container can share.
 	recheckErr := holdUnverifiedImages(log, ctx, client, config, registrySession, gitSession, progress, filteredContainers)
 
+	// The second Hold decides again which containers stay in place, since Compose
+	// can start one that another waits for. A container that needs a Git rebuild
+	// missed it and stays until the next session.
+	held = slices.DeleteFunc(held, func(h implicitrestart.Held) bool {
+		return !gitSession.NeedsRebuild(h.Container, config)
+	})
+
+	clear(excluded)
+	clear(notRebound)
+	maps.Copy(excluded, skipped)
+	exclude(held)
+
 	// Work out the implicit restarts again without the failed rebuilds, which are no longer stale.
 	// Their dependents then stay running. The skipped and held containers stay out of the restarts.
 	// No-restart builds stay out because every container in the plan is stopped.
 	noRestartBuilds := gitSession.NoRestartBuiltIDs(config)
 	maps.Copy(excluded, noRestartBuilds)
+	maps.Copy(notRebound, noRestartBuilds)
 
-	notRebound := maps.Clone(noRestartBuilds)
-	if notRebound == nil {
-		notRebound = make(map[container.ContainerID]struct{}, len(heldIDs))
-	}
+	// A failed rebuild or a refused image can leave a container down that another
+	// one in the plan needs. An apply that failed partway can also replace one
+	// container that another needs and leave a second one down. Compose has
+	// finished by now, so a replica that it removed must not count as one that it
+	// starts.
+	heldAfter := implicitrestart.Hold(log,
+		graph,
+		allContainers,
+		filteredContainers,
+		config,
+		excluded,
+		notRebound,
+		listed,
+		gitSession.Running(listed),
+		applied,
+		nil,
+	)
+	held = append(held, heldAfter...)
+	exclude(heldAfter)
 
-	maps.Copy(notRebound, heldIDs)
+	discardWaitingUpdates(held)
 
 	allContainersToRestart = implicitrestart.Reconcile(
 		log,
@@ -1531,7 +1594,7 @@ func planRestarts(
 
 	err = graph.Sort(log, allContainersToRestart)
 	if err != nil {
-		return nil, applied, sortFailed(log, "Failed to sort all containers to restart by dependencies", err)
+		return nil, applied, listed, sortFailed(log, "Failed to sort all containers to restart by dependencies", err)
 	}
 
 	// The containers that need a container Compose applied are rebound too,
@@ -1582,7 +1645,11 @@ func planRestarts(
 		candidates = slices.Concat(candidates, composeCreated)
 		allContainersToRestart = implicitrestart.Rebind(log, graph, allContainersToRestart, candidates, config, notRebound)
 
-		uninspected = gitSession.RunningCompose(failed, listed)
+		uninspected = slices.DeleteFunc(gitSession.RunningCompose(listed), func(c *container.Container) bool {
+			_, uninspectable := failed[c.ID()]
+
+			return !uninspectable
+		})
 	}
 
 	// The containers Compose created did not exist when the holds were
@@ -1600,9 +1667,59 @@ func planRestarts(
 	)
 	held = append(held, heldLate...)
 
+	reportHeld(log, progress, held, uninspected)
+
+	if rebuildErr != nil {
+		return allContainersToRestart, applied, listed, rebuildErr //nolint:wrapcheck // The error already says the Git rebuilds ended early.
+	}
+
+	return allContainersToRestart, applied, listed, recheckErr
+}
+
+// discardWaitingUpdates drops the updates of the stopped containers that wait
+// for one that doesn't run.
+//
+// Such a container can still be rebound, which recreates it from the image it
+// ran. As a stale one, it would count as updated and keep the labels of its new
+// image, so the next session would take it for current.
+//
+// Parameters:
+//   - held: The containers kept in place.
+func discardWaitingUpdates(held []implicitrestart.Held) {
+	for _, h := range held {
+		if h.MayRebind() {
+			h.Container.SetStale(false)
+			provenance.DiscardUpdate(h.Container)
+		}
+	}
+}
+
+// reportHeld reports the containers kept in place as skipped and logs why each
+// one waits.
+//
+// The first log line about a problem is a warning and later ones are debug lines.
+//
+// Parameters:
+//   - log: Process logger.
+//   - progress: Session progress that receives the skip reasons.
+//   - held: The containers kept in place.
+//   - uninspected: The containers that Compose started and that Docker couldn't
+//     inspect.
+func reportHeld(log *zerolog.Logger, progress *state.Progress, held []implicitrestart.Held, uninspected []*container.Container) {
 	skips := make(map[container.ContainerID]error, len(held))
 
 	for _, hold := range held {
+		if hold.Missing != "" {
+			skips[hold.Container.ID()] = fmt.Errorf("%w: %s", errNeededNotRunning, hold.Missing)
+
+			log.WithLevel(scanProblems.Level("needed container not running", string(hold.Container.ID()), hold.Missing)).
+				Str("container", hold.Container.Name()).
+				Str("needs", hold.Missing).
+				Msg(logging.NeededNotRunning)
+
+			continue
+		}
+
 		// The log already has a warning that Docker couldn't inspect the
 		// dependent. A line for each waiting container would repeat it.
 		if slices.Contains(uninspected, hold.Dependent) && !hold.Dependent.NeedsRunning(hold.Container) {
@@ -1627,12 +1744,6 @@ func planRestarts(
 	}
 
 	progress.UpdateSkipped(log, skips)
-
-	if rebuildErr != nil {
-		return allContainersToRestart, applied, rebuildErr //nolint:wrapcheck // The error already says the Git rebuilds ended early.
-	}
-
-	return allContainersToRestart, applied, recheckErr
 }
 
 // sortFailed logs a failure to order the containers by dependency and returns
@@ -1651,6 +1762,74 @@ func sortFailed(log *zerolog.Logger, msg string, err error) error {
 		Msg(msg)
 
 	return fmt.Errorf("%w: %w", errSortDependenciesFailed, err)
+}
+
+// inspectNeeded inspects the containers that the listed ones need to start and
+// that the listing lacks.
+//
+// The listing leaves out the infra container of a Podman pod. It also leaves out
+// paused containers, although others can still join them. A container that
+// Docker can't inspect counts as one that doesn't run, which makes those that
+// need it wait.
+//
+// Parameters:
+//   - log: Process logger.
+//   - ctx: Context for the inspections.
+//   - client: Container client.
+//   - listed: The containers the session listed.
+//
+// Returns:
+//   - []*container.Container: The inspected containers that run. A container
+//     that keeps restarting doesn't count.
+//   - error: Non-nil when ctx ends.
+func inspectNeeded(
+	log *zerolog.Logger,
+	ctx context.Context,
+	client Client,
+	listed []*container.Container,
+) ([]*container.Container, error) {
+	var running []*container.Container
+
+	seen := make(map[string]struct{})
+
+	for _, c := range listed {
+		// The session doesn't start any other container again.
+		if !c.IsRunning() && !c.IsLeftStopped() && !c.IsStale() {
+			continue
+		}
+
+		for _, name := range c.MissingToStart(listed) {
+			if _, done := seen[name]; done {
+				continue
+			}
+
+			seen[name] = struct{}{}
+
+			// Docker accepts a name in place of an ID.
+			needed, err := client.GetContainer(ctx, container.ContainerID(name))
+
+			switch {
+			case err == nil:
+				// Another reference can use the other of its name and ID.
+				seen[needed.Name()] = struct{}{}
+				seen[string(needed.ID())] = struct{}{}
+
+				if needed.IsRunning() && !needed.IsRestarting() {
+					running = append(running, needed)
+				}
+			case ctx.Err() != nil:
+				return nil, fmt.Errorf("inspect needed container: %w", err)
+			default:
+				log.Debug().
+					Err(err).
+					Str("container", c.Name()).
+					Str("needs", name).
+					Msg("Needed container not found or not inspected")
+			}
+		}
+	}
+
+	return running, nil
 }
 
 // inspectUnlisted inspects each container of ids that listed does not hold.

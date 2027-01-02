@@ -134,12 +134,12 @@ func TestSession_applyCompose_Retry(t *testing.T) {
 				applier := mockRebuild.NewMockApplier(t)
 				applier.EXPECT().
 					Apply(mock.Anything, mock.Anything).
-					RunAndReturn(func(_ context.Context, req composeApply.Request) ([]composeApply.Container, error) {
+					RunAndReturn(func(_ context.Context, req composeApply.Request) (composeApply.Report, error) {
 						maps.Copy(current, req.Labels["api"])
 						current[composeLabels.ComposeWorkingDirLabel] = dir
 						current[composeLabels.ComposeConfigFilesLabel] = filepath.Join(dir, "compose.yaml")
 
-						return applied, applyErr
+						return composeApply.Report{Containers: applied}, applyErr
 					}).
 					Maybe()
 
@@ -230,7 +230,7 @@ func TestSession_applyCompose_RetryReplicas(t *testing.T) {
 			}
 
 			applier := mockRebuild.NewMockApplier(t)
-			applier.EXPECT().Apply(mock.Anything, mock.Anything).Return(applied, nil).Once()
+			applier.EXPECT().Apply(mock.Anything, mock.Anything).Return(composeApply.Report{Containers: applied}, nil).Once()
 
 			sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
 			sess.apply = applier
@@ -298,10 +298,10 @@ func TestSession_applyCompose(t *testing.T) {
 
 				got = req
 			}).
-			Return([]composeApply.Container{
+			Return(composeApply.Report{Containers: []composeApply.Container{
 				{Service: "api", ID: "new-api", ImageID: "sha256:api"},
 				{Service: "worker", ID: "new-worker", ImageID: "sha256:worker"},
-			}, nil).
+			}}, nil).
 			Once()
 
 		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
@@ -378,15 +378,15 @@ func TestSession_applyCompose(t *testing.T) {
 
 		applier.EXPECT().
 			Apply(mock.Anything, mock.Anything).
-			RunAndReturn(func(_ context.Context, req composeApply.Request) ([]composeApply.Container, error) {
+			RunAndReturn(func(_ context.Context, req composeApply.Request) (composeApply.Report, error) {
 				requests = append(requests, req)
 
-				return []composeApply.Container{{
+				return composeApply.Report{Containers: []composeApply.Container{{
 					Service: req.Services[0],
 					Name:    "/" + req.Ref.Name + "-api",
 					ID:      container.ContainerID("new-" + req.Ref.Name),
 					ImageID: container.ImageID("sha256:" + req.Ref.Name),
-				}}, nil
+				}}}, nil
 			}).
 			Twice()
 
@@ -444,15 +444,15 @@ func TestSession_applyCompose(t *testing.T) {
 
 		applier.EXPECT().
 			Apply(mock.Anything, mock.Anything).
-			RunAndReturn(func(_ context.Context, req composeApply.Request) ([]composeApply.Container, error) {
+			RunAndReturn(func(_ context.Context, req composeApply.Request) (composeApply.Report, error) {
 				order = append(order, req.Ref.Name)
 
-				return []composeApply.Container{{
+				return composeApply.Report{Containers: []composeApply.Container{{
 					Service: req.Services[0],
 					Name:    "/" + req.Ref.Name + "-api",
 					ID:      container.ContainerID("new-" + req.Ref.Name),
 					ImageID: container.ImageID("sha256:" + req.Ref.Name),
-				}}, nil
+				}}}, nil
 			}).
 			Twice()
 
@@ -499,7 +499,7 @@ func TestSession_applyCompose(t *testing.T) {
 
 		applier.EXPECT().
 			Apply(mock.Anything, mock.Anything).
-			RunAndReturn(func(_ context.Context, req composeApply.Request) ([]composeApply.Container, error) {
+			RunAndReturn(func(_ context.Context, req composeApply.Request) (composeApply.Report, error) {
 				order = append(order, req.Ref.Name)
 
 				items := make([]composeApply.Container, 0, len(req.Services))
@@ -512,7 +512,7 @@ func TestSession_applyCompose(t *testing.T) {
 					})
 				}
 
-				return items, nil
+				return composeApply.Report{Containers: items}, nil
 			}).
 			Twice()
 
@@ -572,15 +572,15 @@ func TestSession_applyCompose(t *testing.T) {
 			applier := mockRebuild.NewMockApplier(t)
 			applier.EXPECT().
 				Apply(mock.Anything, mock.Anything).
-				RunAndReturn(func(ctx context.Context, _ composeApply.Request) ([]composeApply.Container, error) {
+				RunAndReturn(func(ctx context.Context, _ composeApply.Request) (composeApply.Report, error) {
 					<-ctx.Done()
 
-					return []composeApply.Container{{
+					return composeApply.Report{Containers: []composeApply.Container{{
 						Service: "api",
 						Name:    "/web-api",
 						ID:      "new-api",
 						ImageID: "sha256:api",
-					}}, nil
+					}}}, nil
 				}).
 				Once()
 
@@ -666,7 +666,7 @@ func TestSession_applyCompose(t *testing.T) {
 		applier := mockRebuild.NewMockApplier(t)
 		applier.EXPECT().
 			Apply(mock.Anything, mock.Anything).
-			Return([]composeApply.Container{{Service: "api", ID: "new-api", ImageID: "sha256:api"}}, nil).
+			Return(composeApply.Report{Containers: []composeApply.Container{{Service: "api", ID: "new-api", ImageID: "sha256:api"}}}, nil).
 			Once()
 
 		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
@@ -754,7 +754,7 @@ func TestSession_applyCompose(t *testing.T) {
 		applier := mockRebuild.NewMockApplier(t)
 		applier.EXPECT().
 			Apply(mock.Anything, mock.Anything).
-			Return([]composeApply.Container{{Service: "api", Name: "/api", ID: "new-api", ImageID: "sha256:api"}}, nil).
+			Return(composeApply.Report{Containers: []composeApply.Container{{Service: "api", Name: "/api", ID: "new-api", ImageID: "sha256:api"}}}, nil).
 			Once()
 
 		sess := NewSession(git.New(newTestLogger(t), git.Options{Timeout: 10 * time.Millisecond}), composeApply.NewClient(dockerConfig.Docker{}))
@@ -787,11 +787,11 @@ func TestSession_applyCompose(t *testing.T) {
 		applier := mockRebuild.NewMockApplier(t)
 		applier.EXPECT().
 			Apply(mock.Anything, mock.Anything).
-			Return([]composeApply.Container{
+			Return(composeApply.Report{Containers: []composeApply.Container{
 				{Service: "api", Name: "/api", ID: "new-api", ImageID: "sha256:api"},
 				{Service: "api", Name: "/fresh", ID: "new-fresh", ImageID: "sha256:api"},
 				{Service: "db", Name: "/db", ID: "db", ImageID: "sha256:db"},
-			}, context.Canceled).
+			}}, context.Canceled).
 			Once()
 
 		var logs bytes.Buffer
@@ -823,6 +823,7 @@ func TestSession_applyCompose(t *testing.T) {
 		progress.AddScanned(&log, c, container.ImageID("git:new"), params)
 		progress.AddScanned(&log, fresh, fresh.ImageID(), params)
 		progress.AddScanned(&log, dependency, dependency.ImageID(), params)
+		sess.KeepRunning(nil, []*container.Container{c, fresh, dependency})
 		sess.PrepareRebuilds(&log, t.Context(), docker, []*container.Container{c}, params, progress, failed)
 		progress.UpdateFailed(&log, failed)
 
@@ -855,7 +856,7 @@ func TestSession_applyCompose(t *testing.T) {
 		applier := mockRebuild.NewMockApplier(t)
 		applier.EXPECT().
 			Apply(mock.Anything, mock.Anything).
-			Return([]composeApply.Container{{Service: "api", ID: "new-api", ImageID: "sha256:api"}}, nil).
+			Return(composeApply.Report{Containers: []composeApply.Container{{Service: "api", ID: "new-api", ImageID: "sha256:api"}}}, nil).
 			Once()
 
 		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
@@ -920,7 +921,7 @@ func TestSession_applyCompose(t *testing.T) {
 			Run(func(_ context.Context, req composeApply.Request) {
 				got = req
 			}).
-			Return([]composeApply.Container{{Service: "api", ImageID: "sha256:built"}}, nil).
+			Return(composeApply.Report{Containers: []composeApply.Container{{Service: "api", ImageID: "sha256:built"}}}, nil).
 			Once()
 
 		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
@@ -969,7 +970,7 @@ func TestSession_applyCompose(t *testing.T) {
 		applier := mockRebuild.NewMockApplier(t)
 		applier.EXPECT().
 			Apply(mock.Anything, mock.Anything).
-			Return(nil, context.Canceled).
+			Return(composeApply.Report{}, context.Canceled).
 			Once()
 
 		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
@@ -1052,10 +1053,10 @@ func TestSession_applyCompose(t *testing.T) {
 			Run(func(_ context.Context, req composeApply.Request) {
 				got = req
 			}).
-			Return([]composeApply.Container{
+			Return(composeApply.Report{Containers: []composeApply.Container{
 				{Service: "api", ID: "new-api", ImageID: "sha256:api"},
 				{Service: "worker", ID: "new-worker", ImageID: "sha256:worker"},
-			}, nil).
+			}}, nil).
 			Once()
 
 		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
@@ -1102,10 +1103,10 @@ func TestSession_applyCompose(t *testing.T) {
 			Run(func(_ context.Context, req composeApply.Request) {
 				got = req
 			}).
-			Return([]composeApply.Container{
+			Return(composeApply.Report{Containers: []composeApply.Container{
 				{Service: "api", Name: "/web-1", ID: "new-1", ImageID: "sha256:api"},
 				{Service: "api", Name: "/web-2", ID: "new-2", ImageID: "sha256:api"},
-			}, nil).
+			}}, nil).
 			Once()
 
 		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
@@ -1147,10 +1148,10 @@ func TestSession_applyCompose(t *testing.T) {
 		applier := mockRebuild.NewMockApplier(t)
 		applier.EXPECT().
 			Apply(mock.Anything, mock.Anything).
-			Return([]composeApply.Container{
+			Return(composeApply.Report{Containers: []composeApply.Container{
 				{Service: "api", Name: "/web-1", ID: "new-1", ImageID: "sha256:api"},
 				{Service: "api", Name: "/web-2", ID: "new-2", ImageID: "sha256:api"},
-			}, nil).
+			}}, nil).
 			Once()
 
 		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
@@ -1212,10 +1213,10 @@ func TestSession_applyCompose(t *testing.T) {
 		applier := mockRebuild.NewMockApplier(t)
 		applier.EXPECT().
 			Apply(mock.Anything, mock.Anything).
-			Return([]composeApply.Container{
+			Return(composeApply.Report{Containers: []composeApply.Container{
 				{Service: "api", Name: "/web-1", ID: stale.ID(), ImageID: "sha256:api"},
 				{Service: "api", Name: "/web-2", ID: fresh.ID(), ImageID: "sha256:api"},
-			}, nil).
+			}}, nil).
 			Once()
 
 		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
@@ -1259,10 +1260,10 @@ func TestSession_applyCompose(t *testing.T) {
 		applier := mockRebuild.NewMockApplier(t)
 		applier.EXPECT().
 			Apply(mock.Anything, mock.Anything).
-			Return([]composeApply.Container{
+			Return(composeApply.Report{Containers: []composeApply.Container{
 				{Service: "api", Name: "/web-1", ID: "new-1", ImageID: "sha256:api"},
 				{Service: "api", Name: "/web-2", ID: "new-2", ImageID: "sha256:api"},
-			}, nil).
+			}}, nil).
 			Once()
 
 		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))
@@ -1312,9 +1313,9 @@ func TestSession_applyCompose(t *testing.T) {
 		applier := mockRebuild.NewMockApplier(t)
 		applier.EXPECT().
 			Apply(mock.Anything, mock.Anything).
-			Return([]composeApply.Container{
+			Return(composeApply.Report{Containers: []composeApply.Container{
 				{Service: "api", Name: "web-1", ID: "new-1", ImageID: "sha256:api"},
-			}, nil).
+			}}, nil).
 			Once()
 
 		sess := NewSession(gitTestClient(t), composeApply.NewClient(dockerConfig.Docker{}))

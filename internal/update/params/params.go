@@ -122,6 +122,30 @@ func (p Params) AllowsRecreate(c *container.Container) bool {
 	return !p.SkipSelfUpdate && !p.RunOnce && p.IsOwnWatchtower(c)
 }
 
+// StartsReplacement reports whether the session starts the replacement of a
+// container.
+//
+// A replacement starts when its container was running, when an earlier session
+// left the container stopped, or when the revive-stopped configuration option
+// or label applies to the container. A container recreated because of another
+// container keeps its state, since revive-stopped applies to containers with an
+// update of their own. The no-restart configuration option leaves every
+// replacement stopped except Watchtower's own.
+//
+// Parameters:
+//   - c: The container that the replacement takes over from.
+//
+// Returns:
+//   - bool: True when the session starts the replacement.
+func (p Params) StartsReplacement(c *container.Container) bool {
+	if p.NoRestart && !c.IsWatchtower() {
+		return false
+	}
+
+	return c.IsRunning() || c.IsLeftStopped() ||
+		(!c.RestartsForAnother() && c.IsRevivedWhenStopped(p.ReviveStopped, p.LabelPrecedence))
+}
+
 // ChecksImage reports whether the session checks the container's image for an
 // update.
 //

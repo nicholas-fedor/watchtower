@@ -27,6 +27,23 @@ func ApplyGitStamp(c *container.Container, commit, tag string) {
 	}
 }
 
+// DiscardUpdate drops what an update set for a container's replacement, so that
+// the replacement runs the container's own image.
+//
+// Parameters:
+//   - c: Container that Watchtower recreates without its update.
+func DiscardUpdate(c *container.Container) {
+	commit, _ := LastStamp(c)
+	c.DiscardUpdate()
+
+	// An update to a registry image leaves the container without a Git commit
+	// label. With that label, a container created from an image ID counts as
+	// pinned to its Git build and gets no more registry updates.
+	if commit == "" {
+		ApplyGitStamp(c, "", "")
+	}
+}
+
 // ApplyGitAssociation writes the labels [Association.Labels] returns onto a
 // container that is about to be recreated.
 //

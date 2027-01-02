@@ -138,6 +138,8 @@ var Templates = map[string]string{
     Skipped {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}: {{with (index $e.Data "dependent")}}{{.}}{{else}}a container{{end}} depends on it and is not recreated
 {{- else if eq $msg "Skipping container update (a container that depends on another replica of its service is not recreated)" -}}
     Skipped {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}: {{with (index $e.Data "dependent")}}{{.}}{{else}}a container{{end}} depends on {{with (index $e.Data "replica")}}{{.}}{{else}}another replica{{end}} of the same service and is not recreated
+{{- else if eq $msg "Skipping container update (a container that it needs is not running)" -}}
+    Skipped {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}: it needs {{with (index $e.Data "needs")}}{{.}}{{else}}a container{{end}}, which is not running
 {{- else if eq $msg "Invalid pre-check timeout value, using default" -}}
     Invalid pre-check timeout{{with (index $e.Data "value")}} "{{.}}"{{end}} for {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}. Using the default of 1 minute
 {{- else if eq $msg "Invalid post-check timeout value, using default" -}}

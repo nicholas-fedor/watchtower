@@ -106,6 +106,9 @@ const (
 	// ReplicaNotRecreated reports a container that waits with another replica
 	// of its Compose service, whose dependent is not recreated.
 	ReplicaNotRecreated = "Skipping container update (a container that depends on another replica of its service is not recreated)"
+	// NeededNotRunning reports a container that waits because its replacement
+	// couldn't start without a container that doesn't run.
+	NeededNotRunning = "Skipping container update (a container that it needs is not running)"
 	// UnresolvedDependsOn is logged when a depends-on label entry names no
 	// container.
 	UnresolvedDependsOn = "Ignoring depends-on entry that names no container"

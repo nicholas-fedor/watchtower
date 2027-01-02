@@ -74,5 +74,6 @@ Could not restore the name of vpn after an interrupted update: failed to rename 
 Could not start vpn after an interrupted update: failed to start container abcdef123456: driver failed programming external connectivity
 Skipped vpn: backup-job depends on it and is not recreated
 Skipped web-api-1: backup-job depends on web-api-2 of the same service and is not recreated
+Skipped torrent: it needs vpn, which is not running
 Unrecognized message with fields | alpha=one beta=2 
 Unrecognized message without fields
