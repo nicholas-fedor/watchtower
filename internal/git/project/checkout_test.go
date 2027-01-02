@@ -647,6 +647,9 @@ func commitTree(t *testing.T, dir string, files map[string]string) string {
 	for _, entry := range idx.Entries {
 		_, err = worktree.Remove(entry.Name)
 		require.NoError(t, err)
+
+		// An empty directory would keep the case of its name.
+		_ = os.Remove(filepath.Dir(filepath.Join(dir, filepath.FromSlash(entry.Name))))
 	}
 
 	for name, content := range files {
@@ -1146,4 +1149,91 @@ func TestCheckoutLeavesBranchInPlace(t *testing.T) {
 	branch, err = repo.Reference(branch.Name(), true)
 	require.NoError(t, err)
 	assert.Equal(t, second, branch.Hash().String())
+}
+
+// foldsCase reports whether the file system of the test directories ignores the
+// case of names.
+func foldsCase(t *testing.T) bool {
+	t.Helper()
+
+	dir := t.TempDir()
+	writeFile(t, dir, "probe", "")
+
+	_, err := os.Lstat(filepath.Join(dir, "PROBE"))
+
+	return err == nil
+}
+
+// TestCheckoutCaseOnlyRename verifies that a checkout follows a commit that
+// changes the case of a name on a file system that ignores case. This is the
+// default on macOS and Windows, where both names refer to one file.
+func TestCheckoutCaseOnlyRename(t *testing.T) {
+	t.Parallel()
+
+	if !foldsCase(t) {
+		t.Skip("the file system tells names apart by case")
+	}
+
+	tests := []struct {
+		name   string
+		before string
+		after  string
+	}{
+		{name: "file to uppercase", before: "notes", after: "NOTES"},
+		{name: "file to lowercase", before: "NOTES", after: "notes"},
+		{name: "directory to uppercase", before: "conf/app", after: "CONF/app"},
+		{name: "directory to lowercase", before: "CONF/app", after: "conf/app"},
+		{name: "directory to file", before: "CONF/app", after: "conf"},
+		{name: "file to directory", before: "CONF", after: "conf/app"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+
+			_, err := goGit.PlainInit(dir, false)
+			require.NoError(t, err)
+
+			old := map[string]string{"compose.yaml": "first", tt.before: "first"}
+			renamed := map[string]string{"compose.yaml": "second", tt.after: "second"}
+
+			second := commitTree(t, dir, renamed)
+			first := commitTree(t, dir, old)
+
+			require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{}))
+			assert.Equal(t, renamed, readTree(t, dir))
+
+			require.NoError(t, RestoreHead(dir, first))
+			assert.Equal(t, old, readTree(t, dir))
+
+			// The edit belongs to the user under either name.
+			writeFile(t, dir, tt.before, "edited")
+			require.ErrorIs(t, Checkout(t.Context(), dir, second, CheckoutOptions{}), ErrDirty)
+			assert.Equal(t, "edited", readTree(t, dir)[tt.before])
+		})
+	}
+}
+
+// TestCheckoutKeepsFileWithOtherCase verifies that an ignored file counts as
+// local when the file system tells it apart from a tracked file by case.
+func TestCheckoutKeepsFileWithOtherCase(t *testing.T) {
+	t.Parallel()
+
+	if foldsCase(t) {
+		t.Skip("the file system ignores case")
+	}
+
+	dir := t.TempDir()
+
+	_, err := goGit.PlainInit(dir, false)
+	require.NoError(t, err)
+
+	second := commitTree(t, dir, map[string]string{"notes": "second"})
+	commitTree(t, dir, map[string]string{"NOTES": "first", ".gitignore": "notes\n"})
+	writeFile(t, dir, "notes", "local")
+
+	require.ErrorIs(t, Checkout(t.Context(), dir, second, CheckoutOptions{}), ErrDirty)
+	assert.Equal(t, "local", readTree(t, dir)["notes"])
 }

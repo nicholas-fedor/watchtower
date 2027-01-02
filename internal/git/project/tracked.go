@@ -47,21 +47,25 @@ func resetTracked(
 		return err
 	}
 
-	files := slices.Collect(maps.Keys(contained))
+	isLocal := func(name string) bool {
+		_, found := atOrAbove(local, name)
 
-	for name, mode := range tracked {
-		// go-git deletes the whole directory of a submodule that the commit
-		// drops. Without its path here, the directory stays, as with Git.
-		if mode != filemode.Submodule {
-			files = append(files, name)
-		}
+		return found
 	}
 
-	files = slices.DeleteFunc(files, func(name string) bool {
-		_, isLocal := atOrAbove(local, name)
+	written := slices.DeleteFunc(slices.Collect(maps.Keys(contained)), isLocal)
 
-		return isLocal
-	})
+	var dropped []string
+
+	for name, mode := range tracked {
+		_, isContained := contained[name]
+
+		// go-git deletes the whole directory of a submodule that the commit
+		// drops. Without its path here, the directory stays, as with Git.
+		if !isContained && mode != filemode.Submodule && !isLocal(name) {
+			dropped = append(dropped, name)
+		}
+	}
 
 	// A forced go-git checkout also deletes every untracked and ignored file.
 	// Keep moves HEAD and leaves the index and the files to the resets below.
@@ -77,14 +81,18 @@ func resetTracked(
 		return fmt.Errorf("reset index: %w", err)
 	}
 
-	if len(files) == 0 {
-		// Without a file list, a hard reset covers the whole directory.
-		return nil
-	}
+	// Delete first, because a commit can change the case of a name. On a file
+	// system that ignores case, deleting the old name last deletes the new file.
+	for _, files := range [][]string{dropped, written} {
+		if len(files) == 0 {
+			// Without a file list, a hard reset covers the whole directory.
+			continue
+		}
 
-	err = worktree.Reset(&goGit.ResetOptions{Commit: hash, Mode: goGit.HardReset, Files: files})
-	if err != nil {
-		return fmt.Errorf("reset files: %w", err)
+		err = worktree.Reset(&goGit.ResetOptions{Commit: hash, Mode: goGit.HardReset, Files: files})
+		if err != nil {
+			return fmt.Errorf("reset files: %w", err)
+		}
 	}
 
 	return nil
@@ -160,10 +168,8 @@ func localFiles(
 			continue
 		}
 
-		_, isTracked := tracked[found]
 		_, isLocal := local[found]
-
-		if isTracked || isLocal {
+		if isLocal || isUnmodified(opened, found, tracked, local) {
 			continue
 		}
 
@@ -217,10 +223,7 @@ func checkBlockingDir(
 			return nil
 		}
 
-		_, isTracked := tracked[path]
-		_, isLocal := local[path]
-
-		if !isTracked || isLocal {
+		if !isUnmodified(root, path, tracked, local) {
 			return fmt.Errorf("%w: %s blocks the file %s in the commit", ErrDirty, path, name)
 		}
 
@@ -231,6 +234,65 @@ func checkBlockingDir(
 	}
 
 	return nil
+}
+
+// isUnmodified reports whether a file on disk is a tracked file without local
+// changes.
+//
+// On a file system that ignores case, the index can spell the name differently.
+//
+// Parameters:
+//   - root: Worktree root.
+//   - name: Slash-separated path of the file.
+//   - tracked: Modes of the files in the index by path.
+//   - local: Modified and untracked files.
+//
+// Returns:
+//   - bool: False for a modified file and for one that Git doesn't track.
+func isUnmodified(
+	root *os.Root,
+	name string,
+	tracked map[string]filemode.FileMode,
+	local map[string]struct{},
+) bool {
+	_, isLocal := local[name]
+	if isLocal {
+		return false
+	}
+
+	_, isTracked := tracked[name]
+	if isTracked {
+		return true
+	}
+
+	for other := range tracked {
+		_, isLocal = local[other]
+		if !isLocal && strings.EqualFold(other, name) && isSameFile(root, other, name) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// isSameFile reports whether two paths lead to the same file on disk.
+//
+// Parameters:
+//   - root: Worktree root.
+//   - first: Slash-separated path.
+//   - second: Slash-separated path to compare it with.
+//
+// Returns:
+//   - bool: False for different files and when reading a path fails.
+func isSameFile(root *os.Root, first, second string) bool {
+	firstInfo, err := fs.Lstat(root.FS(), first)
+	if err != nil {
+		return false
+	}
+
+	secondInfo, err := fs.Lstat(root.FS(), second)
+
+	return err == nil && os.SameFile(firstInfo, secondInfo)
 }
 
 // fileAt finds the file on disk that occupies a path.
