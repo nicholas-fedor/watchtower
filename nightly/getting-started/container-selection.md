@@ -19,7 +19,7 @@ Watchtower monitors the containers that pass all these filters:
 {{< callout type="info" >}}
 
 - To keep a long-running container up to date, start it with `docker compose up`. Watchtower doesn't update a container started with `docker compose run`, even when it's Watchtower itself.
-- Watchtower ignores a dependency on an unmonitored container.
+- Watchtower ignores a dependency on an unmonitored container unless the dependent joins that container's network or has a legacy link to it.
 - Watchtower still recreates an excluded or monitor-only container that joins the network of a container it recreates or has a legacy link to one, with the exceptions listed in [Linked Containers](../../advanced-features/linked-containers/).
 
 {{< /callout >}}
