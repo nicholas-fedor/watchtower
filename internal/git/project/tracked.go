@@ -290,9 +290,14 @@ func localFiles(
 			continue
 		}
 
+		// A commit that keeps a submodule doesn't write to its path.
+		if tracked[found] == filemode.Submodule && contained[found] == filemode.Submodule {
+			continue
+		}
+
 		// Keeping a file from a submodule would hide the version in the commit.
 		parent, hasParent := atOrAbove(tracked, found)
-		if hasParent && tracked[parent] == filemode.Submodule {
+		if hasParent && parent != found && tracked[parent] == filemode.Submodule {
 			return nil, fmt.Errorf("%w: submodule %s contains %s", ErrDirty, parent, found)
 		}
 
@@ -357,6 +362,7 @@ func checkBlockingDir(
 // changes.
 //
 // On a file system that ignores case, the index can spell the name differently.
+// A file at the path of a submodule is a local file.
 //
 // Parameters:
 //   - root: Worktree root.
@@ -377,14 +383,14 @@ func isUnmodified(
 		return false
 	}
 
-	_, isTracked := tracked[name]
+	mode, isTracked := tracked[name]
 	if isTracked {
-		return true
+		return mode != filemode.Submodule
 	}
 
-	for other := range tracked {
+	for other, mode := range tracked {
 		_, isLocal = local[other]
-		if !isLocal && strings.EqualFold(other, name) && isSameEntry(root, other, name) {
+		if !isLocal && mode != filemode.Submodule && strings.EqualFold(other, name) && isSameEntry(root, other, name) {
 			return true
 		}
 	}

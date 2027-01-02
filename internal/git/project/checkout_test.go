@@ -666,6 +666,38 @@ func commitTree(t *testing.T, dir string, files map[string]string) string {
 	return hash.String()
 }
 
+// commitSubmodule commits files like commitTree, together with a submodule at
+// the path sub that isn't initialized.
+func commitSubmodule(t *testing.T, dir string, files map[string]string) string {
+	t.Helper()
+
+	files = maps.Clone(files)
+	files[".gitmodules"] = "[submodule \"sub\"]\n\tpath = sub\n\turl = " + unreachableOrigin + "\n"
+	base := commitTree(t, dir, files)
+
+	repo, err := goGit.PlainOpen(dir)
+	require.NoError(t, err)
+
+	idx, err := repo.Storer.Index()
+	require.NoError(t, err)
+
+	entry := idx.Add("sub")
+	entry.Mode = filemode.Submodule
+	entry.Hash = plumbing.NewHash(base)
+
+	require.NoError(t, repo.Storer.SetIndex(idx))
+
+	worktree, err := repo.Worktree()
+	require.NoError(t, err)
+
+	hash, err := worktree.Commit("submodule", &goGit.CommitOptions{
+		Author: &object.Signature{Name: "t", Email: "t@example.com", When: time.Now()},
+	})
+	require.NoError(t, err)
+
+	return hash.String()
+}
+
 // writeFile writes a file below dir with owner-only permissions.
 func writeFile(t *testing.T, dir, name, content string) {
 	t.Helper()
@@ -1078,40 +1110,19 @@ func TestRestoreHeadKeepsSubmoduleFiles(t *testing.T) {
 
 	replaced := commitTree(t, dir, map[string]string{"compose.yaml": "replaced", "sub/rows": "commit"})
 	without := commitTree(t, dir, map[string]string{"compose.yaml": "without"})
-
-	idx, err := repo.Storer.Index()
-	require.NoError(t, err)
-
-	entry := idx.Add("sub")
-	entry.Mode = filemode.Submodule
-	entry.Hash = plumbing.NewHash(without)
-
-	require.NoError(t, repo.Storer.SetIndex(idx))
-
-	writeFile(t, dir, ".gitmodules", "[submodule \"sub\"]\n\tpath = sub\n\turl = "+unreachableOrigin+"\n")
-
-	worktree, err := repo.Worktree()
-	require.NoError(t, err)
-
-	_, err = worktree.Add(".gitmodules")
-	require.NoError(t, err)
-
-	with, err := worktree.Commit("submodule", &goGit.CommitOptions{
-		Author: &object.Signature{Name: "t", Email: "t@example.com", When: time.Now()},
-	})
-	require.NoError(t, err)
+	with := commitSubmodule(t, dir, map[string]string{"compose.yaml": "with"})
 
 	writeFile(t, dir, "sub/rows", "local")
 
 	require.NoError(t, RestoreHead(dir, Prior{Head: without}))
 	assert.Equal(t, map[string]string{"compose.yaml": "without", "sub/rows": "local"}, readTree(t, dir))
 
-	idx, err = repo.Storer.Index()
+	idx, err := repo.Storer.Index()
 	require.NoError(t, err)
 	require.Len(t, idx.Entries, 1)
 	assert.Equal(t, "compose.yaml", idx.Entries[0].Name)
 
-	require.NoError(t, RestoreHead(dir, Prior{Head: with.String()}))
+	require.NoError(t, RestoreHead(dir, Prior{Head: with}))
 	assert.Equal(t, "local", readTree(t, dir)["sub/rows"])
 
 	// A commit that replaces the submodule with files must fail even with stash.
@@ -1120,7 +1131,7 @@ func TestRestoreHeadKeepsSubmoduleFiles(t *testing.T) {
 	err = Checkout(t.Context(), dir, replaced, CheckoutOptions{Stash: true})
 	require.ErrorIs(t, err, ErrDirty)
 	require.ErrorContains(t, err, "submodule sub")
-	assert.Equal(t, with.String(), headOf(t, dir))
+	assert.Equal(t, with, headOf(t, dir))
 	assert.Equal(t, before, readTree(t, dir))
 }
 
@@ -1131,32 +1142,12 @@ func TestCheckoutReplacesSubmoduleWithFile(t *testing.T) {
 
 	dir := t.TempDir()
 
-	repo, err := goGit.PlainInit(dir, false)
+	_, err := goGit.PlainInit(dir, false)
 	require.NoError(t, err)
 
 	after := map[string]string{"compose.yaml": "second", "sub": "second"}
 	second := commitTree(t, dir, after)
-	base := commitTree(t, dir, map[string]string{
-		"compose.yaml": "first",
-		".gitmodules":  "[submodule \"sub\"]\n\tpath = sub\n\turl = " + unreachableOrigin + "\n",
-	})
-
-	idx, err := repo.Storer.Index()
-	require.NoError(t, err)
-
-	entry := idx.Add("sub")
-	entry.Mode = filemode.Submodule
-	entry.Hash = plumbing.NewHash(base)
-
-	require.NoError(t, repo.Storer.SetIndex(idx))
-
-	worktree, err := repo.Worktree()
-	require.NoError(t, err)
-
-	first, err := worktree.Commit("submodule", &goGit.CommitOptions{
-		Author: &object.Signature{Name: "t", Email: "t@example.com", When: time.Now()},
-	})
-	require.NoError(t, err)
+	first := commitSubmodule(t, dir, map[string]string{"compose.yaml": "first"})
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o700))
 
 	before := readTree(t, dir)
@@ -1167,9 +1158,58 @@ func TestCheckoutReplacesSubmoduleWithFile(t *testing.T) {
 	assert.Equal(t, after, readTree(t, dir))
 
 	require.NoError(t, RestoreHead(dir, prior))
-	assert.Equal(t, first.String(), headOf(t, dir))
+	assert.Equal(t, first, headOf(t, dir))
 	assert.Equal(t, before, readTree(t, dir))
 	assert.DirExists(t, filepath.Join(dir, "sub"))
+}
+
+// TestCheckoutKeepsFileAtSubmodulePath verifies that an ignored file at the
+// path of a submodule stays a local file. Commits that keep the submodule leave
+// it alone. One that replaces the submodule would overwrite it.
+func TestCheckoutKeepsFileAtSubmodulePath(t *testing.T) {
+	t.Parallel()
+
+	for _, replacement := range []string{"sub", "sub/app.yaml"} {
+		t.Run(replacement, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+
+			_, err := goGit.PlainInit(dir, false)
+			require.NoError(t, err)
+
+			tree := func(version string) map[string]string {
+				return map[string]string{".gitignore": "sub\n", "compose.yaml": version}
+			}
+
+			files := tree("fourth")
+			files[replacement] = "commit"
+
+			fourth := commitTree(t, dir, files)
+			third := commitSubmodule(t, dir, tree("third"))
+			second := commitSubmodule(t, dir, tree("second"))
+			commitTree(t, dir, tree("first"))
+			writeFile(t, dir, "sub", "local")
+
+			require.ErrorIs(t, Checkout(t.Context(), dir, second, CheckoutOptions{}), ErrDirty)
+			require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{Stash: true}))
+			require.NoError(t, Checkout(t.Context(), dir, third, CheckoutOptions{}))
+			assert.Equal(t, "local", readTree(t, dir)["sub"])
+
+			before := readTree(t, dir)
+			err = Checkout(t.Context(), dir, fourth, CheckoutOptions{})
+			require.ErrorIs(t, err, ErrDirty)
+			require.ErrorContains(t, err, "overwrite sub")
+			assert.Equal(t, third, headOf(t, dir))
+			assert.Equal(t, before, readTree(t, dir))
+
+			require.NoError(t, Checkout(t.Context(), dir, fourth, CheckoutOptions{Stash: true}))
+
+			want := tree("fourth")
+			want["sub"] = "local"
+			assert.Equal(t, want, readTree(t, dir))
+		})
+	}
 }
 
 // TestCheckoutBlockedByIgnoredDirectory verifies that a commit with a file at
