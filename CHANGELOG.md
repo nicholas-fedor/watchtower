@@ -51,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update module github.com/go-openapi/go-yaml to v0.2.1 by @renovate[bot] in [#4675](https://github.com/nicholas-fedor/watchtower/pull/4675)
+- Update github.com/sigstore/protobuf-specs digest to bb35572 by @renovate[bot] in [#4674](https://github.com/nicholas-fedor/watchtower/pull/4674)
 - Update module github.com/rs/zerolog to v1.36.0 by @renovate[bot] in [#4671](https://github.com/nicholas-fedor/watchtower/pull/4671)
 - Update module github.com/go-openapi/validate to v1.3.0 by @renovate[bot] in [#4668](https://github.com/nicholas-fedor/watchtower/pull/4668)
 - Update github.com/sigstore/protobuf-specs digest to 813e720 by @renovate[bot] in [#4667](https://github.com/nicholas-fedor/watchtower/pull/4667)
