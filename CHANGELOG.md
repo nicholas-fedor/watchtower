@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Keep unneeded files out of the local image build by @nicholas-fedor in [#4632](https://github.com/nicholas-fedor/watchtower/pull/4632)
 
+### Continuous Integration
+
+- Switch to install-cosign-action by @nicholas-fedor in [#4680](https://github.com/nicholas-fedor/watchtower/pull/4680)
+
 ### Chores
 
 - Update module github.com/go-openapi/go-yaml to v0.2.1 by @renovate[bot] in [#4675](https://github.com/nicholas-fedor/watchtower/pull/4675)
