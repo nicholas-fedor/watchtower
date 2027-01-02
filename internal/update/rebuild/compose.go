@@ -221,7 +221,7 @@ func (s *Session) checkoutCompose(
 		opts.CABundle, opts.InsecureSkipTLS = s.client.TLSSettings()
 	}
 
-	var prior string
+	var prior project.Prior
 
 	opts.Prior = &prior
 

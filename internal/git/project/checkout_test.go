@@ -86,14 +86,14 @@ func TestRestoreHead(t *testing.T) {
 
 	dir, first, second := initTwoCommitRepo(t)
 	require.NoError(t, Checkout(t.Context(), dir, first, CheckoutOptions{}))
-	require.NoError(t, RestoreHead(dir, second))
+	require.NoError(t, RestoreHead(dir, Prior{Head: second}))
 
 	repo, err := goGit.PlainOpen(dir)
 	require.NoError(t, err)
 	head, err := repo.Head()
 	require.NoError(t, err)
 	assert.Equal(t, second, head.Hash().String())
-	require.Error(t, RestoreHead(dir, ""))
+	require.Error(t, RestoreHead(dir, Prior{Head: ""}))
 }
 
 func TestRestoreHeadKeepsLocalFiles(t *testing.T) {
@@ -103,7 +103,7 @@ func TestRestoreHeadKeepsLocalFiles(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env"), []byte("SECRET=local\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services: {local: {}}\n"), 0o600))
 
-	require.NoError(t, RestoreHead(dir, first))
+	require.NoError(t, RestoreHead(dir, Prior{Head: first}))
 
 	repo, err := goGit.PlainOpen(dir)
 	require.NoError(t, err)
@@ -531,10 +531,10 @@ func TestCheckoutRecordsPriorHead(t *testing.T) {
 
 	dir, first, second := initTwoCommitRepo(t)
 
-	var prior string
+	var prior Prior
 
 	require.NoError(t, Checkout(t.Context(), dir, first, CheckoutOptions{Prior: &prior}))
-	assert.Equal(t, second, prior)
+	assert.Equal(t, second, prior.Head)
 }
 
 // TestCheckoutRecordsHeadAfterFetch verifies that Checkout records the HEAD
@@ -556,7 +556,7 @@ func TestCheckoutRecordsHeadAfterFetch(t *testing.T) {
 	worktree, err := repo.Worktree()
 	require.NoError(t, err)
 
-	var prior string
+	var prior Prior
 
 	err = Checkout(t.Context(), dir, second, CheckoutOptions{
 		Prior: &prior,
@@ -565,7 +565,7 @@ func TestCheckoutRecordsHeadAfterFetch(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, first, prior)
+	assert.Equal(t, first, prior.Head)
 }
 
 // TestCheckoutFailureRollsBack verifies that a checkout that fails part way
@@ -608,7 +608,7 @@ func TestCheckoutFailureRollsBack(t *testing.T) {
 	// directory that the third commit cannot write into. Git does not track
 	// empty directories, so the worktree stays clean apart from the local .env
 	// file.
-	require.NoError(t, RestoreHead(dir, second))
+	require.NoError(t, RestoreHead(dir, Prior{Head: second}))
 	require.NoError(t, os.RemoveAll(filepath.Join(dir, "config")))
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "config"), 0o500))
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, "config"), 0o700) })
@@ -752,7 +752,7 @@ func initIgnoringRepo(t *testing.T) (string, string, string) {
 		"new/app.yaml": "second",
 	})
 
-	require.NoError(t, RestoreHead(dir, first))
+	require.NoError(t, RestoreHead(dir, Prior{Head: first}))
 
 	writeFile(t, dir, ".env", "local")
 	writeFile(t, dir, "data/db/rows", "local")
@@ -784,7 +784,7 @@ func TestCheckoutKeepsIgnoredFiles(t *testing.T) {
 			}, readTree(t, dir))
 			assert.NoDirExists(t, filepath.Join(dir, "old"))
 
-			require.NoError(t, RestoreHead(dir, first))
+			require.NoError(t, RestoreHead(dir, Prior{Head: first}))
 			assert.Equal(t, first, headOf(t, dir))
 			assert.Equal(t, before, readTree(t, dir))
 
@@ -810,7 +810,7 @@ func TestCheckoutIgnoredFileInCommit(t *testing.T) {
 			"compose.yaml": "third",
 		})
 
-		require.NoError(t, RestoreHead(dir, first))
+		require.NoError(t, RestoreHead(dir, Prior{Head: first}))
 		writeFile(t, dir, ".env", "local")
 
 		return dir, first, tracking
@@ -835,14 +835,17 @@ func TestCheckoutIgnoredFileInCommit(t *testing.T) {
 		dir, first, tracking := setup(t)
 		before := readTree(t, dir)
 
-		require.NoError(t, Checkout(t.Context(), dir, tracking, CheckoutOptions{Stash: true}))
+		var prior Prior
+
+		require.NoError(t, Checkout(t.Context(), dir, tracking, CheckoutOptions{Stash: true, Prior: &prior}))
 
 		files := readTree(t, dir)
 		assert.Equal(t, "third", files["compose.yaml"])
 		assert.Equal(t, "local", files[".env"])
 		assert.Equal(t, "local", files["data/db/rows"])
 
-		require.NoError(t, RestoreHead(dir, first))
+		require.NoError(t, RestoreHead(dir, prior))
+		assert.Equal(t, first, headOf(t, dir))
 		assert.Equal(t, before, readTree(t, dir))
 	})
 }
@@ -861,14 +864,46 @@ func TestRestoreHeadKeepsFileIgnoredByNewCommit(t *testing.T) {
 	first := commitTree(t, dir, map[string]string{"compose.yaml": "first", ".env": "tracked"})
 	second := commitTree(t, dir, map[string]string{"compose.yaml": "second", ".gitignore": ".env\n"})
 
-	require.NoError(t, RestoreHead(dir, first))
+	require.NoError(t, RestoreHead(dir, Prior{Head: first}))
 	writeFile(t, dir, ".env", "local")
 
-	require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{Stash: true}))
+	var prior Prior
+
+	require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{Stash: true, Prior: &prior}))
 	assert.Equal(t, "local", readTree(t, dir)[".env"])
 
-	require.NoError(t, RestoreHead(dir, first))
+	require.NoError(t, RestoreHead(dir, prior))
 	assert.Equal(t, map[string]string{"compose.yaml": "first", ".env": "local"}, readTree(t, dir))
+}
+
+// TestRestoreHeadKeepsFilesEqualToNewCommit verifies that RestoreHead keeps
+// local files with the same content as in the new commit. At that commit, the
+// worktree status doesn't list them.
+func TestRestoreHeadKeepsFilesEqualToNewCommit(t *testing.T) {
+	t.Parallel()
+
+	dir, first, _ := initIgnoringRepo(t)
+	second := commitTree(t, dir, map[string]string{
+		".gitignore":   ".env\ndata/\n",
+		".env":         "local",
+		"compose.yaml": "edited",
+		"notes.txt":    "local",
+	})
+
+	require.NoError(t, RestoreHead(dir, Prior{Head: first}))
+
+	writeFile(t, dir, ".env", "local")
+	writeFile(t, dir, "compose.yaml", "edited")
+	writeFile(t, dir, "notes.txt", "local")
+
+	before := readTree(t, dir)
+
+	var prior Prior
+
+	require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{Stash: true, Prior: &prior}))
+	require.NoError(t, RestoreHead(dir, prior))
+	assert.Equal(t, first, headOf(t, dir))
+	assert.Equal(t, before, readTree(t, dir))
 }
 
 // TestCheckoutStashLeavesLocalFilesUntouched verifies that a checkout and the
@@ -903,11 +938,13 @@ func TestCheckoutStashLeavesLocalFilesUntouched(t *testing.T) {
 		}
 	}
 
-	require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{Stash: true}))
+	var prior Prior
+
+	require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{Stash: true, Prior: &prior}))
 	assert.Equal(t, second, headOf(t, dir))
 	check()
 
-	require.NoError(t, RestoreHead(dir, first))
+	require.NoError(t, RestoreHead(dir, prior))
 	assert.Equal(t, first, headOf(t, dir))
 	check()
 }
@@ -974,7 +1011,7 @@ func TestCheckoutReplacesTrackedFileWithDirectory(t *testing.T) {
 			want := map[string]string{"shared/app.yaml": "shared", "config/app.yaml": "second"}
 			second := commitTree(t, dir, want)
 
-			require.NoError(t, RestoreHead(dir, first))
+			require.NoError(t, RestoreHead(dir, Prior{Head: first}))
 			require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{}))
 			assert.Equal(t, want, readTree(t, dir))
 
@@ -1007,7 +1044,7 @@ func TestCheckoutKeepsSymlinkInPlaceOfDirectory(t *testing.T) {
 		"data/more.sql": "second",
 	})
 
-	require.NoError(t, RestoreHead(dir, first))
+	require.NoError(t, RestoreHead(dir, Prior{Head: first}))
 
 	storage := t.TempDir()
 	writeFile(t, storage, "seed.sql", "storage")
@@ -1066,7 +1103,7 @@ func TestRestoreHeadKeepsSubmoduleFiles(t *testing.T) {
 
 	writeFile(t, dir, "sub/rows", "local")
 
-	require.NoError(t, RestoreHead(dir, without))
+	require.NoError(t, RestoreHead(dir, Prior{Head: without}))
 	assert.Equal(t, map[string]string{"compose.yaml": "without", "sub/rows": "local"}, readTree(t, dir))
 
 	idx, err = repo.Storer.Index()
@@ -1074,7 +1111,7 @@ func TestRestoreHeadKeepsSubmoduleFiles(t *testing.T) {
 	require.Len(t, idx.Entries, 1)
 	assert.Equal(t, "compose.yaml", idx.Entries[0].Name)
 
-	require.NoError(t, RestoreHead(dir, with.String()))
+	require.NoError(t, RestoreHead(dir, Prior{Head: with.String()}))
 	assert.Equal(t, "local", readTree(t, dir)["sub/rows"])
 
 	// A commit that replaces the submodule with files must fail even with stash.
@@ -1085,6 +1122,54 @@ func TestRestoreHeadKeepsSubmoduleFiles(t *testing.T) {
 	require.ErrorContains(t, err, "submodule sub")
 	assert.Equal(t, with.String(), headOf(t, dir))
 	assert.Equal(t, before, readTree(t, dir))
+}
+
+// TestCheckoutReplacesSubmoduleWithFile verifies that a file can replace a
+// submodule without files and that the way back restores its directory.
+func TestCheckoutReplacesSubmoduleWithFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+
+	repo, err := goGit.PlainInit(dir, false)
+	require.NoError(t, err)
+
+	after := map[string]string{"compose.yaml": "second", "sub": "second"}
+	second := commitTree(t, dir, after)
+	base := commitTree(t, dir, map[string]string{
+		"compose.yaml": "first",
+		".gitmodules":  "[submodule \"sub\"]\n\tpath = sub\n\turl = " + unreachableOrigin + "\n",
+	})
+
+	idx, err := repo.Storer.Index()
+	require.NoError(t, err)
+
+	entry := idx.Add("sub")
+	entry.Mode = filemode.Submodule
+	entry.Hash = plumbing.NewHash(base)
+
+	require.NoError(t, repo.Storer.SetIndex(idx))
+
+	worktree, err := repo.Worktree()
+	require.NoError(t, err)
+
+	first, err := worktree.Commit("submodule", &goGit.CommitOptions{
+		Author: &object.Signature{Name: "t", Email: "t@example.com", When: time.Now()},
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o700))
+
+	before := readTree(t, dir)
+
+	var prior Prior
+
+	require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{Prior: &prior}))
+	assert.Equal(t, after, readTree(t, dir))
+
+	require.NoError(t, RestoreHead(dir, prior))
+	assert.Equal(t, first.String(), headOf(t, dir))
+	assert.Equal(t, before, readTree(t, dir))
+	assert.DirExists(t, filepath.Join(dir, "sub"))
 }
 
 // TestCheckoutBlockedByIgnoredDirectory verifies that a commit with a file at
@@ -1128,6 +1213,86 @@ func TestCheckoutBlockedByIgnoredDirectory(t *testing.T) {
 			assert.Equal(t, compose.ModTime(), after.ModTime())
 		})
 	}
+}
+
+// TestCheckoutReplacesEmptyDirectories verifies that empty directories don't
+// block a file in the commit. Git doesn't track them, so the worktree is clean.
+func TestCheckoutReplacesEmptyDirectories(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		before map[string]string
+		empty  string
+	}{
+		{
+			name:   "untracked directory",
+			before: map[string]string{"compose.yaml": "first"},
+			empty:  "config",
+		},
+		{
+			name:   "nested in untracked directory",
+			before: map[string]string{"compose.yaml": "first"},
+			empty:  "config/a/b",
+		},
+		{
+			name:   "nested in tracked directory",
+			before: map[string]string{"compose.yaml": "first", "config/app.yaml": "first"},
+			empty:  "config/cache",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+
+			_, err := goGit.PlainInit(dir, false)
+			require.NoError(t, err)
+
+			after := map[string]string{"compose.yaml": "second", "config": "second"}
+			second := commitTree(t, dir, after)
+			first := commitTree(t, dir, tt.before)
+
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, filepath.FromSlash(tt.empty)), 0o700))
+			require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{}))
+			assert.Equal(t, after, readTree(t, dir))
+
+			require.NoError(t, RestoreHead(dir, Prior{Head: first}))
+			assert.Equal(t, tt.before, readTree(t, dir))
+		})
+	}
+}
+
+// TestCheckoutRollbackKeepsBlockingDirectory verifies that a rollback restores
+// the files it can when a local directory takes the path of a tracked file.
+func TestCheckoutRollbackKeepsBlockingDirectory(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("the test needs a directory that its user cannot write into")
+	}
+
+	dir := t.TempDir()
+
+	_, err := goGit.PlainInit(dir, false)
+	require.NoError(t, err)
+
+	second := commitTree(t, dir, map[string]string{"compose.yaml": "second", "new/app.yaml": "second"})
+	first := commitTree(t, dir, map[string]string{"compose.yaml": "first", "config": "first"})
+
+	require.NoError(t, os.Remove(filepath.Join(dir, "config")))
+	writeFile(t, dir, "config/local", "local")
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "config", "empty"), 0o700))
+
+	// The checkout fails when it writes into this directory.
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "new"), 0o500))
+
+	require.Error(t, Checkout(t.Context(), dir, second, CheckoutOptions{Stash: true}))
+	assert.Equal(t, first, headOf(t, dir))
+	assert.Equal(t, map[string]string{"compose.yaml": "first", "config/local": "local"}, readTree(t, dir))
+	assert.DirExists(t, filepath.Join(dir, "config", "empty"))
 }
 
 // TestCheckoutLeavesBranchInPlace verifies that a checkout detaches HEAD and
@@ -1206,7 +1371,7 @@ func TestCheckoutCaseOnlyRename(t *testing.T) {
 			require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{}))
 			assert.Equal(t, renamed, readTree(t, dir))
 
-			require.NoError(t, RestoreHead(dir, first))
+			require.NoError(t, RestoreHead(dir, Prior{Head: first}))
 			assert.Equal(t, old, readTree(t, dir))
 
 			// The edit belongs to the user under either name.
@@ -1259,7 +1424,7 @@ func TestCheckoutCaseOnlyRenameKeepsLocalFiles(t *testing.T) {
 		want["CONF/Sub/x.env"] = "local"
 		assert.Equal(t, want, readTree(t, dir))
 
-		require.NoError(t, RestoreHead(dir, first))
+		require.NoError(t, RestoreHead(dir, Prior{Head: first}))
 		assert.Equal(t, before, readTree(t, dir))
 
 		// Both updates fail if a name keeps its old case.
@@ -1287,24 +1452,29 @@ func TestCheckoutCaseOnlyRenameKeepsLocalFiles(t *testing.T) {
 		require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{}))
 	})
 
-	t.Run("edited file", func(t *testing.T) {
-		t.Parallel()
+	// The second content is the one in the commit.
+	for _, content := range []string{"edited", "second"} {
+		t.Run("file with local content "+content, func(t *testing.T) {
+			t.Parallel()
 
-		dir, first, second := setup(t)
-		writeFile(t, dir, "conf/sub/app", "edited")
+			dir, _, second := setup(t)
+			writeFile(t, dir, "conf/sub/app", content)
 
-		before := readTree(t, dir)
+			before := readTree(t, dir)
 
-		require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{Stash: true}))
+			var prior Prior
 
-		want := maps.Clone(renamed)
-		want["CONF/Sub/x.env"] = "local"
-		want["CONF/Sub/app"] = "edited"
-		assert.Equal(t, want, readTree(t, dir))
+			require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{Stash: true, Prior: &prior}))
 
-		require.NoError(t, RestoreHead(dir, first))
-		assert.Equal(t, before, readTree(t, dir))
-	})
+			want := maps.Clone(renamed)
+			want["CONF/Sub/x.env"] = "local"
+			want["CONF/Sub/app"] = content
+			assert.Equal(t, want, readTree(t, dir))
+
+			require.NoError(t, RestoreHead(dir, prior))
+			assert.Equal(t, before, readTree(t, dir))
+		})
+	}
 
 	t.Run("symlink in place of directory", func(t *testing.T) {
 		t.Parallel()
@@ -1313,7 +1483,7 @@ func TestCheckoutCaseOnlyRenameKeepsLocalFiles(t *testing.T) {
 			t.Skip("creating a symlink needs extra rights on Windows")
 		}
 
-		dir, first, second := setup(t)
+		dir, _, second := setup(t)
 		storage := filepath.Join(dir, "storage")
 		writeFile(t, storage, "sub/app", "local")
 
@@ -1321,12 +1491,20 @@ func TestCheckoutCaseOnlyRenameKeepsLocalFiles(t *testing.T) {
 		require.NoError(t, os.Symlink("storage", filepath.Join(dir, "conf")))
 
 		before := readTree(t, storage)
+		check := func() {
+			target, err := os.Readlink(filepath.Join(dir, "conf"))
+			require.NoError(t, err)
+			assert.Equal(t, "storage", target)
+			assert.Equal(t, before, readTree(t, storage))
+		}
 
-		require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{Stash: true}))
-		assert.Equal(t, before, readTree(t, storage))
+		var prior Prior
 
-		require.NoError(t, RestoreHead(dir, first))
-		assert.Equal(t, before, readTree(t, storage))
+		require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{Stash: true, Prior: &prior}))
+		check()
+
+		require.NoError(t, RestoreHead(dir, prior))
+		check()
 	})
 }
 

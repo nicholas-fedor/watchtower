@@ -99,6 +99,13 @@ func resetTracked(
 		return err
 	}
 
+	removeEmptyDirs(root, written, contained)
+
+	err = removeSubmoduleFiles(root, written, tracked, contained)
+	if err != nil {
+		return err
+	}
+
 	return resetFiles(worktree, hash, written)
 }
 
@@ -126,6 +133,88 @@ func resetFiles(worktree *goGit.Worktree, hash plumbing.Hash, files []string) er
 	return nil
 }
 
+// removeEmptyDirs removes directories without files that take the path of a
+// file in a commit.
+//
+// Git doesn't track empty directories, so they can remain after a checkout
+// deletes the tracked files. The directory of a submodule stays. Any other
+// directory stays if it contains a file or if removing it fails. The checkout
+// then fails when it writes to that path.
+//
+// Parameters:
+//   - root: Worktree root.
+//   - files: Slash-separated paths that the checkout writes.
+//   - contained: Modes of the files in the commit by path.
+func removeEmptyDirs(root *os.Root, files []string, contained map[string]filemode.FileMode) {
+	for _, file := range files {
+		if contained[file] == filemode.Submodule {
+			continue
+		}
+
+		info, err := fs.Lstat(root.FS(), file)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+
+		var dirs []string
+
+		_ = fs.WalkDir(root.FS(), file, func(name string, entry fs.DirEntry, err error) error {
+			if err != nil || !entry.IsDir() {
+				dirs = nil
+
+				return fs.SkipAll
+			}
+
+			dirs = append(dirs, name)
+
+			return nil
+		})
+
+		// Parents come before their children in the walk.
+		for _, dir := range slices.Backward(dirs) {
+			_ = root.Remove(filepath.FromSlash(dir))
+		}
+	}
+}
+
+// removeSubmoduleFiles removes tracked files and symlinks that take the path of
+// a submodule in a commit.
+//
+// go-git treats such a file as the submodule and leaves it in place.
+//
+// Parameters:
+//   - root: Worktree root.
+//   - files: Slash-separated paths that the checkout writes.
+//   - tracked: Modes of the files in the index before the checkout by path.
+//   - contained: Modes of the files in the commit by path.
+//
+// Returns:
+//   - error: Why removing a file failed.
+func removeSubmoduleFiles(
+	root *os.Root,
+	files []string,
+	tracked, contained map[string]filemode.FileMode,
+) error {
+	for _, file := range files {
+		mode, isTracked := tracked[file]
+		if !isTracked || mode == filemode.Submodule || contained[file] != filemode.Submodule {
+			continue
+		}
+
+		info, err := fs.Lstat(root.FS(), file)
+		if err != nil || info.IsDir() {
+			continue
+		}
+
+		err = root.Remove(filepath.FromSlash(file))
+		if err != nil {
+			return fmt.Errorf("replace file %s: %w", file, err)
+		}
+	}
+
+	return nil
+}
+
 // localFiles finds the files and symlinks on disk that a checkout of a commit
 // must leave alone.
 //
@@ -135,7 +224,7 @@ func resetFiles(worktree *goGit.Worktree, hash plumbing.Hash, files []string) er
 // Parameters:
 //   - repository: Open project.
 //   - root: Worktree root.
-//   - status: The worktree's status.
+//   - status: The worktree's status, with any other local files added.
 //   - hash: The commit to check out.
 //
 // Returns:

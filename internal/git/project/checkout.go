@@ -62,15 +62,23 @@ type CheckoutOptions struct {
 	// Without AuthFor or with a nil result, go-git uses the credentials in an
 	// HTTP origin URL and the SSH agent for an SSH origin.
 	AuthFor func(repoURL string) (transport.AuthMethod, error)
-	// Prior, when non-nil, receives the HEAD hash from before checkout.
-	// The caller uses it to restore the worktree when it will not apply.
-	Prior *string
+	// Prior, when non-nil, receives the state from before checkout.
+	// A caller that doesn't apply the commit passes it to [RestoreHead].
+	Prior *Prior
 	// CABundle is extra PEM CAs for HTTPS fetch.
 	CABundle []byte
 	// Stash leaves local files as they are instead of failing with ErrDirty.
 	Stash bool
 	// InsecureSkipTLS skips TLS verification for HTTPS fetch.
 	InsecureSkipTLS bool
+}
+
+// Prior is the state of a worktree from before a checkout.
+type Prior struct {
+	// local are the local files that the checkout left alone.
+	local map[string]struct{}
+	// Head is the commit that HEAD named.
+	Head string
 }
 
 // projectCheckout is a checkout in progress of an existing project worktree.
@@ -232,7 +240,7 @@ func (c *projectCheckout) resolve(ctx context.Context, commit string) (plumbing.
 // checkout and its undo.
 //
 // Without Stash, a dirty worktree or an ignored file that the commit would
-// overwrite fails with [ErrDirty]. The HEAD also goes into a non-nil Prior.
+// overwrite fails with [ErrDirty]. A non-nil Prior receives both too.
 //
 // Parameters:
 //   - hash: The commit to check out.
@@ -264,7 +272,7 @@ func (c *projectCheckout) captureLocal(hash plumbing.Hash) error {
 		c.prior = head.Hash()
 
 		if c.opts.Prior != nil {
-			*c.opts.Prior = c.prior.String()
+			*c.opts.Prior = Prior{local: c.local, Head: c.prior.String()}
 		}
 	}
 
@@ -339,7 +347,7 @@ func checkoutCanceled(ctx context.Context) error {
 	return nil
 }
 
-// RestoreHead checks the worktree out at hash.
+// RestoreHead puts the worktree back to its state from before a checkout.
 //
 // Call this after Checkout returned nil when the caller will not apply that
 // commit. A local checkout does not use the caller's context, which may
@@ -348,18 +356,18 @@ func checkoutCanceled(ctx context.Context) error {
 //
 // Parameters:
 //   - dir: Existing Git checkout.
-//   - hash: Commit recorded in CheckoutOptions.Prior.
+//   - prior: State that Checkout recorded.
 //
 // Returns:
-//   - error: Non-nil when dir or hash is missing, or the checkout fails.
-func RestoreHead(dir, hash string) error {
-	if dir == "" || hash == "" {
+//   - error: Non-nil when dir or the commit is missing, or the checkout fails.
+func RestoreHead(dir string, prior Prior) error {
+	if dir == "" || prior.Head == "" {
 		return errRestoreHeadMissing
 	}
 
-	parsed := plumbing.NewHash(hash)
-	if parsed.IsZero() {
-		return fmt.Errorf("%w: %s", errRestoreHeadInvalid, hash)
+	hash := plumbing.NewHash(prior.Head)
+	if hash.IsZero() {
+		return fmt.Errorf("%w: %s", errRestoreHeadInvalid, prior.Head)
 	}
 
 	repo, err := goGit.PlainOpen(dir)
@@ -377,12 +385,18 @@ func RestoreHead(dir, hash string) error {
 		return fmt.Errorf("restore project head: %w", err)
 	}
 
-	local, err := localFiles(repo, dir, status, parsed)
+	// The status doesn't list a local file that equals its version in the
+	// commit at HEAD. File adds the missing entry.
+	for name := range prior.local {
+		status.File(name)
+	}
+
+	local, err := localFiles(repo, dir, status, hash)
 	if err != nil {
 		return fmt.Errorf("restore project head: %w", err)
 	}
 
-	err = resetTracked(repo, worktree, parsed, local)
+	err = resetTracked(repo, worktree, hash, local)
 	if err != nil {
 		return fmt.Errorf("restore project head: %w", err)
 	}
