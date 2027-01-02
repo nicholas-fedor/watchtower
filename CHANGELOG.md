@@ -56,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Chores
 
+- Update peter-evans/create-pull-request action to v8.1.7 by @renovate[bot] in [#4683](https://github.com/nicholas-fedor/watchtower/pull/4683)
 - Update module github.com/go-openapi/go-yaml to v0.2.1 by @renovate[bot] in [#4675](https://github.com/nicholas-fedor/watchtower/pull/4675)
 - Update github.com/sigstore/protobuf-specs digest to bb35572 by @renovate[bot] in [#4674](https://github.com/nicholas-fedor/watchtower/pull/4674)
 - Update module github.com/rs/zerolog to v1.36.0 by @renovate[bot] in [#4671](https://github.com/nicholas-fedor/watchtower/pull/4671)
