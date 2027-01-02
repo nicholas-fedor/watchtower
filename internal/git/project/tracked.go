@@ -262,8 +262,10 @@ func localFiles(
 			return nil, err
 		}
 
-		if found == name {
-			local[name] = struct{}{}
+		// An ignored file or symlink can replace a tracked directory. The status
+		// then lists the deleted files below its path instead.
+		if found == name || found != "" && !isUnmodified(opened, found, tracked, local) {
+			local[found] = struct{}{}
 		}
 	}
 

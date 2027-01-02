@@ -1097,6 +1097,68 @@ func TestCheckoutKeepsSymlinkInPlaceOfDirectory(t *testing.T) {
 	assert.Equal(t, "second", string(compose))
 }
 
+// TestCheckoutKeepsIgnoredSymlinkInPlaceOfDirectory verifies that a rollback
+// and RestoreHead keep an ignored symlink that replaces a tracked directory.
+// The worktree status lists the files of the directory as deleted and omits the
+// symlink.
+func TestCheckoutKeepsIgnoredSymlinkInPlaceOfDirectory(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("creating a symlink needs extra rights on Windows")
+	}
+
+	dir := t.TempDir()
+
+	_, err := goGit.PlainInit(dir, false)
+	require.NoError(t, err)
+
+	second := commitTree(t, dir, map[string]string{".gitignore": "data\n", "compose.yaml": "second"})
+	first := commitTree(t, dir, map[string]string{
+		".gitignore":    "data\n",
+		"compose.yaml":  "first",
+		"data/seed.sql": "first",
+	})
+
+	storage := t.TempDir()
+	writeFile(t, storage, "seed.sql", "storage")
+
+	require.NoError(t, os.RemoveAll(filepath.Join(dir, "data")))
+	require.NoError(t, os.Symlink(storage, filepath.Join(dir, "data")))
+
+	check := func(head, version string) {
+		assert.Equal(t, head, headOf(t, dir))
+
+		target, err := os.Readlink(filepath.Join(dir, "data"))
+		require.NoError(t, err)
+		assert.Equal(t, storage, target)
+		assert.Equal(t, map[string]string{"seed.sql": "storage"}, readTree(t, storage))
+
+		compose, err := os.ReadFile(filepath.Join(dir, "compose.yaml"))
+		require.NoError(t, err)
+		assert.Equal(t, version, string(compose))
+	}
+
+	checkout, err := openCheckout(t.Context(), dir, CheckoutOptions{Stash: true})
+	require.NoError(t, err)
+
+	hash := plumbing.NewHash(second)
+	require.NoError(t, checkout.captureLocal(hash))
+	require.NoError(t, checkout.switchTo(t.Context(), hash))
+	check(second, "second")
+
+	require.ErrorIs(t, checkout.abort(assert.AnError), assert.AnError)
+	check(first, "first")
+
+	var prior Prior
+
+	require.NoError(t, Checkout(t.Context(), dir, second, CheckoutOptions{Stash: true, Prior: &prior}))
+	check(second, "second")
+
+	require.NoError(t, RestoreHead(dir, prior))
+	check(first, "first")
+}
+
 // TestRestoreHeadKeepsSubmoduleFiles verifies that dropping a submodule
 // removes its index entry and leaves its directory in place, as Git does. A
 // commit that adds the submodule again must leave the directory alone too.
