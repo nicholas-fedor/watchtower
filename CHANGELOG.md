@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep ignored files when updating Compose projects by @nicholas-fedor in [#4679](https://github.com/nicholas-fedor/watchtower/pull/4679)
 - Keep containers in place while one they need is down by @nicholas-fedor in [#4669](https://github.com/nicholas-fedor/watchtower/pull/4669)
 - Update Compose services whose image Docker has deleted by @nicholas-fedor in [#4664](https://github.com/nicholas-fedor/watchtower/pull/4664)
 - Keep services that share an image running on apply retries by @nicholas-fedor in [#4660](https://github.com/nicholas-fedor/watchtower/pull/4660)
