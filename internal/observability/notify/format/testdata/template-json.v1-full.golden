@@ -264,10 +264,12 @@
     },
     {
       "data": {
-        "error": "circular reference detected"
+        "dir": "/srv/stack",
+        "error": "example failure",
+        "project": "stack"
       },
       "level": "debug",
-      "message": "Could not dependency-sort Compose batches. Using the existing container order",
+      "message": "Could not move the Compose project back to its previous commit",
       "time": "2026-10-07T12:00:27Z"
     },
     {
@@ -275,16 +277,15 @@
         "error": "circular reference detected"
       },
       "level": "info",
-      "message": "Could not order Compose batches by dependencies. Using first-seen order",
+      "message": "Could not dependency-sort Compose batches. Using the existing container order",
       "time": "2026-10-07T12:00:28Z"
     },
     {
       "data": {
-        "container": "app",
-        "image": "org/app:latest"
+        "error": "circular reference detected"
       },
       "level": "warning",
-      "message": "Skipped container with an invalid git-host",
+      "message": "Could not order Compose batches by dependencies. Using first-seen order",
       "time": "2026-10-07T12:00:29Z"
     },
     {
@@ -293,7 +294,7 @@
         "image": "org/app:latest"
       },
       "level": "error",
-      "message": "Skipped container with an invalid git semver policy",
+      "message": "Skipped container with an invalid git-host",
       "time": "2026-10-07T12:00:30Z"
     },
     {
@@ -302,25 +303,24 @@
         "image": "org/app:latest"
       },
       "level": "debug",
-      "message": "Skipping Watchtower self-update in run-once mode",
+      "message": "Skipped container with an invalid git semver policy",
       "time": "2026-10-07T12:00:31Z"
+    },
+    {
+      "data": {
+        "container": "app",
+        "image": "org/app:latest"
+      },
+      "level": "info",
+      "message": "Skipping Watchtower self-update in run-once mode",
+      "time": "2026-10-07T12:00:32Z"
     },
     {
       "data": {
         "scope": "production"
       },
-      "level": "info",
-      "message": "Only checking containers in scope",
-      "time": "2026-10-07T12:00:32Z"
-    },
-    {
-      "data": {
-        "host": "0.0.0.0",
-        "port": "8080",
-        "tls": true
-      },
       "level": "warning",
-      "message": "Starting HTTP API server",
+      "message": "Only checking containers in scope",
       "time": "2026-10-07T12:00:33Z"
     },
     {
@@ -330,17 +330,27 @@
         "tls": true
       },
       "level": "error",
-      "message": "HTTP API server is enabled",
+      "message": "Starting HTTP API server",
       "time": "2026-10-07T12:00:34Z"
+    },
+    {
+      "data": {
+        "host": "0.0.0.0",
+        "port": "8080",
+        "tls": true
+      },
+      "level": "debug",
+      "message": "HTTP API server is enabled",
+      "time": "2026-10-07T12:00:35Z"
     },
     {
       "data": {
         "container": "watchtower",
         "id": "f00f00f00f00"
       },
-      "level": "debug",
+      "level": "info",
       "message": "Recovered orphaned Watchtower container",
-      "time": "2026-10-07T12:00:35Z"
+      "time": "2026-10-07T12:00:36Z"
     },
     {
       "data": {
@@ -348,9 +358,9 @@
         "error": "failed to start container f00f00f00f00: context deadline exceeded",
         "id": "f00f00f00f00"
       },
-      "level": "info",
+      "level": "warning",
       "message": "Could not start orphaned Watchtower container",
-      "time": "2026-10-07T12:00:36Z"
+      "time": "2026-10-07T12:00:37Z"
     },
     {
       "data": {
@@ -360,9 +370,9 @@
         "error": "failed to pull image: org/app:latest: registry rate limited: retry-after 347.256µs allowed 44000 per 1m0s, gave up after 16 attempts in 2m41s",
         "image": "org/app:latest"
       },
-      "level": "warning",
+      "level": "error",
       "message": "Registry rate limit retries exhausted. Container failed for this cycle",
-      "time": "2026-10-07T12:00:37Z"
+      "time": "2026-10-07T12:00:38Z"
     },
     {
       "data": {
@@ -370,26 +380,17 @@
         "error": "pre-update command failed: exit code 1",
         "image": "org/app:latest"
       },
-      "level": "error",
+      "level": "debug",
       "message": "Could not update container",
-      "time": "2026-10-07T12:00:38Z"
+      "time": "2026-10-07T12:00:39Z"
     },
     {
       "data": {
         "container": "app",
         "depends_on": "missing-db"
       },
-      "level": "debug",
-      "message": "Ignoring depends-on entry that names no container",
-      "time": "2026-10-07T12:00:39Z"
-    },
-    {
-      "data": {
-        "container": "app",
-        "id": "abcdef123456"
-      },
       "level": "info",
-      "message": "Skipping container update (self-dependency)",
+      "message": "Ignoring depends-on entry that names no container",
       "time": "2026-10-07T12:00:40Z"
     },
     {
@@ -398,23 +399,24 @@
         "id": "abcdef123456"
       },
       "level": "warning",
-      "message": "Skipping container update (circular dependency)",
+      "message": "Skipping container update (self-dependency)",
       "time": "2026-10-07T12:00:41Z"
+    },
+    {
+      "data": {
+        "container": "app",
+        "id": "abcdef123456"
+      },
+      "level": "error",
+      "message": "Skipping container update (circular dependency)",
+      "time": "2026-10-07T12:00:42Z"
     },
     {
       "data": {
         "error": "failed to detect current container ID: no container ID in cgroup file"
       },
-      "level": "error",
-      "message": "Could not identify Watchtower's own container. Self-updates are disabled and old instances will not be removed",
-      "time": "2026-10-07T12:00:42Z"
-    },
-    {
-      "data": {
-        "error": "failed to inspect container: context deadline exceeded"
-      },
       "level": "debug",
-      "message": "Could not inspect Watchtower's own container. Self-updates are disabled",
+      "message": "Could not identify Watchtower's own container. Self-updates are disabled and old instances will not be removed",
       "time": "2026-10-07T12:00:43Z"
     },
     {
@@ -422,7 +424,7 @@
         "error": "failed to inspect container: context deadline exceeded"
       },
       "level": "info",
-      "message": "Could not inspect Watchtower's own container to read its scope label. Exiting rather than running without a scope",
+      "message": "Could not inspect Watchtower's own container. Self-updates are disabled",
       "time": "2026-10-07T12:00:44Z"
     },
     {
@@ -430,48 +432,56 @@
         "error": "failed to inspect container: context deadline exceeded"
       },
       "level": "warning",
-      "message": "Could not inspect Watchtower's own container after restoring its name. Exiting so that it can start again",
+      "message": "Could not inspect Watchtower's own container to read its scope label. Exiting rather than running without a scope",
       "time": "2026-10-07T12:00:45Z"
+    },
+    {
+      "data": {
+        "error": "failed to inspect container: context deadline exceeded"
+      },
+      "level": "error",
+      "message": "Could not inspect Watchtower's own container after restoring its name. Exiting so that it can start again",
+      "time": "2026-10-07T12:00:46Z"
     },
     {
       "data": {
         "error": "failed to set restart policy: context deadline exceeded"
       },
-      "level": "error",
+      "level": "debug",
       "message": "Could not disable Watchtower's restart policy. The runtime may start it again",
-      "time": "2026-10-07T12:00:46Z"
+      "time": "2026-10-07T12:00:47Z"
     },
     {
       "data": {
         "error": "invalid http-api-host: must be empty or a valid IP address (IPv4 or IPv6): \"not-an-ip\""
       },
-      "level": "debug",
+      "level": "info",
       "message": "Failed to build run configuration",
-      "time": "2026-10-07T12:00:47Z"
+      "time": "2026-10-07T12:00:48Z"
     },
     {
       "data": {
         "error": "container has dependencies incompatible with rolling restarts"
       },
-      "level": "info",
+      "level": "warning",
       "message": "Rolling restart compatibility validation failed",
-      "time": "2026-10-07T12:00:48Z"
+      "time": "2026-10-07T12:00:49Z"
     },
     {
       "data": {
         "error": "API token is empty or unset"
       },
-      "level": "warning",
+      "level": "error",
       "message": "API setup failed",
-      "time": "2026-10-07T12:00:49Z"
+      "time": "2026-10-07T12:00:50Z"
     },
     {
       "data": {
         "error": "invalid schedule \"bad\": expected exactly 6 fields, found 1: [bad]"
       },
-      "level": "error",
+      "level": "debug",
       "message": "Could not schedule updates",
-      "time": "2026-10-07T12:00:50Z"
+      "time": "2026-10-07T12:00:51Z"
     },
     {
       "data": {
@@ -480,9 +490,9 @@
         "label": "com.centurylinklabs.watchtower.lifecycle.pre-update-timeout",
         "value": "-1"
       },
-      "level": "debug",
+      "level": "info",
       "message": "Invalid pre-update timeout value, using default",
-      "time": "2026-10-07T12:00:51Z"
+      "time": "2026-10-07T12:00:52Z"
     },
     {
       "data": {
@@ -491,9 +501,9 @@
         "label": "com.centurylinklabs.watchtower.lifecycle.post-update-timeout",
         "value": "soon"
       },
-      "level": "info",
+      "level": "warning",
       "message": "Invalid post-update timeout value, using default",
-      "time": "2026-10-07T12:00:52Z"
+      "time": "2026-10-07T12:00:53Z"
     },
     {
       "data": {
@@ -502,9 +512,9 @@
         "label": "com.centurylinklabs.watchtower.lifecycle.pre-check-timeout",
         "value": "1.5"
       },
-      "level": "warning",
+      "level": "error",
       "message": "Invalid pre-check timeout value, using default",
-      "time": "2026-10-07T12:00:53Z"
+      "time": "2026-10-07T12:00:54Z"
     },
     {
       "data": {
@@ -513,9 +523,9 @@
         "label": "com.centurylinklabs.watchtower.lifecycle.post-check-timeout",
         "value": "-5"
       },
-      "level": "error",
+      "level": "debug",
       "message": "Invalid post-check timeout value, using default",
-      "time": "2026-10-07T12:00:54Z"
+      "time": "2026-10-07T12:00:55Z"
     },
     {
       "data": {
@@ -524,9 +534,9 @@
         "label": "com.centurylinklabs.watchtower.schedule",
         "value": "every day"
       },
-      "level": "debug",
+      "level": "info",
       "message": "Ignoring invalid schedule label",
-      "time": "2026-10-07T12:00:55Z"
+      "time": "2026-10-07T12:00:56Z"
     },
     {
       "data": {
@@ -535,9 +545,9 @@
         "label": "com.centurylinklabs.watchtower.notify",
         "value": "off"
       },
-      "level": "info",
+      "level": "warning",
       "message": "Ignoring invalid notify label",
-      "time": "2026-10-07T12:00:56Z"
+      "time": "2026-10-07T12:00:57Z"
     },
     {
       "data": {
@@ -546,9 +556,9 @@
         "label": "com.centurylinklabs.watchtower.notifications-level",
         "value": "quiet"
       },
-      "level": "warning",
+      "level": "error",
       "message": "Ignoring invalid notifications-level label",
-      "time": "2026-10-07T12:00:57Z"
+      "time": "2026-10-07T12:00:58Z"
     },
     {
       "data": {
@@ -556,34 +566,34 @@
         "label": "com.centurylinklabs.watchtower.schedule",
         "value": "0 0 4 * * *"
       },
-      "level": "error",
+      "level": "debug",
       "message": "Ignoring schedule label. The container-schedules option is off",
-      "time": "2026-10-07T12:00:58Z"
+      "time": "2026-10-07T12:00:59Z"
     },
     {
       "data": {
         "container": "init",
         "label": "com.centurylinklabs.watchtower.revive-stopped"
       },
-      "level": "debug",
+      "level": "info",
       "message": "Ignoring revive-stopped label. It has no effect without include-stopped",
-      "time": "2026-10-07T12:00:59Z"
+      "time": "2026-10-07T12:01:00Z"
     },
     {
       "data": {
         "error": "runtime error: invalid memory address or nil pointer dereference"
       },
-      "level": "info",
+      "level": "warning",
       "message": "Update panicked",
-      "time": "2026-10-07T12:01:00Z"
+      "time": "2026-10-07T12:01:01Z"
     },
     {
       "data": {
         "error": "failed to list containers: context deadline exceeded"
       },
-      "level": "warning",
+      "level": "error",
       "message": "Update execution failed",
-      "time": "2026-10-07T12:01:01Z"
+      "time": "2026-10-07T12:01:02Z"
     },
     {
       "data": {
@@ -591,9 +601,9 @@
         "error": "failed to inspect image: org/app:latest: Error response from daemon: No such image: org/app:latest",
         "image": "org/app:latest"
       },
-      "level": "error",
+      "level": "debug",
       "message": "Could not check container for updates",
-      "time": "2026-10-07T12:01:02Z"
+      "time": "2026-10-07T12:01:03Z"
     },
     {
       "data": {
@@ -602,9 +612,9 @@
         "error": "Get \"https://registry.example.com/v2/org/app/manifests/latest\": net/http: timeout awaiting response headers",
         "image": "org/app:latest"
       },
-      "level": "debug",
+      "level": "info",
       "message": "Could not pull image",
-      "time": "2026-10-07T12:01:03Z"
+      "time": "2026-10-07T12:01:04Z"
     },
     {
       "data": {
@@ -613,9 +623,9 @@
         "error": "image signature verification failed: rule 1: authority 1: no valid signature: none stored",
         "image": "ghcr.io/example/app:latest"
       },
-      "level": "info",
+      "level": "warning",
       "message": "Image is not verified by the signature policy - not eligible for update",
-      "time": "2026-10-07T12:01:04Z"
+      "time": "2026-10-07T12:01:05Z"
     },
     {
       "data": {
@@ -624,9 +634,9 @@
         "error": "rule 2: release key: no valid signature: none stored",
         "image": "ghcr.io/example/app:latest"
       },
-      "level": "warning",
+      "level": "error",
       "message": "Image fails a signature policy rule in warn mode",
-      "time": "2026-10-07T12:01:05Z"
+      "time": "2026-10-07T12:01:06Z"
     },
     {
       "data": {
@@ -635,18 +645,18 @@
         "image": "org/torrent:latest",
         "network_container": "vpn"
       },
-      "level": "error",
+      "level": "debug",
       "message": "Could not reconnect container to a recreated container",
-      "time": "2026-10-07T12:01:06Z"
+      "time": "2026-10-07T12:01:07Z"
     },
     {
       "data": {
         "container": "watchtower",
         "orchestrator_id": "0dd0dd000000"
       },
-      "level": "debug",
+      "level": "info",
       "message": "Starting Watchtower ephemeral self-update",
-      "time": "2026-10-07T12:01:07Z"
+      "time": "2026-10-07T12:01:08Z"
     },
     {
       "data": {
@@ -656,9 +666,9 @@
         "source_container": "watchtower",
         "source_id": "c0ffee000000"
       },
-      "level": "info",
+      "level": "warning",
       "message": "Failed to clean up ephemeral orchestrator after start failure",
-      "time": "2026-10-07T12:01:08Z"
+      "time": "2026-10-07T12:01:09Z"
     },
     {
       "data": {
@@ -666,27 +676,27 @@
         "error": "no image info available",
         "image": "org/app:latest"
       },
-      "level": "warning",
+      "level": "error",
       "message": "Could not update container. Its configuration cannot be recreated",
-      "time": "2026-10-07T12:01:09Z"
+      "time": "2026-10-07T12:01:10Z"
     },
     {
       "data": {
         "container_id": "abcdef123456",
         "error": "failed to inspect container: daemon unavailable"
       },
-      "level": "error",
+      "level": "debug",
       "message": "Could not inspect a container Compose created. Updates of the containers it needs wait for the next session",
-      "time": "2026-10-07T12:01:10Z"
+      "time": "2026-10-07T12:01:11Z"
     },
     {
       "data": {
         "container": "vpn",
         "id": "abcdef123456"
       },
-      "level": "debug",
+      "level": "info",
       "message": "Restored container name after an interrupted update",
-      "time": "2026-10-07T12:01:11Z"
+      "time": "2026-10-07T12:01:12Z"
     },
     {
       "data": {
@@ -694,9 +704,9 @@
         "error": "failed to rename container: Conflict. The container name \"/vpn\" is already in use",
         "id": "abcdef123456"
       },
-      "level": "info",
+      "level": "warning",
       "message": "Could not restore container name after an interrupted update",
-      "time": "2026-10-07T12:01:12Z"
+      "time": "2026-10-07T12:01:13Z"
     },
     {
       "data": {
@@ -704,18 +714,18 @@
         "error": "failed to start container abcdef123456: driver failed programming external connectivity",
         "id": "abcdef123456"
       },
-      "level": "warning",
+      "level": "error",
       "message": "Could not start container after an interrupted update",
-      "time": "2026-10-07T12:01:13Z"
+      "time": "2026-10-07T12:01:14Z"
     },
     {
       "data": {
         "container": "vpn",
         "dependent": "backup-job"
       },
-      "level": "error",
+      "level": "debug",
       "message": "Skipping container update (a container that depends on it is not recreated)",
-      "time": "2026-10-07T12:01:14Z"
+      "time": "2026-10-07T12:01:15Z"
     },
     {
       "data": {
@@ -723,18 +733,18 @@
         "dependent": "backup-job",
         "replica": "web-api-2"
       },
-      "level": "debug",
+      "level": "info",
       "message": "Skipping container update (a container that depends on another replica of its service is not recreated)",
-      "time": "2026-10-07T12:01:15Z"
+      "time": "2026-10-07T12:01:16Z"
     },
     {
       "data": {
         "container": "torrent",
         "needs": "vpn"
       },
-      "level": "info",
+      "level": "warning",
       "message": "Skipping container update (a container that it needs is not running)",
-      "time": "2026-10-07T12:01:16Z"
+      "time": "2026-10-07T12:01:17Z"
     },
     {
       "data": {

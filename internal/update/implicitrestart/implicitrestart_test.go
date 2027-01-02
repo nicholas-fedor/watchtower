@@ -1638,6 +1638,39 @@ func TestHold_neededNotRunningLeftStopped(t *testing.T) {
 	assert.False(t, app.IsRebinding(), "the hold clears the rebinding marks it sets")
 }
 
+// TestHeld_MayRebind verifies that a running container that waits may be rebound
+// unless its current configuration needs the missing container too. A stopped
+// one may be rebound unless an earlier session left it stopped.
+func TestHeld_MayRebind(t *testing.T) {
+	t.Parallel()
+
+	joinsIPC := namedContainer("app", "bridge")
+	joinsIPC.ContainerInfo().HostConfig.IpcMode = "container:vpn-id"
+
+	leftStopped := namedContainer("app", "container:vpn", stopped)
+	leftStopped.SetLeftStopped(true)
+
+	for _, tt := range []struct {
+		name    string
+		c       *container.Container
+		missing string
+		want    bool
+	}{
+		{name: "kept for a dependent", c: namedContainer("app", "bridge")},
+		{name: "running and needs it", c: namedContainer("app", "container:vpn"), missing: "vpn"},
+		{name: "running and only the replacement needs it", c: namedContainer("app", "container:proxy"), missing: "vpn", want: true},
+		{name: "running in an IPC namespace", c: joinsIPC, missing: "vpn"},
+		{name: "stopped", c: namedContainer("app", "container:vpn", stopped), missing: "vpn", want: true},
+		{name: "left stopped", c: leftStopped, missing: "vpn"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, Held{Container: tt.c, Dependent: nil, Replica: nil, Missing: tt.missing}.MayRebind())
+		})
+	}
+}
+
 // TestHold_neededNotRunningReplica verifies that a service doesn't wait for a
 // stopped container that an unmonitored replica needs, since Compose recreates
 // that replica. This includes a replica with an update of its own.

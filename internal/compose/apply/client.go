@@ -53,7 +53,8 @@ type Request struct {
 	KeepRunning map[container.ContainerID]struct{}
 	// Listed holds the host's containers as they were before the apply. A
 	// container keeps running while a listed one that Compose wouldn't restart
-	// with it uses its IPC or PID namespace.
+	// with it uses its IPC or PID namespace. A service waits while a listed
+	// container of a waiting service runs and depends on its container.
 	Listed []*container.Container
 	// Ref is the resolved project directory and optional compose files.
 	Ref composeProject.ProjectRef
@@ -91,6 +92,10 @@ type Container struct {
 
 // Report describes the services of a project after an apply.
 type Report struct {
+	// Waiting holds the requested services that the apply left alone. They, or a
+	// service that Compose can't update without them, couldn't start because a
+	// container doesn't run. The value is the name or ID of that container.
+	Waiting map[string]string
 	// Project is the name of the Compose project.
 	Project string
 	// Services holds the names of the services that the report covers. One that
@@ -152,7 +157,9 @@ func ExportConnection(settings dockerConfig.Docker) error {
 
 // Apply loads the project and runs compose up, or compose build when BuildOnly is set.
 //
-// A container that already matches the project keeps its ID.
+// A container that already matches the project keeps its ID. Compose up leaves
+// out a service that couldn't start because it needs a container that doesn't
+// run, together with the services that [Report.Waiting] describes.
 //
 // Parameters:
 //   - ctx: Cancellation and timeout. Its logger receives the failures that
@@ -162,7 +169,8 @@ func ExportConnection(settings dockerConfig.Docker) error {
 // Returns:
 //   - Report: The services and their dependencies after apply. After a failed
 //     compose up, it has the instances compose ps still reports. A build-only
-//     apply leaves the dependencies out. Empty when the listing fails.
+//     apply leaves the dependencies out. The services and containers are empty
+//     when the listing fails.
 //   - error: Non-nil when load, compose up, the restart of a detached service,
 //     or a build-only apply fails, or when a started container fails or is
 //     missing. It wraps ctx's error when ctx had ended by then. A cancellation
@@ -186,19 +194,67 @@ func (c *Client) Apply(ctx context.Context, req Request) (Report, error) {
 		return Report{}, fmt.Errorf("select compose services: %w", err)
 	}
 
+	svc, engine, err := c.composeService()
+	if err != nil {
+		return Report{}, err
+	}
+
+	var (
+		report Report
+		before []api.ContainerSummary
+	)
+
+	if !req.BuildOnly {
+		before, err = serviceContainers(ctx, svc, project, project.ServiceNames())
+		if err != nil {
+			return Report{}, err
+		}
+
+		// A service can need a replacement that still has its temporary name.
+		repaired, err := repairRecreations(ctx, engine, project, before)
+		if err != nil {
+			return Report{}, err
+		}
+
+		if repaired {
+			before, err = serviceContainers(ctx, svc, project, project.ServiceNames())
+			if err != nil {
+				return Report{}, err
+			}
+		}
+
+		report.Waiting, err = waitingServices(ctx, engine, project, before, req)
+		if err != nil {
+			return Report{}, err
+		}
+	}
+
+	if len(report.Waiting) > 0 {
+		report.Project = project.Name
+
+		req.Services = slices.DeleteFunc(slices.Clone(req.Services), func(name string) bool {
+			_, waits := report.Waiting[name]
+
+			return waits
+		})
+		if len(req.Services) == 0 {
+			return report, nil
+		}
+
+		project, err = scopeComposeProject(project, req.Services)
+		if err != nil {
+			return report, fmt.Errorf("select ready compose services: %w", err)
+		}
+	}
+
 	project, err = injectLabels(project, req.Labels)
 	if err != nil {
-		return Report{}, fmt.Errorf("inject compose labels: %w", err)
+		return report, fmt.Errorf("inject compose labels: %w", err)
 	}
 
 	project, err = stampComposeIdentity(project)
 	if err != nil {
-		return Report{}, err
-	}
-
-	svc, engine, err := c.composeService()
-	if err != nil {
-		return Report{}, err
+		return report, err
 	}
 
 	builders := prepareBuilds(project, req.Services)
@@ -210,20 +266,10 @@ func (c *Client) Apply(ctx context.Context, req Request) (Report, error) {
 			Progress: "quiet",
 		})
 		if err != nil {
-			return Report{}, fmt.Errorf("compose build: %w", withContextError(ctx, err))
+			return report, fmt.Errorf("compose build: %w", withContextError(ctx, err))
 		}
 
 		return listBuilt(ctx, svc, engine, project, req.Services)
-	}
-
-	before, err := serviceContainers(ctx, svc, project, project.ServiceNames())
-	if err != nil {
-		return Report{}, err
-	}
-
-	err = repairRecreations(ctx, engine, project, before)
-	if err != nil {
-		return Report{}, err
 	}
 
 	err = svc.Up(ctx, project, api.UpOptions{
@@ -270,6 +316,8 @@ func (c *Client) Apply(ctx context.Context, req Request) (Report, error) {
 	if listErr != nil {
 		zerolog.Ctx(ctx).Debug().Err(listErr).Msg("Failed to list Compose containers after compose up")
 	}
+
+	applied.Waiting = report.Waiting
 
 	return applied, err
 }
@@ -437,16 +485,19 @@ func stampComposeIdentity(project *composeTypes.Project) (*composeTypes.Project,
 //     of the dependencies that it also starts.
 //
 // Returns:
+//   - bool: True when it repaired a replacement.
 //   - error: Non-nil when removing or renaming a container fails.
 func repairRecreations(
 	ctx context.Context,
 	engine dockerClient.APIClient,
 	project *composeTypes.Project,
 	summaries []api.ContainerSummary,
-) error {
+) (bool, error) {
 	existing := slices.DeleteFunc(slices.Clone(summaries), func(summary api.ContainerSummary) bool {
 		return container.IsRemovalState(summary.State)
 	})
+
+	repaired := false
 
 	// Compose up doesn't repair such a replacement. It would keep the temporary
 	// name, or stop the old container and fail because its name is taken.
@@ -466,7 +517,7 @@ func repairRecreations(
 		case !oldExists:
 			err := finishRemovals(ctx, engine, replacement, summaries)
 			if err != nil {
-				return err
+				return false, err
 			}
 
 			_, err = engine.ContainerRename(ctx, summary.ID, dockerClient.ContainerRenameOptions{NewName: replacement.FinalName})
@@ -478,17 +529,19 @@ func repairRecreations(
 			}
 
 			if err != nil {
-				return fmt.Errorf("rename container %s: %w", summary.Name, withContextError(ctx, err))
+				return false, fmt.Errorf("rename container %s: %w", summary.Name, withContextError(ctx, err))
 			}
 		case summary.State == dockerContainer.StateCreated:
 			_, err := engine.ContainerRemove(ctx, summary.ID, dockerClient.ContainerRemoveOptions{})
 			if err != nil {
-				return fmt.Errorf("remove container %s: %w", summary.Name, withContextError(ctx, err))
+				return false, fmt.Errorf("remove container %s: %w", summary.Name, withContextError(ctx, err))
 			}
 		default:
 			// A replacement that ran isn't a leftover of compose up.
 			continue
 		}
+
+		repaired = true
 
 		zerolog.Ctx(ctx).Debug().
 			Str("container", summary.Name).
@@ -496,7 +549,7 @@ func repairRecreations(
 			Msg("Repaired an interrupted Compose recreation")
 	}
 
-	return nil
+	return repaired, nil
 }
 
 // finishRemovals removes the containers that Docker failed to remove earlier and
@@ -571,7 +624,7 @@ func rejoinNamespaces(
 	var involved []string
 
 	for name, service := range project.Services {
-		if parents := namespaceServices(&service); len(parents) > 0 {
+		if parents := joinedNamespaces(&service, composeTypes.ServicePrefix); len(parents) > 0 {
 			involved = append(append(involved, name), parents...)
 		}
 	}
@@ -597,7 +650,7 @@ func rejoinNamespaces(
 	// Compose restarts those after it when their depends_on entry for it has
 	// restart: true, which an entry that the project declares often lacks.
 	project, err = project.WithServicesTransform(func(_ string, service composeTypes.ServiceConfig) (composeTypes.ServiceConfig, error) {
-		for _, parent := range namespaceServices(&service) {
+		for _, parent := range joinedNamespaces(&service, composeTypes.ServicePrefix) {
 			dependency := service.DependsOn[parent]
 			dependency.Restart = true
 			service.DependsOn[parent] = dependency
@@ -754,20 +807,20 @@ func detachedServices(
 	return slices.Compact(detached), nil
 }
 
-// namespaceServices returns the services whose network, IPC or PID namespace a
-// service joins.
+// joinedNamespaces returns what a service joins the network, IPC, or PID
+// namespace of.
 //
 // Parameters:
 //   - service: Compose service.
+//   - prefix: [composeTypes.ServicePrefix] or [composeTypes.ContainerPrefix].
 //
 // Returns:
-//   - []string: Service names. A service that shares several namespaces is
-//     repeated.
-func namespaceServices(service *composeTypes.ServiceConfig) []string {
+//   - []string: Names of the services or containers, one for each namespace.
+func joinedNamespaces(service *composeTypes.ServiceConfig, prefix string) []string {
 	var names []string
 
 	for _, mode := range []string{service.NetworkMode, service.Ipc, service.Pid} {
-		if name, joins := strings.CutPrefix(mode, composeTypes.ServicePrefix); joins {
+		if name, joins := strings.CutPrefix(mode, prefix); joins {
 			names = append(names, name)
 		}
 	}
@@ -1039,7 +1092,7 @@ func listApplied(
 		out = append(out, applied)
 	}
 
-	return Report{Project: project.Name, Services: services, Containers: out}, nil
+	return Report{Project: project.Name, Services: services, Containers: out, Waiting: nil}, nil
 }
 
 // listBuilt returns the service containers after compose build, each with the
@@ -1106,7 +1159,7 @@ func listBuilt(
 		})
 	}
 
-	return Report{Project: project.Name, Services: services, Containers: out}, nil
+	return Report{Project: project.Name, Services: services, Containers: out, Waiting: nil}, nil
 }
 
 // serviceContainers returns the containers of the services, running or not,

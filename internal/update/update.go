@@ -1549,6 +1549,16 @@ func planRestarts(
 		return !gitSession.NeedsRebuild(h.Container, config)
 	})
 
+	// The Compose applies leave alone a service that couldn't start. They know
+	// from the checked-out project which containers its replacement needs. The
+	// container itself may still need a rebind, if Compose or Watchtower replaces
+	// the one whose network it joins.
+	for _, c := range listed {
+		if missing := gitSession.WaitsFor(c); missing != "" {
+			held = append(held, implicitrestart.Held{Container: c, Dependent: nil, Replica: nil, Missing: missing})
+		}
+	}
+
 	clear(excluded)
 	clear(notRebound)
 	maps.Copy(excluded, skipped)
@@ -1676,12 +1686,12 @@ func planRestarts(
 	return allContainersToRestart, applied, listed, recheckErr
 }
 
-// discardWaitingUpdates drops the updates of the stopped containers that wait
-// for one that doesn't run.
+// discardWaitingUpdates drops the updates of the containers that wait for one
+// that doesn't run and that can still be rebound.
 //
-// Such a container can still be rebound, which recreates it from the image it
-// ran. As a stale one, it would count as updated and keep the labels of its new
-// image, so the next session would take it for current.
+// A rebind recreates such a container from the image it ran. As a stale one, it
+// would count as updated and keep the labels of its new image, so the next
+// session would take it for current.
 //
 // Parameters:
 //   - held: The containers kept in place.

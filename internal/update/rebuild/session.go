@@ -38,8 +38,9 @@ type Applier interface {
 	// Returns:
 	//   - composeApply.Report: The services and their dependencies after apply.
 	//     After a failed compose up, it has the instances compose ps still
-	//     reports. A build-only apply leaves the dependencies out. Empty when
-	//     the listing fails.
+	//     reports. A build-only apply leaves the dependencies out. The services
+	//     and containers are empty when the listing fails. Waiting names the
+	//     services that the apply left alone.
 	//   - error: Non-nil when load, compose up, or a build-only apply fails, or
 	//     when a started container fails or is missing. A cancellation that
 	//     ends the wait for ready containers is not an error.
@@ -88,6 +89,9 @@ type Session struct {
 	// reported holds the Compose services that the session's applies reported,
 	// including the ones that have no containers left.
 	reported map[composeService]struct{}
+	// waiting holds the name or ID of the container that each container left
+	// alone by a Compose apply needs to start and that doesn't run.
+	waiting map[container.ContainerID]string
 	// created holds the containers Compose reported after the session's
 	// applies that recreate containers. The latest report on a service replaces
 	// the earlier ones.
@@ -115,6 +119,7 @@ func NewSession(client *git.Client, apply Applier) *Session {
 		applied:  make(map[container.ContainerID]struct{}),
 		reserved: make(map[string]struct{}),
 		reported: make(map[composeService]struct{}),
+		waiting:  make(map[container.ContainerID]string),
 	}
 }
 
@@ -619,6 +624,25 @@ func (s *Session) Running(listed []*container.Container) []*container.Container 
 	}
 
 	return running
+}
+
+// WaitsFor returns the container that one left alone by a Compose apply waits
+// for.
+//
+// Parameters:
+//   - c: A container the session listed.
+//
+// Returns:
+//   - string: The name or ID of the container. Empty when no apply left c alone.
+func (s *Session) WaitsFor(c *container.Container) string {
+	if s == nil {
+		return ""
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.waiting[c.ID()]
 }
 
 // NeedsRebuild reports whether a container is a stale Git-associated container that may be rebuilt.

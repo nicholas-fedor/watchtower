@@ -1186,6 +1186,11 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 			}
 
 			if errors.Is(wantErr, stopped) {
+				// The apply lists the containers again after a repair.
+				if (tt.removes != "" || tt.renames != "") && !cerrdefs.IsConflict(tt.renameErr) {
+					service.EXPECT().Ps(mock.Anything, "project", mock.Anything).Return(tt.containers, nil).Once()
+				}
+
 				service.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).Return(stopped).Once()
 				service.EXPECT().Ps(mock.Anything, "project", mock.Anything).Return(nil, unavailable).Once()
 			}
@@ -1494,7 +1499,9 @@ func TestClientApplyRejoinsNamespaces(t *testing.T) {
 
 			before := make([]api.ContainerSummary, 0, len(tt.services))
 			for _, service := range tt.services {
-				summary := api.ContainerSummary{ID: service.name, Name: "project-" + service.name + "-1", Service: service.name}
+				summary := api.ContainerSummary{
+					ID: service.name, Name: "project-" + service.name + "-1", Service: service.name, State: dockerContainer.StateRunning,
+				}
 				if service.oneOff {
 					summary.Labels = map[string]string{api.OneoffLabel: "True"}
 				}
@@ -1544,7 +1551,7 @@ func TestClientApplyRejoinsNamespaces(t *testing.T) {
 						assert.Equal(t, tt.want, options.Services)
 
 						for name, service := range options.Project.Services {
-							for _, parent := range namespaceServices(&service) {
+							for _, parent := range joinedNamespaces(&service, composeTypes.ServicePrefix) {
 								assert.True(t, service.DependsOn[parent].Restart, "%s after %s", name, parent)
 								assert.Equal(t, composeTypes.ServiceConditionStarted, service.DependsOn[parent].Condition)
 							}

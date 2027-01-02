@@ -600,6 +600,12 @@ func TestDefaultLegacyGitSkipAndComposeMessages(t *testing.T) {
 			want: "Skipped wtgit-missing: compose directory is not readable",
 		},
 		{
+			name:    "compose rollback failed",
+			message: "Could not move the Compose project back to its previous commit",
+			data:    map[string]any{"project": "wtgitweb", "error": "restore project head: example failure"},
+			want:    "Could not move Compose project wtgitweb back to its previous commit: restore project head: example failure",
+		},
+		{
 			name:    "invalid policy",
 			message: "Skipped container with an invalid git semver policy",
 			data:    map[string]any{"container": "wtgit-app"},
