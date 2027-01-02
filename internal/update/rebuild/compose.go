@@ -221,7 +221,7 @@ func (s *Session) checkoutCompose(
 		opts.CABundle, opts.InsecureSkipTLS = s.client.TLSSettings()
 	}
 
-	var prior string
+	var prior project.Prior
 
 	opts.Prior = &prior
 
@@ -250,7 +250,7 @@ func (s *Session) checkoutCompose(
 	if ctxErr != nil {
 		cause := fmt.Errorf("compose checkout canceled: %w", ctxErr)
 
-		restoreErr := project.RestoreHead(batch.ref.Dir, prior, params.GitComposeStash)
+		restoreErr := project.RestoreHead(batch.ref.Dir, prior)
 		if restoreErr != nil {
 			cause = errors.Join(cause, fmt.Errorf("rollback checkout: %w", restoreErr))
 		}

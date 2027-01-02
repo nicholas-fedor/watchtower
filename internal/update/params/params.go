@@ -41,7 +41,7 @@ type Params struct {
 	SkipSelfUpdate      bool                            // Skip Watchtower self-update if true.
 	EphemeralSelfUpdate bool                            // Use ephemeral container for self-update if true.
 	LabelEnable         bool                            // Require enable label for monitoring.
-	GitComposeStash     bool                            // Save and restore local Compose project files around checkout.
+	GitComposeStash     bool                            // Keep local Compose project files when checking out a new commit.
 	ContainerSchedules  bool                            // Schedule labels replace the schedule if true.
 }
 

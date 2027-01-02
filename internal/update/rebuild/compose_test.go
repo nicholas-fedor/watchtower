@@ -626,7 +626,7 @@ func TestSession_applyCompose(t *testing.T) {
 		sess.apply = applier
 		sess.checkout = func(_ context.Context, _, _ string, opts project.CheckoutOptions) error {
 			if opts.Prior != nil {
-				*opts.Prior = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+				opts.Prior.Head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 			}
 
 			cancel()
