@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -467,7 +468,7 @@ func TestWaitingServicesRenamedContainer(t *testing.T) {
 
 // TestWaitingServicesReplacedContainer verifies that the service app waits if the
 // apply removes or replaces the running container that it needs. That container
-// belongs to the service tunnel, which app doesn't depend on.
+// belongs to the service tunnel, which app can depend on.
 func TestWaitingServicesReplacedContainer(t *testing.T) {
 	t.Parallel()
 
@@ -479,8 +480,22 @@ func TestWaitingServicesReplacedContainer(t *testing.T) {
 		services []string
 		// commit is the label that the apply adds to tunnel.
 		commit string
-		want   map[string]string
+		// dependsOn makes app depend on tunnel.
+		dependsOn composeTypes.DependsOnConfig
+		want      map[string]string
 	}{
+		{
+			name: "ID of a recreated dependency", needed: "tunnel-1-id", services: []string{"app", "tunnel"}, commit: "new",
+			dependsOn: composeTypes.DependsOnConfig{"tunnel": {}}, want: map[string]string{"app": "project-tunnel-1"},
+		},
+		{
+			name: "ID of a current dependency", needed: "tunnel-1-id", services: []string{"app", "tunnel"}, commit: "old",
+			dependsOn: composeTypes.DependsOnConfig{"tunnel": {}}, want: map[string]string{},
+		},
+		{
+			name: "name of a recreated dependency", needed: "project-tunnel-1", services: []string{"app", "tunnel"}, commit: "new",
+			dependsOn: composeTypes.DependsOnConfig{"tunnel": {}}, want: map[string]string{},
+		},
 		{name: "ID of a recreated container", needed: "tunnel-1-id", services: []string{"app", "tunnel"}, commit: "new", want: map[string]string{"app": "project-tunnel-1"}},
 		{name: "ID of a current container", needed: "tunnel-1-id", services: []string{"app", "tunnel"}, commit: "old", want: map[string]string{}},
 		{name: "ID of a container that stays", needed: "tunnel-1-id", services: []string{"app"}, commit: "new", want: map[string]string{}},
@@ -515,12 +530,72 @@ func TestWaitingServicesReplacedContainer(t *testing.T) {
 
 			project := &composeTypes.Project{
 				Name:     "project",
-				Services: composeTypes.Services{"app": {NetworkMode: "container:" + tt.needed}, "tunnel": {}},
+				Services: composeTypes.Services{"app": {NetworkMode: "container:" + tt.needed, DependsOn: tt.dependsOn}, "tunnel": {}},
 			}
 
 			waiting, err := waitingServices(t.Context(), engine, project, before, Request{
 				Services: tt.services,
 				Labels:   map[string]map[string]string{"tunnel": {"commit": tt.commit}},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, waiting)
+		})
+	}
+}
+
+// TestWaitingServicesKeptContainerJoinsReplaced verifies when the service web
+// waits because the apply replaces the container whose network a container of
+// its dependency app joins. Compose starts a stopped container of app with the
+// old ID, which fails. A running one stays up until the session reconnects it.
+func TestWaitingServicesKeptContainerJoinsReplaced(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name  string
+		state dockerContainer.ContainerState
+		// ipc is the IPC namespace in the configuration of app.
+		ipc  string
+		want map[string]string
+	}{
+		{name: "stopped container", state: dockerContainer.StateExited, want: map[string]string{"web": "project-tunnel-1"}},
+		{name: "running container", state: dockerContainer.StateRunning, want: map[string]string{}},
+		{name: "running container whose configuration can't start", state: dockerContainer.StateRunning, ipc: "container:vpn", want: map[string]string{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			labels := map[string]string{api.ProjectLabel: "project", api.ServiceLabel: "tunnel", api.ContainerNumberLabel: "1", "commit": "old"}
+
+			tunnel := inspectedRunning()
+			tunnel.Container.ID = "tunnel-id"
+			tunnel.Container.Name = "/project-tunnel-1"
+			tunnel.Container.Config = &dockerContainer.Config{Labels: labels}
+
+			app := inspectedRunning()
+			app.Container.HostConfig = &dockerContainer.HostConfig{NetworkMode: "container:tunnel-id"}
+
+			engine := mockContainer.NewMockAPIClient(t)
+			engine.EXPECT().ContainerInspect(mock.Anything, "tunnel-id", mock.Anything).Return(tunnel, nil).Maybe()
+			engine.EXPECT().ContainerInspect(mock.Anything, "app-id", mock.Anything).Return(app, nil).Maybe()
+			engine.EXPECT().ContainerInspect(mock.Anything, "vpn", mock.Anything).
+				Return(dockerClient.ContainerInspectResult{}, cerrdefs.ErrNotFound).Maybe()
+
+			project := &composeTypes.Project{
+				Name: "project",
+				Services: composeTypes.Services{
+					"app":    {NetworkMode: "service:tunnel", Ipc: tt.ipc, DependsOn: composeTypes.DependsOnConfig{"tunnel": {}}},
+					"tunnel": {},
+					"web":    {DependsOn: composeTypes.DependsOnConfig{"app": {}}},
+				},
+			}
+			before := []api.ContainerSummary{
+				{Service: "app", ID: "app-id", State: tt.state},
+				{Service: "tunnel", ID: "tunnel-id", State: dockerContainer.StateRunning, Labels: labels},
+			}
+
+			waiting, err := waitingServices(t.Context(), engine, project, before, Request{
+				Services: []string{"tunnel", "web"},
+				Labels:   map[string]map[string]string{"tunnel": {"commit": "new"}},
 			})
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, waiting)
@@ -778,9 +853,33 @@ func TestWaitingServicesChangedNetwork(t *testing.T) {
 		// appContainer is the service of the listed container. It's either app or
 		// empty.
 		appContainer string
-		listErr      error
-		wantWaits    bool
+		// joins is the network that app joins in the project, backend by default.
+		joins string
+		// attached is the network of the listed container.
+		attached string
+		// web is how the service web joins the network backend. It lists the
+		// network itself by default.
+		web       string
+		listErr   error
+		wantWaits bool
 	}{
+		{
+			name: "waiting service leaves the network", definition: "    internal: true\n", joins: "frontend",
+			network: "project_backend", key: "backend", hash: hash, appContainer: "app", attached: "project_backend", wantWaits: true,
+		},
+		{
+			name: "waiting service leaves the renamed network", definition: "    name: renamed\n", joins: "frontend",
+			network: "project_backend", key: "backend", hash: hash, appContainer: "app", attached: "project_backend", wantWaits: true,
+		},
+		{
+			name: "hook of another service joins the network", definition: "    internal: true\n",
+			network: "project_backend", key: "backend", hash: hash, appContainer: "app",
+			web: "    networks: [frontend]\n    pre_start:\n      - command: [migrate]\n        networks: [backend]\n", wantWaits: true,
+		},
+		{
+			name: "waiting service was never on the network", definition: "    internal: true\n", joins: "frontend",
+			network: "project_backend", key: "backend", hash: hash, appContainer: "app", attached: "project_frontend",
+		},
 		{name: "same definition", network: "project_backend", key: "backend", hash: hash, appContainer: "app"},
 		{
 			name: "changed definition", definition: "    internal: true\n",
@@ -811,9 +910,9 @@ func TestWaitingServicesChangedNetwork(t *testing.T) {
 
 			dir := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(
-				"services:\n  app:\n    image: app\n    ipc: container:vpn\n    networks: [backend]\n"+
-					"  web:\n    image: web\n    networks: [backend]\n  db:\n    image: db\n    network_mode: none\n"+
-					"networks:\n  backend:\n    driver: bridge\n"+tt.definition,
+				"services:\n  app:\n    image: app\n    ipc: container:vpn\n    networks: ["+cmp.Or(tt.joins, "backend")+"]\n"+
+					"  web:\n    image: web\n"+cmp.Or(tt.web, "    networks: [backend]\n")+"  db:\n    image: db\n    network_mode: none\n"+
+					"networks:\n  frontend: {}\n  backend:\n    driver: bridge\n"+tt.definition,
 			), 0o600))
 
 			project, err := composeProject.Load(t.Context(), composeProject.ProjectRef{Dir: dir, Name: "project"})
@@ -835,7 +934,9 @@ func TestWaitingServicesChangedNetwork(t *testing.T) {
 				Filters: make(dockerClient.Filters).Add("label", api.ProjectLabel+"=project"),
 			}).Return(dockerClient.NetworkListResult{Items: networks}, tt.listErr)
 
-			before := []api.ContainerSummary{{Service: tt.appContainer, ID: "app-id", State: dockerContainer.StateRunning}}
+			before := []api.ContainerSummary{{
+				Service: tt.appContainer, ID: "app-id", State: dockerContainer.StateRunning, Networks: []string{tt.attached},
+			}}
 
 			waiting, err := waitingServices(t.Context(), engine, project, before, Request{Services: []string{"app", "db", "web"}})
 			require.ErrorIs(t, err, tt.listErr)

@@ -633,7 +633,8 @@ func (s *Session) Running(listed []*container.Container) []*container.Container 
 //   - c: A container the session listed.
 //
 // Returns:
-//   - string: The name or ID of the container. Empty when no apply left c alone.
+//   - string: The name or ID of the missing container. Empty when no apply left
+//     the waiting one alone or when another apply of the session replaced it.
 func (s *Session) WaitsFor(c *container.Container) string {
 	if s == nil {
 		return ""
@@ -641,6 +642,12 @@ func (s *Session) WaitsFor(c *container.Container) string {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	// Applies with different config files can include the same service. The one
+	// that replaces its containers ends the wait that the other one recorded.
+	if _, replaced := s.applied[c.ID()]; replaced {
+		return ""
+	}
 
 	return s.waiting[c.ID()]
 }

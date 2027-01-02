@@ -50,11 +50,11 @@ type startCheck struct {
 //     the apply and could then stop it or try to start it.
 //   - A service whose container a running container of it depends on. A new
 //     container would cut that one off.
-//   - A service that shares a network with it whose definition has changed.
-//     Compose replaces a network when the apply includes every service with a
-//     container on it. Separate applies would each keep the old network. If the
-//     network has a new name, then Compose would move the applied services to it
-//     and cut them off from the waiting one.
+//   - A service that joins a changed network which the waiting one also joins or
+//     still has a container on. Compose can't replace the network while that
+//     container uses it, and the attempt can stop the other service. If the
+//     network has a new name, then Compose would cut the two services off from
+//     each other.
 //
 // Parameters:
 //   - ctx: Cancellation and timeout.
@@ -120,19 +120,17 @@ func waitingServices(
 		return nil, err
 	}
 
-	// A service on a changed network waits for the others on it like for its
-	// dependencies, unless they have no container that keeps the old network.
-	for _, network := range changed {
-		joined := slices.DeleteFunc(project.ServiceNames(), func(name string) bool {
-			_, joins := project.Services[name].Networks[network]
-
-			return !joins
+	// Compose can't replace a changed network while a waiting service uses it. A
+	// service that joins the network waits with that one, as for a dependency.
+	for _, key := range slices.Sorted(maps.Keys(changed)) {
+		holders := slices.DeleteFunc(project.ServiceNames(), func(name string) bool {
+			return !check.holdsNetwork(name, key, changed[key])
 		})
 
-		for _, name := range joined {
-			dependencies[name] = append(dependencies[name], slices.DeleteFunc(slices.Clone(joined), func(other string) bool {
-				return !check.hasContainer(other)
-			})...)
+		for name, service := range project.Services {
+			if joinsNetwork(&service, key) {
+				dependencies[name] = append(dependencies[name], holders...)
+			}
 		}
 	}
 
@@ -217,11 +215,13 @@ func addRelated(
 //   - project: The applied services and their dependencies.
 //
 // Returns:
-//   - []string: Sorted names of the networks in the Compose file.
+//   - map[string]string: The name of each existing network by its key in the
+//     Compose file.
 //   - error: Non-nil when Docker cannot list the networks.
-func changedNetworks(ctx context.Context, engine dockerClient.APIClient, project *composeTypes.Project) ([]string, error) {
+func changedNetworks(ctx context.Context, engine dockerClient.APIClient, project *composeTypes.Project) (map[string]string, error) {
+	changed := make(map[string]string)
 	if len(project.Networks) == 0 {
-		return nil, nil
+		return changed, nil
 	}
 
 	listed, err := engine.NetworkList(ctx, dockerClient.NetworkListOptions{
@@ -233,8 +233,6 @@ func changedNetworks(ctx context.Context, engine dockerClient.APIClient, project
 
 	// Compose uses the first name if two networks have the same label.
 	slices.SortFunc(listed.Items, func(a, b dockerNetwork.Summary) int { return strings.Compare(a.Name, b.Name) })
-
-	var changed []string
 
 	for _, key := range project.NetworkNames() {
 		network := project.Networks[key]
@@ -271,7 +269,7 @@ func changedNetworks(ctx context.Context, engine dockerClient.APIClient, project
 
 		created := listed.Items[i].Labels[api.ConfigHashLabel]
 		if created != "" && created != hex.EncodeToString(sum[:]) {
-			changed = append(changed, key)
+			changed[key] = listed.Items[i].Name
 		}
 	}
 
@@ -294,7 +292,7 @@ func changedNetworks(ctx context.Context, engine dockerClient.APIClient, project
 func (s *startCheck) missingContainer(ctx context.Context, name string, dependencies []string) (string, error) {
 	service := s.project.Services[name]
 
-	missing, err := s.firstMissing(ctx, dependencies, neededContainers(&service))
+	missing, err := s.firstMissing(ctx, dependencies, nil, neededContainers(&service))
 	if err != nil || slices.Contains(s.services, name) {
 		return missing, err
 	}
@@ -329,7 +327,15 @@ func (s *startCheck) missingContainer(ctx context.Context, name string, dependen
 
 		needed := append(c.MissingToStart(nil), c.IPCAndPIDContainers()...)
 
-		keptMissing, err := s.firstMissing(ctx, dependencies, needed)
+		// Docker stores the ID of a dependency that the container joins. Compose
+		// starts a stopped container with that ID, but a running one stays up
+		// until the session reconnects it to the new container.
+		var reconnected []string
+		if runs {
+			reconnected = dependencies
+		}
+
+		keptMissing, err := s.firstMissing(ctx, dependencies, reconnected, needed)
 		if err != nil || keptMissing != "" {
 			return keptMissing, err
 		}
@@ -352,8 +358,9 @@ func (s *startCheck) missingContainer(ctx context.Context, name string, dependen
 func neededContainers(service *composeTypes.ServiceConfig) []string {
 	needed := joinedNamespaces(service, composeTypes.ContainerPrefix)
 
-	network := dockerContainer.NetworkMode(service.NetworkMode)
-	if network.IsBridge() || network.IsDefault() {
+	// The Docker library's own check depends on the platform that Watchtower runs
+	// on instead of the daemon's.
+	if service.NetworkMode == dockerNetwork.NetworkBridge || service.NetworkMode == dockerNetwork.NetworkDefault {
 		for _, link := range service.ExternalLinks {
 			name, _, _ := strings.Cut(link, ":")
 			needed = append(needed, name)
@@ -381,13 +388,15 @@ func neededContainers(service *composeTypes.ServiceConfig) []string {
 //   - ctx: Cancellation and timeout.
 //   - dependencies: The direct and indirect dependencies of the service, which
 //     Compose starts first.
+//   - reconnected: The services whose replaced containers don't count as
+//     missing.
 //   - needed: Names or IDs of the containers.
 //
 // Returns:
 //   - string: Name of the container, or the reference to one that doesn't exist.
 //     Empty when none is missing.
 //   - error: Non-nil when Docker cannot inspect a container that exists.
-func (s *startCheck) firstMissing(ctx context.Context, dependencies, needed []string) (string, error) {
+func (s *startCheck) firstMissing(ctx context.Context, dependencies, reconnected, needed []string) (string, error) {
 	for _, name := range needed {
 		creates := func(service string) bool { return s.createsContainer(service, name) }
 
@@ -420,10 +429,8 @@ func (s *startCheck) firstMissing(ctx context.Context, dependencies, needed []st
 				return c.Name(), nil
 			}
 		} else if applied {
-			// The new container gets another ID. Docker also stores the ID for a
-			// service's own container that joins a dependency by its service name,
-			// so a replaced dependency doesn't count.
-			replaced := !slices.Contains(dependencies, provider) && s.outdated(provider, c.ContainerInfo().Config.Labels)
+			// The new container gets another ID.
+			replaced := !slices.Contains(reconnected, provider) && s.outdated(provider, c.ContainerInfo().Config.Labels)
 			if removed || replaced {
 				return c.Name(), nil
 			}
@@ -568,6 +575,27 @@ func (s *startCheck) outdated(name string, labels map[string]string) bool {
 //   - bool: True when one of the containers belongs to the service.
 func (s *startCheck) hasContainer(name string) bool {
 	return slices.ContainsFunc(s.before, func(summary api.ContainerSummary) bool { return summary.Service == name })
+}
+
+// holdsNetwork reports whether a service keeps Compose from replacing a network
+// while it waits.
+//
+// Parameters:
+//   - name: Name of the service.
+//   - key: Key of the network in the Compose file.
+//   - existing: Name of the network in Docker.
+//
+// Returns:
+//   - bool: True when the service has a container and joins the network, or has a
+//     container on it although its configuration doesn't join it.
+func (s *startCheck) holdsNetwork(name, key, existing string) bool {
+	if _, joins := s.project.Services[name].Networks[key]; joins {
+		return s.hasContainer(name)
+	}
+
+	return slices.ContainsFunc(s.before, func(summary api.ContainerSummary) bool {
+		return summary.Service == name && slices.Contains(summary.Networks, existing)
+	})
 }
 
 // serviceIn returns the service of a project that a container belongs to.

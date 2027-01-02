@@ -197,13 +197,13 @@ Watchtower reads the new version of the Compose file to find the containers that
 - The container that `network_mode`, `ipc`, or `pid` names as `container:CONTAINER`
 - The containers in `external_links`, if the service has `network_mode: bridge`
 
-A container of a service that Compose starts first because of `depends_on` doesn't count.
+A container of a service that Compose starts first because of `depends_on` doesn't count, unless the service references it by an ID that the update changes.
 
 Related services wait too:
 
 - A service that depends on the waiting one, since Compose would include both in the update
 - A service whose network, IPC, or PID namespace a running container of the waiting one uses, or that this container has a legacy link to, since a new container would cut it off
-- A service that shares a project network with the waiting one, if the new commit changes the definition of that network, since Compose has to replace the network for both at once
+- A service on a project network that the waiting one joins or still uses, if the new commit changes the definition of that network, since Compose has to replace the network for both at once
 
 ### Local files
 

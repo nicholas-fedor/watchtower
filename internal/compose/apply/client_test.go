@@ -1954,3 +1954,27 @@ func TestScopeComposeProjectRejectsMissingService(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorContains(t, err, `no such service: missing`)
 }
+
+// TestScopeComposeProjectDropsUnusedNetworks verifies that a scoped project has
+// the networks of the selected services, their dependencies, and their pre_start
+// hooks. With any other network, compose up would try to replace a changed one
+// that another service uses.
+func TestScopeComposeProjectDropsUnusedNetworks(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(
+		"services:\n  app:\n    image: app\n    networks: [frontend]\n    depends_on: [db]\n"+
+			"    pre_start:\n      - command: [migrate]\n        networks: [admin]\n"+
+			"  db:\n    image: db\n    networks: [backend]\n  other:\n    image: other\n    networks: [private]\n"+
+			"networks:\n  admin: {}\n  frontend: {}\n  backend: {}\n  private: {}\n  unused: {}\n",
+	), 0o600))
+
+	project, err := composeProject.Load(t.Context(), composeProject.ProjectRef{Dir: dir, Name: "project"})
+	require.NoError(t, err)
+
+	scoped, err := scopeComposeProject(project, []string{"app"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"admin", "backend", "frontend"}, scoped.NetworkNames())
+	assert.Len(t, project.Networks, 5)
+}

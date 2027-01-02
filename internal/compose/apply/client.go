@@ -384,6 +384,8 @@ func injectLabels(project *composeTypes.Project, labels map[string]map[string]st
 //
 // The scoped project declares no jobs, so an apply neither registers nor checks
 // the project's jobs. Registering them stays with the user's own compose up.
+// The scoped project also omits each network that none of its services or their
+// pre_start hooks join.
 //
 // Parameters:
 //   - project: Loaded Compose project.
@@ -414,6 +416,18 @@ func scopeComposeProject(project *composeTypes.Project, services []string) (*com
 	// were already recreated.
 	project.Jobs = nil
 	project.DisabledJobs = nil
+
+	// Compose up replaces each network of the project whose definition has
+	// changed, which fails while a container of another service is still on it.
+	maps.DeleteFunc(project.Networks, func(key string, _ composeTypes.NetworkConfig) bool {
+		for _, service := range project.Services {
+			if joinsNetwork(&service, key) {
+				return false
+			}
+		}
+
+		return true
+	})
 
 	return project, nil
 }
@@ -826,6 +840,28 @@ func joinedNamespaces(service *composeTypes.ServiceConfig, prefix string) []stri
 	}
 
 	return names
+}
+
+// joinsNetwork reports whether a service or one of its pre_start hooks joins a
+// network.
+//
+// Parameters:
+//   - service: Compose service.
+//   - key: Key of the network in the Compose file.
+//
+// Returns:
+//   - bool: True when an apply of the service needs the network.
+func joinsNetwork(service *composeTypes.ServiceConfig, key string) bool {
+	if _, joins := service.Networks[key]; joins {
+		return true
+	}
+
+	// A hook runs in a container of its own, which can join more networks.
+	return slices.ContainsFunc(service.PreStart, func(hook composeTypes.PreStartHook) bool {
+		_, joins := hook.Networks[key]
+
+		return joins
+	})
 }
 
 // prepareBuilds changes the project so that an apply rebuilds each image of its
