@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Reuse loaded registry credentials in the cooldown check by @nicholas-fedor in [#4656](https://github.com/nicholas-fedor/watchtower/pull/4656)
 
+### Documentation
+
+- Show the build year in the site footer by @nicholas-fedor in [#4676](https://github.com/nicholas-fedor/watchtower/pull/4676)
+
 ### Tests
 
 - Cover canceling the delay after a failed self-update pull by @nicholas-fedor in [#4646](https://github.com/nicholas-fedor/watchtower/pull/4646)
