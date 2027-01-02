@@ -303,6 +303,6 @@ func TestAwaitReadyReportsReadFailures(t *testing.T) {
 //   - dockerClient.ContainerInspectResult: Inspect result with the state set.
 func inspectedRunning() dockerClient.ContainerInspectResult {
 	return dockerClient.ContainerInspectResult{Container: dockerContainer.InspectResponse{
-		State: &dockerContainer.State{Status: dockerContainer.StateRunning},
+		State: &dockerContainer.State{Status: dockerContainer.StateRunning, Running: true},
 	}}
 }

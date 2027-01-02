@@ -188,6 +188,23 @@ Watchtower checks out the new commit once per project and applies the Compose fi
 
 The apply succeeds once the applied services and the services they depend on are ready. A running service is ready when its health check passes or when it has none. A one-shot service, such as a database migration, is ready when it exits with code 0. Watchtower can't tell the two kinds apart, so it also accepts a web server that exits with code 0.
 
+### Containers outside the project
+
+A service can need a container that Compose doesn't start, such as a VPN container from another project. While that container isn't running, Watchtower leaves the service alone and updates the other services of the project. The first session after the container starts updates the service.
+
+Watchtower reads the new version of the Compose file to find the containers that a service needs:
+
+- The container that `network_mode`, `ipc`, or `pid` names as `container:CONTAINER`
+- The containers in `external_links`, if the service has `network_mode: bridge`
+
+A container of a service that Compose starts first because of `depends_on` doesn't count, unless the service references it by an ID that the update changes.
+
+Related services wait too:
+
+- A service that depends on the waiting one, since Compose would include both in the update
+- A service whose network, IPC, or PID namespace a running container of the waiting one uses, or that this container has a legacy link to, since a new container would cut it off
+- A service on a project network that the waiting one joins or still uses, if the new commit changes the definition of that network, since Compose has to replace the network for both at once
+
 ### Local files
 
 Watchtower doesn't apply a project whose directory has changed or untracked files, such as an `.env` file that's neither in Git nor listed in `.gitignore`. Turn on the [Git Compose stash](../../configuration/git-monitoring/#git-compose-stash) configuration option to keep changed and untracked files through the checkout. An edited file then keeps its local version, even if the new commit changes it.

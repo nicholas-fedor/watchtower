@@ -227,6 +227,9 @@ const (
 	// ComposeUpdateFailed is logged when a Compose update fails before any
 	// container is replaced.
 	ComposeUpdateFailed = "Compose update failed before container replacement"
+	// ComposeRollbackFailed reports a project directory that couldn't go back to
+	// its previous commit, although every service of the project waits.
+	ComposeRollbackFailed = "Could not move the Compose project back to its previous commit"
 	// ComposeApplyFailed is logged when a Compose apply fails after it may
 	// have recreated services.
 	ComposeApplyFailed = "Compose apply failed. Docker Compose may have partially recreated services"

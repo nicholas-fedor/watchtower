@@ -31,13 +31,27 @@ type Held struct {
 // MayRebind reports whether the container may follow a container it needs to its
 // replacement, although it has to wait for another one.
 //
-// A rebind leaves a stopped container stopped. It would take a running one down
-// and fail to start one that an earlier session left stopped.
+// A rebind leaves a stopped container stopped. Any other container has to start
+// again afterward, which fails without the missing one if its current
+// configuration needs that one too.
 //
 // Returns:
-//   - bool: True for a waiting container that a rebind leaves stopped.
+//   - bool: True for a waiting container that a rebind leaves stopped, and for
+//     one whose replacement alone needs the missing container. False for the
+//     latter if it joins an IPC or PID namespace.
 func (h Held) MayRebind() bool {
-	return h.Missing != "" && !h.Container.IsRunning() && !h.Container.IsLeftStopped()
+	if h.Missing == "" {
+		return false
+	}
+
+	if !h.Container.IsRunning() && !h.Container.IsLeftStopped() {
+		return true
+	}
+
+	// Docker stores an IPC or PID namespace by container ID, while the missing
+	// container can have a name here.
+	return len(h.Container.IPCAndPIDContainers()) == 0 &&
+		!slices.Contains(h.Container.MissingToStart(nil), h.Missing)
 }
 
 // markImplicitRestarts marks each container that depends on a restarting
@@ -564,8 +578,8 @@ func Hold(
 //
 // Stopping such a container would take it down, since Docker couldn't start the
 // old one again either. The result leaves out the containers that Compose
-// recreates, because Compose starts what its services need. It also leaves out a
-// container that needs a waiting one.
+// recreates, because the Compose apply checks what their replacements need. It
+// also leaves out a container that needs a waiting one.
 //
 // Parameters:
 //   - plan: Containers to restart.

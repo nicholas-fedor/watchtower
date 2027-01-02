@@ -10,7 +10,7 @@ Watchtower updates containers that depend on each other in an order that keeps t
 - It recreates the containers that join a recreated container's network, or have a legacy link to it, even when they're monitor-only or not monitored. [One-off containers](../../getting-started/container-selection/#filters) are the exception.
 - It leaves a container in place while a running container that it can't recreate uses the container's network or has a legacy link to it. One-off containers are an example.
 - It postpones a container's update while another container that it needs isn't running, since Docker couldn't start it again. A container needs the one whose network it joins and the ones it has legacy links to.
-- It doesn't postpone the update if the same session starts the needed container or leaves the updated one stopped. If the needed container has no planned restart and Docker Compose starts it for another service that depends on it, then a container that Watchtower builds from a [Git URL](../git-monitoring/#git-url-context) still waits for the next session. Services that Compose recreates after a [Git change](../git-monitoring/#local-path-context) don't wait, since Compose starts the services they need itself.
+- It doesn't postpone the update if the same session starts the needed container or leaves the updated one stopped. If the needed container has no planned restart and Docker Compose starts it for another service that depends on it, then a container that Watchtower builds from a [Git URL](../git-monitoring/#git-url-context) still waits for the next session. A service that Compose recreates after a [Git change](../git-monitoring/#local-path-context) waits if it needs a [container that Compose doesn't start](../git-monitoring/#containers-outside-the-project).
 - It ignores a dependency on an unmonitored container unless the dependent joins that container's network or has a legacy link to it.
 
 ## Configuration
@@ -126,7 +126,7 @@ Watchtower has no network from the moment `vpn` stops until its self-update comp
 Watchtower warns once per container about each of these problems. Later scans log it at debug level.
 
 - `Skipping container update (circular dependency)`: The container depends on itself, or on a container that depends on it. Watchtower skips it until you remove one of the dependencies, even when another of its dependencies has an update.
-- `Skipping container update (a container that it needs is not running)`: Start the container in the `needs` field of the log line. If that container no longer exists, recreate the one that needs it.
+- `Skipping container update (a container that it needs is not running)`: Start the container in the `needs` field of the log line. If that container no longer exists, recreate the one that needs it. For a Compose service that Watchtower updates from Git, create the needed container again under the same name instead. If the Compose file references the container by ID, as in `network_mode: container:ID`, then replace the ID with the container's name, because a new container gets another ID.
 - `Ignoring depends-on entry that names no container`: Check the name in the `com.centurylinklabs.watchtower.depends-on` label. Watchtower still updates the container.
 
 If containers update in an unexpected order, turn on the [`debug`](../../configuration/logging-and-output/#debug) configuration option. The `Found container dependencies` lines list what each container depends on.

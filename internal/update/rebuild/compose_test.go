@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1350,6 +1351,192 @@ func TestSession_applyCompose(t *testing.T) {
 		assert.Contains(t, sess.applied, one.ID())
 		assert.Contains(t, sess.applied, two.ID())
 	})
+}
+
+// TestSession_applyCompose_waiting verifies that a service that the apply left
+// alone still has an update, doesn't count as failed and names the container
+// that it waits for. If every service waits, the project directory goes back to
+// its previous commit.
+func TestSession_applyCompose_waiting(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		// worker adds a second service, which the apply updates.
+		worker bool
+	}{
+		{name: "another service is applied", worker: true},
+		{name: "no service is applied"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir, first := initGitRepo(t)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services: {}\n"), 0o600))
+
+			repo, err := goGit.PlainOpen(dir)
+			require.NoError(t, err)
+
+			worktree, err := repo.Worktree()
+			require.NoError(t, err)
+
+			second, err := worktree.Commit("second", &goGit.CommitOptions{
+				AllowEmptyCommits: true,
+				Author:            &object.Signature{Name: "test", Email: "test@example.com", When: time.Now()},
+			})
+			require.NoError(t, err)
+			require.NoError(t, project.RestoreHead(dir, project.Prior{Head: first}))
+
+			containers := []*container.Container{gitAssociatedContainer("api-id", "/api", "api:latest", map[string]string{
+				labels.ComposeDir:                 dir,
+				composeLabels.ComposeProjectLabel: "webstack",
+				composeLabels.ComposeServiceLabel: "api",
+			})}
+			report := composeApply.Report{Project: "webstack", Waiting: map[string]string{"api": "vpn"}}
+
+			if tt.worker {
+				containers = append(containers, gitAssociatedContainer("worker-id", "/worker", "worker:latest", map[string]string{
+					labels.ComposeDir:                 dir,
+					composeLabels.ComposeProjectLabel: "webstack",
+					composeLabels.ComposeServiceLabel: "worker",
+				}))
+				report.Services = []string{"worker"}
+				report.Containers = []composeApply.Container{{Project: "webstack", Service: "worker", Name: "worker", ID: "new-worker-id", Running: true}}
+			}
+
+			applier := mockRebuild.NewMockApplier(t)
+			applier.EXPECT().Apply(mock.Anything, mock.Anything).Return(report, nil).Once()
+
+			sess := NewSession(gitTestClient(t), applier)
+
+			for _, c := range containers {
+				c.SetStale(true)
+				sess.store(c.ID(), git.CheckResult{Stale: true, Commit: second.String()})
+			}
+
+			failed := map[container.ContainerID]error{}
+			require.NoError(t, sess.PrepareRebuilds(newTestLogger(t), t.Context(), mockRebuild.NewMockImageBuilder(t),
+				containers, updateParams.Params{Git: gitConfig.Defaults{Enable: true}, GitComposeStash: true}, nil, failed))
+
+			assert.Empty(t, failed)
+			assert.True(t, containers[0].IsStale(), "the update is still due")
+			assert.Equal(t, "vpn", sess.WaitsFor(containers[0]))
+
+			head, err := repo.Head()
+			require.NoError(t, err)
+
+			if tt.worker {
+				assert.Empty(t, sess.WaitsFor(containers[1]))
+				assert.Contains(t, sess.applied, containers[1].ID())
+				assert.Equal(t, second.String(), head.Hash().String())
+			} else {
+				assert.Equal(t, first, head.Hash().String())
+			}
+		})
+	}
+}
+
+// TestSession_applyCompose_waitingReplica verifies that a container that one
+// apply left alone doesn't wait once another apply of the session replaced it.
+// Each replica of the service has its own project directory, which gives it an
+// apply of its own.
+func TestSession_applyCompose_waitingReplica(t *testing.T) {
+	t.Parallel()
+
+	waiting := composeApply.Report{Project: "webstack", Waiting: map[string]string{"api": "vpn"}}
+	replaced := composeApply.Report{Project: "webstack", Services: []string{"api"}, Containers: []composeApply.Container{
+		{Project: "webstack", Service: "api", Name: "api-1", ID: "new-1", Running: true},
+		{Project: "webstack", Service: "api", Name: "api-2", ID: "new-2", Running: true},
+	}}
+
+	for _, tt := range []struct {
+		name string
+		// reports are the results of the two applies, in order.
+		reports [2]composeApply.Report
+	}{
+		{name: "left alone before the replacement", reports: [2]composeApply.Report{waiting, replaced}},
+		{name: "left alone after the replacement", reports: [2]composeApply.Report{replaced, waiting}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			applier := mockRebuild.NewMockApplier(t)
+			heads := make(map[string]string, len(tt.reports))
+
+			sess := NewSession(gitTestClient(t), applier)
+			sess.checkout = func(_ context.Context, dir, _ string, opts project.CheckoutOptions) error {
+				opts.Prior.Head = heads[dir]
+
+				return nil
+			}
+
+			containers := make([]*container.Container, 0, len(tt.reports))
+
+			for i, report := range tt.reports {
+				dir, head := initGitRepo(t)
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services: {}\n"), 0o600))
+
+				heads[dir] = head
+
+				number := strconv.Itoa(i + 1)
+				c := gitAssociatedContainer("old-"+number, "/api-"+number, "api:latest", map[string]string{
+					labels.ComposeDir:                 dir,
+					composeLabels.ComposeProjectLabel: "webstack",
+					composeLabels.ComposeServiceLabel: "api",
+				})
+				c.SetStale(true)
+				sess.store(c.ID(), git.CheckResult{Stale: true, Commit: "new-commit"})
+
+				containers = append(containers, c)
+
+				applier.EXPECT().Apply(mock.Anything, mock.MatchedBy(func(req composeApply.Request) bool { return req.Ref.Dir == dir })).
+					Return(report, nil).Once()
+			}
+
+			sess.KeepRunning(nil, containers)
+
+			failed := map[container.ContainerID]error{}
+			require.NoError(t, sess.PrepareRebuilds(newTestLogger(t), t.Context(), mockRebuild.NewMockImageBuilder(t),
+				containers, updateParams.Params{Git: gitConfig.Defaults{Enable: true}}, nil, failed))
+
+			assert.Empty(t, failed)
+
+			for _, c := range containers {
+				assert.Empty(t, sess.WaitsFor(c), "container %s", c.Name())
+				assert.Contains(t, sess.applied, c.ID())
+			}
+		})
+	}
+}
+
+// TestSession_applyCompose_rollbackFails verifies that the apply returns the
+// error of a rollback that failed while every service waits. The service still
+// waits and doesn't count as failed.
+func TestSession_applyCompose_rollbackFails(t *testing.T) {
+	t.Parallel()
+
+	api := gitAssociatedContainer("api-id", "/api", "api:latest", map[string]string{
+		composeLabels.ComposeProjectLabel: "webstack",
+		composeLabels.ComposeServiceLabel: "api",
+	})
+
+	applier := mockRebuild.NewMockApplier(t)
+	applier.EXPECT().Apply(mock.Anything, mock.Anything).
+		Return(composeApply.Report{Project: "webstack", Waiting: map[string]string{"api": "vpn"}}, nil).Once()
+
+	// The rollback fails because this checkout doesn't record a previous commit.
+	sess := NewSession(gitTestClient(t), applier)
+	sess.checkout = func(context.Context, string, string, project.CheckoutOptions) error { return nil }
+
+	batch := &composeBatch{members: []composeMember{{container: api, result: git.CheckResult{Stale: true, Commit: "new-commit"}}}}
+	batch.ref.Dir = t.TempDir()
+
+	failed := map[container.ContainerID]error{}
+	err := sess.applyCompose(newTestLogger(t), t.Context(), batch, updateParams.Params{}, nil, failed)
+
+	require.ErrorContains(t, err, "rollback checkout")
+	assert.Empty(t, failed)
+	assert.Equal(t, "vpn", sess.WaitsFor(api))
 }
 
 // TestSession_recordComposeResults verifies what a session records for the

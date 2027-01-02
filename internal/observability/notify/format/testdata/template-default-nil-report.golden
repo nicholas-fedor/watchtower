@@ -25,6 +25,7 @@ Compose apply skipped. Container has no compose service label
 Compose batch dependencies are cyclic. Appending unresolved batches in first-seen order
 Compose project directory is not readable. Leaving the running container untouched: example failure
 Compose update failed before container replacement: example failure
+Could not move the Compose project back to its previous commit: example failure
 Could not dependency-sort Compose batches. Using the existing container order: circular reference detected
 Could not order Compose batches by dependencies. Using first-seen order: circular reference detected
 Skipped container with an invalid git-host

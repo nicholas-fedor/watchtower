@@ -98,6 +98,8 @@ var Templates = map[string]string{
     Compose update failed for {{with (index $e.Data "container")}}{{.}}{{else}}unknown{{end}}. Docker Compose may have partially recreated services{{with (index $e.Data "error")}}: {{.}}{{end}}
 {{- else if eq $msg "Compose update failed before container replacement" -}}
     Compose update failed for {{with (index $e.Data "container")}}{{.}}{{else}}unknown{{end}}. The running container was left in place{{with (index $e.Data "error")}}: {{.}}{{end}}
+{{- else if eq $msg "Could not move the Compose project back to its previous commit" -}}
+    Could not move Compose project {{with (index $e.Data "project")}}{{.}}{{else}}unknown{{end}} back to its previous commit{{with (index $e.Data "error")}}: {{.}}{{end}}
 {{- else if eq $msg "Compose project directory is not readable. Leaving the running container untouched" -}}
     Skipped {{with (index $e.Data "container")}}{{.}}{{else}}container{{end}}: compose directory is not readable
 {{- else if eq $msg "Compose apply skipped. Container has no compose service label" -}}

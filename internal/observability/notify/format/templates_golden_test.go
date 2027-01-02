@@ -62,6 +62,7 @@ var legacyTemplateMessages = []string{
 	logging.ComposeBatchesCyclic,
 	logging.ComposeDirUnreadable,
 	logging.ComposeUpdateFailed,
+	logging.ComposeRollbackFailed,
 	logging.ComposeBatchSortFailed,
 	logging.ComposeBatchOrderFailed,
 	logging.InvalidGitHost,
@@ -196,6 +197,8 @@ func goldenEntryData(message string) map[string]any {
 		return map[string]any{"container": "app", "image": "org/app:latest", "image_id": "b17d10000000"}
 	case logging.BuiltComposeProject:
 		return map[string]any{"project": "stack", "service": "web"}
+	case logging.ComposeRollbackFailed:
+		return map[string]any{"project": "stack", "dir": "/srv/stack", "error": "example failure"}
 	case logging.ComposeApplyUnconfirmed:
 		return map[string]any{"project": "stack", "service": "web, worker"}
 	case logging.ComposeServiceOmitted,

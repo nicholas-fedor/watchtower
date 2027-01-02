@@ -25,6 +25,7 @@ Skipped app: container has no compose service label
 Compose dependency order is unavailable. Using the current container order
 Skipped app: compose directory is not readable
 Compose update failed for stack-web-1. The running container was left in place: example failure
+Could not move Compose project stack back to its previous commit: example failure
 Compose dependency order is unavailable. Using the current container order
 Compose dependency order is unavailable. Using the current container order
 Skipped app: invalid git-host

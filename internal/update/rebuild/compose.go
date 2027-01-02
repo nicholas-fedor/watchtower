@@ -55,9 +55,10 @@ var (
 //   - failed: Map to record per-container apply errors.
 //
 // Returns:
-//   - error: Why the project was not applied. A nil error doesn't mean that
-//     every member succeeded. The failed map contains the error of each member
-//     that failed.
+//   - error: Why the project was not applied, or why its directory couldn't move
+//     back to its previous commit when every service waits. A nil error doesn't
+//     mean that every member succeeded. The failed map contains the error of
+//     each member that failed.
 func (s *Session) applyCompose(
 	log *zerolog.Logger,
 	ctx context.Context,
@@ -82,12 +83,28 @@ func (s *Session) applyCompose(
 		return errGitComposeService
 	}
 
-	err = s.checkoutCompose(log, ctx, batch, commit, params, failed)
+	prior, err := s.checkoutCompose(log, ctx, batch, commit, params, failed)
 	if err != nil {
 		return err
 	}
 
-	applied, err := s.runComposeApply(log, ctx, batch, services, params, progress, failed)
+	applied, err := s.runComposeApply(log, ctx, batch, &services, params, progress, failed)
+	if len(services.names) == 0 {
+		// The running containers can mount files of the project directory.
+		restoreErr := project.RestoreHead(batch.ref.Dir, prior)
+		if restoreErr != nil {
+			err = errors.Join(err, fmt.Errorf("rollback checkout: %w", restoreErr))
+
+			log.Warn().
+				Err(restoreErr).
+				Str("project", batch.ref.Name).
+				Str("dir", batch.ref.Dir).
+				Msg(logging.ComposeRollbackFailed)
+		}
+
+		return err
+	}
+
 	if err == nil {
 		s.recordComposeResults(log, services, applied, params, progress, failed)
 	}
@@ -200,6 +217,7 @@ func groupComposeServices(
 //   - failed: Map to record per-container apply errors.
 //
 // Returns:
+//   - project.Prior: The state of the project directory from before.
 //   - error: Why the apply may not start. Nil when the project is at the
 //     commit.
 func (s *Session) checkoutCompose(
@@ -209,7 +227,7 @@ func (s *Session) checkoutCompose(
 	commit string,
 	params updateParams.Params,
 	failed map[container.ContainerID]error,
-) error {
+) (project.Prior, error) {
 	checkout := s.checkout
 	if checkout == nil {
 		checkout = project.Checkout
@@ -239,7 +257,7 @@ func (s *Session) checkoutCompose(
 		err = fmt.Errorf("compose checkout: %w", markStepTimeout(ctx, checkoutCtx, err))
 		failComposeBatch(log, batch, params, failed, err)
 
-		return err
+		return project.Prior{}, err
 	}
 
 	// A nil checkout error means the worktree is already at the commit.
@@ -257,16 +275,19 @@ func (s *Session) checkoutCompose(
 
 		failComposeBatch(log, batch, params, failed, cause)
 
-		return cause
+		return project.Prior{}, cause
 	}
 
-	return nil
+	return prior, nil
 }
 
 // runComposeApply runs compose up for the services of the checked-out project,
 // or only compose build during a no-restart update. When that fails, every
 // member is recorded as failed, with the runtime state Compose reported where
 // it recreated containers.
+//
+// It removes the members of a service that the apply left alone from the batch
+// and the services. [Session.WaitsFor] returns what each one waits for.
 //
 // Parameters:
 //   - log: Process logger.
@@ -284,7 +305,7 @@ func (s *Session) runComposeApply(
 	log *zerolog.Logger,
 	ctx context.Context,
 	batch *composeBatch,
-	services composeServices,
+	services *composeServices,
 	params updateParams.Params,
 	progress *state.Progress,
 	failed map[container.ContainerID]error,
@@ -306,6 +327,25 @@ func (s *Session) runComposeApply(
 	cancelApply()
 
 	applied := report.Containers
+
+	if len(report.Waiting) > 0 {
+		s.mu.Lock()
+		batch.members = slices.DeleteFunc(batch.members, func(member composeMember) bool {
+			needed, waits := report.Waiting[member.container.ComposeService()]
+			if waits {
+				s.waiting[member.container.ID()] = needed
+			}
+
+			return waits
+		})
+		s.mu.Unlock()
+
+		services.names = slices.DeleteFunc(services.names, func(name string) bool {
+			_, waits := report.Waiting[name]
+
+			return waits
+		})
+	}
 
 	// A container that Compose recreates here and that joins one Watchtower
 	// recreates later in the session must be rebound, so the containers it

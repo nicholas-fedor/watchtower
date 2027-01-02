@@ -1186,6 +1186,11 @@ func TestClientApplyRepairsRecreations(t *testing.T) {
 			}
 
 			if errors.Is(wantErr, stopped) {
+				// The apply lists the containers again after a repair.
+				if (tt.removes != "" || tt.renames != "") && !cerrdefs.IsConflict(tt.renameErr) {
+					service.EXPECT().Ps(mock.Anything, "project", mock.Anything).Return(tt.containers, nil).Once()
+				}
+
 				service.EXPECT().Up(mock.Anything, mock.Anything, mock.Anything).Return(stopped).Once()
 				service.EXPECT().Ps(mock.Anything, "project", mock.Anything).Return(nil, unavailable).Once()
 			}
@@ -1494,7 +1499,9 @@ func TestClientApplyRejoinsNamespaces(t *testing.T) {
 
 			before := make([]api.ContainerSummary, 0, len(tt.services))
 			for _, service := range tt.services {
-				summary := api.ContainerSummary{ID: service.name, Name: "project-" + service.name + "-1", Service: service.name}
+				summary := api.ContainerSummary{
+					ID: service.name, Name: "project-" + service.name + "-1", Service: service.name, State: dockerContainer.StateRunning,
+				}
 				if service.oneOff {
 					summary.Labels = map[string]string{api.OneoffLabel: "True"}
 				}
@@ -1544,7 +1551,7 @@ func TestClientApplyRejoinsNamespaces(t *testing.T) {
 						assert.Equal(t, tt.want, options.Services)
 
 						for name, service := range options.Project.Services {
-							for _, parent := range namespaceServices(&service) {
+							for _, parent := range joinedNamespaces(&service, composeTypes.ServicePrefix) {
 								assert.True(t, service.DependsOn[parent].Restart, "%s after %s", name, parent)
 								assert.Equal(t, composeTypes.ServiceConditionStarted, service.DependsOn[parent].Condition)
 							}
@@ -1946,4 +1953,28 @@ func TestScopeComposeProjectRejectsMissingService(t *testing.T) {
 	_, err = scopeComposeProject(project, []string{"missing"})
 	require.Error(t, err)
 	assert.ErrorContains(t, err, `no such service: missing`)
+}
+
+// TestScopeComposeProjectDropsUnusedNetworks verifies that a scoped project has
+// the networks of the selected services, their dependencies, and their pre_start
+// hooks. With any other network, compose up would try to replace a changed one
+// that another service uses.
+func TestScopeComposeProjectDropsUnusedNetworks(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(
+		"services:\n  app:\n    image: app\n    networks: [frontend]\n    depends_on: [db]\n"+
+			"    pre_start:\n      - command: [migrate]\n        networks: [admin]\n"+
+			"  db:\n    image: db\n    networks: [backend]\n  other:\n    image: other\n    networks: [private]\n"+
+			"networks:\n  admin: {}\n  frontend: {}\n  backend: {}\n  private: {}\n  unused: {}\n",
+	), 0o600))
+
+	project, err := composeProject.Load(t.Context(), composeProject.ProjectRef{Dir: dir, Name: "project"})
+	require.NoError(t, err)
+
+	scoped, err := scopeComposeProject(project, []string{"app"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"admin", "backend", "frontend"}, scoped.NetworkNames())
+	assert.Len(t, project.Networks, 5)
 }

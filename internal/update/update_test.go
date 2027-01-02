@@ -1643,6 +1643,125 @@ func TestPlanRestarts_waitsForRemovedReplica(t *testing.T) {
 		reportErrors(progress.Report(log).Skipped()))
 }
 
+// TestPlanRestarts_composeServiceWaits verifies that the report lists a Compose
+// service that the apply left alone as skipped, with the container it needs. A
+// container that joins the service's network keeps running, since the service
+// isn't recreated. The service keeps its old version even though its current
+// container doesn't need the missing one yet.
+func TestPlanRestarts_composeServiceWaits(t *testing.T) {
+	t.Parallel()
+
+	log := newTestLogger(t)
+	config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+	progress := &state.Progress{}
+
+	applier := mockRebuild.NewMockApplier(t)
+	applier.EXPECT().Apply(mock.Anything, mock.Anything).
+		Return(composeApply.Report{Project: "webstack", Waiting: map[string]string{"api": "vpn"}}, nil).Once()
+
+	members, session := staleComposeServices(t, config, progress, applier, composeService{name: "api"})
+	members[0].ContainerInfo().HostConfig.IpcMode = "private"
+
+	app := modelfixture.Container(
+		containerfixture.WithName("/app"),
+		containerfixture.WithID("compose-service-waits-app-id"),
+		containerfixture.WithNetworkMode("container:api"),
+	)
+
+	all := append(slices.Clone(members), app)
+	graph, err := sorter.NewDependencyGraph(log, all, nil, false)
+	require.NoError(t, err)
+
+	restarts, applied, _, err := planRestarts(log, t.Context(), newMockClient(t), config, nil, session, nil, progress, graph, all, all, nil)
+	require.NoError(t, err)
+
+	assert.Empty(t, restarts)
+	assert.Empty(t, applied)
+	assert.False(t, members[0].IsStale(), "nothing applies the update later in the session")
+	assert.Equal(t, map[string]string{"api": "a container that it needs is not running: vpn"},
+		reportErrors(progress.Report(log).Skipped()))
+}
+
+// TestPlanRestarts_composeServiceWaitsForRebind verifies what happens to a
+// Compose service that waits for the container db while its container joins the
+// network of a replaced one. It follows the replacement without its update, since
+// it would lose its network otherwise. If its container needs db too, it stays in
+// place and keeps a container that Watchtower would replace in place.
+func TestPlanRestarts_composeServiceWaitsForRebind(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		// composeVPN makes Compose replace vpn. Otherwise, vpn has an update
+		// that Watchtower applies.
+		composeVPN bool
+		// links are the legacy links of the waiting container.
+		links []string
+		want  []string
+	}{
+		{name: "Compose replaced the network container", composeVPN: true, want: []string{"api"}},
+		{name: "Watchtower replaces the network container", want: []string{"vpn", "api"}},
+		{name: "container needs the missing one too", links: []string{"/db:/api/db"}, want: []string{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			log := newTestLogger(t)
+			config := updateParams.Params{Git: gitConfig.Defaults{Enable: true}}
+			progress := &state.Progress{}
+			client := newMockClient(t)
+			report := composeApply.Report{Project: "webstack", Waiting: map[string]string{"api": "db"}}
+			services := []composeService{{name: "api", networkMode: "container:vpn"}}
+
+			if tt.composeVPN {
+				replaced := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("new-vpn-id"))
+				report.Services = []string{"vpn"}
+				report.Containers = []composeApply.Container{
+					{Project: "webstack", Service: "vpn", Name: "vpn", ID: replaced.ID(), Running: true, Inspected: replaced},
+				}
+
+				services = append(services, composeService{name: "vpn"})
+
+				client.EXPECT().GetContainer(mock.Anything, replaced.ID()).Return(replaced, nil).Maybe()
+			}
+
+			applier := mockRebuild.NewMockApplier(t)
+			applier.EXPECT().Apply(mock.Anything, mock.Anything).Return(report, nil).Once()
+
+			all, session := staleComposeServices(t, config, progress, applier, services...)
+			api := all[0]
+			api.ContainerInfo().HostConfig.Links = tt.links
+
+			if !tt.composeVPN {
+				vpn := modelfixture.Container(containerfixture.WithName("/vpn"), containerfixture.WithID("compose-service-rebind-vpn-id"))
+				vpn.SetStale(true)
+				progress.AddScanned(log, vpn, container.ImageID("sha256:new"), config)
+
+				all = append(all, vpn)
+			}
+
+			if tt.links != nil {
+				client.EXPECT().GetContainer(mock.Anything, container.ContainerID("db")).Return(nil, cerrdefs.ErrNotFound).Maybe()
+			}
+
+			graph, err := sorter.NewDependencyGraph(log, all, nil, false)
+			require.NoError(t, err)
+
+			restarts, _, _, err := planRestarts(log, t.Context(), client, config, nil, session, nil, progress, graph, all, all, nil)
+			require.NoError(t, err)
+
+			names := make([]string, 0, len(restarts))
+			for _, c := range restarts {
+				names = append(names, c.Name())
+			}
+
+			assert.Equal(t, tt.want, names)
+			assert.Equal(t, tt.links == nil, !api.IsStale(), "a rebind doesn't apply the update")
+			assert.Contains(t, reportErrors(progress.Report(log).Skipped()), "api")
+		})
+	}
+}
+
 // TestPlanRestarts_checksAgainAfterApply verifies that a running container with
 // an update doesn't wait when a Compose apply starts its stopped link target.
 // Its network container then gets an update too. Both stay in place when the
