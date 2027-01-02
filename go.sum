@@ -234,8 +234,8 @@ github.com/go-openapi/core/json v0.0.6 h1:Wjw8yBmvi1ziHVUf0F6jOYbne68vd2XEvUMbJQ
 github.com/go-openapi/core/json v0.0.6/go.mod h1:EoYxkC52A9uofrJkm03HbXj8gP72bGRdwCCM2PW9J1w=
 github.com/go-openapi/errors v0.23.0 h1:pFjHzz0aegNzj8GzmbuL1J3WN5gdtmr6SCrB5TrqG7M=
 github.com/go-openapi/errors v0.23.0/go.mod h1:0FllCwpHz00paisHRInNYGXuOCsjRVqPcuC3tbiSOnk=
-github.com/go-openapi/go-yaml v0.2.0 h1:SjKt2Pn4mt/XlqTPEU2mjgTQf79+E4FnsIhgV6HHLWE=
-github.com/go-openapi/go-yaml v0.2.0/go.mod h1:+Cvn3sI5p1kOIWkRz2AQCWI2vUeSi3i+S4PQ1ZGqi5s=
+github.com/go-openapi/go-yaml v0.2.1 h1:BSlR9rE8DTxpQxE7hvmxl7BBfbUnGysNGUwEZdWulqw=
+github.com/go-openapi/go-yaml v0.2.1/go.mod h1:8ozD4zAoKW68VbNFMea1GagST+O5GKD4VlAnUq3EY7k=
 github.com/go-openapi/jsonpointer v1.0.6 h1:psq1RPi7GUoToJkO+92LJhSKPDg44dLeoIvyUIqDyw0=
 github.com/go-openapi/jsonpointer v1.0.6/go.mod h1:SivQgDm+pN3uDCvVXQQil0IfApWrRXBZRBQJZaexDTc=
 github.com/go-openapi/jsonreference v1.0.5 h1:r190BnYvBkHLoBXLZYe/co6QWw3N/epRhX5k61kW7ik=
@@ -273,8 +273,8 @@ github.com/go-openapi/swag/yamlutils v0.33.0 h1:IiuPdjrb3LdeUtZtm0nKSMVRgoYd/IKJ
 github.com/go-openapi/swag/yamlutils v0.33.0/go.mod h1:HPeXWAPB4WkB5RGwCIXTefVmkjbFHmdAyH0NDiB4Pt4=
 github.com/go-openapi/testify/enable/go-yaml/v2 v2.9.1 h1:mnFMfbBsH/jtRv9KT8o2rxHiYh2bIVoGtOQMVCK1czM=
 github.com/go-openapi/testify/enable/go-yaml/v2 v2.9.1/go.mod h1:AWdZMeu6UdWYB/miZJboGQFpHTX1tJpngcxLY15ccTI=
-github.com/go-openapi/testify/v2 v2.9.1 h1:sbhEDmel9hAIuGkjuXpxxbdpZvRzaLmpN1YFer5/NPw=
-github.com/go-openapi/testify/v2 v2.9.1/go.mod h1:4gUN8jC+RqOE2qjW/vDmfyTvl5BCht4qL7oca0odrak=
+github.com/go-openapi/testify/v2 v2.9.2 h1:CWaZ6IHopJv1Qw/BfwBYUEa1KvCwO0JZrEWai2GlGM0=
+github.com/go-openapi/testify/v2 v2.9.2/go.mod h1:4gUN8jC+RqOE2qjW/vDmfyTvl5BCht4qL7oca0odrak=
 github.com/go-openapi/validate v1.3.0 h1:1D6J1+i81mVj6/NUrnPMSm2fWnCHtCUZI+dRKKqLkLM=
 github.com/go-openapi/validate v1.3.0/go.mod h1:5e9BK0I/dhTb/x4RLYzZ8qpWXb6gkVJDU2v7EmuN1tY=
 github.com/go-test/deep v1.1.2 h1:JUuyv17rKrqYfLFnP9A4Yh6hw0635ugB93bMg2bwuDQ=
